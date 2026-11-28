@@ -536,8 +536,8 @@ func ValidateSendPayloadTransport(value *SendPayloadTransport) (err error) {
 		if utf8.RuneCountInString(*value.Text) < 1 {
 			err = goa.MergeErrors(err, goa.InvalidLengthError("body.text", *value.Text, utf8.RuneCountInString(*value.Text), 1, true))
 		}
-		if utf8.RuneCountInString(*value.Text) > 4000 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("body.text", *value.Text, utf8.RuneCountInString(*value.Text), 4000, false))
+		if utf8.RuneCountInString(*value.Text) > 16000 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.text", *value.Text, utf8.RuneCountInString(*value.Text), 16000, false))
 		}
 	}
 	if value.ReplyTo != nil {

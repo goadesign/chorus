@@ -368,8 +368,8 @@ func ValidatePostMessageRequestBody(body *PostMessageRequestBody) (err error) {
 		if utf8.RuneCountInString(*body.Text) < 1 {
 			err = goa.MergeErrors(err, goa.InvalidLengthError("body.text", *body.Text, utf8.RuneCountInString(*body.Text), 1, true))
 		}
-		if utf8.RuneCountInString(*body.Text) > 4000 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("body.text", *body.Text, utf8.RuneCountInString(*body.Text), 4000, false))
+		if utf8.RuneCountInString(*body.Text) > 16000 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.text", *body.Text, utf8.RuneCountInString(*body.Text), 16000, false))
 		}
 	}
 	if body.ReplyTo != nil {

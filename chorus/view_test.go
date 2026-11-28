@@ -195,12 +195,21 @@ func TestLocalMessageIdentity(t *testing.T) {
 	assert.Zero(t, position.Behind)
 	assert.False(t, position.Mentioned)
 
+	maxBody := strings.Repeat("é", 15999) + "x"
+	atCap := postLocalMessage(t, second, swarm, "person", "human", "@agent", maxBody, "")
+	assert.Equal(t, maxBody, atCap.Text)
+	_, overCapCode := postMessage(t, second, swarm, map[string]any{
+		"sender": "person", "kind": "human", "to": "@agent", "text": strings.Repeat("m", 16001),
+	}, http.StatusBadRequest)
+	assert.Equal(t, "invalid_length", overCapCode)
+	assert.Contains(t, agent.call("read", map[string]any{"mentions_only": true}), "@person (human)->me#1: "+maxBody)
+
 	service := postLocalMessage(t, first, swarm, "coordinator", "service", "@agent", "ready", "Workflow status")
 	require.NotNil(t, service.Human)
 	assert.False(t, *service.Human)
 	require.NotNil(t, service.Model)
 	assert.Equal(t, "service", *service.Model)
-	assert.Contains(t, agent.call("read", map[string]any{"mentions_only": true}), "@coordinator->me#1: ready")
+	assert.Contains(t, agent.call("read", map[string]any{"mentions_only": true}), "@coordinator->me#2: ready")
 
 	// Reserved handles cannot enter any MCP method under any model claim.
 	for _, handle := range []string{"person", "coordinator"} {

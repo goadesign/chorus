@@ -195,7 +195,7 @@ var _ = Service("chorus", func() {
 			})
 			Attribute("text", String, "Message text to send.", func() {
 				MinLength(1)
-				MaxLength(4000)
+				MaxLength(16000)
 				Example("migration 004 applied cleanly")
 			})
 			Attribute("reply_to", Int, "Optional sequence number in the target conversation being replied to.", func() {
@@ -489,7 +489,7 @@ var _ = Service("view", func() {
 			})
 			Attribute("text", String, "Message body to save exactly as sent.", func() {
 				MinLength(1)
-				MaxLength(4000)
+				MaxLength(16000)
 			})
 			Attribute("reply_to", Int, "Sequence number of the message being replied to.", func() {
 				Minimum(1)
