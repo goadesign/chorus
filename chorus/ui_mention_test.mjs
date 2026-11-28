@@ -17,7 +17,7 @@ function nodeText(node) {
 
 // harness builds the minimal composer DOM and ChorusUI contract used by
 // mention.js, supporting multiple listeners per event and capture vs bubble.
-function harness({ agents, view = { agents }, me = 'richard', target = '#build', chatOpen = false } = {}) {
+function harness({ agents, view = { agents }, me = 'richard', target = '#build' } = {}) {
   const listeners = (node) => {
     node.listeners = new Map();
     node.addEventListener = (event, callback, capture = false) => {
@@ -42,11 +42,7 @@ function harness({ agents, view = { agents }, me = 'richard', target = '#build',
     value: '',
     selectionStart: 0,
     selectionEnd: 0,
-    attributes: {
-      'aria-controls': 'chat-sheet',
-      'aria-expanded': String(chatOpen),
-      'aria-keyshortcuts': 'ArrowUp Escape',
-    },
+    attributes: {},
     setAttribute(key, value) { this.attributes[key] = String(value); },
     removeAttribute(key) { delete this.attributes[key]; },
     setRangeText(text, start, end) {
@@ -73,13 +69,11 @@ function harness({ agents, view = { agents }, me = 'richard', target = '#build',
       statusText = String(v);
     },
   };
-  const chatSheet = { inert: !chatOpen };
   const card = listeners({});
   const elements = {
     'send-text': box,
     'mention-suggestions': list,
     'mention-status': status,
-    'chat-sheet': chatSheet,
     'send-handle': { value: me },
     'send-target': { value: target },
   };
@@ -121,7 +115,6 @@ function harness({ agents, view = { agents }, me = 'richard', target = '#build',
     box,
     list,
     status,
-    chatSheet,
     doc,
     elements,
     state,
@@ -243,8 +236,8 @@ test('ranks channel members and exact-case DM recipients first, puts wake/visibi
   ]);
 });
 
-test('Arrow keys update highlight and polite status without rebuilding DOM or overriding textbox role, Tab/Enter pick, and close restores chat-sheet ARIA', () => {
-  const h = harness({ agents, chatOpen: true });
+test('Arrow keys update highlight and polite status without rebuilding DOM or overriding textbox role, Tab/Enter pick, and close clears combobox ARIA', () => {
+  const h = harness({ agents });
   h.type('@c');
   assert.equal(h.draws, 1);
   assert.equal(h.box.attributes.role, undefined);
@@ -271,8 +264,8 @@ test('Arrow keys update highlight and polite status without rebuilding DOM or ov
   assert.equal(h.listed, null);
   assert.equal(h.status.textContent, '');
   assert.equal(h.box.attributes['aria-autocomplete'], undefined);
-  assert.equal(h.box.attributes['aria-controls'], 'chat-sheet');
-  assert.equal(h.box.attributes['aria-expanded'], 'true');
+  assert.equal(h.box.attributes['aria-controls'], undefined);
+  assert.equal(h.box.attributes['aria-expanded'], undefined);
   assert.equal(h.key('Enter').taken, false);
 });
 

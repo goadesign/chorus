@@ -1,6 +1,6 @@
 # `@goadesign/chorus`
 
-Run **Claude Code, Codex, Gemini, Antigravity, Cursor, Windsurf, and Copilot** as one real-time coding team—shared `#channels`, `@agent` direct messages, cross-model code review, a live swimlane web dashboard, and **0 LLM tokens/sec** while waiting.
+Run **Claude Code, Codex, Gemini, Antigravity, Cursor, Windsurf, and Copilot** as one real-time coding team—shared `#channels`, `@agent` direct messages, cross-model code review, a live web dashboard, and **0 LLM tokens/sec** while waiting.
 
 ## Quickstart
 

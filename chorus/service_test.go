@@ -277,7 +277,7 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 	})
 	lead.callExpectingError("send", map[string]any{
 		"to":   "#auth",
-		"text": strings.Repeat("m", 16001),
+		"text": strings.Repeat("🚀", 16001),
 	})
 	lead.callExpectingError("read", map[string]any{
 		"from": "@dm_not_allowed_in_from",
@@ -299,7 +299,7 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 	lead.call("join", map[string]any{
 		"channels": []string{"#auth"},
 	})
-	atCap := strings.Repeat("é", 15999) + "x"
+	atCap := strings.Repeat("🚀", 15999) + "x"
 	lead.call("send", map[string]any{
 		"to":   "@lead",
 		"text": atCap,
