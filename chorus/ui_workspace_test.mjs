@@ -183,6 +183,9 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
         currentTarget: this,
         key: init.key || '',
         keyCode: init.keyCode || 0,
+        button: init.button,
+        pointerId: init.pointerId,
+        clientX: Number(init.clientX) || 0,
         deltaX: Number(init.deltaX) || 0,
         deltaY: Number(init.deltaY) || 0,
         offsetX: Number(init.offsetX) || 0,
@@ -455,6 +458,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     localStorage: {
       getItem: (k) => (storage.has(k) ? storage.get(k) : null),
       setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k),
     },
     navigator: { clipboard: { async writeText() {} } },
     fetch,
@@ -1418,4 +1422,102 @@ test('SVG discussion map renders 120+ turns without truncation, scrolls horizont
   await compactMultiDay.flush();
   const compactTicks = compactMap.querySelectorAll('.map-time-label');
   assert.equal(compactTicks.length, 1, '203px multi-day axis omits second 16-char date+time label rather than overlapping');
+});
+
+test('Plan split pane supports pointer/keyboard resize with bounds, persists width, preserves resizer across polls, and animates exit cleanly', async () => {
+  const initialView = {
+    swarm: 'passkey-rollout',
+    agents: [{ handle: 'claude', model: 'claude-sonnet-4-6', channels: ['#passkeys'], last_seen_unix: 100, watching_on_this_server: true }],
+    channels: [{
+      name: '#passkeys',
+      head_seq: 2,
+      positions: [],
+      pin: { seq: 1, sender: 'claude', sent_at_ms: 1000, text: 'Goal: Ship passkeys | @claude auth | Verify: go test ./...' },
+      messages: [
+        { seq: 1, sender: 'claude', sent_at_ms: 1000, text: 'Goal: Ship passkeys | @claude auth | Verify: go test ./...' },
+        { seq: 2, sender: 'claude', sent_at_ms: 1500, text: 'Ready for review' },
+      ],
+    }],
+    inboxes: [],
+  };
+
+  const h = createWorkspaceHarness({ initialView });
+  h.window.innerWidth = 1440; // sidebar = 248px, stage floor = 440px -> maxW = 752px, minW = 352px, defaultW = 461px
+  await h.flush();
+
+  const planPane = h.byId.get('plan-pane');
+  await h.byId.get('btn-toggle-plan').click();
+  assert.equal(planPane.hidden, false);
+
+  const resizer = planPane.querySelector('.plan-resizer');
+  const surface = planPane.querySelector('.plan-surface');
+  assert.ok(resizer, 'expected vertical separator inside #plan-pane');
+  assert.ok(surface, 'expected fixed-width .plan-surface wrapper inside #plan-pane');
+  assert.equal(resizer.getAttribute('role'), 'separator');
+  assert.equal(resizer.getAttribute('aria-orientation'), 'vertical');
+  assert.equal(resizer.getAttribute('aria-valuemin'), '352');
+  assert.equal(resizer.getAttribute('aria-valuemax'), '752');
+
+  // Pointer drag clamps to [352, 752], sets data-resizing on :root, and persists on pointerup.
+  planPane.parentElement.getBoundingClientRect = () => ({ left: 0, right: 1440, width: 1440, top: 0, bottom: 900, height: 900 });
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 7, clientX: 980 });
+  assert.equal(planPane.classList.contains('is-resizing'), true);
+  assert.equal(h.document.documentElement.dataset.resizing, 'plan');
+
+  // Live ETag poll arriving mid-drag keeps the exact same resizer node mounted.
+  const nextView = structuredClone(initialView);
+  nextView.channels[0].head_seq = 3;
+  nextView.channels[0].messages.push({ seq: 3, sender: 'claude', sent_at_ms: 2000, text: 'Mid-drag update' });
+  h.pushLiveView(nextView, '"v2"');
+  await h.flush();
+  assert.equal(planPane.querySelector('.plan-resizer'), resizer, 'live poll must not replace .plan-resizer mid-drag');
+
+  await resizer.dispatch('pointermove', { pointerId: 7, clientX: 500 }); // 1440 - 500 = 940 -> clamped to 752
+  assert.equal(planPane.style['--plan-user-w'], '752px');
+  assert.equal(resizer.getAttribute('aria-valuenow'), '752');
+
+  await resizer.dispatch('pointermove', { pointerId: 7, clientX: 920 }); // 1440 - 920 = 520
+  await resizer.dispatch('pointerup', { pointerId: 7 });
+  assert.equal(planPane.classList.contains('is-resizing'), false);
+  assert.equal(h.document.documentElement.dataset.resizing, undefined);
+  assert.equal(h.storage.get('chorus_plan_width'), '520');
+
+  // Keyboard resize (ArrowLeft widens, Shift+ArrowRight narrows, End -> min, Home -> max, dblclick resets).
+  await resizer.dispatch('keydown', { key: 'ArrowLeft' });
+  assert.equal(planPane.style['--plan-user-w'], '544px');
+  await resizer.dispatch('keydown', { key: 'ArrowRight', shiftKey: true });
+  assert.equal(planPane.style['--plan-user-w'], '480px');
+  await resizer.dispatch('keydown', { key: 'End' });
+  assert.equal(planPane.style['--plan-user-w'], '352px');
+  await resizer.dispatch('keydown', { key: 'Home' });
+  assert.equal(planPane.style['--plan-user-w'], '752px');
+  planPane.getBoundingClientRect = () => ({ left: 688, right: 1440, width: 752, top: 0, bottom: 900, height: 900 });
+  await resizer.dispatch('dblclick');
+  assert.equal(planPane.style['--plan-user-w'], undefined);
+  assert.equal(h.storage.has('chorus_plan_width'), false);
+  assert.equal(resizer.getAttribute('aria-valuenow'), '461', 'dblclick reset immediately reports responsive default width');
+
+  // Discrete exit fallback keeps .plan-surface content mounted until animations finish, and cancels if re-opened mid-close.
+  let resolveAnim;
+  planPane.getAnimations = () => [{ finished: new Promise((r) => { resolveAnim = r; }) }];
+  await h.byId.get('btn-toggle-plan').click(); // close
+  assert.equal(planPane.hidden, false, 'stays visible while exit animation runs');
+  assert.equal(planPane.getAttribute('data-closing'), '');
+  assert.ok(surface.querySelector('.plan-header'), 'keeps Channel Plan content mounted during slide-out');
+
+  // Re-opening mid-animation cancels pending hide.
+  await h.byId.get('btn-toggle-plan').click(); // re-open
+  assert.equal(planPane.hidden, false);
+  assert.equal(planPane.getAttribute('data-closing'), null);
+  resolveAnim();
+  await h.flush();
+  assert.equal(planPane.hidden, false, 'stale close promise must not hide re-opened pane');
+
+  // Closing to completion hides pane once animation resolves.
+  planPane.getAnimations = () => [{ finished: new Promise((r) => { resolveAnim = r; }) }];
+  await h.byId.get('btn-toggle-plan').click();
+  resolveAnim();
+  await h.flush();
+  assert.equal(planPane.hidden, true);
+  assert.equal(planPane.getAttribute('data-closing'), null);
 });
