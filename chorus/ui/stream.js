@@ -39,6 +39,7 @@
 
   // Resizable Channel Plan split-pane bounds and localStorage key.
   const PLAN_MIN_WIDTH_PX = 352;
+  const PLAN_SPLIT_FLOOR_PX = 302;
   const PLAN_STAGE_FLOOR_PX = 440;
   const PLAN_STEP_PX = 24;
   const PLAN_LARGE_STEP_PX = 64;
@@ -70,8 +71,8 @@
     const sidebarW = vw < 768
       ? 0
       : (Number.isFinite(cssSidebar) && cssSidebar > 0 ? cssSidebar : (vw <= 1120 ? 218 : 248));
-    const minW = PLAN_MIN_WIDTH_PX;
-    const maxW = Math.max(minW, Math.round(vw - sidebarW - PLAN_STAGE_FLOOR_PX));
+    const maxW = Math.max(PLAN_SPLIT_FLOOR_PX, Math.round(vw - sidebarW - PLAN_STAGE_FLOOR_PX));
+    const minW = Math.min(PLAN_MIN_WIDTH_PX, maxW);
     const defaultW = Math.min(maxW, Math.max(minW, Math.round(Math.min(520, Math.max(400, vw * 0.32)))));
     return { minW, maxW, defaultW };
   }
@@ -130,7 +131,7 @@
 
     try {
       const stored = Number(localStorage.getItem(PLAN_WIDTH_STORAGE_KEY));
-      if (Number.isFinite(stored) && stored >= PLAN_MIN_WIDTH_PX) {
+      if (Number.isFinite(stored) && stored >= PLAN_SPLIT_FLOOR_PX) {
         setCssCustomProp(root, "--plan-user-w", `${Math.round(stored)}px`);
         root.dataset.userWidth = String(Math.round(stored));
       }
@@ -149,12 +150,14 @@
 
     let dragPointerId = null;
     let dragOriginWidth = 0;
+    let dragMoved = false;
 
     // finishDragGesture clears active drag state, global resize cursor lock, and pointer capture
     // (guarding against browsers that already deactivated the pointer before pointercancel/pointerup).
     const finishDragGesture = () => {
       const pid = dragPointerId;
       dragPointerId = null;
+      dragMoved = false;
       root.classList.remove("is-resizing");
       if (document.documentElement?.dataset?.resizing === "plan") {
         delete document.documentElement.dataset.resizing;
@@ -168,19 +171,22 @@
       }
     };
 
-    // commitDrag persists the user-chosen width when the pointer button is released cleanly.
+    // commitDrag persists the user-chosen width only when the pointer moved during the gesture.
     const commitDrag = (ev) => {
       if (dragPointerId === null || (ev?.pointerId !== undefined && ev.pointerId !== dragPointerId)) return;
+      const moved = dragMoved;
       finishDragGesture();
-      const saved = Number(root.dataset.userWidth);
-      if (Number.isFinite(saved) && saved > 0) {
-        applyPlanUserWidth(root, saved, true);
+      if (moved) {
+        const saved = Number(root.dataset.userWidth);
+        if (Number.isFinite(saved) && saved > 0) {
+          applyPlanUserWidth(root, saved, true);
+        }
       }
       syncPlanResizer(root);
     };
 
     // cancelDrag aborts an active drag without persisting, restoring pre-drag width in memory.
-    const cancelDrag = () => {
+    const cancelDrag = (ev) => {
       if (dragPointerId === null) {
         root.classList.remove("is-resizing");
         if (document.documentElement?.dataset?.resizing === "plan") {
@@ -188,10 +194,12 @@
         }
         return;
       }
+      if (ev?.pointerId !== undefined && ev.pointerId !== dragPointerId) return;
       const prev = dragOriginWidth;
       finishDragGesture();
       if (prev > 0) {
-        applyPlanUserWidth(root, prev, false);
+        setCssCustomProp(root, "--plan-user-w", `${prev}px`);
+        root.dataset.userWidth = String(prev);
       } else {
         setCssCustomProp(root, "--plan-user-w", "");
         delete root.dataset.userWidth;
@@ -201,10 +209,11 @@
 
     resizer.addEventListener("pointerdown", (ev) => {
       if (ev.button !== undefined && ev.button !== 0) return;
-      if (root.classList.contains("is-sheet")) return;
+      if (dragPointerId !== null || root.classList.contains("is-sheet")) return;
       ev.preventDefault();
       dragPointerId = ev.pointerId ?? 1;
       dragOriginWidth = Number(root.dataset.userWidth) || 0;
+      dragMoved = false;
       root.classList.add("is-resizing");
       if (document.documentElement?.dataset) {
         document.documentElement.dataset.resizing = "plan";
@@ -223,6 +232,7 @@
         cancelDrag();
         return;
       }
+      dragMoved = true;
       const shellEl = document.getElementById("app-shell") || root.parentElement;
       const shellRect = shellEl?.getBoundingClientRect?.() || {
         left: 0,
@@ -247,6 +257,12 @@
     });
 
     resizer.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && dragPointerId !== null) {
+        ev.preventDefault();
+        ev.stopPropagation?.();
+        cancelDrag();
+        return;
+      }
       if (root.classList.contains("is-sheet")) return;
       const { minW, maxW, defaultW } = planWidthBounds(root);
       const rawSaved = Number(root.dataset.userWidth) || 0;

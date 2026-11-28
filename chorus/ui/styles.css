@@ -1580,8 +1580,9 @@ html, body {
    ========================================================================== */
 
 .plan-pane {
-  --plan-max-w: max(var(--plan-min-w), calc(100vw - var(--sidebar-w) - var(--stage-min-w)));
-  --plan-resolved-w: clamp(var(--plan-min-w), var(--plan-user-w, var(--plan-default-w)), var(--plan-max-w));
+  --plan-max-w: max(302px, calc(100vw - var(--sidebar-w) - var(--stage-min-w)));
+  --plan-min-eff: min(var(--plan-min-w), var(--plan-max-w));
+  --plan-resolved-w: clamp(var(--plan-min-eff), var(--plan-user-w, var(--plan-default-w)), var(--plan-max-w));
   position: relative;
   inline-size: var(--plan-resolved-w);
   block-size: 100dvh;
@@ -1989,8 +1990,8 @@ html, body {
 /* Cap running prose blocks at ~66ch (~78-80 average characters) for comfortable
    reading across wide screens and widened Plan panes, while code blocks and
    tables (even nested inside lists or details) use the full column width. */
-.message-body :where(.md-p, .md-heading, .md-footnotes),
-.message-body :where(.md-list, .md-list-item, .md-quote, .md-alert, .md-details):not(:has(.md-code-block, .md-table-wrap)),
+.message-body :where(.md-p, .md-heading),
+.message-body :where(.md-list, .md-list-item, .md-quote, .md-alert, .md-details, .md-footnotes):not(:has(.md-code-block, .md-table-wrap)),
 .message-parent-quote {
   max-inline-size: var(--prose-measure);
 }
