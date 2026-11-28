@@ -136,6 +136,23 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
       this.childNodes = [];
       this.parentElement = null;
       this._listeners = new Map();
+      this._activePointers = new Set();
+      this._capturedPointers = new Set();
+    }
+    setPointerCapture(pointerId) {
+      if (!this._activePointers.has(pointerId)) {
+        throw new DOMException('No active pointer with the given id is found.', 'NotFoundError');
+      }
+      this._capturedPointers.add(pointerId);
+    }
+    hasPointerCapture(pointerId) {
+      return this._capturedPointers.has(pointerId);
+    }
+    releasePointerCapture(pointerId) {
+      if (!this._activePointers.has(pointerId)) {
+        throw new DOMException('No active pointer with the given id is found.', 'NotFoundError');
+      }
+      this._capturedPointers.delete(pointerId);
     }
     get className() { return this._className; }
     set className(v) {
@@ -177,6 +194,15 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
       this._listeners.set(type, list.filter((fn) => fn !== cb));
     }
     async dispatch(type, init = {}) {
+      if (type === 'pointerdown' && init.pointerId !== undefined && init.trusted !== false) {
+        this._activePointers.add(init.pointerId);
+      } else if ((type === 'pointercancel' || type === 'lostpointercapture') && init.pointerId !== undefined) {
+        this._capturedPointers.delete(init.pointerId);
+        this._activePointers.delete(init.pointerId);
+      } else if (type === 'pointerup' && init.pointerId !== undefined && init.pointerType === 'touch') {
+        this._capturedPointers.delete(init.pointerId);
+        this._activePointers.delete(init.pointerId);
+      }
       let prevented = false;
       const ev = {
         type,
@@ -202,6 +228,10 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
       };
       for (const cb of [...(this._listeners.get(type) || [])]) {
         await cb(ev);
+      }
+      if (type === 'pointerup' && init.pointerId !== undefined) {
+        this._capturedPointers.delete(init.pointerId);
+        this._activePointers.delete(init.pointerId);
       }
       return ev;
     }
@@ -1509,7 +1539,27 @@ test('Plan split pane supports pointer/keyboard resize with bounds, persists wid
   await resizer.dispatch('pointerup', { pointerId: 9 }); // must not persist 360 or 640
   assert.equal(h.storage.get('chorus_plan_width'), '520', 'cancelled drag must preserve saved width');
   assert.equal(planPane.style['--plan-user-w'], '520px', 'cancelled drag reverts uncommitted in-memory width');
-  await h.byId.get('btn-toggle-plan').click(); // re-open for keyboard checks
+  await h.byId.get('btn-toggle-plan').click(); // re-open for pointercancel/touch/keyboard checks
+
+  // Browser-initiated pointercancel and touch pointerup (where pointer capture is already released) must not throw NotFoundError.
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 11, clientX: 920 });
+  await resizer.dispatch('pointermove', { pointerId: 11, clientX: 820 }); // uncommitted 620px
+  await resizer.dispatch('pointercancel', { pointerId: 11 });
+  assert.equal(planPane.style['--plan-user-w'], '520px', 'pointercancel reverts uncommitted width cleanly');
+  assert.equal(h.storage.get('chorus_plan_width'), '520');
+
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 12, clientX: 920 });
+  await resizer.dispatch('pointermove', { pointerId: 12, clientX: 900 }); // 540px
+  await resizer.dispatch('pointerup', { pointerId: 12, pointerType: 'touch' });
+  assert.equal(h.storage.get('chorus_plan_width'), '540', 'touch pointerup persists width even after implicit pointer deactivation');
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 13, clientX: 900, trusted: false }); // synthetic PointerEvent without active pointer entry
+  await resizer.dispatch('pointermove', { pointerId: 13, clientX: 840 }); // 600px
+  await resizer.dispatch('lostpointercapture', { pointerId: 13 }); // reverts back to 540px
+  assert.equal(planPane.style['--plan-user-w'], '540px', 'lostpointercapture reverts uncommitted drag cleanly');
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 14, clientX: 900 });
+  await resizer.dispatch('pointermove', { pointerId: 14, clientX: 920 }); // back to 520px
+  await resizer.dispatch('pointerup', { pointerId: 14 });
+  assert.equal(h.storage.get('chorus_plan_width'), '520');
 
   // Keyboard resize (ArrowLeft widens, Shift+ArrowRight narrows, End -> min, Home -> max, viewport shrink clamps step origin, dblclick resets).
   await resizer.dispatch('keydown', { key: 'ArrowLeft' });

@@ -44,8 +44,8 @@
   const PLAN_LARGE_STEP_PX = 64;
   const PLAN_WIDTH_STORAGE_KEY = "chorus_plan_width";
 
-  // planShells caches the persistent { resizer, surface, closeToken } wrapper per
-  // #plan-pane node so live ETag polls never recreate the drag separator mid-gesture.
+  // planShells caches the persistent { resizer, surface, closeToken, clearAfterClose, cancelDrag }
+  // wrapper per #plan-pane node so live ETag polls never recreate the drag separator mid-gesture.
   const planShells = new WeakMap();
 
   // setCssCustomProp sets or removes a CSS custom property across real browsers and VM test doubles.
@@ -150,7 +150,8 @@
     let dragPointerId = null;
     let dragOriginWidth = 0;
 
-    // finishDragGesture clears active drag state, global resize cursor lock, and pointer capture.
+    // finishDragGesture clears active drag state, global resize cursor lock, and pointer capture
+    // (guarding against browsers that already deactivated the pointer before pointercancel/pointerup).
     const finishDragGesture = () => {
       const pid = dragPointerId;
       dragPointerId = null;
@@ -158,8 +159,12 @@
       if (document.documentElement?.dataset?.resizing === "plan") {
         delete document.documentElement.dataset.resizing;
       }
-      if (pid !== null) {
-        resizer.releasePointerCapture?.(pid);
+      if (pid !== null && (!resizer.hasPointerCapture || resizer.hasPointerCapture(pid))) {
+        try {
+          resizer.releasePointerCapture?.(pid);
+        } catch {
+          // Pointer was already deactivated by the browser.
+        }
       }
     };
 
@@ -204,7 +209,11 @@
       if (document.documentElement?.dataset) {
         document.documentElement.dataset.resizing = "plan";
       }
-      resizer.setPointerCapture?.(dragPointerId);
+      try {
+        resizer.setPointerCapture?.(dragPointerId);
+      } catch {
+        // Synthetic or already-released pointer events may not hold an active pointer entry.
+      }
       resizer.focus?.({ preventScroll: true });
     });
 
