@@ -505,16 +505,36 @@
     return target.kind;
   }
 
-  // personHandle returns the active human handle from state or #send-handle,
-  // excluding handles currently registered as non-human agents.
+  // personHandle returns the active human handle derived from ChorusUI or state.view,
+  // excluding reserved "all" and handles currently registered as non-human agents.
   function personHandle(state) {
-    const input = document.getElementById("send-handle");
-    const raw = String(state.userHandle ?? (input ? input.value : ""))
-      .trim()
-      .replace(/^@/, "");
-    if (!raw || !state.view) return raw;
-    const reg = (state.view.agents || []).find((a) => a.handle === raw);
-    return reg && reg.model !== "human" ? "" : raw;
+    if (typeof window.ChorusUI?.currentUserHandle === "function") {
+      return String(window.ChorusUI.currentUserHandle() || "").trim().replace(/^@/, "");
+    }
+    const handleRe = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/;
+    const isAgent = (h) => (state.view?.agents || []).some(
+      (a) => a.handle.toLowerCase() === h.toLowerCase() && a.model !== "human"
+    );
+    const valid = (h) => handleRe.test(h) && h.toLowerCase() !== "all" && !isAgent(h);
+    const explicit = String(state.userHandle ?? "").trim().replace(/^@/, "");
+    if (valid(explicit)) return explicit;
+    for (const a of state.view?.agents || []) {
+      if (a.model === "human" && valid(a.handle)) return a.handle;
+    }
+    for (const ch of state.view?.channels || []) {
+      for (const m of ch.messages || []) {
+        if (m.human === true && valid(m.sender)) return m.sender;
+      }
+    }
+    for (const ib of state.view?.inboxes || []) {
+      for (const m of ib.messages || []) {
+        if (m.human === true && valid(m.sender)) return m.sender;
+      }
+    }
+    for (const fallback of ["you", "person", "you-local"]) {
+      if (valid(fallback)) return fallback;
+    }
+    return "";
   }
 
   // retainedMessages flattens all retained channel and inbox messages sorted
@@ -534,11 +554,11 @@
     return entries.sort(compareEntries);
   }
 
-  // compareEntries orders messages chronologically (oldest first) with stable
-  // tie-breaking across streams.
+  // compareEntries orders messages oldest-first: within a stream by monotonic
+  // server sequence (#1 at top -> #N at bottom), and across streams by timestamp.
   function compareEntries(a, b) {
-    if (a.message.sent_at_ms !== b.message.sent_at_ms) return a.message.sent_at_ms - b.message.sent_at_ms;
     if (a.target === b.target && a.message.seq !== b.message.seq) return a.message.seq - b.message.seq;
+    if (a.message.sent_at_ms !== b.message.sent_at_ms) return a.message.sent_at_ms - b.message.sent_at_ms;
     if (a.target !== b.target) return a.target.localeCompare(b.target);
     return a.message.seq - b.message.seq;
   }
@@ -1617,7 +1637,7 @@
     const scroller = scrollEl || root;
     if (!root || !scroller) return { atBottom: true, anchorKey: "", offset: 0, scrollTop: 0 };
     const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-    const atBottom = distanceFromBottom <= 56;
+    const atBottom = distanceFromBottom <= 32;
     const scrollerTop = scroller.getBoundingClientRect?.().top || 0;
     let anchorKey = "";
     let offset = 0;

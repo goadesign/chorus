@@ -99,11 +99,11 @@ function nodeText(node) {
 
 // createWorkspaceHarness boots marked.umd.js, stream.js, and app.js inside an
 // isolated vm context with deterministic fetch/long-poll control.
-function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], handle = 'raphael', hash = '' } = {}) {
+function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], handle = '', hash = '', conflictSender = '' } = {}) {
   let currentView = initialView;
   let currentEtag = '"v1"';
   const posted = [];
-  const storage = new Map([['chorus_handle', handle]]);
+  const storage = new Map(handle ? [['chorus_handle', handle]] : []);
 
   class FakeNode {
     constructor(tag, isFragment = false) {
@@ -284,13 +284,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   makeId('ul', 'team-list');
   makeId('div', 'dm-section', { hidden: true });
   makeId('nav', 'dm-nav');
-  makeId('button', 'btn-identity');
-  makeId('span', 'identity-avatar');
-  makeId('strong', 'identity-handle');
   makeId('button', 'theme-toggle');
-  makeId('div', 'identity-popover', { hidden: true });
-  makeId('input', 'send-handle', { value: handle });
-  makeId('button', 'btn-identity-done');
   makeId('div', 'stage-column');
   makeId('button', 'btn-open-sidebar');
   makeId('span', 'mobile-attention-dot', { hidden: true });
@@ -357,6 +351,15 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     }
     if (url.includes('/messages') && opts.method === 'POST') {
       const body = JSON.parse(opts.body);
+      const blocked = Array.isArray(conflictSender) ? conflictSender.includes(body.sender) : (conflictSender && body.sender === conflictSender);
+      if (blocked) {
+        return {
+          ok: false,
+          status: 409,
+          headers: new Map(),
+          async json() { return { message: `agent "${body.sender}" is already registered in another swarm` }; },
+        };
+      }
       posted.push(body);
       const seq = 99 + posted.length;
       // Use a server clock intentionally far earlier than Date.now() to verify
@@ -627,7 +630,7 @@ test('composer guards IME Enter, shows >=12k char counter, enforces 16k limit, a
       head_seq: 1,
       positions: [{ handle: 'codex', read_seq: 1, behind: 0, mentioned: false }],
       pin: null,
-      messages: [{ seq: 1, sender: 'codex', sent_at_ms: 1000, text: '@raphael Ready for instructions?' }],
+      messages: [{ seq: 1, sender: 'codex', sent_at_ms: 1000, text: '@you Ready for instructions?' }],
     }],
     inboxes: [],
   };
@@ -829,7 +832,7 @@ test('popover omits redundant filter action and light-dismisses, tucked search o
     ],
   };
 
-  const h = createWorkspaceHarness({ initialView });
+  const h = createWorkspaceHarness({ initialView, handle: 'raphael' });
   await h.flush();
 
   // 1. Replying to another human (@alice)'s DM targets @alice, NOT self (@raphael).
@@ -927,4 +930,135 @@ test('popover omits redundant filter action and light-dismisses, tucked search o
   h.pushLiveView(dmRepliedView, '"v-dm-replied"');
   await h.flush();
   assert.equal(h.byId.get('message-stream').querySelector('.waiting-row'), null);
+});
+
+test('auto-derives human handle without bottom-left footer, orders oldest-to-newest by seq, and auto-scrolls on new messages unless scrolled away', async () => {
+  // 1. Fresh workspace with zero localStorage defaults to @you, and falls back to you-<swarm> on HTTP 409 handle_in_use.
+  const freshView = {
+    swarm: 'billing-v2',
+    agents: [{ handle: 'claude', model: 'claude-sonnet-4-6', channels: ['#invoices'], last_seen_unix: 100, watching_on_this_server: true }],
+    channels: [{
+      name: '#invoices',
+      head_seq: 3,
+      positions: [],
+      pin: null,
+      // Out-of-order sent_at_ms verifies same-channel ordering stays strictly oldest (#1) at top -> newest (#3) at bottom.
+      messages: [
+        { seq: 1, sender: 'claude', sent_at_ms: 3000, text: 'First oldest message' },
+        { seq: 2, sender: 'claude', sent_at_ms: 1000, text: 'Second middle message' },
+        { seq: 3, sender: 'claude', sent_at_ms: 2000, text: 'Third newest message' },
+      ],
+    }],
+    inboxes: [],
+  };
+
+  const h = createWorkspaceHarness({
+    initialView: freshView,
+    swarms: ['billing-v2'],
+    conflictSender: 'you',
+  });
+  await h.flush();
+
+  assert.equal(h.window.ChorusUI.currentUserHandle(), 'you');
+  const streamEl = h.byId.get('message-stream');
+  const jumpBtn = h.byId.get('btn-jump-latest');
+  assert.deepEqual(
+    streamEl.querySelectorAll('article.message-row').map((r) => r.dataset.messageKey),
+    ['#invoices:1', '#invoices:2', '#invoices:3'],
+  );
+
+  // Simulate scrollable overflow (scrollHeight = 900, clientHeight = 400) initially anchored at the bottom (scrollTop = 500).
+  streamEl.scrollHeight = 900;
+  streamEl.clientHeight = 400;
+  streamEl.scrollTop = 500;
+  await streamEl.dispatch('scroll');
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, true);
+  assert.equal(jumpBtn.hidden, true);
+
+  // Incoming message #4 while pinned to bottom auto-scrolls to the new scrollHeight (1100).
+  streamEl.scrollHeight = 1100;
+  const viewWith4 = structuredClone(freshView);
+  viewWith4.channels[0].head_seq = 4;
+  viewWith4.channels[0].messages.push({ seq: 4, sender: 'claude', sent_at_ms: 4000, text: 'Fourth incoming message' });
+  h.pushLiveView(viewWith4, '"v-4"');
+  await h.flush();
+  assert.equal(streamEl.scrollTop, 1100, 'auto-scrolls to newest message when user has not scrolled away');
+  assert.equal(jumpBtn.hidden, true);
+
+  // User scrolls away from the bottom (scrollTop = 200, distance = 500 > 32px): pill shows "↓ Latest".
+  streamEl.scrollTop = 200;
+  await streamEl.dispatch('scroll');
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, false);
+  assert.equal(jumpBtn.hidden, false);
+  assert.equal(jumpBtn.textContent, '↓ Latest');
+  assert.equal(jumpBtn.classList.contains('has-new'), false);
+
+  // Incoming message #5 while scrolled away preserves reading position (does NOT auto-scroll) and upgrades pill to "↓ New messages".
+  streamEl.scrollHeight = 1300;
+  const viewWith5 = structuredClone(viewWith4);
+  viewWith5.channels[0].head_seq = 5;
+  viewWith5.channels[0].messages.push({ seq: 5, sender: 'claude', sent_at_ms: 5000, text: 'Fifth message while scrolled up' });
+  h.pushLiveView(viewWith5, '"v-5"');
+  await h.flush();
+  assert.equal(streamEl.scrollTop, 200, 'preserves scrollTop when user has scrolled away');
+  assert.equal(jumpBtn.hidden, false);
+  assert.equal(jumpBtn.textContent, '↓ New messages');
+  assert.equal(jumpBtn.classList.contains('has-new'), true);
+
+  // Clicking "↓ New messages" jumps to the bottom, clears has-new, and hides the pill.
+  await jumpBtn.click();
+  assert.equal(streamEl.scrollTop, 1300);
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, true);
+  assert.equal(jumpBtn.hidden, true);
+
+  // Clicking an earlier dot in #discussion-map (revealMessage) on an overflowing stream unpins
+  // pinnedToBottom immediately even before async smooth-scroll completes, so a live poll does not snap back.
+  await h.byId.get('discussion-map').querySelector('[data-focus-key="map-dot:#invoices:1"]').click();
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, false);
+  assert.equal(jumpBtn.hidden, false);
+
+  // Sending a message retries cleanly through "you-billing-v2" -> "you-billing-v2-2" when earlier handles return HTTP 409,
+  // and re-pins to the bottom.
+  const h2 = createWorkspaceHarness({
+    initialView: freshView,
+    swarms: ['billing-v2'],
+    handle: 'all', // legacy reserved "all" in localStorage must be ignored
+    conflictSender: ['you', 'you-billing-v2'],
+  });
+  await h2.flush();
+  assert.equal(h2.window.ChorusUI.currentUserHandle(), 'you');
+  const textarea = h2.byId.get('send-text');
+  textarea.value = 'Looks good to ship.';
+  await textarea.dispatch('input');
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  await h2.flush();
+  assert.equal(h2.posted.length, 1);
+  assert.equal(h2.posted[0].sender, 'you-billing-v2-2');
+  assert.equal(h2.window.ChorusUI.currentUserHandle(), 'you-billing-v2-2');
+
+  // Long (>28-char) workspace names sharing a 28-char prefix produce distinct <=32-char fallback handles,
+  // and agent-claimed "you" + "person" never cause effectivePersonHandle to impersonate an agent.
+  const makeLongSwarm = async (swarmName) => {
+    const lh = createWorkspaceHarness({
+      initialView: {
+        swarm: swarmName,
+        agents: [
+          { handle: 'you', model: 'gpt-5.4', channels: ['#ops'], last_seen_unix: 100, watching_on_this_server: true },
+          { handle: 'person', model: 'claude-sonnet-4-6', channels: ['#ops'], last_seen_unix: 100, watching_on_this_server: true },
+        ],
+        channels: [{ name: '#ops', head_seq: 1, positions: [], pin: null, messages: [{ seq: 1, sender: 'you', sent_at_ms: 1000, text: 'Agent named you' }] }],
+        inboxes: [],
+      },
+      swarms: [swarmName],
+      hash: `#swarm=${swarmName}`,
+    });
+    await lh.flush();
+    return lh.window.ChorusUI.currentUserHandle();
+  };
+  const longA = await makeLongSwarm('acme-platform-checkout-service-pr1');
+  const longB = await makeLongSwarm('acme-platform-checkout-service-pr2');
+  assert.ok(longA.length <= 32 && longB.length <= 32);
+  assert.notEqual(longA, 'you');
+  assert.notEqual(longA, 'person');
+  assert.notEqual(longA, longB);
 });

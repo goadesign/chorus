@@ -594,8 +594,7 @@ html, body {
 }
 
 .team-avatar,
-.agent-avatar,
-.identity-avatar {
+.agent-avatar {
   inline-size: 28px;
   block-size: 28px;
   border-radius: 50%;
@@ -693,104 +692,6 @@ html, body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.sidebar-footer {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
-  border-block-start: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-.identity-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1 1 auto;
-  min-inline-size: 0;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-primary);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.identity-btn:hover {
-  background: var(--bg-hover);
-}
-
-.identity-avatar {
-  --agent-color: var(--c-human);
-}
-
-.identity-meta {
-  display: flex;
-  flex-direction: column;
-  min-inline-size: 0;
-  line-height: 1.2;
-}
-
-.identity-caption {
-  font-size: 10.5px;
-  color: var(--text-muted);
-}
-
-.identity-handle {
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.identity-popover {
-  position: absolute;
-  inset-block-end: calc(100% + 6px);
-  inset-inline: 10px;
-  padding: 10px;
-  border-radius: 10px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-md);
-  z-index: 50;
-}
-
-.identity-popover-label {
-  display: block;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  margin-block-end: 6px;
-}
-
-.identity-popover-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.identity-at {
-  font-family: var(--font-mono);
-  color: var(--text-muted);
-}
-
-#send-handle {
-  flex: 1 1 auto;
-  min-inline-size: 0;
-  padding: 5px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-canvas);
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 13px;
 }
 
 /* ==========================================================================
@@ -968,10 +869,6 @@ html, body {
   gap: 4px;
 }
 
-.message-stream.has-jump-btn {
-  padding-block-end: 56px;
-}
-
 .jump-latest-btn {
   position: absolute;
   inset-block-end: 12px;
@@ -993,6 +890,16 @@ html, body {
 
 .jump-latest-btn:hover {
   background: var(--bg-hover);
+}
+
+.jump-latest-btn.has-new {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.jump-latest-btn.has-new:hover {
+  background: var(--accent-hover);
 }
 
 /* Flat, Borderless Typographic Message Rows */

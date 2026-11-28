@@ -47,7 +47,10 @@
 
   // activeHandle reads the person's handle without a leading "@".
   function activeHandle() {
-    return String(document.getElementById("send-handle")?.value || "")
+    const raw = typeof window.ChorusUI?.currentUserHandle === "function"
+      ? window.ChorusUI.currentUserHandle()
+      : "";
+    return String(raw || "")
       .trim()
       .replace(/^@/, "")
       .toLowerCase();

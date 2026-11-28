@@ -74,7 +74,6 @@ function harness({ agents, view = { agents }, me = 'richard', target = '#build' 
     'send-text': box,
     'mention-suggestions': list,
     'mention-status': status,
-    'send-handle': { value: me },
     'send-target': { value: target },
   };
   const doc = {
@@ -88,6 +87,7 @@ function harness({ agents, view = { agents }, me = 'richard', target = '#build' 
     window: {
       ChorusUI: {
         state,
+        currentUserHandle: () => me,
         el: (tag, attrs = {}, ...children) => {
           const filtered = children.filter((c) => c !== null && c !== undefined && c !== false);
           const item = {
@@ -179,7 +179,7 @@ const agents = [
   { handle: 'alice', model: 'Claude', channels: ['#build'] },
 ];
 
-test('ranks channel members and exact-case DM recipients first, puts wake/visibility warnings ahead of model, prioritizes @all over substring matches, strips @ on As @, reserves @all, and rejects @-/@_', () => {
+test('ranks channel members and exact-case DM recipients first, puts wake/visibility warnings ahead of model, prioritizes @all over substring matches, strips leading @ on currentUserHandle, reserves @all, and rejects @-/@_', () => {
   const unloaded = harness({ view: null });
   unloaded.type('ask @');
   assert.equal(unloaded.listed, null);

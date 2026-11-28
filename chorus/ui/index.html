@@ -43,6 +43,8 @@
           </svg>
         </button>
 
+        <button type="button" id="theme-toggle" class="icon-btn icon-btn-sm" aria-label="Switch color theme"></button>
+
         <button type="button" id="btn-close-sidebar" class="icon-btn mobile-only" aria-label="Close workspace navigation">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M18 6 6 18" />
@@ -85,27 +87,6 @@
             <h2 id="team-heading" class="sidebar-heading">Team</h2>
           </div>
           <ul class="team-list" id="team-list" role="list" aria-labelledby="team-heading"></ul>
-        </div>
-      </div>
-
-      <div class="sidebar-footer">
-        <button type="button" id="btn-identity" class="identity-btn" aria-expanded="false" aria-controls="identity-popover">
-          <span class="identity-avatar" id="identity-avatar" aria-hidden="true">ra</span>
-          <span class="identity-meta">
-            <span class="identity-caption">You</span>
-            <strong class="identity-handle" id="identity-handle">@raphael</strong>
-          </span>
-        </button>
-
-        <button type="button" id="theme-toggle" class="icon-btn" aria-label="Switch color theme"></button>
-
-        <div id="identity-popover" class="identity-popover" role="dialog" aria-labelledby="identity-label" hidden>
-          <label id="identity-label" for="send-handle" class="identity-popover-label">Your handle</label>
-          <div class="identity-popover-row">
-            <span class="identity-at" aria-hidden="true">@</span>
-            <input type="text" id="send-handle" value="raphael" maxlength="32" autocomplete="username">
-            <button type="button" id="btn-identity-done" class="btn-tonal btn-sm">Done</button>
-          </div>
         </div>
       </div>
     </aside>

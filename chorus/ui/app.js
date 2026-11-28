@@ -13,6 +13,11 @@
   const CHAR_COUNTER_THRESHOLD = 12000;
   // MAX_MESSAGE_CHARS matches MaxLength(16000) in design/design.go (UTF-8 runes).
   const MAX_MESSAGE_CHARS = 16000;
+  // HANDLE_RE validates 1..32-character participant handles.
+  const HANDLE_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/;
+  // BOTTOM_PIN_THRESHOLD_PX is the scroll distance from the bottom within which
+  // #message-stream stays auto-pinned to incoming messages.
+  const BOTTOM_PIN_THRESHOLD_PX = 32;
 
   // state holds all mutable UI and long-poll state for the active browser tab.
   const state = {
@@ -23,7 +28,7 @@
     etag: "",
     connectionState: "connecting", // "live" | "connecting" | "error"
     retryCountdownSec: 0,
-    userHandle: "raphael",
+    userHandle: "",
     // selectedTarget:
     //   { kind: "channel", name: "#passkeys" }
     //   { kind: "dm", pairKey: "claude↔codex", a: "claude", b: "codex" }
@@ -32,12 +37,13 @@
     selectedMessage: null, // null | { target, seq }
     planOpen: false,
     mobileNavOpen: false,
-    identityOpen: false,
     searchOpen: false,
     searchQuery: "",
     replyTo: null, // null | { target, seq, sender, human, model, excerpt }
     awaiting: null, // null | { swarm, handle, sentKey, sentAtMs }
     pinnedToBottom: true,
+    hasNewBelow: false,
+    lastTailKey: "",
     pollAbort: null,
   };
 
@@ -262,20 +268,149 @@
     return node;
   }
 
-  // currentUserHandle reads the trimmed human handle from #send-handle or state.userHandle.
-  function currentUserHandle() {
-    const input = document.getElementById("send-handle");
-    const raw = String(input ? input.value : (state.userHandle ?? "raphael")).trim().replace(/^@/, "");
-    return raw;
+  // isClaimedByNonHuman reports whether handle is registered to an MCP/service participant in view.
+  function isClaimedByNonHuman(view, handle) {
+    if (!view || !handle) return false;
+    const lower = handle.toLowerCase();
+    return (view.agents || []).some((a) => a.handle.toLowerCase() === lower && a.model !== "human");
   }
 
-  // effectivePersonHandle returns currentUserHandle() unless that handle is
-  // currently claimed by a non-human agent in the active workspace.
+  // isValidHumanCandidate reports whether handle is syntactically valid, not the
+  // reserved @all broadcast token, and not claimed by a non-human participant in view.
+  function isValidHumanCandidate(view, handle) {
+    return HANDLE_RE.test(handle)
+      && handle.toLowerCase() !== "all"
+      && !isClaimedByNonHuman(view, handle);
+  }
+
+  // handleAppearsInView reports whether handle participates in or is mentioned in view.
+  function handleAppearsInView(view, handle) {
+    if (!view || !handle) return false;
+    const lower = handle.toLowerCase();
+    if ((view.agents || []).some((a) => a.handle.toLowerCase() === lower)) return true;
+    for (const ch of view.channels || []) {
+      for (const m of ch.messages || []) {
+        if (m.sender.toLowerCase() === lower || mentionsHandle(m, handle)) return true;
+      }
+    }
+    for (const ib of view.inboxes || []) {
+      if (ib.recipient.toLowerCase() === lower) return true;
+      for (const m of ib.messages || []) {
+        if (m.sender.toLowerCase() === lower || mentionsHandle(m, handle)) return true;
+      }
+    }
+    return false;
+  }
+
+  // discoverViewHumanHandle finds the single or most-recent human participant in view.
+  function discoverViewHumanHandle(view) {
+    if (!view) return { count: 0, handle: "" };
+    const seen = new Map();
+    for (const a of view.agents || []) {
+      if (a.model === "human" && isValidHumanCandidate(view, a.handle)) {
+        seen.set(a.handle.toLowerCase(), { handle: a.handle, ts: (a.last_seen_unix || 0) * 1000 });
+      }
+    }
+    for (const ch of view.channels || []) {
+      for (const m of ch.messages || []) {
+        if (m.human === true && isValidHumanCandidate(view, m.sender)) {
+          const prev = seen.get(m.sender.toLowerCase());
+          if (!prev || (m.sent_at_ms || 0) >= prev.ts) {
+            seen.set(m.sender.toLowerCase(), { handle: m.sender, ts: m.sent_at_ms || 0 });
+          }
+        }
+      }
+    }
+    for (const ib of view.inboxes || []) {
+      for (const m of ib.messages || []) {
+        if (m.human === true && isValidHumanCandidate(view, m.sender)) {
+          const prev = seen.get(m.sender.toLowerCase());
+          if (!prev || (m.sent_at_ms || 0) >= prev.ts) {
+            seen.set(m.sender.toLowerCase(), { handle: m.sender, ts: m.sent_at_ms || 0 });
+          }
+        }
+      }
+    }
+    let best = null;
+    for (const entry of seen.values()) {
+      if (!best || entry.ts > best.ts) best = entry;
+    }
+    return { count: seen.size, handle: best ? best.handle : "" };
+  }
+
+  // shortHash6 computes a deterministic 6-character base-36 FNV-1a hash of text.
+  function shortHash6(text) {
+    const raw = String(text || "");
+    let h = 2166136261;
+    for (let i = 0; i < raw.length; i++) {
+      h ^= raw.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36).padStart(6, "0").slice(0, 6);
+  }
+
+  // scopedHumanHandle derives a workspace-scoped fallback handle ("you-<swarm>")
+  // within 32 characters, hashing >28-character workspace names so shared prefixes
+  // never collide.
+  function scopedHumanHandle(swarm) {
+    const raw = String(swarm || "local");
+    const cleaned = raw
+      .replace(/[^a-zA-Z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "local";
+    if (cleaned.length <= 28) {
+      return `you-${cleaned}`;
+    }
+    const prefix = cleaned.slice(0, 21).replace(/-+$/, "") || "local";
+    return `you-${prefix}-${shortHash6(raw)}`;
+  }
+
+  // suffixedHumanHandle appends "-<index>" within the 32-character handle limit.
+  function suffixedHumanHandle(base, index) {
+    const suffix = `-${index}`;
+    const head = String(base || "you").slice(0, Math.max(1, 32 - suffix.length)).replace(/-+$/, "") || "you";
+    return `${head}${suffix}`;
+  }
+
+  // resolvePersonHandle derives the local person's handle automatically for
+  // (view, swarm) without requiring a handle-picker bar in the UI.
+  function resolvePersonHandle(view = state.view, swarm = state.activeSwarm) {
+    const clean = (v) => String(v || "").trim().replace(/^@/, "");
+    const savedSwarm = swarm ? clean(localStorage.getItem(`chorus_handle:${swarm}`)) : "";
+    if (isValidHumanCandidate(view, savedSwarm)) {
+      return savedSwarm;
+    }
+    const savedGlobal = clean(state.userHandle || localStorage.getItem("chorus_handle"));
+    const discovered = discoverViewHumanHandle(view);
+    if (isValidHumanCandidate(view, savedGlobal)) {
+      if (!view || discovered.count !== 1 || handleAppearsInView(view, savedGlobal)) {
+        return savedGlobal;
+      }
+    }
+    if (discovered.handle) {
+      return discovered.handle;
+    }
+    const scopedBase = scopedHumanHandle(swarm);
+    const fallbacks = [
+      "you",
+      "person",
+      scopedBase,
+      ...Array.from({ length: 8 }, (_, i) => suffixedHumanHandle(scopedBase, i + 2)),
+    ];
+    for (const candidate of fallbacks) {
+      if (isValidHumanCandidate(view, candidate)) return candidate;
+    }
+    return "";
+  }
+
+  // currentUserHandle returns the active human handle for composer sending and mentions.
+  function currentUserHandle() {
+    return resolvePersonHandle(state.view, state.activeSwarm);
+  }
+
+  // effectivePersonHandle returns currentUserHandle() when unclaimed by non-human agents.
   function effectivePersonHandle() {
-    const raw = currentUserHandle();
-    if (!raw || !state.view) return raw;
-    const reg = (state.view.agents || []).find((a) => a.handle === raw);
-    return reg && reg.model !== "human" ? "" : raw;
+    const h = resolvePersonHandle(state.view, state.activeSwarm);
+    return isValidHumanCandidate(state.view, h) ? h : "";
   }
 
   // buildPairedDMs merges directional @recipient inboxes into bidirectional
@@ -315,6 +450,7 @@
     const pairs = Array.from(pairMap.values());
     for (const pair of pairs) {
       pair.messages.sort((x, y) => {
+        if (x.recipient === y.recipient && x.seq !== y.seq) return x.seq - y.seq;
         if (x.sent_at_ms !== y.sent_at_ms) return x.sent_at_ms - y.sent_at_ms;
         if (x.seq !== y.seq) return x.seq - y.seq;
         return x.recipient.localeCompare(y.recipient);
@@ -757,8 +893,6 @@
       state.mobileNavOpen = next;
       if (next) {
         state.planOpen = false;
-      } else if (state.identityOpen) {
-        setIdentityPopoverOpen(false, false);
       }
       syncModalOverlays();
       if (next) {
@@ -790,12 +924,15 @@
       renderAll({ revealSelection: true });
     },
 
-    // jumpToLatest scrolls #message-stream to the live bottom.
+    // jumpToLatest scrolls #message-stream to the newest message at the bottom
+    // and re-arms automatic bottom scrolling.
     jumpToLatest() {
       state.selectedMessage = null;
+      state.pinnedToBottom = true;
+      state.hasNewBelow = false;
       const streamEl = document.getElementById("message-stream");
       if (streamEl) streamEl.scrollTop = streamEl.scrollHeight;
-      updateJumpLatestButton();
+      updateJumpLatestButton({ fromScroll: false });
     },
 
     // setReplyTo attaches a parent channel message to the composer and focuses #send-text.
@@ -917,7 +1054,7 @@
   }
 
   // renderSidebar updates the workspace header/picker, search toggle,
-  // channel navigation, Direct Messages, live Team roster, and user bar.
+  // channel navigation, Direct Messages, and live Team roster.
   function renderSidebar(attention) {
     const workspaceBar = document.getElementById("sidebar-workspace-bar");
     const singleLabel = document.getElementById("swarm-single");
@@ -956,11 +1093,6 @@
     renderLiveStatus();
 
     const handle = currentUserHandle();
-    const idAvatar = document.getElementById("identity-avatar");
-    const idHandle = document.getElementById("identity-handle");
-    if (idAvatar) idAvatar.textContent = handle ? handle.slice(0, 2) : "?";
-    if (idHandle) idHandle.textContent = handle ? `@${handle}` : "Set handle";
-
     const channels = state.view?.channels || [];
     const agents = state.view?.agents || [];
     const pairedDMs = state.pairedDMs || [];
@@ -1105,15 +1237,43 @@
     }
   }
 
-  // updateJumpLatestButton toggles the floating "↓ Latest" button and bottom-pin state.
-  function updateJumpLatestButton() {
+  // activeConversationTailKey returns the canonical coordinate ("#channel:seq"
+  // or "@recipient:seq") of the newest message in the selected conversation.
+  function activeConversationTailKey() {
+    const sel = state.selectedTarget;
+    if (!state.view || !sel) return "";
+    if (sel.kind === "channel") {
+      const ch = (state.view.channels || []).find((c) => c.name === sel.name);
+      const last = (ch?.messages || []).reduce((best, m) => (!best || m.seq > best.seq ? m : best), null);
+      return last ? `${sel.name}:${last.seq}` : "";
+    }
+    if (sel.kind === "dm") {
+      const pair = (state.pairedDMs || []).find((p) => p.pairKey === sel.pairKey);
+      const last = pair?.messages?.at(-1);
+      return last ? `${last.target}:${last.seq}` : "";
+    }
+    return "";
+  }
+
+  // updateJumpLatestButton updates state.pinnedToBottom from real scroll events
+  // and toggles the floating "↓ Latest" / "↓ New messages" pill when scrolled up.
+  function updateJumpLatestButton({ fromScroll = true } = {}) {
     const btn = document.getElementById("btn-jump-latest");
     const streamEl = document.getElementById("message-stream");
     if (!btn || !streamEl) return;
-    const dist = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight;
-    state.pinnedToBottom = dist <= 56;
-    btn.hidden = dist <= 120;
-    streamEl.classList.toggle("has-jump-btn", !btn.hidden);
+    const maxScroll = Math.max(0, streamEl.scrollHeight - streamEl.clientHeight);
+    const dist = Math.max(0, streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight);
+    if (fromScroll) {
+      state.pinnedToBottom = dist <= BOTTOM_PIN_THRESHOLD_PX;
+      if (state.pinnedToBottom) state.hasNewBelow = false;
+    } else if (maxScroll <= BOTTOM_PIN_THRESHOLD_PX) {
+      state.pinnedToBottom = true;
+      state.hasNewBelow = false;
+    }
+    const hasMessages = Boolean(state.lastTailKey);
+    btn.hidden = state.pinnedToBottom || !hasMessages;
+    btn.textContent = state.hasNewBelow ? "↓ New messages" : "↓ Latest";
+    btn.classList.toggle("has-new", Boolean(state.hasNewBelow));
   }
 
   // syncModalOverlays coordinates mobile navigation drawer, compact/mobile Plan
@@ -1183,6 +1343,14 @@
     }
   }
 
+  // targetSigFor builds a stable signature for the active conversation target.
+  function targetSigFor(swarm, target) {
+    if (!target) return `${swarm}:none`;
+    if (target.kind === "channel") return `${swarm}:ch:${target.name}`;
+    if (target.kind === "dm") return `${swarm}:dm:${target.pairKey}`;
+    return `${swarm}:${target.kind}`;
+  }
+
   // renderAll reconciles state and updates sidebar, composer, stream, and modal overlays.
   function renderAll(opts = {}) {
     state.pairedDMs = buildPairedDMs(state.view?.inboxes || []);
@@ -1195,7 +1363,27 @@
     window.ChorusMention?.refresh();
 
     const streamEl = document.getElementById("message-stream");
-    const scrollSnapshot = window.ChorusStream?.captureScrollSnapshot
+    const prevTargetSig = streamEl?.dataset?.targetSig || "";
+    const nextTargetSig = targetSigFor(state.activeSwarm, state.selectedTarget);
+    const switchedTarget = prevTargetSig !== nextTargetSig;
+    const nextTailKey = activeConversationTailKey();
+
+    let shouldPinBottom = false;
+    if (opts.revealSelection) {
+      shouldPinBottom = false;
+    } else if (opts.forceBottom || switchedTarget) {
+      state.pinnedToBottom = true;
+      state.hasNewBelow = false;
+      shouldPinBottom = true;
+    } else if (state.pinnedToBottom) {
+      state.hasNewBelow = false;
+      shouldPinBottom = true;
+    } else if (state.lastTailKey && nextTailKey && nextTailKey !== state.lastTailKey) {
+      state.hasNewBelow = true;
+    }
+    state.lastTailKey = nextTailKey;
+
+    const scrollSnapshot = !shouldPinBottom && window.ChorusStream?.captureScrollSnapshot
       ? window.ChorusStream.captureScrollSnapshot(streamEl, streamEl)
       : null;
 
@@ -1211,7 +1399,7 @@
           titleEl: document.getElementById("active-title"),
           subtitleEl: document.getElementById("active-subtitle"),
           scrollSnapshot,
-          forceBottom: Boolean(opts.forceBottom),
+          forceBottom: shouldPinBottom,
           revealSelection: Boolean(opts.revealSelection),
         },
         state,
@@ -1219,8 +1407,19 @@
       );
     }
 
+    if (opts.revealSelection && state.selectedMessage) {
+      const revealedKey = `${state.selectedMessage.target}:${state.selectedMessage.seq}`;
+      const maxScroll = streamEl ? Math.max(0, streamEl.scrollHeight - streamEl.clientHeight) : 0;
+      if (nextTailKey && revealedKey !== nextTailKey && maxScroll > BOTTOM_PIN_THRESHOLD_PX) {
+        state.pinnedToBottom = false;
+      } else {
+        state.pinnedToBottom = true;
+        state.hasNewBelow = false;
+      }
+    }
+
     syncModalOverlays();
-    updateJumpLatestButton();
+    updateJumpLatestButton({ fromScroll: false });
   }
 
   // pickBestInitialSwarm selects the workspace needing the person's reply (or
@@ -1228,7 +1427,6 @@
   async function pickBestInitialSwarm(swarms, signal) {
     if (!swarms || swarms.length === 0) return "";
     if (swarms.length === 1) return swarms[0];
-    const me = currentUserHandle() || "raphael";
     const candidates = swarms.slice(0, 8);
     const inspected = await Promise.all(candidates.map(async (name) => {
       try {
@@ -1238,6 +1436,7 @@
         });
         if (!res.ok) return null;
         const view = await res.json();
+        const me = resolvePersonHandle(view, name);
         const attn = computeAttention(view, me);
         let latestMs = 0;
         for (const ch of view.channels || []) {
@@ -1416,15 +1615,23 @@
   }
 
   // publishHumanMessage validates and posts a human message to POST /swarms/{swarm}/messages,
-  // returning both the message coordinate and server-assigned sent_at_ms timestamp.
+  // automatically falling back to workspace-scoped and numbered handles ("you-<swarm>", "-2", ...)
+  // when a handle is currently bound in another workspace or claimed by an agent.
   async function publishHumanMessage(swarm, args) {
     const { agent, to, text, reply_to } = args;
     if (!swarm) throw new Error("Select a workspace before sending.");
     if (state.activeSwarm !== swarm || state.view?.swarm !== swarm) {
       throw new Error(`Return to workspace ${swarm} and wait for it to load before sending.`);
     }
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(agent)) {
-      throw new Error("Set a valid handle under You in the left sidebar (1–32 letters, digits, dashes, or underscores).");
+    const scopedBase = scopedHumanHandle(swarm);
+    const candidates = [
+      agent,
+      "you",
+      scopedBase,
+      ...Array.from({ length: 8 }, (_, i) => suffixedHumanHandle(scopedBase, i + 2)),
+    ].filter((h, idx, arr) => isValidHumanCandidate(state.view, h) && arr.indexOf(h) === idx);
+    if (candidates.length === 0) {
+      throw new Error("No available participant handle in this workspace.");
     }
     if (!/^(#|@)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(to)) {
       throw new Error("Select a channel or participant before sending.");
@@ -1434,17 +1641,28 @@
       throw new Error(`Message exceeds ${MAX_MESSAGE_CHARS.toLocaleString()} character limit.`);
     }
 
-    const res = await fetch(`/swarms/${encodeURIComponent(swarm)}/messages`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ sender: agent, kind: "human", to, text, pin: false, reply_to }),
-    });
-    const payload = await res.json().catch(() => null);
+    const postAs = async (handle) => {
+      const res = await fetch(`/swarms/${encodeURIComponent(swarm)}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ sender: handle, kind: "human", to, text, pin: false, reply_to }),
+      });
+      const payload = await res.json().catch(() => null);
+      return { res, payload };
+    };
+
+    let sender = candidates[0];
+    let { res, payload } = await postAs(sender);
+    for (let i = 1; res.status === 409 && i < candidates.length; i++) {
+      sender = candidates[i];
+      ({ res, payload } = await postAs(sender));
+    }
     if (!res.ok) {
       throw new Error(payload?.message || `Failed to send message (HTTP ${res.status}).`);
     }
-    localStorage.setItem("chorus_handle", agent);
+    localStorage.setItem(`chorus_handle:${swarm}`, sender);
     return {
+      sender,
       sentKey: `${payload.target}:${payload.message.seq}`,
       sentAtMs: Number(payload.message.sent_at_ms) || 0,
     };
@@ -1493,7 +1711,7 @@
       if (state.replyTo && to === state.replyTo.target) {
         sendArgs.reply_to = state.replyTo.seq;
       }
-      const { sentKey, sentAtMs } = await publishHumanMessage(swarm, sendArgs);
+      const { sender: usedHandle, sentKey, sentAtMs } = await publishHumanMessage(swarm, sendArgs);
 
       if (state.activeSwarm === swarm) {
         textInput.value = "";
@@ -1501,12 +1719,14 @@
         updateCharCounter(textInput);
         window.ChorusMention?.refresh();
         state.replyTo = null;
+        state.pinnedToBottom = true;
+        state.hasNewBelow = false;
         if (to.startsWith("@") && state.selectedTarget?.kind === "dm") {
           const peer = to.slice(1);
-          state.selectedTarget = pairForHandles(agent, peer);
+          state.selectedTarget = pairForHandles(usedHandle, peer);
           writeHashState();
         }
-        state.awaiting = { swarm, handle: agent, sentKey, sentAtMs };
+        state.awaiting = { swarm, handle: usedHandle, sentKey, sentAtMs };
         syncComposerUI();
         startSwarmLoop(swarm);
       }
@@ -1535,7 +1755,7 @@
     const button = document.getElementById("theme-toggle");
     if (!button) return;
     const label = `Switch to ${dark ? "light" : "dark"} theme`;
-    button.replaceChildren(svgIcon(dark ? "sun" : "moon", "icon"));
+    button.replaceChildren(svgIcon(dark ? "sun" : "moon", "icon icon-sm"));
     button.setAttribute("aria-label", label);
     button.title = label;
   }
@@ -1561,34 +1781,8 @@
     }
   }
 
-  // setIdentityPopoverOpen opens or closes #identity-popover, restoring focus
-  // to #btn-identity only on explicit keyboard/button dismissal.
-  function setIdentityPopoverOpen(next, restoreFocus = true) {
-    const popover = document.getElementById("identity-popover");
-    const btn = document.getElementById("btn-identity");
-    if (!popover || !btn) return;
-    state.identityOpen = next;
-    popover.hidden = !next;
-    btn.setAttribute("aria-expanded", String(next));
-    if (next) {
-      document.getElementById("send-handle")?.focus();
-      document.getElementById("send-handle")?.select?.();
-    } else if (restoreFocus) {
-      btn.focus?.({ preventScroll: true });
-    }
-  }
-
   // initEvents wires DOM, keyboard, resize, visibility, and hashchange listeners.
   function initEvents() {
-    const handleInput = document.getElementById("send-handle");
-    const savedHandle = localStorage.getItem("chorus_handle");
-    if (savedHandle && handleInput) {
-      handleInput.value = savedHandle;
-      state.userHandle = savedHandle;
-    } else if (handleInput) {
-      state.userHandle = handleInput.value.trim();
-    }
-
     const savedTheme = localStorage.getItem("chorus_theme") || "auto";
     applyTheme(savedTheme);
     document.getElementById("theme-toggle")?.addEventListener("click", () => {
@@ -1689,29 +1883,6 @@
       else if (state.planOpen) actions.togglePlan(false);
     });
 
-    document.getElementById("btn-identity")?.addEventListener("click", () => {
-      setIdentityPopoverOpen(!state.identityOpen);
-    });
-    document.getElementById("btn-identity-done")?.addEventListener("click", () => {
-      setIdentityPopoverOpen(false);
-    });
-    handleInput?.addEventListener("input", () => {
-      const clean = handleInput.value.trim().replace(/^@/, "");
-      state.userHandle = clean;
-      if (clean) localStorage.setItem("chorus_handle", clean);
-      setComposerFeedback("");
-      renderAll();
-    });
-    handleInput?.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
-        e.preventDefault();
-        setIdentityPopoverOpen(false);
-      } else if (e.key === "Escape" && !e.isComposing) {
-        e.preventDefault();
-        setIdentityPopoverOpen(false);
-      }
-    });
-
     const composerForm = document.getElementById("composer-form");
     const sendText = document.getElementById("send-text");
     composerForm?.addEventListener("submit", (e) => {
@@ -1737,7 +1908,7 @@
 
     const streamEl = document.getElementById("message-stream");
     streamEl?.addEventListener("scroll", () => {
-      updateJumpLatestButton();
+      updateJumpLatestButton({ fromScroll: true });
     }, { passive: true });
     document.getElementById("btn-jump-latest")?.addEventListener("click", () => {
       actions.jumpToLatest();
@@ -1752,9 +1923,6 @@
       );
       if (detailsEl && !detailsEl.hidden && !detailsEl.contains(e.target) && !isAgentTrigger) {
         window.ChorusStream?.closeAgentDrawer?.(detailsEl, false);
-      }
-      if (state.identityOpen && !e.target.closest("#identity-popover, #btn-identity")) {
-        setIdentityPopoverOpen(false, false);
       }
     });
 
@@ -1787,11 +1955,6 @@
           window.ChorusStream?.closeAgentDrawer?.(detailsEl, true);
           return;
         }
-        if (state.identityOpen) {
-          e.preventDefault();
-          setIdentityPopoverOpen(false);
-          return;
-        }
         if (state.mobileNavOpen) {
           e.preventDefault();
           actions.toggleMobileNav(false);
@@ -1818,7 +1981,7 @@
       if (streamEl && state.pinnedToBottom) {
         streamEl.scrollTop = streamEl.scrollHeight;
       }
-      updateJumpLatestButton();
+      updateJumpLatestButton({ fromScroll: false });
     });
 
     document.addEventListener("visibilitychange", () => {
@@ -1859,6 +2022,7 @@
     mentionsHandle,
     matchesSearch,
     composerTarget,
+    currentUserHandle,
     computeAttention,
   };
 
