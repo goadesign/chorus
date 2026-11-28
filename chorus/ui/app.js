@@ -2068,6 +2068,7 @@
     streamEl?.addEventListener("scroll", () => {
       updateJumpLatestButton({ fromScroll: true });
     }, { passive: true });
+    // Keep bottom scroll anchored as #stage-column widens or narrows during Plan slide/resize.
     if (streamEl && typeof ResizeObserver === "function") {
       let lastStreamW = Math.round(streamEl.clientWidth || 0);
       const streamRo = new ResizeObserver(() => {

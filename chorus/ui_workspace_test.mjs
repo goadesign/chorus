@@ -99,11 +99,12 @@ function nodeText(node) {
 
 // createWorkspaceHarness boots marked.umd.js, stream.js, and app.js inside an
 // isolated vm context with deterministic fetch/long-poll control.
-function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], handle = '', hash = '', conflictSender = '', reducedMotion = false } = {}) {
+function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], handle = '', hash = '', conflictSender = '', reducedMotion = false, initialStorage = [] } = {}) {
   let currentView = initialView;
   let currentEtag = '"v1"';
   const posted = [];
   const storage = new Map(handle ? [['chorus_handle', handle]] : []);
+  for (const [k, v] of initialStorage) storage.set(k, String(v));
 
   class FakeNode {
     constructor(tag, isFragment = false) {
@@ -360,12 +361,22 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     },
   };
 
+  const windowListeners = new Map();
   const location = { hash };
   const window = {
     innerWidth: 1280,
     innerHeight: 820,
     location,
-    addEventListener() {},
+    addEventListener(type, cb) {
+      const list = windowListeners.get(type) || [];
+      list.push(cb);
+      windowListeners.set(type, list);
+    },
+    async dispatch(type, ev = { type }) {
+      for (const cb of windowListeners.get(type) || []) {
+        await cb(ev);
+      }
+    },
     matchMedia(query = '') {
       const q = String(query);
       const matches = q.includes('prefers-reduced-motion')
@@ -1427,17 +1438,25 @@ test('SVG discussion map renders 120+ turns without truncation, scrolls horizont
 test('Plan split pane supports pointer/keyboard resize with bounds, persists width, preserves resizer across polls, and animates exit cleanly', async () => {
   const initialView = {
     swarm: 'passkey-rollout',
-    agents: [{ handle: 'claude', model: 'claude-sonnet-4-6', channels: ['#passkeys'], last_seen_unix: 100, watching_on_this_server: true }],
-    channels: [{
-      name: '#passkeys',
-      head_seq: 2,
-      positions: [],
-      pin: { seq: 1, sender: 'claude', sent_at_ms: 1000, text: 'Goal: Ship passkeys | @claude auth | Verify: go test ./...' },
-      messages: [
-        { seq: 1, sender: 'claude', sent_at_ms: 1000, text: 'Goal: Ship passkeys | @claude auth | Verify: go test ./...' },
-        { seq: 2, sender: 'claude', sent_at_ms: 1500, text: 'Ready for review' },
-      ],
-    }],
+    agents: [{ handle: 'claude', model: 'claude-sonnet-4-6', channels: ['#passkeys', '#general'], last_seen_unix: 100, watching_on_this_server: true }],
+    channels: [
+      {
+        name: '#passkeys',
+        head_seq: 2,
+        positions: [],
+        pin: { seq: 1, sender: 'claude', sent_at_ms: 1000, text: 'Goal: Ship passkeys | @claude auth | Verify: go test ./...' },
+        messages: [
+          { seq: 1, sender: 'claude', sent_at_ms: 1000, text: 'Goal: Ship passkeys | @claude auth | Verify: go test ./...' },
+          { seq: 2, sender: 'claude', sent_at_ms: 1500, text: 'Ready for review' },
+        ],
+      },
+      {
+        name: '#general',
+        head_seq: 1,
+        positions: [],
+        messages: [{ seq: 1, sender: 'claude', sent_at_ms: 1200, text: 'Hello team' }],
+      },
+    ],
     inboxes: [],
   };
 
@@ -1482,7 +1501,17 @@ test('Plan split pane supports pointer/keyboard resize with bounds, persists wid
   assert.equal(h.document.documentElement.dataset.resizing, undefined);
   assert.equal(h.storage.get('chorus_plan_width'), '520');
 
-  // Keyboard resize (ArrowLeft widens, Shift+ArrowRight narrows, End -> min, Home -> max, dblclick resets).
+  // Cancelling mid-drag (closing Plan before pointerup) aborts drag without overwriting localStorage.
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 9, clientX: 920 });
+  await resizer.dispatch('pointermove', { pointerId: 9, clientX: 800 }); // uncommitted 640px
+  await h.byId.get('btn-toggle-plan').click(); // close mid-drag
+  await resizer.dispatch('pointermove', { pointerId: 9, clientX: 1080 }); // must be ignored
+  await resizer.dispatch('pointerup', { pointerId: 9 }); // must not persist 360 or 640
+  assert.equal(h.storage.get('chorus_plan_width'), '520', 'cancelled drag must preserve saved width');
+  assert.equal(planPane.style['--plan-user-w'], '520px', 'cancelled drag reverts uncommitted in-memory width');
+  await h.byId.get('btn-toggle-plan').click(); // re-open for keyboard checks
+
+  // Keyboard resize (ArrowLeft widens, Shift+ArrowRight narrows, End -> min, Home -> max, viewport shrink clamps step origin, dblclick resets).
   await resizer.dispatch('keydown', { key: 'ArrowLeft' });
   assert.equal(planPane.style['--plan-user-w'], '544px');
   await resizer.dispatch('keydown', { key: 'ArrowRight', shiftKey: true });
@@ -1491,13 +1520,23 @@ test('Plan split pane supports pointer/keyboard resize with bounds, persists wid
   assert.equal(planPane.style['--plan-user-w'], '352px');
   await resizer.dispatch('keydown', { key: 'Home' });
   assert.equal(planPane.style['--plan-user-w'], '752px');
+
+  // Narrowing viewport from 1440px (752px) to 1100px (sidebar 218px, maxW 442px) steps immediately from 442px -> 418px with no dead keystroke.
+  h.window.innerWidth = 1100;
+  await h.window.dispatch('resize');
+  assert.equal(resizer.getAttribute('aria-valuenow'), '442');
+  await resizer.dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(planPane.style['--plan-user-w'], '418px', 'ArrowRight steps from clamped active width without dead keystroke');
+  h.window.innerWidth = 1440;
+  await h.window.dispatch('resize');
+
   planPane.getBoundingClientRect = () => ({ left: 688, right: 1440, width: 752, top: 0, bottom: 900, height: 900 });
   await resizer.dispatch('dblclick');
   assert.equal(planPane.style['--plan-user-w'], undefined);
   assert.equal(h.storage.has('chorus_plan_width'), false);
   assert.equal(resizer.getAttribute('aria-valuenow'), '461', 'dblclick reset immediately reports responsive default width');
 
-  // Discrete exit fallback keeps .plan-surface content mounted until animations finish, and cancels if re-opened mid-close.
+  // Discrete exit keeps .plan-surface content mounted until animations finish, and cancels if re-opened mid-close.
   let resolveAnim;
   planPane.getAnimations = () => [{ finished: new Promise((r) => { resolveAnim = r; }) }];
   await h.byId.get('btn-toggle-plan').click(); // close
@@ -1513,11 +1552,30 @@ test('Plan split pane supports pointer/keyboard resize with bounds, persists wid
   await h.flush();
   assert.equal(planPane.hidden, false, 'stale close promise must not hide re-opened pane');
 
-  // Closing to completion hides pane once animation resolves.
+  // Switching to an unpinned channel (#general) keeps .plan-surface mounted during slide-out, then clears it once hidden.
   planPane.getAnimations = () => [{ finished: new Promise((r) => { resolveAnim = r; }) }];
-  await h.byId.get('btn-toggle-plan').click();
+  const generalNav = [...h.byId.get('primary-nav').querySelectorAll('button')].find((b) => b.dataset.navKey === 'channel:#general');
+  await generalNav.click();
+  assert.equal(planPane.hidden, false, 'slides closed smoothly when switching to unpinned channel');
+  assert.equal(planPane.getAttribute('data-closing'), '');
+  assert.ok(surface.querySelector('.plan-header'), 'does not wipe .plan-surface to blank shell on frame 0');
   resolveAnim();
   await h.flush();
   assert.equal(planPane.hidden, true);
   assert.equal(planPane.getAttribute('data-closing'), null);
+  assert.equal(surface.querySelector('.plan-header'), null, 'clears stale pin content once unpinned exit completes');
+
+  // Ultrawide saved widths (> 1800px) restore cleanly while sub-minimum (< 352px) values are ignored.
+  const ultra = createWorkspaceHarness({ initialView, initialStorage: [['chorus_plan_width', '1872']] });
+  ultra.window.innerWidth = 2560; // maxW = 2560 - 248 - 440 = 1872
+  await ultra.flush();
+  await ultra.byId.get('btn-toggle-plan').click();
+  assert.equal(ultra.byId.get('plan-pane').style['--plan-user-w'], '1872px');
+
+  const subMin = createWorkspaceHarness({ initialView, initialStorage: [['chorus_plan_width', '300']] });
+  subMin.window.innerWidth = 1440;
+  await subMin.flush();
+  await subMin.byId.get('btn-toggle-plan').click();
+  assert.equal(subMin.byId.get('plan-pane').style['--plan-user-w'], undefined);
+  assert.equal(subMin.byId.get('plan-pane').querySelector('.plan-resizer').getAttribute('aria-valuenow'), '461');
 });

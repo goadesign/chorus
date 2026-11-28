@@ -105,10 +105,14 @@
     }
   }
 
-  // syncPlanResizer updates ARIA range attributes on #plan-pane's vertical separator.
+  // syncPlanResizer updates ARIA range attributes on #plan-pane's vertical separator
+  // and cancels any in-flight desktop drag when entering < 960px sheet mode.
   function syncPlanResizer(root) {
     const shell = root ? planShells.get(root) : null;
     if (!root || !shell) return;
+    if (root.classList.contains("is-sheet")) {
+      shell.cancelDrag();
+    }
     const { minW, maxW, defaultW } = planWidthBounds(root);
     const saved = Number(root.dataset?.userWidth) || 0;
     const current = Math.min(maxW, Math.max(minW, saved > 0 ? saved : defaultW));
@@ -126,7 +130,7 @@
 
     try {
       const stored = Number(localStorage.getItem(PLAN_WIDTH_STORAGE_KEY));
-      if (Number.isFinite(stored) && stored >= 300 && stored <= 1800) {
+      if (Number.isFinite(stored) && stored >= PLAN_MIN_WIDTH_PX) {
         setCssCustomProp(root, "--plan-user-w", `${Math.round(stored)}px`);
         root.dataset.userWidth = String(Math.round(stored));
       }
@@ -144,18 +148,48 @@
     resizer.dataset.focusKey = "plan-resizer";
 
     let dragPointerId = null;
-    const stopDrag = () => {
-      if (dragPointerId === null) return;
+    let dragOriginWidth = 0;
+
+    // finishDragGesture clears active drag state, global resize cursor lock, and pointer capture.
+    const finishDragGesture = () => {
       const pid = dragPointerId;
       dragPointerId = null;
       root.classList.remove("is-resizing");
-      if (document.documentElement?.dataset) {
+      if (document.documentElement?.dataset?.resizing === "plan") {
         delete document.documentElement.dataset.resizing;
       }
-      resizer.releasePointerCapture?.(pid);
+      if (pid !== null) {
+        resizer.releasePointerCapture?.(pid);
+      }
+    };
+
+    // commitDrag persists the user-chosen width when the pointer button is released cleanly.
+    const commitDrag = (ev) => {
+      if (dragPointerId === null || (ev?.pointerId !== undefined && ev.pointerId !== dragPointerId)) return;
+      finishDragGesture();
       const saved = Number(root.dataset.userWidth);
       if (Number.isFinite(saved) && saved > 0) {
         applyPlanUserWidth(root, saved, true);
+      }
+      syncPlanResizer(root);
+    };
+
+    // cancelDrag aborts an active drag without persisting, restoring pre-drag width in memory.
+    const cancelDrag = () => {
+      if (dragPointerId === null) {
+        root.classList.remove("is-resizing");
+        if (document.documentElement?.dataset?.resizing === "plan") {
+          delete document.documentElement.dataset.resizing;
+        }
+        return;
+      }
+      const prev = dragOriginWidth;
+      finishDragGesture();
+      if (prev > 0) {
+        applyPlanUserWidth(root, prev, false);
+      } else {
+        setCssCustomProp(root, "--plan-user-w", "");
+        delete root.dataset.userWidth;
       }
       syncPlanResizer(root);
     };
@@ -165,6 +199,7 @@
       if (root.classList.contains("is-sheet")) return;
       ev.preventDefault();
       dragPointerId = ev.pointerId ?? 1;
+      dragOriginWidth = Number(root.dataset.userWidth) || 0;
       root.classList.add("is-resizing");
       if (document.documentElement?.dataset) {
         document.documentElement.dataset.resizing = "plan";
@@ -175,6 +210,10 @@
 
     resizer.addEventListener("pointermove", (ev) => {
       if (dragPointerId === null || (ev.pointerId !== undefined && ev.pointerId !== dragPointerId)) return;
+      if (root.classList.contains("is-sheet")) {
+        cancelDrag();
+        return;
+      }
       const shellEl = document.getElementById("app-shell") || root.parentElement;
       const shellRect = shellEl?.getBoundingClientRect?.() || {
         left: 0,
@@ -188,9 +227,9 @@
       syncPlanResizer(root);
     });
 
-    resizer.addEventListener("pointerup", stopDrag);
-    resizer.addEventListener("pointercancel", stopDrag);
-    resizer.addEventListener("lostpointercapture", stopDrag);
+    resizer.addEventListener("pointerup", commitDrag);
+    resizer.addEventListener("pointercancel", cancelDrag);
+    resizer.addEventListener("lostpointercapture", cancelDrag);
 
     resizer.addEventListener("dblclick", (ev) => {
       ev.preventDefault();
@@ -201,7 +240,8 @@
     resizer.addEventListener("keydown", (ev) => {
       if (root.classList.contains("is-sheet")) return;
       const { minW, maxW, defaultW } = planWidthBounds(root);
-      const cur = Number(root.dataset.userWidth) || defaultW;
+      const rawSaved = Number(root.dataset.userWidth) || 0;
+      const cur = Math.min(maxW, Math.max(minW, rawSaved > 0 ? rawSaved : defaultW));
       const step = ev.shiftKey ? PLAN_LARGE_STEP_PX : PLAN_STEP_PX;
       const rtl = typeof getComputedStyle === "function" && getComputedStyle(root)?.direction === "rtl";
       if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
@@ -225,7 +265,7 @@
     });
 
     const surface = element("div", "plan-surface");
-    shell = { resizer, surface, closeToken: 0 };
+    shell = { resizer, surface, closeToken: 0, clearAfterClose: false, cancelDrag };
     planShells.set(root, shell);
     return shell;
   }
@@ -1626,31 +1666,26 @@
     root.classList.toggle("is-sheet", (Number(window.innerWidth) || 1280) < 960);
     const shell = ensurePlanShell(root);
     const channel = state.selectedTarget?.kind === "channel"
-      ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
-      : (state.view?.channels || [])[0] || null;
+      ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name) || null
+      : null;
 
-    if (!channel?.pin) {
-      shell.closeToken += 1;
-      root.classList.remove("is-resizing");
-      if (document.documentElement?.dataset?.resizing === "plan") {
-        delete document.documentElement.dataset.resizing;
-      }
-      root.removeAttribute("data-closing");
-      root.hidden = true;
+    if (!state.planOpen || !channel?.pin) {
+      shell.cancelDrag();
+      shell.clearAfterClose = !channel?.pin;
       root.inert = true;
-      shell.surface.replaceChildren();
-      delete root.dataset.pinKey;
-      delete root.dataset.pinSeq;
-      return;
-    }
-
-    if (!state.planOpen) {
-      root.classList.remove("is-resizing");
-      if (document.documentElement?.dataset?.resizing === "plan") {
-        delete document.documentElement.dataset.resizing;
+      const clearUnpinnedSurface = () => {
+        if (shell.clearAfterClose) {
+          shell.surface.replaceChildren();
+          delete root.dataset.pinKey;
+          delete root.dataset.pinSeq;
+          shell.clearAfterClose = false;
+        }
+      };
+      if (root.hidden) {
+        clearUnpinnedSurface();
+        return;
       }
-      root.inert = true;
-      if (root.hidden || root.getAttribute("data-closing") !== null) {
+      if (root.getAttribute("data-closing") !== null) {
         return;
       }
       root.setAttribute("data-closing", "");
@@ -1658,22 +1693,30 @@
       if (animations.length === 0) {
         root.removeAttribute("data-closing");
         root.hidden = true;
+        clearUnpinnedSurface();
         return;
       }
       const token = ++shell.closeToken;
+      let fallbackTimer = 0;
       void Promise.race([
         Promise.allSettled(animations.map((a) => a.finished)),
-        new Promise((resolve) => setTimeout(resolve, 400)),
-      ]).then(() => {
+        new Promise((resolve) => {
+          fallbackTimer = setTimeout(resolve, 400);
+        }),
+      ]).finally(() => {
+        if (fallbackTimer) clearTimeout(fallbackTimer);
+      }).then(() => {
         if (shell.closeToken === token && root.getAttribute("data-closing") !== null) {
           root.removeAttribute("data-closing");
           root.hidden = true;
+          clearUnpinnedSurface();
         }
       });
       return;
     }
 
     shell.closeToken += 1;
+    shell.clearAfterClose = false;
     root.removeAttribute("data-closing");
     root.hidden = false;
     root.inert = false;
