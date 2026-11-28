@@ -371,9 +371,10 @@ html, body {
 
 .swarm-single-label {
   padding: 3px 4px 1px;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -388,25 +389,111 @@ html, body {
 }
 
 #swarm-select {
+  appearance: none;
   inline-size: 100%;
   max-inline-size: 100%;
+  min-inline-size: 0;
   block-size: 34px;
-  padding: 0 10px;
-  border-radius: 7px;
-  border: 1px solid var(--border-strong);
+  padding: 0 30px 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-family: var(--font-sans);
+  font-size: 13px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 #swarm-select:hover:not(:disabled) {
-  border-color: var(--accent);
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.swarm-picker-chevron {
+  position: absolute;
+  inset-inline-end: 10px;
+  pointer-events: none;
+  color: var(--text-muted);
+  transition: transform 0.16s ease, color 0.15s ease;
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: color 0.15s ease;
+  }
+}
+
+.swarm-picker:hover .swarm-picker-chevron {
+  color: var(--text-primary);
+}
+
+@supports (appearance: base-select) {
+  #swarm-select,
+  #swarm-select::picker(select) {
+    appearance: base-select;
+  }
+
+  #swarm-select {
+    align-items: center;
+  }
+
+  #swarm-select::picker-icon {
+    display: none;
+  }
+
+  .swarm-picker:has(#swarm-select:open) .swarm-picker-chevron {
+    transform: rotate(180deg);
+    color: var(--text-primary);
+  }
+
+  #swarm-select::picker(select) {
+    margin-block-start: 4px;
+    min-inline-size: anchor-size(inline);
+    padding: 4px;
+    border-radius: 9px;
+    border: 1px solid var(--border-popover);
+    background: var(--bg-popover);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-md);
+    font-family: var(--font-sans);
+  }
+
+  #swarm-select option {
+    padding: 7px 10px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+
+  #swarm-select option:hover {
+    background: var(--bg-hover);
+  }
+
+  #swarm-select option:checked {
+    background: var(--accent-soft);
+    font-weight: 600;
+  }
+
+  #swarm-select option:focus-visible {
+    background: var(--bg-hover);
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  #swarm-select option:checked:focus-visible {
+    background: var(--accent-soft);
+  }
+
+  #swarm-select option::checkmark {
+    color: var(--accent);
+    font-weight: 700;
+  }
 }
 
 .live-indicator {
@@ -780,20 +867,70 @@ html, body {
   flex-shrink: 0;
 }
 
-/* Compact Scrubber-Free SVG Discussion Map */
+/* Horizontally Scrollable SVG Discussion Map + Timeline */
 .discussion-map {
   flex-shrink: 0;
+  display: flex;
+  align-items: stretch;
+  min-inline-size: 0;
   border-block-end: 1px solid var(--border);
   background: var(--bg-canvas);
   padding: 0;
   overflow: hidden;
 }
 
+.map-rail {
+  flex: 0 0 auto;
+  background: var(--bg-canvas);
+  z-index: 2;
+  transition: box-shadow 0.16s ease, border-color 0.16s ease;
+  border-inline-end: 1px solid transparent;
+}
+
+.discussion-map.is-scrolled-x .map-rail {
+  border-inline-end-color: var(--border);
+  box-shadow: 6px 0 12px color-mix(in srgb, var(--text-primary) 7%, transparent);
+}
+
+.map-scroller {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+}
+
+.discussion-map.is-scrollable .map-scroller {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  padding-block-end: 4px;
+}
+
+.map-rail-svg,
 .map-svg {
   display: block;
-  inline-size: 100%;
   block-size: auto;
-  overflow: visible;
+  overflow: hidden;
+}
+
+.map-time-axis {
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.map-time-tick {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.map-time-label {
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  fill: var(--text-muted);
+  pointer-events: none;
+  user-select: none;
 }
 
 .map-lane-line {
@@ -1129,37 +1266,62 @@ html, body {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 14px;
-  margin-block-start: 4px;
-  color: var(--text-muted);
+  padding: 10px 4px 6px;
+  margin-block-start: 2px;
+  color: var(--text-secondary);
   font-size: 12.5px;
 }
 
 .waiting-dots {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 4.5px;
+  min-block-size: 14px;
 }
 
 .waiting-dot {
+  --_dot-lift: -3.5px;
+  --_dot-scale: 1.14;
+  --_dot-rest-scale: 0.92;
+  --_dot-duration: 1.2s;
   inline-size: 6px;
   block-size: 6px;
   border-radius: 50%;
-  background: var(--text-muted);
-}
+  background: var(--text-secondary);
+  opacity: 0.35;
+  will-change: transform, opacity;
+  transition: background-color 0.25s ease;
+  animation: waiting-wave var(--_dot-duration) cubic-bezier(0.37, 0, 0.63, 1) infinite;
 
-@media (prefers-reduced-motion: no-preference) {
-  .waiting-row.is-read .waiting-dot {
-    background: var(--accent);
-    animation: waiting-pulse 1.2s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    --_dot-lift: 0px;
+    --_dot-scale: 1;
+    --_dot-rest-scale: 1;
+    --_dot-duration: 2.8s;
   }
-  .waiting-row.is-read .waiting-dot:nth-child(2) { animation-delay: 0.2s; }
-  .waiting-row.is-read .waiting-dot:nth-child(3) { animation-delay: 0.4s; }
 }
 
-@keyframes waiting-pulse {
-  0%, 100% { opacity: 0.35; transform: scale(0.9); }
-  50% { opacity: 1; transform: scale(1.15); }
+.waiting-dot:nth-child(2) {
+  animation-delay: calc(var(--_dot-duration) * 0.15);
+}
+
+.waiting-dot:nth-child(3) {
+  animation-delay: calc(var(--_dot-duration) * 0.3);
+}
+
+.waiting-row.is-read .waiting-dot {
+  background: var(--accent);
+}
+
+@keyframes waiting-wave {
+  0%, 64%, 100% {
+    opacity: 0.32;
+    transform: translate3d(0, 0, 0) scale(var(--_dot-rest-scale));
+  }
+  32% {
+    opacity: 1;
+    transform: translate3d(0, var(--_dot-lift), 0) scale(var(--_dot-scale));
+  }
 }
 
 /* Cold Start & Empty States */

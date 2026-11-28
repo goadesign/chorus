@@ -19,6 +19,18 @@
   // #message-stream stays auto-pinned to incoming messages.
   const BOTTOM_PIN_THRESHOLD_PX = 32;
 
+  // smoothBottomScroll tracks an in-flight programmatic smooth scroll to the
+  // bottom of #message-stream so intermediate scroll frames do not falsely unpin
+  // state.pinnedToBottom or flash #btn-jump-latest, while any upward user scroll
+  // cancels the animation lock immediately.
+  const smoothBottomScroll = {
+    active: false,
+    token: 0,
+    lastTop: 0,
+    targetMax: 0,
+    cleanup: null,
+  };
+
   // state holds all mutable UI and long-poll state for the active browser tab.
   const state = {
     swarms: [],
@@ -924,15 +936,13 @@
       renderAll({ revealSelection: true });
     },
 
-    // jumpToLatest scrolls #message-stream to the newest message at the bottom
-    // and re-arms automatic bottom scrolling.
+    // jumpToLatest clears any selected earlier turn, re-arms automatic bottom
+    // and map right-edge pinning, and smoothly glides to the newest message.
     jumpToLatest() {
       state.selectedMessage = null;
       state.pinnedToBottom = true;
       state.hasNewBelow = false;
-      const streamEl = document.getElementById("message-stream");
-      if (streamEl) streamEl.scrollTop = streamEl.scrollHeight;
-      updateJumpLatestButton({ fromScroll: false });
+      renderAll({ forceBottom: true, smoothBottom: true, repinMapRight: true });
     },
 
     // setReplyTo attaches a parent channel message to the composer and focuses #send-text.
@@ -1255,6 +1265,103 @@
     return "";
   }
 
+  // prefersReducedMotion reports whether the OS/user requests reduced motion.
+  function prefersReducedMotion() {
+    return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+  }
+
+  // cancelSmoothBottomScroll aborts an in-flight programmatic smooth scroll to
+  // the bottom immediately when the reader scrolls upward or navigates to a turn.
+  function cancelSmoothBottomScroll(streamEl, { syncPin = true } = {}) {
+    if (!smoothBottomScroll.active) return;
+    smoothBottomScroll.token++;
+    if (smoothBottomScroll.cleanup) {
+      smoothBottomScroll.cleanup();
+      smoothBottomScroll.cleanup = null;
+    }
+    smoothBottomScroll.active = false;
+    smoothBottomScroll.targetMax = 0;
+    if (streamEl) {
+      if (typeof streamEl.scrollTo === "function") {
+        streamEl.scrollTo({ top: streamEl.scrollTop, behavior: "auto" });
+      }
+      if (syncPin) updateJumpLatestButton({ fromScroll: true });
+    }
+  }
+
+  // scrollStreamToBottom pins #message-stream to the bottom either instantly
+  // (initial load, target switch, resize, reduced motion) or smoothly (new
+  // message arrival, jumpToLatest), settling via scrollTo()'s returned Promise
+  // with a scrollend + idle fallback for older engines.
+  function scrollStreamToBottom(streamEl, smooth = false) {
+    if (!streamEl) return;
+    const maxScroll = Math.max(0, streamEl.scrollHeight - streamEl.clientHeight);
+    if (smooth && smoothBottomScroll.active && Math.abs(maxScroll - smoothBottomScroll.targetMax) <= 2) {
+      // Preserve an already-running smooth glide across intermediate read_seq or
+      // heartbeat polls whose content height did not change.
+      return;
+    }
+    if (smoothBottomScroll.cleanup) {
+      smoothBottomScroll.cleanup();
+      smoothBottomScroll.cleanup = null;
+    }
+    if (!smooth || prefersReducedMotion() || typeof streamEl.scrollTo !== "function") {
+      smoothBottomScroll.token++;
+      smoothBottomScroll.active = false;
+      smoothBottomScroll.targetMax = 0;
+      streamEl.scrollTop = streamEl.scrollHeight;
+      return;
+    }
+    if (maxScroll - streamEl.scrollTop <= 1) {
+      smoothBottomScroll.token++;
+      smoothBottomScroll.active = false;
+      smoothBottomScroll.targetMax = 0;
+      streamEl.scrollTop = streamEl.scrollHeight;
+      return;
+    }
+
+    const token = ++smoothBottomScroll.token;
+    smoothBottomScroll.active = true;
+    smoothBottomScroll.lastTop = streamEl.scrollTop;
+    smoothBottomScroll.targetMax = maxScroll;
+    const result = streamEl.scrollTo({ top: streamEl.scrollHeight, behavior: "smooth" });
+
+    const settle = () => {
+      if (token !== smoothBottomScroll.token) return;
+      if (smoothBottomScroll.cleanup) {
+        smoothBottomScroll.cleanup();
+        smoothBottomScroll.cleanup = null;
+      }
+      if (smoothBottomScroll.active) {
+        smoothBottomScroll.active = false;
+        smoothBottomScroll.targetMax = 0;
+        updateJumpLatestButton({ fromScroll: true });
+      }
+    };
+
+    if (result && typeof result.then === "function") {
+      result.then(settle, settle);
+      return;
+    }
+
+    let idleTimer = 0;
+    const onScroll = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(settle, 120);
+    };
+    smoothBottomScroll.cleanup = () => {
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = 0;
+      }
+      streamEl.removeEventListener?.("scrollend", settle);
+      streamEl.removeEventListener?.("scroll", onScroll);
+    };
+    streamEl.addEventListener?.("scrollend", settle, { once: true });
+    streamEl.addEventListener?.("scroll", onScroll, { passive: true });
+    idleTimer = setTimeout(settle, 120);
+  }
+
   // updateJumpLatestButton updates state.pinnedToBottom from real scroll events
   // and toggles the floating "↓ Latest" / "↓ New messages" pill when scrolled up.
   function updateJumpLatestButton({ fromScroll = true } = {}) {
@@ -1264,8 +1371,27 @@
     const maxScroll = Math.max(0, streamEl.scrollHeight - streamEl.clientHeight);
     const dist = Math.max(0, streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight);
     if (fromScroll) {
-      state.pinnedToBottom = dist <= BOTTOM_PIN_THRESHOLD_PX;
-      if (state.pinnedToBottom) state.hasNewBelow = false;
+      if (smoothBottomScroll.active) {
+        if (streamEl.scrollTop < smoothBottomScroll.lastTop - 2) {
+          cancelSmoothBottomScroll(streamEl, { syncPin: false });
+          state.pinnedToBottom = dist <= BOTTOM_PIN_THRESHOLD_PX;
+        } else {
+          smoothBottomScroll.lastTop = Math.max(smoothBottomScroll.lastTop, streamEl.scrollTop);
+          if (dist <= BOTTOM_PIN_THRESHOLD_PX) {
+            if (smoothBottomScroll.cleanup) {
+              smoothBottomScroll.cleanup();
+              smoothBottomScroll.cleanup = null;
+            }
+            smoothBottomScroll.active = false;
+            smoothBottomScroll.targetMax = 0;
+          }
+          state.pinnedToBottom = true;
+          state.hasNewBelow = false;
+        }
+      } else {
+        state.pinnedToBottom = dist <= BOTTOM_PIN_THRESHOLD_PX;
+        if (state.pinnedToBottom) state.hasNewBelow = false;
+      }
     } else if (maxScroll <= BOTTOM_PIN_THRESHOLD_PX) {
       state.pinnedToBottom = true;
       state.hasNewBelow = false;
@@ -1367,11 +1493,14 @@
     const nextTargetSig = targetSigFor(state.activeSwarm, state.selectedTarget);
     const switchedTarget = prevTargetSig !== nextTargetSig;
     const nextTailKey = activeConversationTailKey();
+    const tailChanged = !switchedTarget && Boolean(nextTailKey) && nextTailKey !== state.lastTailKey;
 
     let shouldPinBottom = false;
     if (opts.revealSelection) {
+      cancelSmoothBottomScroll(streamEl, { syncPin: false });
       shouldPinBottom = false;
     } else if (opts.forceBottom || switchedTarget) {
+      if (switchedTarget) cancelSmoothBottomScroll(streamEl, { syncPin: false });
       state.pinnedToBottom = true;
       state.hasNewBelow = false;
       shouldPinBottom = true;
@@ -1383,9 +1512,13 @@
     }
     state.lastTailKey = nextTailKey;
 
+    const smoothBottom = shouldPinBottom && !switchedTarget && (
+      tailChanged || Boolean(opts.smoothBottom) || smoothBottomScroll.active
+    );
     const scrollSnapshot = !shouldPinBottom && window.ChorusStream?.captureScrollSnapshot
       ? window.ChorusStream.captureScrollSnapshot(streamEl, streamEl)
       : null;
+    if (scrollSnapshot) scrollSnapshot.atBottom = false;
 
     if (window.ChorusStream?.render) {
       window.ChorusStream.render(
@@ -1400,6 +1533,8 @@
           subtitleEl: document.getElementById("active-subtitle"),
           scrollSnapshot,
           forceBottom: shouldPinBottom,
+          smoothBottom,
+          repinMapRight: Boolean(opts.repinMapRight),
           revealSelection: Boolean(opts.revealSelection),
         },
         state,
@@ -1907,6 +2042,29 @@
     });
 
     const streamEl = document.getElementById("message-stream");
+    let touchStartY = null;
+    streamEl?.addEventListener("wheel", (e) => {
+      if (e.deltaY < 0) cancelSmoothBottomScroll(streamEl);
+    }, { passive: true });
+    streamEl?.addEventListener("touchstart", (e) => {
+      touchStartY = e.touches?.[0]?.clientY ?? null;
+    }, { passive: true });
+    streamEl?.addEventListener("touchmove", (e) => {
+      const y = e.touches?.[0]?.clientY;
+      if (touchStartY !== null && typeof y === "number" && y > touchStartY + 2) {
+        cancelSmoothBottomScroll(streamEl);
+      }
+    }, { passive: true });
+    streamEl?.addEventListener("pointerdown", (e) => {
+      if (
+        smoothBottomScroll.active &&
+        e.target === streamEl &&
+        streamEl.clientWidth > 0 &&
+        e.offsetX >= streamEl.clientWidth
+      ) {
+        cancelSmoothBottomScroll(streamEl);
+      }
+    });
     streamEl?.addEventListener("scroll", () => {
       updateJumpLatestButton({ fromScroll: true });
     }, { passive: true });
@@ -1948,6 +2106,12 @@
         document.getElementById("search-input")?.focus();
         return;
       }
+      if (
+        (e.key === "ArrowUp" || e.key === "PageUp" || e.key === "Home" || (e.key === " " && e.shiftKey)) &&
+        !inEditable
+      ) {
+        cancelSmoothBottomScroll(document.getElementById("message-stream"));
+      }
       if (e.key === "Escape") {
         const detailsEl = document.getElementById("agent-details");
         if (detailsEl && !detailsEl.hidden) {
@@ -1979,7 +2143,7 @@
       syncModalOverlays();
       const streamEl = document.getElementById("message-stream");
       if (streamEl && state.pinnedToBottom) {
-        streamEl.scrollTop = streamEl.scrollHeight;
+        scrollStreamToBottom(streamEl, false);
       }
       updateJumpLatestButton({ fromScroll: false });
     });
@@ -2024,6 +2188,7 @@
     composerTarget,
     currentUserHandle,
     computeAttention,
+    scrollStreamToBottom,
   };
 
   // boot initializes listeners, preloads brand icons, starts update checks, and

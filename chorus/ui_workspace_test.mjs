@@ -99,7 +99,7 @@ function nodeText(node) {
 
 // createWorkspaceHarness boots marked.umd.js, stream.js, and app.js inside an
 // isolated vm context with deterministic fetch/long-poll control.
-function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], handle = '', hash = '', conflictSender = '' } = {}) {
+function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], handle = '', hash = '', conflictSender = '', reducedMotion = false } = {}) {
   let currentView = initialView;
   let currentEtag = '"v1"';
   const posted = [];
@@ -121,8 +121,11 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
       this.type = '';
       this.rows = 1;
       this.scrollTop = 0;
+      this.scrollLeft = 0;
       this.scrollHeight = 400;
+      this.scrollWidth = 0;
       this.clientHeight = 400;
+      this.clientWidth = 0;
       this.isConnected = true;
       this.dataset = {};
       this.attributes = {};
@@ -139,6 +142,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
       this.classList = classSet(this._className);
     }
     get children() { return this.childNodes.filter((c) => c.nodeType === 1); }
+    get firstChild() { return this.childNodes[0] || null; }
     get lastChild() { return this.childNodes.at(-1) || null; }
     get textContent() { return nodeText(this); }
     set textContent(v) {
@@ -166,6 +170,11 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
       list.push(cb);
       this._listeners.set(type, list);
     }
+    removeEventListener(type, cb) {
+      const list = this._listeners.get(type);
+      if (!list) return;
+      this._listeners.set(type, list.filter((fn) => fn !== cb));
+    }
     async dispatch(type, init = {}) {
       let prevented = false;
       const ev = {
@@ -174,6 +183,10 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
         currentTarget: this,
         key: init.key || '',
         keyCode: init.keyCode || 0,
+        deltaX: Number(init.deltaX) || 0,
+        deltaY: Number(init.deltaY) || 0,
+        offsetX: Number(init.offsetX) || 0,
+        touches: init.touches || [],
         shiftKey: Boolean(init.shiftKey),
         metaKey: Boolean(init.metaKey),
         ctrlKey: Boolean(init.ctrlKey),
@@ -183,7 +196,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
         preventDefault() { prevented = true; },
         stopPropagation() {},
       };
-      for (const cb of this._listeners.get(type) || []) {
+      for (const cb of [...(this._listeners.get(type) || [])]) {
         await cb(ev);
       }
       return ev;
@@ -208,6 +221,15 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
       }
     }
     appendChild(item) { this.append(item); return item; }
+    insertBefore(item, refNode) {
+      if (!refNode) return this.appendChild(item);
+      if (item.parentElement) item.remove();
+      const idx = this.childNodes.indexOf(refNode);
+      item.parentElement = this;
+      if (idx < 0) this.childNodes.push(item);
+      else this.childNodes.splice(idx, 0, item);
+      return item;
+    }
     replaceChildren(...items) {
       this.childNodes = [];
       this.append(...items);
@@ -341,7 +363,13 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     innerHeight: 820,
     location,
     addEventListener() {},
-    matchMedia() { return { matches: true, addEventListener() {} }; },
+    matchMedia(query = '') {
+      const q = String(query);
+      const matches = q.includes('prefers-reduced-motion')
+        ? Boolean(reducedMotion)
+        : q.includes('dark');
+      return { matches, addEventListener() {} };
+    },
   };
 
   let pendingLongPolls = [];
@@ -1061,4 +1089,333 @@ test('auto-derives human handle without bottom-left footer, orders oldest-to-new
   assert.notEqual(longA, 'you');
   assert.notEqual(longA, 'person');
   assert.notEqual(longA, longB);
+});
+
+test('smooth scrolling glides on new messages, guards intermediate animation frames, cancels immediately on manual upward input, and re-enables at bottom', async () => {
+  const initialView = {
+    swarm: 'passkey-rollout',
+    agents: [{ handle: 'codex', model: 'gpt-5.4', channels: ['#passkeys', '#ops'], last_seen_unix: 100, watching_on_this_server: true }],
+    channels: [
+      {
+        name: '#passkeys',
+        head_seq: 2,
+        positions: [{ handle: 'codex', read_seq: 2, behind: 0, mentioned: false }],
+        pin: null,
+        messages: [
+          { seq: 1, sender: 'codex', sent_at_ms: 1000, text: 'Initial message 1' },
+          { seq: 2, sender: 'codex', sent_at_ms: 2000, text: 'Initial message 2' },
+        ],
+      },
+      {
+        name: '#ops',
+        head_seq: 1,
+        positions: [],
+        pin: null,
+        messages: [{ seq: 1, sender: 'codex', sent_at_ms: 1500, text: 'Ops channel message' }],
+      },
+    ],
+    inboxes: [],
+  };
+
+  const h = createWorkspaceHarness({ initialView });
+  const streamEl = h.byId.get('message-stream');
+  const jumpBtn = h.byId.get('btn-jump-latest');
+  // Configure overflowing scroll geometry BEFORE initial flush and channel switches so
+  // maxScroll > 1, proving initial load and channel switches pass smooth = false.
+  streamEl.scrollHeight = 900;
+  streamEl.clientHeight = 400;
+  streamEl.scrollTop = 0;
+  const scrollCalls = [];
+  let pendingScrollResolvers = [];
+  streamEl.scrollTo = (opts) => {
+    scrollCalls.push(opts);
+    if (opts.behavior === 'auto') {
+      streamEl.scrollTop = opts.top;
+      for (const r of pendingScrollResolvers.splice(0)) r();
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      pendingScrollResolvers.push(resolve);
+    });
+  };
+  await h.flush();
+
+  // 1. Initial load and channel switches jump instantly (scrollTop = scrollHeight, zero smooth scrollTo calls)
+  // even when scrollTop starts at 0 with maxScroll = 500.
+  assert.equal(scrollCalls.length, 0);
+  assert.equal(streamEl.scrollTop, 900);
+  streamEl.scrollTop = 0;
+  await h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#ops"]').click();
+  assert.equal(streamEl.scrollTop, 900);
+  streamEl.scrollTop = 0;
+  await h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#passkeys"]').click();
+  assert.equal(scrollCalls.length, 0, 'switching channels must jump instantly without smooth animation');
+  assert.equal(streamEl.scrollTop, 900);
+
+  // Anchor at bottom with scrollable overflow (scrollHeight = 900, clientHeight = 400, scrollTop = 500).
+  streamEl.scrollTop = 500;
+  await streamEl.dispatch('scroll');
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, true);
+
+  // 2. Sending a message triggers smooth scroll AND polite waiting-row with 3 animated dots.
+  const textarea = h.byId.get('send-text');
+  textarea.value = '@codex Ship atomic GETDEL.';
+  await textarea.dispatch('input');
+  streamEl.scrollHeight = 1150;
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  await h.flush();
+
+  const waitingRow = streamEl.querySelector('.waiting-row');
+  assert.ok(waitingRow);
+  assert.equal(waitingRow.getAttribute('role'), 'status');
+  assert.equal(waitingRow.getAttribute('aria-live'), 'polite');
+  assert.equal(waitingRow.querySelectorAll('.waiting-dot').length, 3);
+  assert.equal(scrollCalls.length, 1);
+  assert.deepEqual({ ...scrollCalls[0] }, { top: 1150, behavior: 'smooth' });
+
+  // 3. Intermediate downward smooth-scroll frames (scrollTop = 560, dist = 190 > 32px) AND an immediate
+  // read_seq poll update keep the in-flight smooth glide active (neither snapping scrollTop nor detaching .waiting-row).
+  streamEl.scrollTop = 560;
+  await streamEl.dispatch('scroll');
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, true);
+  assert.equal(jumpBtn.hidden, true);
+
+  const readPollView = structuredClone(initialView);
+  readPollView.channels[0].head_seq = 100;
+  readPollView.channels[0].positions[0].read_seq = 100;
+  readPollView.channels[0].messages.push(
+    { seq: 100, sender: 'you', human: true, sent_at_ms: 10100, text: '@codex Ship atomic GETDEL.' },
+  );
+  h.pushLiveView(readPollView, '"v-read-mid-glide"');
+  await h.flush();
+  assert.equal(streamEl.scrollTop, 560, 'read_seq poll mid-glide must not snap scrollTop to scrollHeight');
+  assert.equal(scrollCalls.length, 1, 'read_seq poll with unchanged height keeps existing smooth glide running');
+  assert.equal(streamEl.querySelector('.waiting-row'), waitingRow, 'reuses exact .waiting-row DOM node across read_seq poll');
+  assert.equal(waitingRow.classList.contains('is-read'), true);
+
+  // 4. Manual upward wheel input mid-animation halts smooth scroll in place immediately, unpins auto-scroll,
+  // and reveals "↓ Latest".
+  await streamEl.dispatch('wheel', { deltaY: -30 });
+  assert.equal(scrollCalls.at(-1)?.behavior, 'auto', 'manual upward wheel halts in-flight smooth scroll immediately');
+  assert.equal(streamEl.scrollTop, 560);
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, false);
+  assert.equal(jumpBtn.hidden, false);
+  assert.equal(jumpBtn.textContent, '↓ Latest');
+
+  // 5. While unpinned, a new agent reply does NOT scroll the viewport and updates the pill to "↓ New messages".
+  streamEl.scrollHeight = 1350;
+  const viewAfterReply = structuredClone(readPollView);
+  viewAfterReply.channels[0].head_seq = 101;
+  viewAfterReply.channels[0].messages.push(
+    { seq: 101, sender: 'codex', model: 'gpt-5.4', sent_at_ms: 10200, text: 'Shipped and verified.' },
+  );
+  const prevCallCount = scrollCalls.length;
+  h.pushLiveView(viewAfterReply, '"v-reply"');
+  await h.flush();
+  assert.equal(scrollCalls.length, prevCallCount, 'must not smooth-scroll when reader manually scrolled up');
+  assert.equal(streamEl.scrollTop, 560);
+  assert.equal(jumpBtn.textContent, '↓ New messages');
+
+  // 6. Manually scrolling all the way back down (within 32px of bottom: 1350 - 400 = 950) automatically
+  // re-enables auto-scroll and hides the pill, so the next agent message glides smoothly again.
+  streamEl.scrollTop = 940;
+  await streamEl.dispatch('scroll');
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, true);
+  assert.equal(jumpBtn.hidden, true);
+
+  streamEl.scrollHeight = 1520;
+  const viewNext = structuredClone(viewAfterReply);
+  viewNext.channels[0].head_seq = 102;
+  viewNext.channels[0].messages.push({ seq: 102, sender: 'codex', model: 'gpt-5.4', sent_at_ms: 10300, text: 'Race suite passed.' });
+  h.pushLiveView(viewNext, '"v-next"');
+  await h.flush();
+  assert.deepEqual({ ...scrollCalls.at(-1) }, { top: 1520, behavior: 'smooth' });
+
+  // 6b. Revealing an earlier message mid-glide cancels smoothBottomScroll so trailing scroll frames never
+  // re-pin pinnedToBottom, and clicking "↓ Latest" clears .is-selected and smoothly glides back to bottom.
+  h.window.ChorusUI.actions.revealMessage('#passkeys', 2);
+  streamEl.scrollTop = 945; // tiny downward ease-in frame that previously would have re-pinned if smoothBottomScroll stayed active
+  await streamEl.dispatch('scroll');
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, false);
+  assert.equal(jumpBtn.hidden, false);
+  assert.ok(streamEl.querySelector('.message-row.is-selected'));
+
+  streamEl.scrollTop = 300;
+  await jumpBtn.click();
+  assert.equal(streamEl.querySelector('.message-row.is-selected'), null, 'jumpToLatest clears selectedMessage highlight');
+  assert.deepEqual({ ...scrollCalls.at(-1) }, { top: 1520, behavior: 'smooth' });
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, true);
+  assert.equal(jumpBtn.hidden, true);
+
+  // 7. Reduced motion skips smooth behavior and snaps directly.
+  const rm = createWorkspaceHarness({ initialView, reducedMotion: true });
+  const rmStream = rm.byId.get('message-stream');
+  const rmCalls = [];
+  rmStream.scrollTo = (opts) => { rmCalls.push(opts); };
+  await rm.flush();
+  rmStream.scrollHeight = 900;
+  rmStream.clientHeight = 400;
+  rmStream.scrollTop = 500;
+  const rmNext = structuredClone(initialView);
+  rmNext.channels[0].head_seq = 3;
+  rmNext.channels[0].messages.push({ seq: 3, sender: 'codex', sent_at_ms: 3000, text: 'Reduced motion message' });
+  rm.pushLiveView(rmNext, '"v-rm"');
+  await rm.flush();
+  assert.equal(rmCalls.length, 0);
+  assert.equal(rmStream.scrollTop, 900);
+});
+
+test('SVG discussion map renders 120+ turns without truncation, scrolls horizontally with sticky rail and non-overlapping timeline ticks, and honors horizontal scroll unpin/re-pin', async () => {
+  const baseMs = Date.UTC(2026, 10, 28, 16, 0, 0);
+  const senders = ['raphael', 'codex', 'claude'];
+  const messages = Array.from({ length: 120 }, (_, i) => ({
+    seq: i + 1,
+    sender: senders[i % senders.length],
+    human: i % senders.length === 0,
+    model: i % senders.length === 1 ? 'gpt-5.4' : (i % senders.length === 2 ? 'claude-sonnet-4-6' : ''),
+    sent_at_ms: baseMs + i * 30_000,
+    reply_to: i > 0 ? i : undefined,
+    text: i === 0
+      ? 'Goal: Scale passkey verification | @codex auth/service.go | Verify: go test -race ./...'
+      : `Turn ${i + 1} progress update`,
+  }));
+
+  const initialView = {
+    swarm: 'passkey-rollout',
+    agents: [
+      { handle: 'codex', model: 'gpt-5.4', channels: ['#load-test'], last_seen_unix: 100, watching_on_this_server: true },
+      { handle: 'claude', model: 'claude-sonnet-4-6', channels: ['#load-test'], last_seen_unix: 100, watching_on_this_server: true },
+    ],
+    channels: [{
+      name: '#load-test',
+      head_seq: 120,
+      positions: [],
+      pin: messages[0],
+      messages,
+    }],
+    inboxes: [],
+  };
+
+  const h = createWorkspaceHarness({ initialView });
+  const mapEl = h.byId.get('discussion-map');
+  mapEl.clientWidth = 1000;
+  await h.flush();
+
+  assert.equal(mapEl.hidden, false);
+  assert.equal(mapEl.classList.contains('is-scrollable'), true);
+
+  // Sticky left rail keeps participant @handles separate from the horizontally scrolling plot.
+  const railEl = mapEl.querySelector('.map-rail');
+  const scrollerEl = mapEl.querySelector('.map-scroller');
+  assert.ok(railEl && scrollerEl);
+  assert.equal(railEl.querySelectorAll('.map-lane-actor').length, 3);
+  assert.equal(scrollerEl.querySelectorAll('.map-lane-actor').length, 0);
+
+  // All 120 messages render as clickable dots (no 26-message truncation) at >= 28px spacing,
+  // using deterministic plotWidth = 1000 - 132 - 1 = 867px on initial mount.
+  const dots = scrollerEl.querySelectorAll('.map-dot');
+  assert.equal(dots.length, 120);
+  const svgW = Number(scrollerEl.dataset.svgWidth);
+  const plotW = Number(scrollerEl.dataset.plotWidth);
+  assert.equal(plotW, 867);
+  assert.ok(svgW >= 119 * 28 + 36 && svgW > plotW);
+  assert.equal(scrollerEl.scrollLeft, svgW - plotW, 'auto-pins horizontally to newest right edge on load');
+
+  // Roving tabindex keeps only 1 .map-dot in the sequential Tab order while ArrowLeft/Home/End navigate turns.
+  const tabbableDots = dots.filter((d) => d.getAttribute('tabindex') === '0');
+  assert.equal(tabbableDots.length, 1);
+  assert.equal(tabbableDots[0].dataset.focusKey, 'map-dot:#load-test:120');
+  await tabbableDots[0].dispatch('keydown', { key: 'Home' });
+  assert.equal(dots[0].getAttribute('tabindex'), '0');
+  assert.equal(dots[119].getAttribute('tabindex'), '-1');
+  assert.equal(scrollerEl.scrollLeft, 0, 'Home key scrolls horizontally to reveal turn #1');
+  await dots[0].dispatch('keydown', { key: 'End' });
+  assert.equal(dots[119].getAttribute('tabindex'), '0');
+  assert.equal(scrollerEl.scrollLeft, svgW - plotW, 'End key returns horizontally to newest turn');
+
+  // Timeline ticks render in strictly increasing X order with non-overlapping estimated label bounds.
+  const tickLabels = scrollerEl.querySelectorAll('.map-time-label');
+  assert.ok(tickLabels.length >= 15, `expected timeline ticks across 120 turns, got ${tickLabels.length}`);
+  const tickBounds = tickLabels.map((lbl) => {
+    const x = Number(lbl.getAttribute('x'));
+    const anchor = lbl.getAttribute('text-anchor');
+    const w = Math.ceil(lbl.textContent.length * 6.5) + 8;
+    return anchor === 'start'
+      ? { left: x, right: x + w }
+      : anchor === 'end'
+        ? { left: x - w, right: x }
+        : { left: x - w / 2, right: x + w / 2 };
+  });
+  for (let i = 1; i < tickBounds.length; i++) {
+    assert.ok(tickBounds[i].left >= tickBounds[i - 1].right + 16, `timeline labels ${i - 1} and ${i} overlap`);
+  }
+
+  // Panning left manually unpins right-edge auto-scroll so new turn #121 preserves horizontal inspection position.
+  scrollerEl.scrollLeft = 180;
+  await scrollerEl.dispatch('scroll');
+  assert.equal(mapEl.classList.contains('is-scrolled-x'), true);
+
+  const view121 = structuredClone(initialView);
+  view121.channels[0].head_seq = 121;
+  view121.channels[0].messages.push({
+    seq: 121,
+    sender: 'codex',
+    model: 'gpt-5.4',
+    sent_at_ms: baseMs + 120 * 30_000,
+    reply_to: 120,
+    text: 'Turn 121 while inspecting left side of timeline',
+  });
+  h.pushLiveView(view121, '"v-121"');
+  await h.flush();
+  assert.equal(scrollerEl.scrollLeft, 180, 'horizontal scroll position stays put when user scrolled left');
+
+  // Clicking jumpToLatest() also re-pins the SVG map back to the newest right edge smoothly.
+  const mapScrollCalls = [];
+  scrollerEl.scrollTo = (opts) => {
+    mapScrollCalls.push(opts);
+    scrollerEl.scrollLeft = opts.left;
+    return Promise.resolve();
+  };
+  h.window.ChorusUI.actions.jumpToLatest();
+  const maxLeft121 = Number(scrollerEl.dataset.svgWidth) - Number(scrollerEl.dataset.plotWidth);
+  assert.deepEqual({ ...mapScrollCalls.at(-1) }, { left: maxLeft121, behavior: 'smooth' });
+
+  const view122 = structuredClone(view121);
+  view122.channels[0].head_seq = 122;
+  view122.channels[0].messages.push({
+    seq: 122,
+    sender: 'claude',
+    model: 'claude-sonnet-4-6',
+    sent_at_ms: baseMs + 121 * 30_000,
+    reply_to: 121,
+    text: 'Turn 122 after re-pinning right edge',
+  });
+  h.pushLiveView(view122, '"v-122"');
+  await h.flush();
+  const maxLeft122 = Number(scrollerEl.dataset.svgWidth) - Number(scrollerEl.dataset.plotWidth);
+  assert.deepEqual({ ...mapScrollCalls.at(-1) }, { left: maxLeft122, behavior: 'smooth' });
+
+  // Compact 300px multi-day channel omits colliding end timestamp instead of overlapping labels.
+  const compactMultiDay = createWorkspaceHarness({
+    initialView: {
+      swarm: 'passkey-rollout',
+      agents: [{ handle: 'codex', model: 'gpt-5.4', channels: ['#multi'], last_seen_unix: 100, watching_on_this_server: true }],
+      channels: [{
+        name: '#multi',
+        head_seq: 2,
+        positions: [],
+        pin: null,
+        messages: [
+          { seq: 1, sender: 'codex', sent_at_ms: Date.UTC(2026, 10, 28, 22, 45, 0), text: 'Evening check' },
+          { seq: 2, sender: 'codex', sent_at_ms: Date.UTC(2026, 10, 29, 17, 15, 0), text: 'Morning check' },
+        ],
+      }],
+      inboxes: [],
+    },
+  });
+  const compactMap = compactMultiDay.byId.get('discussion-map');
+  compactMap.clientWidth = 300; // availPlotW = max(160, 300 - 96 - 1) = 203px
+  await compactMultiDay.flush();
+  const compactTicks = compactMap.querySelectorAll('.map-time-label');
+  assert.equal(compactTicks.length, 1, '203px multi-day axis omits second 16-char date+time label rather than overlapping');
 });
