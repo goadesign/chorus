@@ -394,13 +394,35 @@
     hellip: "\u2026",
   });
 
-  // render updates the stage header, 1-line Goal bar, side-by-side Plan split
-  // pane, participant details card, and chronological message stream.
+  // mapResizeState tracks ResizeObserver state so #discussion-map redraws
+  // cleanly when the viewport or Plan split pane resizes.
+  const mapResizeState = new WeakMap();
+
+  // svgNode creates an SVG element with string attributes.
+  function svgNode(tag, attrs = {}) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== null && v !== undefined) node.setAttribute(k, String(v));
+    }
+    return node;
+  }
+
+  // mapColorVar maps a participant handle onto its CSS custom property color.
+  function mapColorVar(handle, isHuman) {
+    if (isHuman) return "var(--c-human)";
+    const cls = window.ChorusUI?.agentColorClass ? window.ChorusUI.agentColorClass(handle, "") : "agent-c0";
+    if (cls === "agent-human") return "var(--c-human)";
+    const m = /^agent-c([0-7])$/.exec(cls);
+    return m ? `var(--c${m[1]})` : "var(--accent)";
+  }
+
+  // render updates the single-row stage header, compact SVG discussion map,
+  // side-by-side Plan split pane, participant popover, and flat message stream.
   function render(els, state, actions) {
     if (!state.view) {
-      if (els.goalBarEl) {
-        els.goalBarEl.hidden = true;
-        els.goalBarEl.replaceChildren();
+      if (els.discussionMapEl) {
+        els.discussionMapEl.hidden = true;
+        els.discussionMapEl.replaceChildren();
       }
       if (els.planPaneEl) {
         renderPlanPane(els.planPaneEl, state, actions);
@@ -410,6 +432,7 @@
         if (els.titleEl) els.titleEl.textContent = "Chorus";
         if (els.subtitleEl) {
           els.subtitleEl.textContent = "New workspace";
+          els.subtitleEl.classList.remove("is-plan-summary");
           els.subtitleEl.hidden = false;
         }
         if (els.streamEl) {
@@ -420,6 +443,7 @@
       if (els.titleEl) els.titleEl.textContent = state.activeSwarm || "Chorus";
       if (els.subtitleEl) {
         els.subtitleEl.textContent = state.activeSwarm ? "Connecting…" : "Waiting for workspace";
+        els.subtitleEl.classList.remove("is-plan-summary");
         els.subtitleEl.hidden = false;
       }
       if (els.streamEl) {
@@ -434,19 +458,16 @@
     const allEntries = retainedMessages(state.view);
     const me = personHandle(state);
     const attention = window.ChorusUI?.computeAttention
-      ? window.ChorusUI.computeAttention(state.view, me, state.activeSwarm)
+      ? window.ChorusUI.computeAttention(state.view, me)
       : computeFallbackAttention(state.view, me);
     const unansweredKeys = attention.unansweredKeys || new Set();
-    const forYouKeys = attention.forYouKeys || new Set();
 
-    renderStageHeader(els, state, actions);
-    renderGoalBar(els.goalBarEl, state, actions);
+    renderStageHeader(els, state);
     renderPlanPane(els.planPaneEl, state, actions);
-    renderInspectedAgent(els.detailsEl, state, actions, allEntries);
+    renderDiscussionMap(els.discussionMapEl, state, actions, unansweredKeys);
 
-    const targetEntries = entriesInTarget(state, allEntries, forYouKeys);
+    const targetEntries = entriesInTarget(state, allEntries);
     const visible = targetEntries.filter((entry) => matches(entry, state));
-    const showChannelTag = state.selectedTarget?.kind === "for-you";
 
     const byTarget = new Map();
     for (const entry of allEntries) {
@@ -464,20 +485,16 @@
       byTarget,
       me,
       unansweredKeys,
-      forYouKeys,
-      showChannelTag,
     });
     if (els.streamEl) els.streamEl.dataset.targetSig = nextTargetSig;
 
     if (els.revealSelection && state.selectedMessage) {
       revealSelectedMessage(els.streamEl, state);
-    } else if (state.selectedTarget?.kind === "for-you") {
-      if (scrollEl) {
-        scrollEl.scrollTop = switchedTarget ? 0 : (snapshot?.scrollTop || 0);
-      }
     } else {
       restoreScrollSnapshot(els.streamEl, scrollEl, snapshot, switchedTarget || Boolean(els.forceBottom));
     }
+
+    renderInspectedAgent(els.detailsEl, state, actions, allEntries);
   }
 
   // targetKey builds a stable key for the selected conversation view.
@@ -530,8 +547,7 @@
   // runs standalone inside unit-test harnesses.
   function computeFallbackAttention(view, me) {
     const unansweredKeys = new Set();
-    const forYouKeys = new Set();
-    if (!me || !view) return { unansweredKeys, forYouKeys };
+    if (!me || !view) return { unansweredKeys };
     const isMine = (m) => m.sender.toLowerCase() === me.toLowerCase();
     const asks = (target, text) => {
       if (String(target || "").startsWith("@")) return true;
@@ -556,10 +572,9 @@
           ? window.ChorusUI.mentionsHandle(m, me)
           : [...String(m.text || "").matchAll(/(^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])/g)]
             .some((match) => match[2].toLowerCase() === me.toLowerCase());
-        if (ownSeqs.has(m.reply_to) || ALL_MENTION.test(m.text) || mentionsMe) {
-          const key = `${ch.name}:${m.seq}`;
-          forYouKeys.add(key);
-          if (m.seq > lastMineSeq && asks(ch.name, m.text)) unansweredKeys.add(key);
+        if ((ownSeqs.has(m.reply_to) || ALL_MENTION.test(m.text) || mentionsMe)
+          && m.seq > lastMineSeq && asks(ch.name, m.text)) {
+          unansweredKeys.add(`${ch.name}:${m.seq}`);
         }
       }
     }
@@ -577,18 +592,15 @@
       if (ib.recipient.toLowerCase() !== me.toLowerCase()) continue;
       for (const m of ib.messages || []) {
         if (isMine(m)) continue;
-        const key = `@${ib.recipient}:${m.seq}`;
-        forYouKeys.add(key);
         const repliedAt = lastMineDMByPeer.get(m.sender.toLowerCase()) || 0;
-        if (m.sent_at_ms > repliedAt) unansweredKeys.add(key);
+        if (m.sent_at_ms > repliedAt) unansweredKeys.add(`@${ib.recipient}:${m.seq}`);
       }
     }
-    return { unansweredKeys, forYouKeys };
+    return { unansweredKeys };
   }
 
-  // entriesInTarget filters retained entries to the selected channel, DM pair,
-  // or For You inbox.
-  function entriesInTarget(state, entries, forYouKeys) {
+  // entriesInTarget filters retained entries to the selected channel or DM pair.
+  function entriesInTarget(state, entries) {
     const target = state.selectedTarget;
     if (!target) return entries;
     if (target.kind === "workspace") return [];
@@ -605,9 +617,6 @@
         return `${a}↔${b}` === target.pairKey;
       });
     }
-    if (target.kind === "for-you") {
-      return entries.filter((entry) => forYouKeys.has(coordinate(entry)));
-    }
     return entries;
   }
 
@@ -622,7 +631,8 @@
       .includes(String(state.searchQuery).toLowerCase());
   }
 
-  // renderStageHeader updates the 1-row conversation header and Plan button.
+  // renderStageHeader updates the single conversation header row, folding the
+  // channel's goal headline into #active-subtitle when pinned.
   function renderStageHeader(els, state) {
     const target = state.selectedTarget;
     const channels = state.view.channels || [];
@@ -633,10 +643,10 @@
     if (target?.kind === "channel") {
       title = target.name;
       activeChannel = channels.find((c) => c.name === target.name) || null;
-      subtitle = activeChannel?.topic || "";
-      if (!subtitle && activeChannel) {
-        const count = (activeChannel.positions || []).length;
-        if (count > 0) subtitle = `${count} ${count === 1 ? "member" : "members"}`;
+      if (activeChannel?.pin) {
+        subtitle = cleanPinHeadline(activeChannel.pin.text);
+      } else {
+        subtitle = activeChannel?.topic || "";
       }
     } else if (target?.kind === "dm") {
       title = `@${target.a} ↔ @${target.b}`;
@@ -648,9 +658,6 @@
         const peer = (state.view.agents || []).find((a) => a.handle === peerHandle);
         subtitle = peer?.role || peer?.model || "Direct messages";
       }
-    } else if (target?.kind === "for-you") {
-      title = "For You";
-      subtitle = "Questions, @mentions, replies, and direct messages to you";
     } else {
       const meLower = personHandle(state).toLowerCase();
       const liveAgents = (state.view.agents || []).filter(
@@ -662,7 +669,10 @@
     if (els.titleEl) els.titleEl.textContent = title;
     if (els.subtitleEl) {
       els.subtitleEl.textContent = subtitle;
-      els.subtitleEl.title = subtitle;
+      els.subtitleEl.classList.toggle("is-plan-summary", Boolean(activeChannel?.pin));
+      els.subtitleEl.title = activeChannel?.pin
+        ? `${subtitle} — ${state.planOpen ? "Hide plan" : "View plan"}`
+        : subtitle;
       els.subtitleEl.hidden = !subtitle;
     }
 
@@ -672,38 +682,299 @@
         const open = Boolean(state.planOpen);
         els.planToggleBtn.setAttribute("aria-expanded", String(open));
         els.planToggleBtn.classList.toggle("active", open);
-        els.planToggleBtn.replaceChildren(svgIcon("pin", "icon icon-sm"), "Plan");
+        els.planToggleBtn.textContent = "Plan";
       } else {
         els.planToggleBtn.hidden = true;
       }
     }
   }
 
-  // renderGoalBar shows a slim 1-line clickable Goal summary under the stage
-  // header when viewing a channel with a pin while the Plan split pane is closed.
-  function renderGoalBar(goalBarEl, state, actions) {
-    if (!goalBarEl) return;
+  // renderDiscussionMap draws a compact, scrubber-free SVG overview of the
+  // active channel: one lane per participant and ordinal turn dots connected by
+  // smooth reply curves.
+  function renderDiscussionMap(mapEl, state, actions, unansweredKeys) {
+    if (!mapEl) return;
     const channel = state.selectedTarget?.kind === "channel"
       ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
       : null;
-    if (!channel?.pin || state.planOpen) {
-      goalBarEl.hidden = true;
-      goalBarEl.replaceChildren();
+    const msgs = channel ? (channel.messages || []).slice(-26) : [];
+    if (!channel || msgs.length < 2) {
+      mapEl.hidden = true;
+      mapEl.replaceChildren();
       return;
     }
-    const headline = cleanPinHeadline(channel.pin.text);
-    const btn = element("button", "goal-bar-btn",
-      svgIcon("pin", "icon icon-sm goal-bar-icon"),
-      element("span", "goal-bar-label", "Goal:"),
-      element("span", "goal-bar-text", headline),
-      svgIcon("chevronRight", "icon icon-sm goal-bar-chevron"));
-    btn.type = "button";
-    btn.title = "Open channel plan";
-    btn.setAttribute("aria-label", `Goal: ${headline} — Open channel plan`);
-    btn.dataset.focusKey = `goal-bar:${state.activeSwarm}:${channel.name}`;
-    btn.addEventListener("click", () => actions.togglePlan?.(true));
-    goalBarEl.hidden = false;
-    replaceKeepingFocus(goalBarEl, [btn]);
+
+    mapEl.hidden = false;
+    let obsEntry = mapResizeState.get(mapEl);
+    if (!obsEntry) {
+      obsEntry = { state, actions, unansweredKeys, lastWidth: 0, rafId: 0 };
+      mapResizeState.set(mapEl, obsEntry);
+      if (typeof ResizeObserver === "function") {
+        const schedule = typeof requestAnimationFrame === "function"
+          ? requestAnimationFrame
+          : (fn) => setTimeout(fn, 0);
+        const ro = new ResizeObserver(() => {
+          const cur = mapResizeState.get(mapEl);
+          if (!cur || mapEl.hidden || cur.rafId) return;
+          cur.rafId = schedule(() => {
+            cur.rafId = 0;
+            if (mapEl.hidden) return;
+            const w = Math.round(mapEl.clientWidth || 0);
+            if (w > 0 && w !== cur.lastWidth) {
+              renderDiscussionMap(mapEl, cur.state, cur.actions, cur.unansweredKeys);
+              if (cur.state?.pinnedToBottom) {
+                const scroller = document.getElementById("message-stream");
+                if (scroller) scroller.scrollTop = scroller.scrollHeight;
+              }
+            }
+          });
+        });
+        ro.observe(mapEl);
+      }
+    } else {
+      obsEntry.state = state;
+      obsEntry.actions = actions;
+      obsEntry.unansweredKeys = unansweredKeys;
+    }
+
+    const laneMap = new Map();
+    const regByHandle = new Map((state.view?.agents || []).map((a) => [a.handle, a]));
+    const ensureLane = (handle, humanHint = false, modelHint = "") => {
+      if (!handle || laneMap.has(handle)) return;
+      const reg = regByHandle.get(handle);
+      const isHuman = Boolean(humanHint || reg?.model === "human");
+      const model = reg?.model || modelHint || "";
+      laneMap.set(handle, { handle, isHuman, model });
+    };
+
+    for (const m of msgs) {
+      if (isFromHumanMessage(m)) ensureLane(m.sender, true, m.model);
+    }
+    for (const m of msgs) {
+      ensureLane(m.sender, isFromHumanMessage(m), m.model);
+    }
+    for (const p of channel.positions || []) {
+      ensureLane(p.handle, false, "");
+    }
+
+    const lanes = [...laneMap.values()];
+    if (lanes.length === 0) {
+      mapEl.hidden = true;
+      mapEl.replaceChildren();
+      return;
+    }
+
+    const measuredW = Math.round(mapEl.clientWidth || 0);
+    const width = Math.max(300, measuredW || ((window.innerWidth || 1280) - 248));
+    obsEntry.lastWidth = measuredW || width;
+    const compact = width < 520;
+    const padX = compact ? 10 : 20;
+    const labelW = compact ? 96 : 132;
+    const plotX0 = labelW + 14;
+    const plotX1 = width - padX - 14;
+    const plotW = Math.max(60, plotX1 - plotX0);
+    const laneH = compact ? 25 : 26;
+    const padY = 8;
+    const height = padY * 2 + lanes.length * laneH;
+
+    const svg = svgNode("svg", {
+      class: "map-svg",
+      viewBox: `0 0 ${width} ${height}`,
+      width: String(width),
+      height: String(height),
+    });
+
+    const clipId = "map-gutter-clip";
+    const defs = svgNode("defs");
+    const clip = svgNode("clipPath", { id: clipId });
+    clip.appendChild(svgNode("rect", { x: "0", y: "0", width: String(labelW - 4), height: String(height) }));
+    defs.appendChild(clip);
+    svg.appendChild(defs);
+
+    const laneY = new Map();
+    lanes.forEach((lane, i) => {
+      const y = padY + i * laneH + laneH / 2;
+      laneY.set(lane.handle, y);
+      const color = mapColorVar(lane.handle, lane.isHuman);
+
+      svg.appendChild(svgNode("line", {
+        class: "map-lane-line",
+        x1: String(plotX0),
+        x2: String(plotX1),
+        y1: String(y),
+        y2: String(y),
+      }));
+
+      const actorG = svgNode("g", {
+        class: "map-lane-actor",
+        role: "button",
+        tabindex: "0",
+        "aria-label": `Participant @${lane.handle}`,
+        "clip-path": `url(#${clipId})`,
+      });
+      actorG.dataset.focusKey = `map-lane:${lane.handle}`;
+      actorG.appendChild(svgNode("rect", {
+        x: String(padX - 4),
+        y: (y - 12.5).toFixed(1),
+        width: String(Math.max(48, labelW - padX)),
+        height: "25",
+        fill: "transparent",
+      }));
+
+      const identity = window.ChorusUI?.resolveIdentity
+        ? window.ChorusUI.resolveIdentity(lane.handle, lane.model, lane.isHuman)
+        : null;
+      const iconCx = padX + 8;
+      if (identity?.iconUrl && !lane.isHuman) {
+        const isOpenAI = identity.provider === "openai";
+        const sz = isOpenAI ? 18 : 13;
+        const img = svgNode("image", {
+          href: identity.iconUrl,
+          x: String(iconCx - sz / 2),
+          y: String(y - sz / 2),
+          width: String(sz),
+          height: String(sz),
+          class: isOpenAI ? "map-brand-icon is-openai-mark" : "map-brand-icon",
+        });
+        actorG.appendChild(img);
+      } else {
+        actorG.appendChild(svgNode("circle", {
+          cx: String(iconCx),
+          cy: String(y),
+          r: "4.5",
+          fill: color,
+          "fill-opacity": "0.85",
+        }));
+      }
+
+      const labelText = svgNode("text", {
+        class: "map-lane-label",
+        x: String(iconCx + 11),
+        y: String(y + 4),
+        fill: lane.isHuman ? color : "var(--text-secondary)",
+      });
+      labelText.textContent = `@${lane.handle}`;
+      actorG.appendChild(labelText);
+
+      const onInspect = (ev) => {
+        ev.stopPropagation();
+        actions.inspectAgent?.(lane.handle, actorG);
+      };
+      actorG.addEventListener("click", onInspect);
+      actorG.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          onInspect(ev);
+        }
+      });
+      svg.appendChild(actorG);
+    });
+
+    const xOf = (idx) => msgs.length === 1
+      ? plotX0 + plotW / 2
+      : plotX0 + (idx / (msgs.length - 1)) * plotW;
+
+    const idxBySeq = new Map();
+    msgs.forEach((m, idx) => idxBySeq.set(m.seq, idx));
+
+    // Smooth S-curves connecting each reply (or direct @mention handoff) to its parent turn.
+    msgs.forEach((m, idx) => {
+      let parentIdx = m.reply_to ? idxBySeq.get(m.reply_to) : undefined;
+      if (parentIdx === undefined && idx > 0 && !(channel.pin && channel.pin.seq === m.seq)) {
+        const prev = msgs[idx - 1];
+        if (prev.sender !== m.sender && window.ChorusUI?.mentionsHandle?.(prev, m.sender)) {
+          parentIdx = idx - 1;
+        }
+      }
+      if (parentIdx === undefined || parentIdx === idx) return;
+      const parent = msgs[parentIdx];
+      const ya = laneY.get(parent.sender);
+      const yb = laneY.get(m.sender);
+      if (ya === undefined || yb === undefined) return;
+      const xa = xOf(parentIdx);
+      const xb = xOf(idx);
+      const dimmed = Boolean(state.searchQuery)
+        && (!matches({ target: channel.name, message: parent }, state)
+          || !matches({ target: channel.name, message: m }, state));
+      const d = ya === yb
+        ? `M${xa.toFixed(1)},${ya} C${xa.toFixed(1)},${(ya - 10).toFixed(1)} ${xb.toFixed(1)},${(yb - 10).toFixed(1)} ${xb.toFixed(1)},${yb}`
+        : `M${xa.toFixed(1)},${ya} C${((xa + xb) / 2).toFixed(1)},${ya} ${((xa + xb) / 2).toFixed(1)},${yb} ${xb.toFixed(1)},${yb}`;
+      svg.appendChild(svgNode("path", {
+        class: `map-arc${dimmed ? " is-dim" : ""}`,
+        d,
+        stroke: mapColorVar(m.sender, isFromHumanMessage(m)),
+      }));
+    });
+
+    // Message dots (click or Enter jumps straight to that message below).
+    msgs.forEach((m, idx) => {
+      const y = laneY.get(m.sender);
+      if (y === undefined) return;
+      const cx = xOf(idx);
+      const coord = `${channel.name}:${m.seq}`;
+      const isSel = state.selectedMessage?.target === channel.name && state.selectedMessage.seq === m.seq;
+      const isPendingQ = unansweredKeys.has(coord);
+      const isPin = channel.pin?.seq === m.seq;
+      const dimmed = Boolean(state.searchQuery) && !matches({ target: channel.name, message: m }, state);
+      const color = mapColorVar(m.sender, isFromHumanMessage(m));
+
+      if (isPendingQ || isSel) {
+        svg.appendChild(svgNode("circle", {
+          class: isPendingQ ? "map-dot-halo is-attention" : "map-dot-halo",
+          cx: cx.toFixed(1),
+          cy: String(y),
+          r: "8.5",
+        }));
+      }
+
+      const dot = svgNode("g", {
+        class: `map-dot${dimmed ? " is-dim" : ""}`,
+        role: "button",
+        tabindex: "0",
+        "aria-label": `@${m.sender}: ${stripInlineMarkdown(m.text).slice(0, 80)}`,
+      });
+      dot.dataset.focusKey = `map-dot:${coord}`;
+      dot.appendChild(svgNode("circle", {
+        class: "map-dot-hit",
+        cx: cx.toFixed(1),
+        cy: String(y),
+        r: "12.5",
+        fill: "transparent",
+      }));
+      dot.appendChild(svgNode("circle", {
+        class: "map-dot-core",
+        cx: cx.toFixed(1),
+        cy: String(y),
+        r: isSel || isPendingQ ? "5.5" : "4.2",
+        fill: isPin ? "var(--bg-canvas)" : color,
+        stroke: color,
+        "stroke-width": isPin ? "2.2" : "1.5",
+      }));
+      const tooltip = svgNode("title");
+      tooltip.textContent = isPin
+        ? `Pinned plan by @${m.sender} — ${cleanPinHeadline(m.text)}`
+        : `@${m.sender} (${clock(m.sent_at_ms)}) — ${stripInlineMarkdown(m.text).slice(0, 120)}`;
+      dot.appendChild(tooltip);
+
+      const activate = (ev) => {
+        ev.stopPropagation();
+        if (isPin) {
+          actions.togglePlan?.(true);
+        } else {
+          actions.revealMessage?.(channel.name, m.seq);
+        }
+      };
+      dot.addEventListener("click", activate);
+      dot.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          activate(ev);
+        }
+      });
+      svg.appendChild(dot);
+    });
+
+    replaceKeepingFocus(mapEl, [svg]);
   }
 
   // renderPlanPane populates the read-only right-side Plan split pane (or sheet
@@ -789,65 +1060,93 @@
     return stripInlineMarkdown(goal?.value || text).replace(/^\s*Goal\s*:\s*/i, "") || "Channel plan";
   }
 
-  // pinClauses extracts structured Goal / Owners / Verify sections separated by
-  // " | " before recognized section headers so pipes inside Markdown tables or
-  // code blocks do not break structured parsing.
+  // pinClauses extracts structured Goal / Owners / Verify sections from both
+  // explicit "Goal: ... | Owners: ... | Verify: ..." pins (preserving pipes inside
+  // embedded GFM tables and Verify commands) and SKILL.md's single-line
+  // pipe-separated slice boards ("Goal: ... | @agent file | ... | Verify: ...").
   function pinClauses(text) {
     const raw = String(text || "").trim();
     if (!/^\s*(Goal|Owners|Verify)\s*:/i.test(raw)) return [];
-    const segments = raw.split(/\s+\|\s+(?=(?:Goal|Owners|Verify)\s*:)/i);
-    if (segments.length < 2) return [];
-    const clauses = [];
-    for (const segment of segments) {
-      const match = /^\s*(Goal|Owners|Verify)\s*:\s*([\s\S]+)$/i.exec(segment);
-      if (!match) return [];
-      clauses.push({ key: match[1], value: match[2].trim() });
+    if (/\s+\|\s+Owners\s*:/i.test(raw) || /^\s*Owners\s*:/i.test(raw)) {
+      const segments = raw.split(/\s+\|\s+(?=(?:Goal|Owners|Verify)\s*:)/i);
+      if (segments.length >= 2) {
+        const out = [];
+        for (const segment of segments) {
+          const match = /^\s*(Goal|Owners|Verify)\s*:\s*([\s\S]+)$/i.exec(segment);
+          if (!match || /^\|\s*(?:\r?\n|$)/.test(match[2])) break;
+          out.push({ key: match[1], value: match[2].trim() });
+        }
+        if (out.length === segments.length) return out;
+      }
     }
-    return clauses;
+    if (raw.includes("\n") || !/^\s*Goal\s*:/i.test(raw)) return [];
+    const codeRanges = inlineCodeRanges(raw);
+    const parts = [];
+    let start = 0;
+    const sepRe = /[ \t]+\|[ \t]+/g;
+    let sepMatch;
+    while ((sepMatch = sepRe.exec(raw)) !== null) {
+      const pipeIdx = sepMatch.index + sepMatch[0].indexOf("|");
+      if (insideRanges(pipeIdx, codeRanges)) continue;
+      let slashes = 0;
+      for (let j = pipeIdx - 1; j >= 0 && raw[j] === "\\"; j--) slashes++;
+      if (slashes % 2 === 1) continue;
+      parts.push(raw.slice(start, sepMatch.index));
+      start = sepMatch.index + sepMatch[0].length;
+    }
+    parts.push(raw.slice(start));
+    if (parts.length < 2) return [];
+
+    const clauses = [];
+    const taskSlices = [];
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const goalMatch = /^\s*Goal\s*:\s*(.+)$/i.exec(part);
+      const verifyMatch = /^\s*Verify\s*:\s*(.+)$/i.exec(part);
+      const ownersMatch = /^\s*Owners\s*:\s*(.+)$/i.exec(part);
+      if (goalMatch) {
+        clauses.push({ key: "Goal", value: goalMatch[1].trim() });
+      } else if (verifyMatch) {
+        const verifyParts = [verifyMatch[1].trim()];
+        while (i + 1 < parts.length && !/^\s*(?:Goal|Owners|Verify)\s*:/i.test(parts[i + 1])) {
+          i++;
+          verifyParts.push(parts[i].trim());
+        }
+        clauses.push({ key: "Verify", value: verifyParts.join(" | ") });
+      } else if (ownersMatch) {
+        taskSlices.push(ownersMatch[1].trim());
+      } else if (part.trim()) {
+        taskSlices.push(`- ${part.trim()}`);
+      }
+    }
+    if (taskSlices.length > 0) {
+      const verifyIdx = clauses.findIndex((c) => c.key.toLowerCase() === "verify");
+      const ownersClause = { key: "Owners", value: taskSlices.join("\n") };
+      if (verifyIdx >= 0) clauses.splice(verifyIdx, 0, ownersClause);
+      else clauses.push(ownersClause);
+    }
+    return clauses.length >= 2 ? clauses : [];
   }
 
-  // renderStreamMessages renders chronological messages, a cold-start kickoff
-  // card when empty, and an inline waiting indicator after a human send.
+  // renderStreamMessages renders flat chronological message rows, a cold-start
+  // kickoff card when empty, and an inline waiting indicator after a human send.
   function renderStreamMessages(root, entries, targetEntries, state, actions, ctx) {
     if (!root) return;
     const openMdDetails = captureOpenMdDetails(root);
     const nodes = [];
 
     if (entries.length === 0) {
-      if (targetEntries.length === 0 && state.selectedTarget?.kind !== "for-you") {
+      if (targetEntries.length === 0) {
         nodes.push(renderColdStart(state, actions));
-      } else if (targetEntries.length === 0 && state.selectedTarget?.kind === "for-you") {
-        nodes.push(empty("All caught up",
-          "Questions, @mentions, replies to your messages, and direct messages to you appear here."));
       } else {
         nodes.push(empty("No matching messages",
-          "Clear the search box to view the full conversation."));
-      }
-    } else if (state.selectedTarget?.kind === "for-you") {
-      const needsReplyEntries = entries
-        .filter((e) => ctx.unansweredKeys.has(coordinate(e)))
-        .slice()
-        .reverse();
-      const recentEntries = entries
-        .filter((e) => !ctx.unansweredKeys.has(coordinate(e)))
-        .slice()
-        .reverse();
-      if (needsReplyEntries.length > 0) {
-        nodes.push(element("h2", "for-you-section-heading", `Needs your reply (${needsReplyEntries.length})`));
-        for (const entry of needsReplyEntries) {
-          nodes.push(renderMessageRow(entry, state, actions, ctx, openMdDetails));
-        }
-      }
-      if (recentEntries.length > 0) {
-        nodes.push(element("h2", "for-you-section-heading", "Recent mentions & replies"));
-        for (const entry of recentEntries) {
-          nodes.push(renderMessageRow(entry, state, actions, ctx, openMdDetails));
-        }
+          "Clear the filter box to view the full conversation."));
       }
     } else {
-      for (const entry of entries) {
-        nodes.push(renderMessageRow(entry, state, actions, ctx, openMdDetails));
-      }
+      entries.forEach((entry, idx) => {
+        const prevEntry = idx > 0 ? entries[idx - 1] : null;
+        nodes.push(renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails));
+      });
       const waiting = renderWaitingRow(state, entries, ctx.me);
       if (waiting) nodes.push(waiting);
     }
@@ -902,15 +1201,13 @@
     return card;
   }
 
-  // renderMessageRow builds one chronological message row with author badge,
-  // optional 1-line parent quote, full GFM body (clamped only past 28 lines),
-  // hover/focus actions, and a prominent Reply prompt when awaiting user input.
-  function renderMessageRow(entry, state, actions, ctx, openMdDetails) {
+  // renderMessageRow builds a flat, borderless message row with @sender, time,
+  // non-adjacent 1-line reply link, and calm typography without badge clutter.
+  function renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails) {
     const message = entry.message;
     const key = coordinate(entry);
     const fromHuman = isFromHumanMessage(message);
     const isMine = Boolean(ctx.me) && message.sender.toLowerCase() === ctx.me.toLowerCase();
-    const isForYou = !isMine && ctx.forYouKeys.has(key);
     const needsReply = !isMine && ctx.unansweredKeys.has(key);
     const isSelected = selected(entry, state);
     const activePinSeq = entry.target.startsWith("#")
@@ -919,18 +1216,19 @@
     const isPinned = activePinSeq === message.seq;
     const rawText = String(message.text || "");
 
-    // Collapse structured Goal/Owners/Verify channel plan manifests into a
-    // 1-line milestone row in the channel stream so the task board is not
-    // duplicated alongside the Goal bar and Plan split pane.
+    // Collapse structured channel plan manifests into a quiet 1-line caption
+    // (the goal headline and Plan button already live in the stage header).
     if (isPinned && state.selectedTarget?.kind === "channel" && pinClauses(rawText).length > 0) {
       const planArticle = element("article", `message-row is-plan-event${isSelected ? " is-selected" : ""}`);
       planArticle.dataset.messageKey = key;
-      const openBtn = actionButton("Open plan", `open-plan-event:${key}`, () => actions.togglePlan?.(true));
+      const openBtn = element("button", "plan-event-btn", state.planOpen ? "Hide plan" : "View plan");
+      openBtn.type = "button";
+      openBtn.dataset.focusKey = `open-plan-event:${key}`;
+      openBtn.addEventListener("click", () => actions.togglePlan?.());
       planArticle.append(
         element("div", "plan-event-line",
-          svgIcon("pin", "icon icon-sm goal-bar-icon"),
-          handleBadgeNode(message.sender, state, "", fromHuman, message.model),
-          element("span", "plan-event-summary", `pinned the channel plan — ${cleanPinHeadline(rawText)}`),
+          element("span", `plan-event-author ${senderColorClass(message.sender, state, fromHuman)}`.trim(), `@${message.sender}`),
+          element("span", "plan-event-summary", "pinned the channel plan"),
           openBtn)
       );
       return planArticle;
@@ -938,7 +1236,6 @@
 
     const classes = ["message-row"];
     if (fromHuman) classes.push("is-human-message");
-    if (isForYou) classes.push("is-for-you");
     if (needsReply) classes.push("is-unanswered");
     if (isSelected) classes.push("is-selected");
 
@@ -948,81 +1245,39 @@
     const avatar = avatarNode(message.sender, state, message.model || "", fromHuman);
     const main = element("div", "message-main");
 
-    // Header: clickable @sender + human/model tag + optional channel chip + time + actions
     const senderColor = senderColorClass(message.sender, state, fromHuman);
     const senderBtn = element("button", `message-sender-btn ${senderColor}`.trim(), `@${message.sender}`);
     senderBtn.type = "button";
     senderBtn.dataset.focusKey = `sender:${key}`;
     senderBtn.addEventListener("click", (ev) => actions.inspectAgent?.(message.sender, ev.currentTarget));
 
-    const metaLeft = element("div", "message-meta", senderBtn);
-    if (fromHuman) {
-      metaLeft.append(element("span", "role-pill is-you",
-        message.sender.toLowerCase() === ctx.me.toLowerCase() ? "You" : "User"));
-    } else {
-      const modelLabel = compactModelName(message.model || declaredModelFor(message.sender, state));
-      if (modelLabel) {
-        const mp = element("span", "model-pill", modelLabel);
-        mp.title = message.model || modelLabel;
-        metaLeft.append(mp);
-      }
-    }
-
-    const replyPeer = isMine ? entry.target.slice(1) : message.sender;
-
-    if (ctx.showChannelTag) {
-      if (entry.target.startsWith("#")) {
-        const chBtn = element("button", "target-chip", `in ${entry.target}`);
-        chBtn.type = "button";
-        chBtn.dataset.focusKey = `ch-jump:${key}`;
-        chBtn.addEventListener("click", () => actions.selectTarget?.({ kind: "channel", name: entry.target }));
-        metaLeft.append(chBtn);
-      } else {
-        const dmBtn = element("button", "target-chip", "direct message");
-        dmBtn.type = "button";
-        dmBtn.dataset.focusKey = `dm-jump:${key}`;
-        dmBtn.addEventListener("click", () => actions.composeDM?.(replyPeer));
-        metaLeft.append(dmBtn);
-      }
-    }
-
-    if (isPinned) {
-      const pinBadge = element("button", "pinned-badge", svgIcon("pin", "icon icon-xs"), "Pinned plan");
-      pinBadge.type = "button";
-      pinBadge.dataset.focusKey = `open-pin:${key}`;
-      pinBadge.addEventListener("click", () => actions.togglePlan?.(true));
-      metaLeft.append(pinBadge);
-    }
-
-    if (needsReply) {
-      metaLeft.append(element("span", "needs-reply-pill", "Needs reply"));
-    } else if (isForYou) {
-      metaLeft.append(element("span", "mention-you-pill", "Mentioned you"));
-    }
-
     const timeEl = element("time", "message-time", clock(message.sent_at_ms));
     timeEl.dateTime = new Date(message.sent_at_ms).toISOString();
     timeEl.title = new Date(message.sent_at_ms).toLocaleString();
-    metaLeft.append(timeEl);
 
-    const msgHeader = element("header", "message-header", metaLeft);
-    if (!needsReply) {
-      const rowActions = element("div", "message-actions",
-        actionButton([svgIcon("reply", "icon icon-xs"), "Reply"], `reply:${key}`, () => {
-          if (entry.target.startsWith("#")) {
-            actions.setReplyTo?.(entry.target, message.seq, message.sender, fromHuman, message.model);
-          } else {
-            actions.composeDM?.(replyPeer);
-          }
-        }));
-      msgHeader.append(rowActions);
+    const metaLeft = element("div", "message-meta", senderBtn, timeEl);
+    const replyPeer = isMine ? entry.target.slice(1) : message.sender;
+
+    const rowActions = element("div", "message-actions",
+      actionButton([svgIcon("reply", "icon icon-xs"), "Reply"], `reply:${key}`, () => {
+        if (entry.target.startsWith("#")) {
+          actions.setReplyTo?.(entry.target, message.seq, message.sender, fromHuman, message.model);
+        } else {
+          actions.composeDM?.(replyPeer);
+        }
+      }));
+
+    main.append(element("header", "message-header", metaLeft, rowActions));
+
+    // Only show a 1-line parent reference when replying to an earlier non-adjacent, non-pin message.
+    const isReplyToImmediatePrev = Boolean(
+      prevEntry && prevEntry.target === entry.target && prevEntry.message.seq === message.reply_to
+    );
+    const isReplyToPin = Boolean(activePinSeq && message.reply_to === activePinSeq);
+    if (!isReplyToImmediatePrev && !isReplyToPin) {
+      const parentQuote = renderParentContext(entry, actions, ctx.byTarget, key);
+      if (parentQuote) main.append(parentQuote);
     }
-
-    main.append(msgHeader);
-
-    // Compact 1-line parent quote when replying
-    const parentQuote = renderParentContext(entry, state, actions, ctx.byTarget, key);
-    if (parentQuote) main.append(parentQuote);
 
     // Full Markdown body (clamped only when > LONG_MESSAGE_LINES or LONG_MESSAGE_CHARS)
     const clampKey = `${state.activeSwarm || ""}:${key}`;
@@ -1051,24 +1306,6 @@
           : collapsedLabel;
       });
       main.append(expandBtn);
-    }
-
-    if (needsReply) {
-      const replyBtn = actionButton([svgIcon("reply", "icon icon-xs"), `Reply to @${message.sender}`], `quick-reply:${key}`, () => {
-        if (entry.target.startsWith("#")) {
-          actions.setReplyTo?.(entry.target, message.seq, message.sender, fromHuman, message.model);
-        } else {
-          actions.composeDM?.(replyPeer);
-        }
-      });
-      replyBtn.classList.add("is-primary-reply");
-      const quickBar = element("div", "needs-reply-bar", replyBtn);
-      if (actions.dismissAttention) {
-        quickBar.append(actionButton([svgIcon("check", "icon icon-xs"), "Dismiss"], `dismiss:${key}`, () => {
-          actions.dismissAttention(key);
-        }));
-      }
-      main.append(quickBar);
     }
 
     article.append(avatar, main);
@@ -1114,33 +1351,17 @@
       element("span", "waiting-label", statusLabel));
   }
 
-  // compactModelName shortens verbose cloud ARN paths while keeping clear model names intact.
-  function compactModelName(model) {
-    const raw = String(model || "").trim();
-    if (!raw || raw === "human" || raw === "service") return raw === "service" ? "Service" : "";
-    const slashIdx = raw.lastIndexOf("/");
-    const clean = slashIdx >= 0 && raw.length > 36 ? raw.slice(slashIdx + 1) : raw;
-    return clean.length > 36 ? `${clean.slice(0, 34)}…` : clean;
-  }
-
-  // declaredModelFor returns the live declared model string for handle when registered.
-  function declaredModelFor(handle, state) {
-    const reg = (state.view?.agents || []).find((a) => a.handle === handle);
-    return reg?.model || "";
-  }
-
-  // renderParentContext builds a compact 1-line clickable reference to the
-  // parent message being replied to.
-  function renderParentContext(entry, state, actions, byTarget, keyPrefix) {
+  // renderParentContext builds a borderless, plain-text 1-line reference to an
+  // earlier non-adjacent parent message.
+  function renderParentContext(entry, actions, byTarget, keyPrefix) {
     const message = entry.message;
     if (!message.reply_to) return null;
     if (entry.target.startsWith("#")) {
       const parent = byTarget?.get(entry.target)?.get(message.reply_to);
       if (parent) {
-        const parentFromHuman = isFromHumanMessage(parent.message);
         const btn = element("button", "message-parent-quote",
-          svgIcon("reply", "icon icon-xs"),
-          handleBadgeNode(parent.message.sender, state, "", parentFromHuman, parent.message.model),
+          element("span", "parent-quote-arrow", "↳"),
+          element("span", "parent-quote-sender", `@${parent.message.sender}`),
           element("span", "message-parent-excerpt", formattedPreview(parent.message.text, 0)));
         btn.type = "button";
         btn.dataset.focusKey = `parent:${keyPrefix}`;
@@ -2219,8 +2440,8 @@
     return out;
   }
 
-  // appendTextWithMentions converts @handle tokens in plain text into interactive
-  // participant badges when handle is a known participant.
+  // appendTextWithMentions converts @handle tokens in prose into clean,
+  // pill-free colored links (no repeated inline logos or boxes).
   function appendTextWithMentions(target, text, linkCtx = null) {
     const pattern = /(^|[^a-zA-Z0-9_-])@([a-zA-Z0-9][a-zA-Z0-9_-]{0,31})(?![a-zA-Z0-9_-])/g;
     let lastIndex = 0;
@@ -2231,9 +2452,6 @@
       if (matchStart > lastIndex) target.append(document.createTextNode(text.slice(lastIndex, matchStart)));
       const identity = window.ChorusUI?.resolveIdentity ? window.ChorusUI.resolveIdentity(handle) : null;
       const isKnown = Boolean(identity?.iconUrl || identity?.known);
-      const badge = isKnown && window.ChorusUI?.handleBadge
-        ? window.ChorusUI.handleBadge(handle)
-        : document.createTextNode(`@${handle}`);
       let occurrence = 0;
       if (linkCtx) {
         linkCtx.mentions ??= new Map();
@@ -2242,7 +2460,7 @@
         linkCtx.mentions.set(lower, occurrence + 1);
       }
       if (linkCtx && isKnown && handle.toLowerCase() !== "all") {
-        const btn = element("button", "handle-mention-btn", badge);
+        const btn = element("button", "handle-mention-btn", `@${handle}`);
         btn.type = "button";
         btn.dataset.inspectHandle = handle;
         btn.dataset.focusKey = `${linkCtx.prefix || "md"}:mention:${handle.toLowerCase()}:${occurrence}`;
@@ -2257,7 +2475,7 @@
         });
         target.append(btn);
       } else {
-        target.append(badge);
+        target.append(document.createTextNode(`@${handle}`));
       }
       lastIndex = matchStart + 1 + handle.length;
     }

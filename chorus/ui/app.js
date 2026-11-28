@@ -1,5 +1,5 @@
-// Chorus Studio Workspace Controller (State, ETag Long-Polling, Left Rail,
-// For You Triage, Plan Split Pane, and Context-Locked Composer).
+// Chorus Workspace Controller (State, ETag Long-Polling, Left Rail,
+// Attention Routing, Plan Split Pane, and Context-Locked Composer).
 (() => {
   "use strict";
 
@@ -8,7 +8,7 @@
   // SWARM_HASH_RE validates workspace identifiers in URL location hashes.
   const SWARM_HASH_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
   // TARGET_HASH_RE validates conversation target identifiers in URL location hashes.
-  const TARGET_HASH_RE = /^(?:for-you|#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}|@[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}|dm:[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}↔[a-zA-Z0-9][a-zA-Z0-9_-]{0,31})$/;
+  const TARGET_HASH_RE = /^(?:#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}|@[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}|dm:[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}↔[a-zA-Z0-9][a-zA-Z0-9_-]{0,31})$/;
   // CHAR_COUNTER_THRESHOLD is the Unicode rune count where #char-count becomes visible.
   const CHAR_COUNTER_THRESHOLD = 12000;
   // MAX_MESSAGE_CHARS matches MaxLength(16000) in design/design.go (UTF-8 runes).
@@ -27,13 +27,13 @@
     // selectedTarget:
     //   { kind: "channel", name: "#passkeys" }
     //   { kind: "dm", pairKey: "claude↔codex", a: "claude", b: "codex" }
-    //   { kind: "for-you" }
     //   { kind: "workspace" }
     selectedTarget: null,
     selectedMessage: null, // null | { target, seq }
     planOpen: false,
     mobileNavOpen: false,
     identityOpen: false,
+    searchOpen: false,
     searchQuery: "",
     replyTo: null, // null | { target, seq, sender, human, model, excerpt }
     awaiting: null, // null | { swarm, handle, sentKey, sentAtMs }
@@ -52,9 +52,7 @@
     pin: ["M12 17v5", "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 1-1V4a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1 1 1 0 0 1 1 1z"],
     check: ["M20 6 9 17l-5-5"],
     copy: ["M8 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-2", "M16 4h2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"],
-    inbox: ["M22 12h-6l-2 3h-4l-2-3H2", "M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"],
     hash: ["M4 9h16", "M4 15h16", "M10 3 8 21", "M16 3l-2 18"],
-    chevronRight: ["m9 18 6-6-6-6"],
   };
 
   // brandIconCache caches embedded brand icons as data: URIs so Cache-Control:
@@ -344,20 +342,6 @@
       .includes(String(query).toLowerCase());
   }
 
-  // dismissedAttentionKeys reads the set of "target:seq" coordinates that the
-  // person explicitly dismissed from Needs reply in this workspace.
-  function dismissedAttentionKeys(swarm, me) {
-    if (!swarm || !me) return new Set();
-    try {
-      const raw = localStorage.getItem(`chorus_ack:${swarm}:${me.toLowerCase()}`);
-      if (!raw) return new Set();
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
-    } catch {
-      return new Set();
-    }
-  }
-
   // messageAsksForReply distinguishes blocking questions, decision requests, and
   // direct messages from informational @mention status updates.
   function messageAsksForReply(target, text) {
@@ -369,19 +353,17 @@
     return /\b(?:needs?\s+(?:your\s+)?(?:decision|input|approval|sign-?off|review)|blocking\s+on|blocked\s+on|please\s+(?:confirm|approve|choose|decide|advise|let\s+(?:me|us)\s+know)|waiting\s+(?:on|for)\s+@)/i.test(prose);
   }
 
-  // computeAttention summarizes unanswered questions/DMs vs. informational
-  // mentions addressed to the person across channels and direct messages,
-  // excluding the person's own posts and active channel plan manifests.
-  function computeAttention(view, me, swarm = state.activeSwarm) {
+  // computeAttention summarizes unanswered questions and direct messages
+  // addressed to the person across channels and inboxes, excluding the person's
+  // own posts and active channel plan manifests.
+  function computeAttention(view, me) {
     const byChannel = new Map();
     const byDMPair = new Map();
     const incoming = [];
     const unansweredKeys = new Set();
-    const forYouKeys = new Set();
     if (!view || !me) {
-      return { unansweredTotal: 0, byChannel, byDMPair, incoming, unansweredKeys, forYouKeys };
+      return { unansweredTotal: 0, byChannel, byDMPair, incoming, unansweredKeys };
     }
-    const dismissed = dismissedAttentionKeys(swarm || view.swarm || "", me);
     const isMine = (m) => m.sender.toLowerCase() === me.toLowerCase();
 
     for (const ch of view.channels || []) {
@@ -397,15 +379,13 @@
       let newestUnansweredMs = 0;
       for (const m of ch.messages || []) {
         if (isMine(m)) continue;
-        // Channel pinned plan manifests belong in the Goal bar & Plan pane, not For You.
         if (ch.pin && ch.pin.seq === m.seq) continue;
         const addressed = ownSeqs.has(m.reply_to) || ALL_MENTION.test(m.text)
           || mentionsHandle(m, me);
         if (!addressed) continue;
         const key = `${ch.name}:${m.seq}`;
         incoming.push({ target: ch.name, message: m });
-        forYouKeys.add(key);
-        if (m.seq > lastMineSeq && !dismissed.has(key) && messageAsksForReply(ch.name, m.text)) {
+        if (m.seq > lastMineSeq && messageAsksForReply(ch.name, m.text)) {
           unansweredKeys.add(key);
           chUnanswered += 1;
           newestUnansweredMs = Math.max(newestUnansweredMs, m.sent_at_ms);
@@ -431,9 +411,8 @@
         if (isMine(m)) continue;
         const key = `@${ib.recipient}:${m.seq}`;
         incoming.push({ target: `@${ib.recipient}`, message: m });
-        forYouKeys.add(key);
         const repliedAt = lastMineDMByPeer.get(m.sender.toLowerCase()) || 0;
-        if (m.sent_at_ms > repliedAt && !dismissed.has(key)) {
+        if (m.sent_at_ms > repliedAt) {
           unansweredKeys.add(key);
           const [a, b] = m.sender <= ib.recipient ? [m.sender, ib.recipient] : [ib.recipient, m.sender];
           const pairKey = `${a}↔${b}`;
@@ -452,7 +431,7 @@
     for (const v of byChannel.values()) unansweredTotal += v.count;
     for (const v of byDMPair.values()) unansweredTotal += v.count;
     incoming.sort((a, b) => a.message.sent_at_ms - b.message.sent_at_ms || a.message.seq - b.message.seq);
-    return { unansweredTotal, byChannel, byDMPair, incoming, unansweredKeys, forYouKeys };
+    return { unansweredTotal, byChannel, byDMPair, incoming, unansweredKeys };
   }
 
   // readHashState parses validated swarm and target parameters from location.hash.
@@ -472,7 +451,6 @@
     if (state.activeSwarm) params.set("swarm", state.activeSwarm);
     if (state.selectedTarget?.kind === "channel") params.set("target", state.selectedTarget.name);
     else if (state.selectedTarget?.kind === "dm") params.set("target", `dm:${state.selectedTarget.pairKey}`);
-    else if (state.selectedTarget?.kind === "for-you") params.set("target", "for-you");
     const nextHash = params.toString() ? `#${params.toString()}` : "";
     if (nextHash && window.location.hash !== nextHash) {
       history.replaceState(null, "", nextHash);
@@ -498,8 +476,6 @@
   // lands on the channel/DM that needs the user's attention, else has an active
   // pinned plan, else has the most recent message (never blindly alphabetical).
   function resolveTarget(hashTarget, channels, pairedDMs, attention) {
-    const hasConversations = channels.length + pairedDMs.length > 0;
-    if (hashTarget === "for-you" && hasConversations) return { kind: "for-you" };
     if (hashTarget?.startsWith("dm:")) {
       const pairKey = hashTarget.slice(3);
       const found = pairedDMs.find((p) => p.pairKey === pairKey);
@@ -581,7 +557,6 @@
     }
 
     if (state.selectedTarget) {
-      if (state.selectedTarget.kind === "for-you" && hasConversations) return;
       if (state.selectedTarget.kind === "channel") {
         const activeCh = channels.find((c) => c.name === state.selectedTarget.name);
         if (activeCh) {
@@ -638,15 +613,12 @@
   }
 
   // syncComposerUI updates the composer target, placeholder, read-only state
-  // (for For You triage and peer-to-peer agent DMs), and cold-start visibility.
+  // on peer-to-peer agent DMs, and cold-start visibility.
   function syncComposerUI() {
     const dest = composerTarget();
     const hiddenTarget = document.getElementById("send-target");
     if (hiddenTarget) hiddenTarget.value = dest;
 
-    const channels = state.view?.channels || [];
-    const pairedDMs = state.pairedDMs || [];
-    const hasConversations = channels.length + pairedDMs.length > 0;
     const meLower = currentUserHandle().toLowerCase();
     const nonHumanAgents = (state.view?.agents || []).filter(
       (a) => a.model !== "human" && a.handle.toLowerCase() !== meLower
@@ -666,19 +638,14 @@
     }
 
     const peerOnlyDM = !state.replyTo && isPeerOnlyDM(state.selectedTarget);
-    const forYouTriage = !state.replyTo && state.selectedTarget?.kind === "for-you";
-    const isReadonlyView = peerOnlyDM || forYouTriage;
-
     const composerRow = document.getElementById("composer-row");
     const readonlyHint = document.getElementById("composer-readonly-hint");
     if (composerRow && readonlyHint) {
       const hadFocusInside = Boolean(document.activeElement && composerRow.contains(document.activeElement));
-      composerRow.hidden = isReadonlyView;
-      readonlyHint.hidden = !isReadonlyView;
-      if (isReadonlyView) {
-        readonlyHint.textContent = peerOnlyDM
-          ? `Direct messages between @${state.selectedTarget.a} and @${state.selectedTarget.b} · Click Reply on a message or select a channel to post.`
-          : "Click Reply on any message above, or choose a channel on the left to post.";
+      composerRow.hidden = peerOnlyDM;
+      readonlyHint.hidden = !peerOnlyDM;
+      if (peerOnlyDM) {
+        readonlyHint.textContent = `Direct messages between @${state.selectedTarget.a} and @${state.selectedTarget.b} · Click Reply on a message or select a channel to post.`;
         if (hadFocusInside) {
           document.getElementById("active-title")?.focus?.({ preventScroll: true });
         }
@@ -879,21 +846,6 @@
       if (!clean) return;
       window.ChorusStream?.inspectAgent?.(document.getElementById("agent-details"), clean, state, actions, anchorEl);
     },
-
-    // dismissAttention marks a "target:seq" question resolved in localStorage.
-    dismissAttention(coordKey) {
-      const me = effectivePersonHandle();
-      const swarm = state.activeSwarm;
-      if (!coordKey || !me || !swarm) return;
-      const set = dismissedAttentionKeys(swarm, me);
-      set.add(String(coordKey));
-      try {
-        localStorage.setItem(`chorus_ack:${swarm}:${me.toLowerCase()}`, JSON.stringify([...set]));
-      } catch {
-        // Ignore storage quota failures.
-      }
-      renderAll();
-    },
   };
 
   // renderLiveStatus updates the sidebar connection status dot and retry countdown.
@@ -937,7 +889,7 @@
     const newestMs = newestIncoming?.message.sent_at_ms || 0;
 
     // Seed seenMs on first visit so older retained history does not inflate tab badges,
-    // while unanswered questions still appear in For You and channel pills.
+    // while unanswered questions still appear in channel and DM pills.
     if (seenMs === 0 && newestMs > 0 && attention.unansweredTotal === 0) {
       seenMs = newestMs;
       localStorage.setItem(seenKey, String(seenMs));
@@ -946,12 +898,11 @@
     const pageVisible = document.visibilityState === "visible";
     if (pageVisible && newestMs > seenMs) {
       const sel = state.selectedTarget;
-      const viewingAllIncoming = sel?.kind === "for-you";
       const viewingNewestTarget = newestIncoming && (
         (sel?.kind === "channel" && sel.name === newestIncoming.target) ||
         (sel?.kind === "dm" && newestIncoming.target.startsWith("@"))
       );
-      if (viewingAllIncoming || viewingNewestTarget) {
+      if (viewingNewestTarget) {
         seenMs = newestMs;
         localStorage.setItem(seenKey, String(seenMs));
       }
@@ -965,8 +916,8 @@
     return badgeCount;
   }
 
-  // renderSidebar updates the workspace header/picker, search visibility,
-  // For You + channel navigation, live Team roster, Direct Messages, and user bar.
+  // renderSidebar updates the workspace header/picker, search toggle,
+  // channel navigation, Direct Messages, live Team roster, and user bar.
   function renderSidebar(attention) {
     const workspaceBar = document.getElementById("sidebar-workspace-bar");
     const singleLabel = document.getElementById("swarm-single");
@@ -1016,55 +967,47 @@
     const totalMsgs = channels.reduce((n, c) => n + (c.messages?.length || 0), 0)
       + (state.view?.inboxes || []).reduce((n, i) => n + (i.messages?.length || 0), 0);
 
-    // Hide message search filter until messages exist in an active workspace.
+    // Keep message filter tucked behind the header search button or "/" unless active.
+    const canSearch = Boolean(state.view) && totalMsgs > 0;
+    const searchVisible = canSearch && (state.searchOpen || Boolean(state.searchQuery));
+    const toggleSearchBtn = document.getElementById("btn-toggle-search");
+    if (toggleSearchBtn) {
+      toggleSearchBtn.hidden = !canSearch;
+      toggleSearchBtn.setAttribute("aria-expanded", String(searchVisible));
+    }
     const searchBox = document.getElementById("sidebar-search") || document.querySelector(".sidebar-search");
     if (searchBox) {
-      searchBox.hidden = (!state.view || totalMsgs === 0) && !state.searchQuery;
+      const hadFocusInSearch = Boolean(!searchVisible && document.activeElement && searchBox.contains(document.activeElement));
+      searchBox.hidden = !searchVisible;
+      if (hadFocusInSearch) {
+        if (toggleSearchBtn && !toggleSearchBtn.hidden) toggleSearchBtn.focus?.({ preventScroll: true });
+        else document.getElementById("active-title")?.focus?.({ preventScroll: true });
+      }
     }
 
-    // 1. Primary Conversations Nav (For You + Channels; hidden on empty cold-start workspaces)
+    // 1. Channels Nav (hidden when zero channels exist)
     const primaryNav = document.getElementById("primary-nav");
     if (primaryNav) {
-      const showPrimaryNav = Boolean(state.view) && (channels.length > 0 || pairedDMs.length > 0 || totalMsgs > 0);
-      primaryNav.hidden = !showPrimaryNav;
-      if (!showPrimaryNav) {
+      const showChannels = Boolean(state.view) && channels.length > 0;
+      primaryNav.hidden = !showChannels;
+      if (!showChannels) {
         primaryNav.replaceChildren();
       } else {
-        const navItems = [];
-        const forYouActive = state.selectedTarget?.kind === "for-you";
-        const forYouCount = attention.unansweredTotal;
-        navItems.push(
-          el("button", {
-            type: "button",
-            className: `nav-item${forYouActive ? " active" : ""}${forYouCount > 0 ? " has-attention" : ""}`,
-            dataset: { navKey: "for-you" },
-            onClick: () => actions.selectTarget({ kind: "for-you" }),
-          },
-          svgIcon("inbox", "icon icon-sm nav-icon"),
-          el("span", { className: "nav-label" }, "For You"),
-          forYouCount > 0
-            ? el("span", { className: "attention-pill", "aria-label": `${forYouCount} needs reply` }, String(forYouCount))
-            : null)
-        );
-
-        for (const ch of channels) {
+        primaryNav.replaceChildren(...channels.map((ch) => {
           const isActive = state.selectedTarget?.kind === "channel" && state.selectedTarget.name === ch.name;
           const chAttn = attention.byChannel.get(ch.name)?.count || 0;
-          navItems.push(
-            el("button", {
-              type: "button",
-              className: `nav-item${isActive ? " active" : ""}${chAttn > 0 ? " has-attention" : ""}`,
-              dataset: { navKey: `channel:${ch.name}` },
-              onClick: () => actions.selectTarget({ kind: "channel", name: ch.name }),
-            },
-            svgIcon("hash", "icon icon-sm nav-icon"),
-            el("span", { className: "nav-label" }, ch.name.replace(/^#/, "")),
-            chAttn > 0
-              ? el("span", { className: "attention-pill", "aria-label": `${chAttn} needs reply` }, `@${chAttn}`)
-              : null)
-          );
-        }
-        primaryNav.replaceChildren(...navItems);
+          return el("button", {
+            type: "button",
+            className: `nav-item${isActive ? " active" : ""}${chAttn > 0 ? " has-attention" : ""}`,
+            dataset: { navKey: `channel:${ch.name}` },
+            onClick: () => actions.selectTarget({ kind: "channel", name: ch.name }),
+          },
+          svgIcon("hash", "icon icon-sm nav-icon"),
+          el("span", { className: "nav-label" }, ch.name.replace(/^#/, "")),
+          chAttn > 0
+            ? el("span", { className: "attention-pill", "aria-label": `${chAttn} needs reply` }, String(chAttn))
+            : null);
+        }));
       }
     }
 
@@ -1074,14 +1017,10 @@
       mobileDot.hidden = attention.unansweredTotal === 0;
     }
 
-    // 2. Team Roster (non-human registered agents + any other human participants)
+    // 2. Team Roster (quiet status dot + 1-line role without redundant online count or badge text)
     const teamList = document.getElementById("team-list");
-    const teamCount = document.getElementById("team-count");
     const meLower = handle.toLowerCase();
     const rosterAgents = agents.filter((a) => !(a.model === "human" && a.handle.toLowerCase() === meLower));
-    if (teamCount) {
-      teamCount.textContent = rosterAgents.length > 0 ? `${rosterAgents.length} online` : "0 online";
-    }
     if (teamList) {
       if (rosterAgents.length === 0) {
         teamList.replaceChildren(
@@ -1092,10 +1031,10 @@
           const isHuman = ag.model === "human";
           const identity = resolveIdentity(ag.handle, ag.model || "", isHuman);
           const listening = Boolean(ag.watching_on_this_server);
-          const statusLabel = isHuman
-            ? "Human"
+          const statusTitle = isHuman
+            ? "Human participant"
             : listening
-              ? "Listening"
+              ? "Listening for messages"
               : "Connected";
           const statusClass = isHuman ? "is-human" : (listening ? "is-online" : "is-idle");
           const subtitle = ag.role || (ag.model && ag.model !== "human" ? ag.model : "");
@@ -1123,9 +1062,8 @@
             el("span", { className: "team-row-main" },
               el("span", { className: "team-row-top" },
                 el("span", { className: "team-handle" }, `@${ag.handle}`),
-                el("span", { className: `team-status ${statusClass}` },
-                  el("span", { className: "team-status-dot", "aria-hidden": "true" }),
-                  statusLabel)),
+                el("span", { className: `team-status ${statusClass}`, title: statusTitle },
+                  el("span", { className: "team-status-dot", "aria-hidden": "true" }))),
               subtitle ? el("span", { className: "team-role", title: subtitle }, subtitle) : null)));
         }));
       }
@@ -1172,11 +1110,6 @@
     const btn = document.getElementById("btn-jump-latest");
     const streamEl = document.getElementById("message-stream");
     if (!btn || !streamEl) return;
-    if (state.selectedTarget?.kind === "for-you") {
-      btn.hidden = true;
-      streamEl.classList.remove("has-jump-btn");
-      return;
-    }
     const dist = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight;
     state.pinnedToBottom = dist <= 56;
     btn.hidden = dist <= 120;
@@ -1271,7 +1204,7 @@
         {
           scrollEl: streamEl,
           streamEl,
-          goalBarEl: document.getElementById("goal-bar"),
+          discussionMapEl: document.getElementById("discussion-map"),
           planPaneEl: document.getElementById("plan-pane"),
           planToggleBtn: document.getElementById("btn-toggle-plan"),
           detailsEl: document.getElementById("agent-details"),
@@ -1305,7 +1238,7 @@
         });
         if (!res.ok) return null;
         const view = await res.json();
-        const attn = computeAttention(view, me, name);
+        const attn = computeAttention(view, me);
         let latestMs = 0;
         for (const ch of view.channels || []) {
           for (const m of ch.messages || []) latestMs = Math.max(latestMs, m.sent_at_ms || 0);
@@ -1372,6 +1305,10 @@
       state.replyTo = null;
       state.planOpen = false;
       state.awaiting = null;
+      state.searchOpen = false;
+      state.searchQuery = "";
+      const searchEl = document.getElementById("search-input");
+      if (searchEl) searchEl.value = "";
       setComposerFeedback("");
       state.view = null;
       renderAll({ forceBottom: true });
@@ -1603,6 +1540,27 @@
     button.title = label;
   }
 
+  // closeSearch clears any active message filter, hides #sidebar-search, and
+  // restores keyboard focus when focus was inside the filter controls.
+  function closeSearch(restoreFocus = true) {
+    const searchBox = document.getElementById("sidebar-search");
+    const searchInput = document.getElementById("search-input");
+    const toggleBtn = document.getElementById("btn-toggle-search");
+    const hadFocus = Boolean(
+      document.activeElement && (
+        searchBox?.contains?.(document.activeElement) || document.activeElement === toggleBtn
+      )
+    );
+    state.searchOpen = false;
+    state.searchQuery = "";
+    if (searchInput) searchInput.value = "";
+    renderAll();
+    if (restoreFocus && hadFocus) {
+      if (toggleBtn && !toggleBtn.hidden) toggleBtn.focus?.({ preventScroll: true });
+      else document.getElementById("active-title")?.focus?.({ preventScroll: true });
+    }
+  }
+
   // setIdentityPopoverOpen opens or closes #identity-popover, restoring focus
   // to #btn-identity only on explicit keyboard/button dismissal.
   function setIdentityPopoverOpen(next, restoreFocus = true) {
@@ -1660,13 +1618,64 @@
       }
     });
 
-    document.getElementById("search-input")?.addEventListener("input", (e) => {
-      state.searchQuery = e.target.value || "";
+    // Guard against synthetic CDP/automation drivers that dispatch a separate char/input
+    // event for "/" after the shortcut keydown has already focused #search-input.
+    let suppressShortcutSlash = false;
+    let suppressSlashTimer = 0;
+    const clearSlashGuard = () => {
+      suppressShortcutSlash = false;
+      if (suppressSlashTimer) {
+        clearTimeout(suppressSlashTimer);
+        suppressSlashTimer = 0;
+      }
+    };
+    const searchInput = document.getElementById("search-input");
+    document.getElementById("btn-toggle-search")?.addEventListener("click", () => {
+      if (state.searchOpen || state.searchQuery) {
+        closeSearch(true);
+        return;
+      }
+      state.searchOpen = true;
       renderAll();
+      searchInput?.focus();
+    });
+    document.getElementById("btn-clear-search")?.addEventListener("click", () => {
+      closeSearch(true);
+    });
+    searchInput?.addEventListener("blur", clearSlashGuard);
+    searchInput?.addEventListener("beforeinput", (e) => {
+      if (suppressShortcutSlash && e.data === "/") {
+        clearSlashGuard();
+        e.preventDefault();
+      }
+    });
+    searchInput?.addEventListener("input", (e) => {
+      if (suppressShortcutSlash && e.target.value === "/") {
+        clearSlashGuard();
+        e.target.value = "";
+        return;
+      }
+      clearSlashGuard();
+      state.searchQuery = e.target.value || "";
+      if (state.searchQuery) state.searchOpen = true;
+      renderAll();
+    });
+    searchInput?.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeSearch(true);
+      }
     });
 
     document.getElementById("btn-toggle-plan")?.addEventListener("click", () => {
       actions.togglePlan();
+    });
+    document.getElementById("active-subtitle")?.addEventListener("click", () => {
+      const ch = state.selectedTarget?.kind === "channel"
+        ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
+        : null;
+      if (ch?.pin) actions.togglePlan();
     });
 
     document.getElementById("btn-open-sidebar")?.addEventListener("click", () => {
@@ -1739,7 +1748,7 @@
       if (!(e.target instanceof Element)) return;
       const detailsEl = document.getElementById("agent-details");
       const isAgentTrigger = Boolean(
-        e.target.closest("[data-inspect-handle], .message-sender-btn, .team-row-btn")
+        e.target.closest("[data-inspect-handle], .message-sender-btn, .team-row-btn, .map-lane-actor")
       );
       if (detailsEl && !detailsEl.hidden && !detailsEl.contains(e.target) && !isAgentTrigger) {
         window.ChorusStream?.closeAgentDrawer?.(detailsEl, false);
@@ -1754,12 +1763,20 @@
       const tag = document.activeElement?.tagName;
       const inEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || document.activeElement?.isContentEditable;
       if (e.key === "/" && !inEditable && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const toggleBtn = document.getElementById("btn-toggle-search");
         const searchBox = document.getElementById("sidebar-search");
-        if (searchBox?.hidden) return;
+        const totalMsgs = (state.view?.channels || []).reduce((n, c) => n + (c.messages?.length || 0), 0)
+          + (state.view?.inboxes || []).reduce((n, i) => n + (i.messages?.length || 0), 0);
+        if (!state.view || totalMsgs === 0 || (toggleBtn && toggleBtn.hidden && searchBox?.hidden)) return;
         e.preventDefault();
+        clearSlashGuard();
+        suppressShortcutSlash = true;
+        suppressSlashTimer = setTimeout(clearSlashGuard, 150);
+        state.searchOpen = true;
         if ((window.innerWidth || 1280) < 768 && !state.mobileNavOpen) {
           actions.toggleMobileNav(true);
         }
+        renderAll();
         document.getElementById("search-input")?.focus();
         return;
       }
@@ -1780,17 +1797,25 @@
           actions.toggleMobileNav(false);
           return;
         }
+        if (state.searchOpen || state.searchQuery) {
+          e.preventDefault();
+          closeSearch(true);
+          return;
+        }
         if (state.planOpen) {
           e.preventDefault();
           actions.togglePlan(false);
         }
       }
     });
+    document.addEventListener("keyup", (e) => {
+      if (e.key === "/") clearSlashGuard();
+    });
 
     window.addEventListener("resize", () => {
       syncModalOverlays();
       const streamEl = document.getElementById("message-stream");
-      if (streamEl && state.pinnedToBottom && state.selectedTarget?.kind !== "for-you") {
+      if (streamEl && state.pinnedToBottom) {
         streamEl.scrollTop = streamEl.scrollHeight;
       }
       updateJumpLatestButton();

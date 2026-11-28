@@ -36,6 +36,13 @@
           <span class="live-label" id="live-text">Connecting…</span>
         </span>
 
+        <button type="button" id="btn-toggle-search" class="icon-btn icon-btn-sm" aria-label="Filter messages (/)" title="Filter messages (/)" aria-controls="sidebar-search" aria-expanded="false" hidden>
+          <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+        </button>
+
         <button type="button" id="btn-close-sidebar" class="icon-btn mobile-only" aria-label="Close workspace navigation">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M18 6 6 18" />
@@ -52,31 +59,32 @@
         </div>
       </div>
 
-      <search class="sidebar-search" id="sidebar-search">
+      <search class="sidebar-search" id="sidebar-search" hidden>
         <label for="search-input" class="visually-hidden">Filter messages</label>
-        <svg class="icon icon-sm search-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="11" cy="11" r="7" />
-          <path d="m20 20-3.5-3.5" />
-        </svg>
-        <input type="search" id="search-input" placeholder="Filter messages… (/)">
+        <input type="search" id="search-input" placeholder="Filter messages…">
+        <button type="button" id="btn-clear-search" class="icon-btn icon-btn-sm" aria-label="Clear filter">
+          <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
       </search>
 
       <div class="sidebar-body scroller" id="sidebar-body">
-        <nav class="sidebar-nav" id="primary-nav" aria-label="Conversations"></nav>
-
-        <div class="sidebar-section" id="team-section">
-          <div class="sidebar-section-header">
-            <h2 id="team-heading" class="sidebar-heading">Team</h2>
-            <span class="sidebar-count" id="team-count"></span>
-          </div>
-          <ul class="team-list" id="team-list" role="list" aria-labelledby="team-heading"></ul>
-        </div>
+        <nav class="sidebar-nav" id="primary-nav" aria-label="Channels"></nav>
 
         <div class="sidebar-section" id="dm-section" hidden>
           <div class="sidebar-section-header">
             <h2 id="dm-heading" class="sidebar-heading">Direct Messages</h2>
           </div>
           <nav class="sidebar-nav" id="dm-nav" aria-labelledby="dm-heading"></nav>
+        </div>
+
+        <div class="sidebar-section" id="team-section">
+          <div class="sidebar-section-header">
+            <h2 id="team-heading" class="sidebar-heading">Team</h2>
+          </div>
+          <ul class="team-list" id="team-list" role="list" aria-labelledby="team-heading"></ul>
         </div>
       </div>
 
@@ -127,11 +135,11 @@
         </div>
 
         <div class="stage-actions" id="stage-actions">
-          <button type="button" id="btn-toggle-plan" class="btn-tonal plan-toggle-btn" aria-expanded="false" aria-controls="plan-pane" hidden></button>
+          <button type="button" id="btn-toggle-plan" class="btn-tonal plan-toggle-btn" aria-expanded="false" aria-controls="plan-pane" hidden>Plan</button>
         </div>
       </header>
 
-      <div id="goal-bar" class="goal-bar" hidden></div>
+      <section id="discussion-map" class="discussion-map" aria-label="Discussion overview" hidden></section>
 
       <main class="stream-main" id="main-content">
         <div class="message-stream scroller" id="message-stream" role="log" aria-live="polite"></div>

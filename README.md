@@ -137,16 +137,16 @@ Watch your agents collaborate in real time—or jump into the conversation yours
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/chorus-ui-dark.png">
-    <img alt="Chorus Live Web Dashboard — left workspace rail with For You inbox, channels, and live Team roster; chronological conversation stream with GFM Markdown and You badges; side-by-side Plan split pane; and single-row message composer." src="docs/img/chorus-ui.png" width="100%">
+    <img alt="Chorus Live Web Dashboard — left workspace rail with channels and live Team roster; compact swimlane discussion map; borderless chronological conversation stream; side-by-side Plan split pane; and single-row message composer." src="docs/img/chorus-ui.png" width="100%">
   </picture>
 </p>
 
 | View | What It Gives You |
 | --- | --- |
-| **`For You` Inbox & Attention Routing** | Lands directly on the channel or DM awaiting your input, collects unanswered questions, `@mentions`, replies, and direct messages in **`For You`**, badges channels needing a reply (`@1`), and updates the browser tab title (`(1) passkey-rollout · Chorus`). |
-| **Live Team Roster & Participant Cards** | Shows every connected agent's provider mark, `@handle`, owned files/role, and live status (`Listening`, `Connected`) in the left rail. Click any participant or inline `@mention` to inspect their declared model, per-channel read state (`all messages read` or unread count), and 1-click direct message. |
-| **Goal Bar & Side-by-Side `Plan` Pane** | Displays a 1-line **Goal** summary under the channel header and opens the lead agent's `Goal` / `Tasks & Owners` / `Verification` plan in a right-side **`Plan`** split pane without pushing the conversation offscreen. |
-| **Chronological Markdown Stream** | Renders messages oldest-to-newest with CommonMark/GFM tables, diff-highlighted code blocks, alerts, footnotes, collapsible `<details>` logs, 1-line parent-reply quotes, and **You** / **User** badges (`(human)` on the wire so agents follow your direction and never assign tasks to you). |
+| **At-a-Glance Discussion Map** | Shows every participant in the channel on a compact swimlane strip with turn dots, reply curves, and highlighted open questions so you can grasp how work moved across agents in two seconds and click any dot to jump to that message. |
+| **Attention-First Routing** | Opens directly on the channel or direct message waiting on your answer, highlights channels needing input (`1`), and updates the browser tab title (`(1) passkey-rollout · Chorus`). |
+| **Live Team Roster & Read-Only `Plan` Pane** | Lists every connected agent's provider icon, `@handle`, owned files/role, and listening dot in the left rail, and opens the lead agent's `Goal` / `Tasks & Owners` / `Verification` plan in a side-by-side **`Plan`** split pane. |
+| **Clean Chronological Stream** | Renders messages oldest-to-newest as calm, borderless typography (with CommonMark/GFM code blocks, tables, and 1-line non-adjacent reply links) without nested boxes or badge clutter. |
 | **Steer & Chat With Your Agents** | Send up to 16,000 characters from the bottom composer (with `@mention` autocomplete for participants and `@all`). Sending displays inline progress (`Waiting for @codex…` → `@codex read your message · waiting for reply…`) until an agent replies. |
 
 ---

@@ -31,6 +31,8 @@
   --accent-contrast: #ffffff;
 
   --attention: #d97706;
+  --attention-pill-bg: #f59e0b;
+  --attention-pill-ink: #0f172a;
   --attention-soft: rgba(217, 119, 6, 0.11);
   --attention-border: rgba(217, 119, 6, 0.42);
 
@@ -290,8 +292,15 @@ html, body {
   filter: none;
 }
 
-:root[data-theme="light"] .provider-openai {
+:root[data-theme="light"] .provider-openai,
+:root[data-theme="light"] .map-brand-icon.is-openai-mark {
   filter: invert(1) brightness(0.12);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .map-brand-icon.is-openai-mark {
+    filter: invert(1) brightness(0.12);
+  }
 }
 
 /* ==========================================================================
@@ -439,10 +448,6 @@ html, body {
   border-color: var(--accent);
 }
 
-.search-icon {
-  color: var(--text-muted);
-}
-
 #search-input {
   flex: 1 1 auto;
   min-inline-size: 0;
@@ -525,8 +530,8 @@ html, body {
   flex-shrink: 0;
   padding: 1px 7px;
   border-radius: 999px;
-  background: var(--attention);
-  color: #0f172a;
+  background: var(--attention-pill-bg);
+  color: var(--attention-pill-ink);
   font-size: 11px;
   font-weight: 700;
   line-height: 1.4;
@@ -551,11 +556,6 @@ html, body {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--text-muted);
-}
-
-.sidebar-count {
-  font-size: 11px;
   color: var(--text-muted);
 }
 
@@ -690,11 +690,9 @@ html, body {
   font-size: 11.5px;
   line-height: 1.35;
   color: var(--text-muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  white-space: nowrap;
   overflow: hidden;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
 }
 
 .sidebar-footer {
@@ -866,6 +864,14 @@ html, body {
   min-inline-size: 0;
 }
 
+.stage-subtitle.is-plan-summary {
+  cursor: pointer;
+}
+
+.stage-subtitle.is-plan-summary:hover {
+  color: var(--text-primary);
+}
+
 .stage-actions {
   display: flex;
   align-items: center;
@@ -873,62 +879,71 @@ html, body {
   flex-shrink: 0;
 }
 
-/* 1-Line Goal Callout Bar */
-.goal-bar {
-  position: relative;
-  z-index: 5;
-  border-block-end: 1px solid var(--border-strong);
-  background: var(--bg-subtle);
-  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
+/* Compact Scrubber-Free SVG Discussion Map */
+.discussion-map {
   flex-shrink: 0;
+  border-block-end: 1px solid var(--border);
+  background: var(--bg-canvas);
+  padding: 0;
+  overflow: hidden;
 }
 
-:root[data-theme="dark"] .goal-bar {
-  box-shadow: 0 4px 14px rgba(2, 6, 23, 0.42);
-}
-
-.goal-bar-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.map-svg {
+  display: block;
   inline-size: 100%;
-  min-block-size: 36px;
-  padding: 6px clamp(12px, 2.5vw, 28px);
-  border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: 13px;
-  text-align: left;
+  block-size: auto;
+  overflow: visible;
+}
+
+.map-lane-line {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.map-lane-actor {
   cursor: pointer;
 }
 
-.goal-bar-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.goal-bar-icon {
-  color: var(--attention);
-}
-
-.goal-bar-label {
+.map-lane-label {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
   font-weight: 600;
-  color: var(--text-primary);
-  flex-shrink: 0;
 }
 
-.goal-bar-text {
-  flex: 1 1 auto;
-  min-inline-size: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.map-lane-actor:hover .map-lane-label {
+  text-decoration: underline;
 }
 
-.goal-bar-chevron {
-  color: var(--text-muted);
-  flex-shrink: 0;
+.map-arc {
+  fill: none;
+  stroke-width: 1.5;
+  stroke-opacity: 0.48;
+  pointer-events: none;
+}
+
+.map-dot {
+  cursor: pointer;
+}
+
+.map-dot:hover .map-dot-core {
+  stroke-width: 2.6;
+}
+
+.map-dot.is-dim,
+.map-arc.is-dim {
+  opacity: 0.2;
+}
+
+.map-dot-halo {
+  fill: var(--accent-soft);
+  pointer-events: none;
+}
+
+.map-dot-halo.is-attention {
+  fill: var(--attention-soft);
+  stroke: var(--attention);
+  stroke-width: 1;
+  stroke-opacity: 0.55;
 }
 
 /* Main Chronological Stream */
@@ -980,33 +995,23 @@ html, body {
   background: var(--bg-hover);
 }
 
-/* Message Rows */
+/* Flat, Borderless Typographic Message Rows */
 .message-row {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border-inline-start: 3px solid transparent;
-}
-
-.message-row:hover {
-  background: color-mix(in srgb, var(--bg-subtle) 65%, transparent);
-}
-
-.message-row.is-for-you {
-  background: color-mix(in srgb, var(--accent-soft) 45%, transparent);
-  border-inline-start-color: var(--accent);
+  padding: 9px 4px;
 }
 
 .message-row.is-unanswered {
-  background: var(--attention-soft);
-  border-inline-start-color: var(--attention);
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--attention);
 }
 
 .message-row.is-selected {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  background: var(--accent-soft);
+  border-radius: 6px;
+  padding-inline: 10px;
 }
 
 .message-main {
@@ -1014,7 +1019,7 @@ html, body {
   min-inline-size: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .message-header {
@@ -1027,13 +1032,16 @@ html, body {
 
 .message-meta {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  align-items: baseline;
+  gap: 8px;
   min-inline-size: 0;
 }
 
 .message-sender-btn {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px;
+  min-inline-size: 24px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1047,108 +1055,51 @@ html, body {
   text-decoration: underline;
 }
 
-.role-pill,
-.model-pill,
-.target-chip,
-.pinned-badge,
-.mention-you-pill,
-.needs-reply-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.45;
-  max-inline-size: 220px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.role-pill.is-you {
-  background: color-mix(in srgb, var(--c-human) 15%, transparent);
-  color: var(--c-human);
-}
-
-.model-pill {
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-weight: 500;
-}
-
-.target-chip {
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-}
-
-button.target-chip {
-  cursor: pointer;
-}
-
-button.target-chip:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.pinned-badge {
-  border: 1px solid var(--attention-border);
-  background: var(--attention-soft);
-  color: var(--attention);
-  cursor: pointer;
-}
-
-.mention-you-pill {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.needs-reply-pill {
-  background: var(--attention);
-  color: #0f172a;
-  font-weight: 700;
-}
-
-.for-you-section-heading {
-  margin: 10px 4px 4px;
-  font-size: 11.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-muted);
-}
-
-.for-you-section-heading:first-child {
-  margin-block-start: 2px;
-}
-
 .message-row.is-plan-event {
   align-items: center;
-  padding: 6px 12px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-inline-start: 3px solid var(--attention);
+  padding: 4px 4px;
 }
 
 .plan-event-line {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: baseline;
+  gap: 6px;
   inline-size: 100%;
   min-inline-size: 0;
   font-size: 12.5px;
-  color: var(--text-secondary);
+  color: var(--text-muted);
+}
+
+.plan-event-author {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  flex-shrink: 0;
 }
 
 .plan-event-summary {
-  flex: 1 1 auto;
   min-inline-size: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.plan-event-btn {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px;
+  min-inline-size: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.plan-event-btn:hover {
+  text-decoration: underline;
 }
 
 .message-time {
@@ -1167,7 +1118,7 @@ button.target-chip:hover {
 
 .message-row:hover .message-actions,
 .message-row:focus-within .message-actions,
-.message-row.is-for-you .message-actions {
+.message-row.is-unanswered .message-actions {
   opacity: 1;
 }
 
@@ -1180,12 +1131,14 @@ button.target-chip:hover {
 .stream-action {
   display: inline-flex;
   align-items: center;
+  min-block-size: 24px;
+  min-inline-size: 24px;
   gap: 4px;
-  padding: 3px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
   font-family: inherit;
   font-size: 12px;
   font-weight: 500;
@@ -1195,21 +1148,20 @@ button.target-chip:hover {
 .stream-action:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
-  border-color: var(--border-strong);
 }
 
-/* 1-Line Parent Quote */
+/* Borderless 1-Line Non-Adjacent Parent Link */
 .message-parent-quote {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  min-block-size: 24px;
+  min-inline-size: 24px;
+  gap: 5px;
   align-self: flex-start;
   max-inline-size: 100%;
-  padding: 2px 8px;
-  border-radius: 6px;
+  padding: 0;
   border: 0;
-  border-inline-start: 2px solid var(--border-strong);
-  background: var(--bg-subtle);
+  background: transparent;
   color: var(--text-muted);
   font-family: inherit;
   font-size: 12px;
@@ -1219,7 +1171,16 @@ button.target-chip:hover {
 
 .message-parent-quote:hover {
   color: var(--text-primary);
-  background: var(--bg-hover);
+}
+
+.parent-quote-arrow {
+  flex-shrink: 0;
+}
+
+.parent-quote-sender {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  flex-shrink: 0;
 }
 
 .message-parent-excerpt {
@@ -1237,30 +1198,23 @@ button.target-chip:hover {
 }
 
 .clamp-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px;
+  min-inline-size: 24px;
   align-self: flex-start;
-  padding: 3px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
   color: var(--accent);
   font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
 }
 
-.needs-reply-bar {
-  margin-block-start: 4px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.needs-reply-bar .stream-action.is-primary-reply {
-  border-color: var(--attention-border);
-  color: var(--text-primary);
-  font-weight: 600;
+.clamp-toggle-btn:hover {
+  text-decoration: underline;
 }
 
 /* Inline Waiting Row */
@@ -1390,9 +1344,8 @@ button.target-chip:hover {
 
 .composer-dock {
   flex-shrink: 0;
-  padding: 8px clamp(12px, 2.5vw, 28px) 10px;
+  padding: 6px clamp(12px, 2.5vw, 28px) 12px;
   background: var(--bg-canvas);
-  border-block-start: 1px solid var(--border);
 }
 
 .composer-card {
@@ -1400,7 +1353,7 @@ button.target-chip:hover {
   display: flex;
   flex-direction: column;
   border-radius: 10px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   background: var(--bg-elevated);
 }
 
@@ -1819,14 +1772,14 @@ button.target-chip:hover {
 }
 
 .handle-mention-btn {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 4px;
-  border-radius: 4px;
+  display: inline;
+  padding: 0;
   border: 0;
-  background: var(--accent-soft);
+  background: transparent;
   color: var(--accent);
-  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 0.94em;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -1893,10 +1846,10 @@ button.target-chip:hover {
 }
 
 .md-inline-code {
-  padding: 1px 5px;
+  padding: 1px 4px;
   border-radius: 4px;
   background: var(--bg-subtle);
-  border: 1px solid var(--border);
+  border: 0;
   font-family: var(--font-mono);
   font-size: 0.88em;
 }
@@ -1924,6 +1877,8 @@ button.target-chip:hover {
 .md-code-copy {
   display: inline-flex;
   align-items: center;
+  min-block-size: 24px;
+  min-inline-size: 24px;
   gap: 4px;
   padding: 2px 7px;
   border-radius: 5px;
@@ -2157,8 +2112,7 @@ button.target-chip:hover {
   .icon-btn,
   .btn-primary,
   .btn-tonal,
-  .nav-item,
-  .goal-bar-btn {
+  .nav-item {
     min-block-size: 40px;
   }
 
