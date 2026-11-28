@@ -186,24 +186,42 @@ func TestRunStdioRelaysHTTPAndEmbedded(t *testing.T) {
 		assert.NotNil(t, joinResp.Result)
 		assert.NotContains(t, string(joinResp.Result), `"isError":true`)
 
-		// Start a 30s blocking read on id 20, then confirm it actually acquired the
-		// server-side active watch by probing with wait_sec=1.
-		writeFrame(`{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"read","arguments":{"agent":"watcher","wait_sec":30}}}`)
-		watchAcquired := false
-		for probeID := 200; probeID < 220; probeID++ {
-			writeFrame(fmt.Sprintf(
-				`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"read","arguments":{"agent":"watcher","wait_sec":1}}}`,
-				probeID,
-			))
-			probeResp := readFrame()
-			assert.Equal(t, fmt.Sprintf("%d", probeID), string(probeResp.ID))
-			if strings.Contains(string(probeResp.Result), "already has an active watch") {
-				watchAcquired = true
-				break
+		waitWatchingState := func(want bool) {
+			t.Helper()
+			watchDeadline := time.Now().Add(4 * time.Second)
+			for time.Now().Before(watchDeadline) {
+				resp, reqErr := http.Get(srv.URL + "/swarms/stdio-cancel/view?wait=0")
+				if reqErr == nil {
+					var snap struct {
+						Agents []struct {
+							Handle               string `json:"handle"`
+							WatchingOnThisServer bool   `json:"watching_on_this_server"`
+						} `json:"agents"`
+					}
+					decErr := json.NewDecoder(resp.Body).Decode(&snap)
+					_ = resp.Body.Close()
+					if decErr == nil {
+						for _, a := range snap.Agents {
+							if a.Handle == "watcher" && a.WatchingOnThisServer == want {
+								return
+							}
+						}
+					}
+				}
+				time.Sleep(10 * time.Millisecond)
 			}
-			time.Sleep(25 * time.Millisecond)
+			t.Fatalf("timed out waiting for watcher watching_on_this_server=%v", want)
 		}
-		require.True(t, watchAcquired, "blocking read(wait_sec=30) must hold active watch on server")
+
+		// Start a 30s blocking read on id 20, wait until the server records the active
+		// watch on /view so a concurrent probe cannot race ahead of id 20, then confirm
+		// a concurrent read(wait_sec=1) is rejected as already watching.
+		writeFrame(`{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"read","arguments":{"agent":"watcher","wait_sec":30}}}`)
+		waitWatchingState(true)
+		writeFrame(`{"jsonrpc":"2.0","id":200,"method":"tools/call","params":{"name":"read","arguments":{"agent":"watcher","wait_sec":1}}}`)
+		probeResp := readFrame()
+		assert.Equal(t, "200", string(probeResp.ID))
+		assert.Contains(t, string(probeResp.Result), "already has an active watch")
 
 		// Issue ping while id 20 is confirmed blocked to prove non-blocking concurrency.
 		writeFrame(`{"jsonrpc":"2.0","id":21,"method":"ping"}`)
@@ -213,27 +231,15 @@ func TestRunStdioRelaysHTTPAndEmbedded(t *testing.T) {
 
 		// Cancel the blocking read via notifications/cancelled and verify zero error output.
 		writeFrame(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":20,"reason":"user cancelled"}}`)
+		waitWatchingState(false)
 
-		// Probe with wait_sec=1 (which requires acquiring the server watch) until the
-		// cancelled read releases its watch cleanly.
-		var followUp stdioTestResponse
-		watchReleased := false
-		deadline := time.Now().Add(4 * time.Second)
-		for attempt := 0; time.Now().Before(deadline); attempt++ {
-			id := 30 + attempt
-			writeFrame(fmt.Sprintf(
-				`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"read","arguments":{"agent":"watcher","wait_sec":1}}}`,
-				id,
-			))
-			followUp = readFrame()
-			assert.NotEqual(t, "20", string(followUp.ID), "cancelled request must not emit a response")
-			if followUp.Result != nil && !strings.Contains(string(followUp.Result), `"isError":true`) {
-				watchReleased = true
-				break
-			}
-			time.Sleep(25 * time.Millisecond)
-		}
-		assert.True(t, watchReleased, "follow-up blocking read must acquire watch after cancellation")
+		// Verify a follow-up blocking read(wait_sec=1) acquires and completes cleanly
+		// once the cancelled read has released its server watch.
+		writeFrame(`{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"read","arguments":{"agent":"watcher","wait_sec":1}}}`)
+		followUp := readFrame()
+		assert.Equal(t, "30", string(followUp.ID), "cancelled request must not emit a response")
+		assert.NotNil(t, followUp.Result)
+		assert.NotContains(t, string(followUp.Result), `"isError":true`)
 		assert.NotContains(t, string(followUp.Result), "already has an active watch")
 
 		require.NoError(t, inW.Close())
