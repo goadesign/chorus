@@ -44,9 +44,10 @@
         </button>
       </div>
 
-      <div class="sidebar-workspace-bar">
+      <div class="sidebar-workspace-bar" id="sidebar-workspace-bar">
+        <div id="swarm-single" class="swarm-single-label" hidden></div>
         <label for="swarm-select" class="visually-hidden">Workspace</label>
-        <div class="swarm-picker">
+        <div class="swarm-picker" id="swarm-picker">
           <select id="swarm-select" title="Switch workspace"></select>
         </div>
       </div>
@@ -126,7 +127,6 @@
         </div>
 
         <div class="stage-actions" id="stage-actions">
-          <div id="active-filters-bar" class="active-filters-bar"></div>
           <button type="button" id="btn-toggle-plan" class="btn-tonal plan-toggle-btn" aria-expanded="false" aria-controls="plan-pane" hidden></button>
         </div>
       </header>

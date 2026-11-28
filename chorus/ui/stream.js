@@ -406,12 +406,26 @@
         renderPlanPane(els.planPaneEl, state, actions);
       }
       if (els.detailsEl) closeAgentDrawer(els.detailsEl, false);
+      if (!state.activeSwarm && state.connectionState === "live") {
+        if (els.titleEl) els.titleEl.textContent = "Chorus";
+        if (els.subtitleEl) {
+          els.subtitleEl.textContent = "New workspace";
+          els.subtitleEl.hidden = false;
+        }
+        if (els.streamEl) {
+          replaceKeepingFocus(els.streamEl, [renderColdStart(state, actions)]);
+        }
+        return;
+      }
       if (els.titleEl) els.titleEl.textContent = state.activeSwarm || "Chorus";
-      if (els.subtitleEl) els.subtitleEl.textContent = state.activeSwarm ? "Connecting…" : "Waiting for workspace";
+      if (els.subtitleEl) {
+        els.subtitleEl.textContent = state.activeSwarm ? "Connecting…" : "Waiting for workspace";
+        els.subtitleEl.hidden = false;
+      }
       if (els.streamEl) {
         els.streamEl.replaceChildren(
-          empty(state.activeSwarm ? "Loading conversation" : "Waiting for agents",
-            state.activeSwarm ? "Connecting to the workspace…" : "Run /chorus in your coding agents to connect them here.")
+          empty(state.activeSwarm ? "Loading conversation" : "Connecting",
+            "Connecting to the Chorus server…")
         );
       }
       return;
@@ -432,7 +446,7 @@
 
     const targetEntries = entriesInTarget(state, allEntries, forYouKeys);
     const visible = targetEntries.filter((entry) => matches(entry, state));
-    const showChannelTag = state.selectedTarget?.kind === "for-you" || state.selectedTarget?.kind === "all";
+    const showChannelTag = state.selectedTarget?.kind === "for-you";
 
     const byTarget = new Map();
     for (const entry of allEntries) {
@@ -538,8 +552,11 @@
       }
       for (const m of ch.messages || []) {
         if (isMine(m) || (ch.pin && ch.pin.seq === m.seq)) continue;
-        if (ownSeqs.has(m.reply_to) || ALL_MENTION.test(m.text)
-          || window.ChorusUI?.matchesMessage?.(ch.name, m, me, "")) {
+        const mentionsMe = window.ChorusUI?.mentionsHandle
+          ? window.ChorusUI.mentionsHandle(m, me)
+          : [...String(m.text || "").matchAll(/(^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])/g)]
+            .some((match) => match[2].toLowerCase() === me.toLowerCase());
+        if (ownSeqs.has(m.reply_to) || ALL_MENTION.test(m.text) || mentionsMe) {
           const key = `${ch.name}:${m.seq}`;
           forYouKeys.add(key);
           if (m.seq > lastMineSeq && asks(ch.name, m.text)) unansweredKeys.add(key);
@@ -570,10 +587,11 @@
   }
 
   // entriesInTarget filters retained entries to the selected channel, DM pair,
-  // For You inbox, or All Activity feed.
+  // or For You inbox.
   function entriesInTarget(state, entries, forYouKeys) {
     const target = state.selectedTarget;
-    if (!target || target.kind === "all") return entries;
+    if (!target) return entries;
+    if (target.kind === "workspace") return [];
     if (target.kind === "channel") {
       return entries.filter((entry) => entry.target === target.name);
     }
@@ -593,19 +611,22 @@
     return entries;
   }
 
-  // matches evaluates the active @agent and text search filters against entry.
+  // matches evaluates the active search query against entry.
   function matches(entry, state) {
-    if (!window.ChorusUI?.matchesMessage) return true;
-    return window.ChorusUI.matchesMessage(entry.target, entry.message, state.filterAgent, state.searchQuery);
+    if (!state.searchQuery) return true;
+    if (window.ChorusUI?.matchesSearch) {
+      return window.ChorusUI.matchesSearch(entry.target, entry.message, state.searchQuery);
+    }
+    return `${entry.target} @${entry.message.sender} #${entry.message.seq} ${entry.message.text}`
+      .toLowerCase()
+      .includes(String(state.searchQuery).toLowerCase());
   }
 
   // renderStageHeader updates the 1-row conversation header and Plan button.
-  function renderStageHeader(els, state, actions) {
+  function renderStageHeader(els, state) {
     const target = state.selectedTarget;
     const channels = state.view.channels || [];
-    const inboxes = state.view.inboxes || [];
-    const isEmptyWorkspace = channels.length === 0 && inboxes.length === 0;
-    let title = isEmptyWorkspace ? (state.activeSwarm || "Chorus") : "All Activity";
+    let title = state.activeSwarm || "Chorus";
     let subtitle = "";
     let activeChannel = null;
 
@@ -619,16 +640,23 @@
       }
     } else if (target?.kind === "dm") {
       title = `@${target.a} ↔ @${target.b}`;
-      const peerHandle = target.a.toLowerCase() === personHandle(state).toLowerCase() ? target.b : target.a;
-      const peer = (state.view.agents || []).find((a) => a.handle === peerHandle);
-      subtitle = peer?.role || peer?.model || "Direct messages";
+      const meLower = personHandle(state).toLowerCase();
+      if (target.a.toLowerCase() !== meLower && target.b.toLowerCase() !== meLower) {
+        subtitle = "Agent-to-agent direct messages";
+      } else {
+        const peerHandle = target.a.toLowerCase() === meLower ? target.b : target.a;
+        const peer = (state.view.agents || []).find((a) => a.handle === peerHandle);
+        subtitle = peer?.role || peer?.model || "Direct messages";
+      }
     } else if (target?.kind === "for-you") {
       title = "For You";
       subtitle = "Questions, @mentions, replies, and direct messages to you";
-    } else if (isEmptyWorkspace) {
-      subtitle = "New workspace";
     } else {
-      subtitle = channels.length > 0 ? `Across ${channels.length} ${channels.length === 1 ? "channel" : "channels"}` : "";
+      const meLower = personHandle(state).toLowerCase();
+      const liveAgents = (state.view.agents || []).filter(
+        (a) => a.model !== "human" && a.handle.toLowerCase() !== meLower
+      );
+      subtitle = liveAgents.length > 0 ? "Ready to start" : "New workspace";
     }
 
     if (els.titleEl) els.titleEl.textContent = title;
@@ -639,15 +667,12 @@
     }
 
     if (els.planToggleBtn) {
-      if (activeChannel) {
+      if (activeChannel?.pin) {
         els.planToggleBtn.hidden = false;
         const open = Boolean(state.planOpen);
         els.planToggleBtn.setAttribute("aria-expanded", String(open));
         els.planToggleBtn.classList.toggle("active", open);
-        els.planToggleBtn.replaceChildren(
-          svgIcon("pin", "icon icon-sm"),
-          activeChannel.pin ? "Plan" : "Add plan"
-        );
+        els.planToggleBtn.replaceChildren(svgIcon("pin", "icon icon-sm"), "Plan");
       } else {
         els.planToggleBtn.hidden = true;
       }
@@ -681,103 +706,53 @@
     replaceKeepingFocus(goalBarEl, [btn]);
   }
 
-  // renderPlanPane populates the right-side Plan split pane (or sheet on
-  // compact/mobile) without disturbing an open plan editor draft on polls.
+  // renderPlanPane populates the read-only right-side Plan split pane (or sheet
+  // on compact/mobile) for the active channel's pinned plan.
   function renderPlanPane(root, state, actions) {
     if (!root) return;
     const channel = state.selectedTarget?.kind === "channel"
       ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
       : (state.view?.channels || [])[0] || null;
 
-    if (!state.planOpen || !channel) {
+    if (!state.planOpen || !channel?.pin) {
       root.hidden = true;
       root.inert = true;
-      if (!root.querySelector(".pin-editor")) {
-        root.replaceChildren();
-        delete root.dataset.pinKey;
-      }
+      root.replaceChildren();
+      delete root.dataset.pinKey;
+      delete root.dataset.pinSeq;
       return;
     }
 
     root.hidden = false;
     root.inert = false;
 
-    const existingEditor = root.querySelector(".pin-editor");
-    if (existingEditor) {
-      const sameScope = existingEditor.dataset.swarm === state.activeSwarm
-        && existingEditor.dataset.channel === channel.name;
-      if (sameScope) {
-        const pending = existingEditor.getAttribute("aria-busy") === "true";
-        const submit = existingEditor.querySelector("[type=submit]");
-        if (submit) submit.disabled = pending;
-        return;
-      }
-    }
-
+    const pin = channel.pin;
     const key = `${state.activeSwarm}:${channel.name}`;
-    const prevOpenMdDetails = captureOpenMdDetails(root);
-    const sameChannel = root.dataset.pinKey === key;
-    if (!sameChannel || root.dataset.pinSeq !== String(channel.pin?.seq || 0)) {
-      if (!sameChannel) root.dataset.pinMode = "fields";
-    }
+    const samePin = root.dataset.pinKey === key && root.dataset.pinSeq === String(pin.seq);
+    const prevOpenMdDetails = samePin ? captureOpenMdDetails(root) : null;
     root.dataset.pinKey = key;
-    root.dataset.pinSeq = String(channel.pin?.seq || 0);
+    root.dataset.pinSeq = String(pin.seq);
 
     const header = element("header", "plan-header",
       element("div", "plan-header-titles",
         element("h2", "plan-title", "Channel Plan"),
         element("span", "plan-channel-badge", channel.name)),
       element("div", "plan-header-actions",
-        actionButton([svgIcon("edit", "icon icon-xs"), channel.pin ? "Edit" : "Create"], `edit-pin:${key}`, () => {
-          root.replaceChildren(renderPinEditor(root, state.activeSwarm, channel.name, channel.pin?.text || "", key, state, actions));
-          root.querySelector(".pin-edit-textarea")?.focus();
-        }),
         iconButton("close", "Close plan", `close-plan:${key}`, () => actions.togglePlan?.(false), "plan-close-btn")));
     header.querySelector(".plan-title").id = "plan-pane-title";
 
-    const body = element("div", "plan-body scroller");
-    if (!channel.pin) {
-      body.append(
-        element("div", "plan-empty",
-          element("p", "plan-empty-title", `No active plan in ${channel.name} yet.`),
-          element("p", "plan-empty-desc", "Pinning a goal and file ownership table keeps joining agents aligned on who owns what."),
-          actionButton([svgIcon("edit", "icon icon-xs"), "Write channel plan"], `write-pin:${key}`, () => {
-            root.replaceChildren(renderPinEditor(root, state.activeSwarm, channel.name, "", key, state, actions));
-            root.querySelector(".pin-edit-textarea")?.focus();
-          }))
-      );
-    } else {
-      const pin = channel.pin;
-      const pinFromHuman = pin.human === true;
-      const authorLine = element("div", "plan-author-line",
-        "Pinned by ",
-        handleBadgeNode(pin.sender, state, "", pinFromHuman, pin.model));
+    const pinFromHuman = pin.human === true;
+    const authorLine = element("div", "plan-author-line",
+      "Pinned by ",
+      handleBadgeNode(pin.sender, state, "", pinFromHuman, pin.model));
 
-      const clauses = pinClauses(pin.text);
-      const pinPrefix = `${key}:${pin.seq}`;
-      const raw = element("pre", "pin-raw-text", pin.text);
-      const formatted = clauses.length > 0
-        ? renderPinStructured(clauses, pinPrefix, actions, prevOpenMdDetails)
-        : element("div", "pin-markdown-body message-body", formattedText(pin.text, `pin:${pinPrefix}:md`, actions, prevOpenMdDetails));
+    const clauses = pinClauses(pin.text);
+    const pinPrefix = `${key}:${pin.seq}`;
+    const formatted = clauses.length > 0
+      ? renderPinStructured(clauses, pinPrefix, actions, prevOpenMdDetails)
+      : element("div", "pin-markdown-body message-body", formattedText(pin.text, `pin:${pinPrefix}:md`, actions, prevOpenMdDetails));
 
-      const rawMode = sameChannel && root.dataset.pinMode === "raw";
-      raw.hidden = !rawMode;
-      formatted.hidden = rawMode;
-      const formattedLabel = clauses.length > 0 ? "Show structured view" : "Show formatted view";
-      const toggleBtn = element("button", "pin-raw-toggle", rawMode ? formattedLabel : "Show original text");
-      toggleBtn.type = "button";
-      toggleBtn.dataset.focusKey = `pin-mode:${key}`;
-      toggleBtn.addEventListener("click", () => {
-        const showRaw = root.dataset.pinMode !== "raw";
-        root.dataset.pinMode = showRaw ? "raw" : "fields";
-        raw.hidden = !showRaw;
-        formatted.hidden = showRaw;
-        toggleBtn.textContent = showRaw ? formattedLabel : "Show original text";
-      });
-
-      body.append(authorLine, formatted, raw, toggleBtn);
-    }
-
+    const body = element("div", "plan-body scroller", authorLine, formatted);
     replaceKeepingFocus(root, [header, body]);
   }
 
@@ -804,97 +779,6 @@
       }
     });
     return container;
-  }
-
-  // renderPinEditor renders the Plan editor inside #plan-pane, keeping drafts
-  // isolated from the message composer.
-  function renderPinEditor(root, swarm, channelName, originalText, key, state, actions) {
-    const form = element("form", "pin-editor");
-    form.dataset.swarm = swarm;
-    form.dataset.channel = channelName;
-
-    const header = element("header", "plan-header",
-      element("div", "plan-header-titles",
-        element("h2", "plan-title", originalText ? "Edit Plan" : "New Plan"),
-        element("span", "plan-channel-badge", channelName)));
-    header.querySelector(".plan-title").id = "plan-pane-title";
-
-    const editorBody = element("div", "plan-body scroller pin-editor-body");
-    const label = element("label", "pin-edit-label", `Plan for ${channelName}`);
-    label.htmlFor = "pin-edit-text";
-    const textarea = element("textarea", "pin-edit-textarea", originalText);
-    textarea.id = "pin-edit-text";
-    textarea.rows = 10;
-    textarea.placeholder = "Goal: … | Owners: @agent path/to/file.go | Verify: go test -race ./...";
-    textarea.dataset.focusKey = `pin-textarea:${key}`;
-    textarea.setAttribute("aria-describedby", "pin-edit-help pin-edit-error");
-
-    const help = element("p", "pin-edit-help", "Replaces the active channel plan so joining agents see it immediately.");
-    help.id = "pin-edit-help";
-    const errEl = element("p", "pin-edit-error");
-    errEl.id = "pin-edit-error";
-    errEl.setAttribute("role", "alert");
-    errEl.hidden = true;
-
-    const closeEditor = () => {
-      if (form.getAttribute("aria-busy") === "true") return;
-      root.replaceChildren();
-      renderPlanPane(root, state, actions);
-      root.querySelector(`[data-focus-key="edit-pin:${key}"]`)?.focus({ preventScroll: true });
-    };
-
-    form.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !e.isComposing) {
-        e.preventDefault();
-        e.stopPropagation();
-        closeEditor();
-      }
-    });
-
-    const cancelBtn = element("button", "btn-tonal", "Cancel");
-    cancelBtn.type = "button";
-    cancelBtn.dataset.focusKey = `pin-cancel:${key}`;
-    cancelBtn.addEventListener("click", closeEditor);
-
-    const saveBtn = element("button", "btn-primary", "Save plan");
-    saveBtn.type = "submit";
-    saveBtn.dataset.focusKey = `pin-save:${key}`;
-
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      if (saveBtn.disabled) return;
-      errEl.hidden = true;
-      textarea.removeAttribute("aria-invalid");
-      form.setAttribute("aria-busy", "true");
-      saveBtn.disabled = true;
-      cancelBtn.disabled = true;
-      textarea.readOnly = true;
-      try {
-        await actions.updatePin(swarm, channelName, textarea.value);
-        if (form.isConnected && state.activeSwarm === swarm) {
-          root.replaceChildren();
-          renderPlanPane(root, state, actions);
-        }
-      } catch (err) {
-        if (form.isConnected && state.activeSwarm === swarm) {
-          errEl.textContent = err.message || "Failed to update plan.";
-          errEl.hidden = false;
-          textarea.setAttribute("aria-invalid", "true");
-        }
-      } finally {
-        if (form.isConnected) {
-          form.setAttribute("aria-busy", "false");
-          saveBtn.disabled = false;
-          cancelBtn.disabled = false;
-          textarea.readOnly = false;
-        }
-      }
-    });
-
-    editorBody.append(label, help, textarea, errEl,
-      element("div", "pin-edit-actions", cancelBtn, saveBtn));
-    form.append(header, editorBody);
-    return form;
   }
 
   // cleanPinHeadline strips leading Goal: labels and inline Markdown delimiters
@@ -937,7 +821,7 @@
           "Questions, @mentions, replies to your messages, and direct messages to you appear here."));
       } else {
         nodes.push(empty("No matching messages",
-          "Clear the search box or agent filter to view the full conversation."));
+          "Clear the search box to view the full conversation."));
       }
     } else if (state.selectedTarget?.kind === "for-you") {
       const needsReplyEntries = entries
@@ -1084,6 +968,8 @@
       }
     }
 
+    const replyPeer = isMine ? entry.target.slice(1) : message.sender;
+
     if (ctx.showChannelTag) {
       if (entry.target.startsWith("#")) {
         const chBtn = element("button", "target-chip", `in ${entry.target}`);
@@ -1092,7 +978,11 @@
         chBtn.addEventListener("click", () => actions.selectTarget?.({ kind: "channel", name: entry.target }));
         metaLeft.append(chBtn);
       } else {
-        metaLeft.append(element("span", "target-chip", `to ${entry.target}`));
+        const dmBtn = element("button", "target-chip", "direct message");
+        dmBtn.type = "button";
+        dmBtn.dataset.focusKey = `dm-jump:${key}`;
+        dmBtn.addEventListener("click", () => actions.composeDM?.(replyPeer));
+        metaLeft.append(dmBtn);
       }
     }
 
@@ -1115,26 +1005,20 @@
     timeEl.title = new Date(message.sent_at_ms).toLocaleString();
     metaLeft.append(timeEl);
 
-    const replyPeer = isMine ? entry.target.slice(1) : message.sender;
-
-    const rowActions = element("div", "message-actions");
+    const msgHeader = element("header", "message-header", metaLeft);
     if (!needsReply) {
-      rowActions.append(actionButton([svgIcon("reply", "icon icon-xs"), "Reply"], `reply:${key}`, () => {
-        if (entry.target.startsWith("#")) {
-          actions.setReplyTo?.(entry.target, message.seq, message.sender, fromHuman, message.model);
-        } else {
-          actions.composeDM?.(replyPeer);
-        }
-      }));
+      const rowActions = element("div", "message-actions",
+        actionButton([svgIcon("reply", "icon icon-xs"), "Reply"], `reply:${key}`, () => {
+          if (entry.target.startsWith("#")) {
+            actions.setReplyTo?.(entry.target, message.seq, message.sender, fromHuman, message.model);
+          } else {
+            actions.composeDM?.(replyPeer);
+          }
+        }));
+      msgHeader.append(rowActions);
     }
-    if (entry.target.startsWith("#") && !isPinned && actions.pinExistingMessage) {
-      rowActions.append(actionButton([svgIcon("pin", "icon icon-xs"), "Pin"], `pin-msg:${key}`, () => {
-        actions.pinExistingMessage(entry.target, message.text);
-      }));
-    }
-    rowActions.append(copyTextButton(message.text, `copy:${key}`, "Copy", "stream-action"));
 
-    main.append(element("header", "message-header", metaLeft, rowActions));
+    main.append(msgHeader);
 
     // Compact 1-line parent quote when replying
     const parentQuote = renderParentContext(entry, state, actions, ctx.byTarget, key);
@@ -1214,7 +1098,7 @@
         const members = (channel.positions || []).filter((p) => notMe(p.handle));
         const parent = (channel.messages || []).find((m) => m.seq === newest.message.reply_to);
         const named = members.filter((p) => p.handle === parent?.sender
-          || window.ChorusUI?.matchesMessage?.(newest.target, newest.message, p.handle, ""));
+          || window.ChorusUI?.mentionsHandle?.(newest.message, p.handle));
         expected = named.map((p) => p.handle);
         read = (named.length > 0 ? named : members).some((p) => p.read_seq >= newest.message.seq);
       }
@@ -1484,20 +1368,15 @@
     }
     nodes.push(facts);
 
-    const actionRow = element("div", "detail-actions",
-      actionButton(["Direct message ", handleBadgeNode(agent.handle, state, "", isHuman, modelHint)], `dm:${agent.handle}`, () => {
-        closeAgentDrawer(root, false);
-        actions.composeDM?.(agent.handle);
-      }),
-      actionButton(
-        state.filterAgent === agent.handle ? "Clear filter" : [`Filter by @${agent.handle}`],
-        `filter-agent:${agent.handle}`,
-        () => {
-          actions.setFilterAgent?.(agent.handle);
+    const meLower = personHandle(state).toLowerCase();
+    if (agent.handle.toLowerCase() !== meLower) {
+      const actionRow = element("div", "detail-actions",
+        actionButton(["Direct message ", handleBadgeNode(agent.handle, state, "", isHuman, modelHint)], `dm:${agent.handle}`, () => {
           closeAgentDrawer(root, false);
-        }
-      ));
-    nodes.push(actionRow);
+          actions.composeDM?.(agent.handle);
+        }));
+      nodes.push(actionRow);
+    }
     replaceKeepingFocus(root, nodes);
   }
 

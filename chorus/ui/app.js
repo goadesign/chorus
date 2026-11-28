@@ -8,7 +8,7 @@
   // SWARM_HASH_RE validates workspace identifiers in URL location hashes.
   const SWARM_HASH_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
   // TARGET_HASH_RE validates conversation target identifiers in URL location hashes.
-  const TARGET_HASH_RE = /^(?:all|for-you|#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}|@[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}|dm:[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}↔[a-zA-Z0-9][a-zA-Z0-9_-]{0,31})$/;
+  const TARGET_HASH_RE = /^(?:for-you|#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}|@[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}|dm:[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}↔[a-zA-Z0-9][a-zA-Z0-9_-]{0,31})$/;
   // CHAR_COUNTER_THRESHOLD is the Unicode rune count where #char-count becomes visible.
   const CHAR_COUNTER_THRESHOLD = 12000;
   // MAX_MESSAGE_CHARS matches MaxLength(16000) in design/design.go (UTF-8 runes).
@@ -28,16 +28,14 @@
     //   { kind: "channel", name: "#passkeys" }
     //   { kind: "dm", pairKey: "claude↔codex", a: "claude", b: "codex" }
     //   { kind: "for-you" }
-    //   { kind: "all" }
+    //   { kind: "workspace" }
     selectedTarget: null,
     selectedMessage: null, // null | { target, seq }
     planOpen: false,
     mobileNavOpen: false,
     identityOpen: false,
-    filterAgent: "",
     searchQuery: "",
     replyTo: null, // null | { target, seq, sender, human, model, excerpt }
-    dmRecipientOverride: "",
     awaiting: null, // null | { swarm, handle, sentKey, sentAtMs }
     pinnedToBottom: true,
     pollAbort: null,
@@ -49,7 +47,6 @@
   const ICON_PATHS = {
     close: ["M18 6 6 18", "m6 6 12 12"],
     reply: ["M9 17 4 12l5-5", "M20 18v-2a4 4 0 0 0-4-4H4"],
-    edit: ["M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z", "m15 5 4 4"],
     sun: ["M12 3v2", "M12 19v2", "M3 12h2", "M19 12h2", "m5.6 5.6 1.4 1.4", "m17 17 1.4 1.4", "m5.6 18.4 1.4-1.4", "m17 7 1.4-1.4", "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0"],
     moon: ["M20.9 13.3A9 9 0 0 1 10.7 3.1 9 9 0 1 0 20.9 13.3Z"],
     pin: ["M12 17v5", "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 1-1V4a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1 1 1 0 0 1 1 1z"],
@@ -57,7 +54,6 @@
     copy: ["M8 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-2", "M16 4h2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"],
     inbox: ["M22 12h-6l-2 3h-4l-2-3H2", "M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"],
     hash: ["M4 9h16", "M4 15h16", "M10 3 8 21", "M16 3l-2 18"],
-    layers: ["m12 2 10 5-10 5L2 7l10-5Z", "m2 12 10 5 10-5", "m2 17 10 5 10-5"],
     chevronRight: ["m9 18 6-6-6-6"],
   };
 
@@ -332,13 +328,20 @@
     return pairs;
   }
 
-  // matchesMessage reports whether message matches optional @agent and search query filters.
-  function matchesMessage(target, message, agent, query) {
-    if (agent && message.sender !== agent && target !== `@${agent}`
-      && ![...message.text.matchAll(/(^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])/g)]
-        .some((m) => m[2].toLowerCase() === agent.toLowerCase())) return false;
-    return !query || `${target} ${message.sender} #${message.seq} ${message.text}`
-      .toLowerCase().includes(query.toLowerCase());
+  // mentionsHandle reports whether message.text contains a standalone @handle mention.
+  function mentionsHandle(message, handle) {
+    if (!handle || !message?.text) return false;
+    const needle = String(handle).toLowerCase();
+    return [...String(message.text).matchAll(/(^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])/g)]
+      .some((m) => m[2].toLowerCase() === needle);
+  }
+
+  // matchesSearch reports whether message matches the active text/sender search query.
+  function matchesSearch(target, message, query) {
+    if (!query) return true;
+    return `${target} @${message.sender} #${message.seq} ${message.text}`
+      .toLowerCase()
+      .includes(String(query).toLowerCase());
   }
 
   // dismissedAttentionKeys reads the set of "target:seq" coordinates that the
@@ -397,7 +400,7 @@
         // Channel pinned plan manifests belong in the Goal bar & Plan pane, not For You.
         if (ch.pin && ch.pin.seq === m.seq) continue;
         const addressed = ownSeqs.has(m.reply_to) || ALL_MENTION.test(m.text)
-          || matchesMessage(ch.name, m, me, "");
+          || mentionsHandle(m, me);
         if (!addressed) continue;
         const key = `${ch.name}:${m.seq}`;
         incoming.push({ target: ch.name, message: m });
@@ -470,9 +473,6 @@
     if (state.selectedTarget?.kind === "channel") params.set("target", state.selectedTarget.name);
     else if (state.selectedTarget?.kind === "dm") params.set("target", `dm:${state.selectedTarget.pairKey}`);
     else if (state.selectedTarget?.kind === "for-you") params.set("target", "for-you");
-    else if (state.selectedTarget?.kind === "all" && (state.view?.channels?.length || state.pairedDMs?.length)) {
-      params.set("target", "all");
-    }
     const nextHash = params.toString() ? `#${params.toString()}` : "";
     if (nextHash && window.location.hash !== nextHash) {
       history.replaceState(null, "", nextHash);
@@ -485,12 +485,21 @@
     return { kind: "dm", pairKey: `${a}↔${b}`, a, b };
   }
 
+  // isPeerOnlyDM reports whether target is an agent-to-agent DM pair that does
+  // not include the active human handle.
+  function isPeerOnlyDM(target) {
+    if (target?.kind !== "dm") return false;
+    const me = currentUserHandle().toLowerCase();
+    if (!me) return true;
+    return target.a.toLowerCase() !== me && target.b.toLowerCase() !== me;
+  }
+
   // resolveTarget chooses the requested hash target or, when none was given,
   // lands on the channel/DM that needs the user's attention, else has an active
   // pinned plan, else has the most recent message (never blindly alphabetical).
   function resolveTarget(hashTarget, channels, pairedDMs, attention) {
-    if (hashTarget === "all") return { kind: "all" };
-    if (hashTarget === "for-you") return { kind: "for-you" };
+    const hasConversations = channels.length + pairedDMs.length > 0;
+    if (hashTarget === "for-you" && hasConversations) return { kind: "for-you" };
     if (hashTarget?.startsWith("dm:")) {
       const pairKey = hashTarget.slice(3);
       const found = pairedDMs.find((p) => p.pairKey === pairKey);
@@ -538,7 +547,7 @@
       return { kind: "channel", name: pinnedChannels[0].name };
     }
 
-    // 4. Most recently active channel, then DM, else All Activity.
+    // 4. Most recently active channel, then DM, else workspace cold-start state.
     if (channels.length > 0) {
       const byRecent = [...channels].sort((a, b) => latestMsgMs(b.messages) - latestMsgMs(a.messages) || a.name.localeCompare(b.name));
       return { kind: "channel", name: byRecent[0].name };
@@ -547,7 +556,7 @@
       const p = pairedDMs[0];
       return { kind: "dm", pairKey: p.pairKey, a: p.a, b: p.b };
     }
-    return { kind: "all" };
+    return { kind: "workspace" };
   }
 
   // latestMsgMs returns the sent_at_ms timestamp of the newest message in messages.
@@ -561,14 +570,24 @@
   function reconcileSelectedTarget(view, pairedDMs, attention) {
     if (!view) return;
     const channels = view.channels || [];
+    const hasConversations = channels.length + pairedDMs.length > 0;
     const hashTarget = readHashState().target;
+
+    if (!hasConversations && state.selectedTarget?.kind !== "dm") {
+      state.selectedTarget = { kind: "workspace" };
+      state.planOpen = false;
+      writeHashState();
+      return;
+    }
+
     if (state.selectedTarget) {
-      if (state.selectedTarget.kind === "for-you") return;
-      if (state.selectedTarget.kind === "all" && (hashTarget === "all" || (channels.length === 0 && pairedDMs.length === 0))) {
-        return;
-      }
-      if (state.selectedTarget.kind === "channel" && channels.some((c) => c.name === state.selectedTarget.name)) {
-        return;
+      if (state.selectedTarget.kind === "for-you" && hasConversations) return;
+      if (state.selectedTarget.kind === "channel") {
+        const activeCh = channels.find((c) => c.name === state.selectedTarget.name);
+        if (activeCh) {
+          if (!activeCh.pin) state.planOpen = false;
+          return;
+        }
       }
       if (state.selectedTarget.kind === "dm") {
         // Keep an explicitly selected DM conversation even before its first message is sent.
@@ -576,7 +595,10 @@
       }
     }
     state.selectedTarget = resolveTarget(hashTarget, channels, pairedDMs, attention);
-    if (state.selectedTarget.kind !== "channel") {
+    const selectedCh = state.selectedTarget.kind === "channel"
+      ? channels.find((c) => c.name === state.selectedTarget.name)
+      : null;
+    if (!selectedCh?.pin) {
       state.planOpen = false;
     }
     writeHashState();
@@ -593,23 +615,16 @@
       return sel.name;
     }
     if (sel?.kind === "dm") {
+      if (isPeerOnlyDM(sel)) return "";
       const me = currentUserHandle().toLowerCase();
-      if (sel.a.toLowerCase() === me) return `@${sel.b}`;
-      if (sel.b.toLowerCase() === me) return `@${sel.a}`;
-      if (state.dmRecipientOverride === sel.b) return `@${sel.b}`;
-      return `@${sel.a}`;
+      return sel.a.toLowerCase() === me ? `@${sel.b}` : `@${sel.a}`;
     }
     const channels = state.view?.channels || [];
     if (channels.length > 0) {
       const pinned = channels.find((c) => Boolean(c.pin));
       return (pinned || channels[0]).name;
     }
-    const pairedDMs = state.pairedDMs || [];
-    if (pairedDMs.length > 0) {
-      const me = currentUserHandle().toLowerCase();
-      return `@${pairedDMs[0].a.toLowerCase() === me ? pairedDMs[0].b : pairedDMs[0].a}`;
-    }
-    return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(state.activeSwarm) ? `#${state.activeSwarm}` : "";
+    return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(state.activeSwarm) ? `#${state.activeSwarm}` : "#general";
   }
 
   // updateSendButtonState disables #btn-send whenever no workspace is active or
@@ -619,11 +634,11 @@
     const textInput = document.getElementById("send-text");
     if (!sendBtn) return;
     const hasText = Boolean(textInput && (textInput.value || "").trim().length > 0);
-    sendBtn.disabled = !state.activeSwarm || !hasText;
+    sendBtn.disabled = !state.activeSwarm || !composerTarget() || !hasText;
   }
 
-  // syncComposerUI updates the composer target, placeholder, cross-channel
-  // triage safety guard, and reply/DM context bar.
+  // syncComposerUI updates the composer target, placeholder, read-only state
+  // (for For You triage and peer-to-peer agent DMs), and cold-start visibility.
   function syncComposerUI() {
     const dest = composerTarget();
     const hiddenTarget = document.getElementById("send-target");
@@ -632,19 +647,38 @@
     const channels = state.view?.channels || [];
     const pairedDMs = state.pairedDMs || [];
     const hasConversations = channels.length + pairedDMs.length > 0;
-    const isCrossChannelTriage = !state.replyTo && (
-      state.selectedTarget?.kind === "for-you"
-      || (state.selectedTarget?.kind === "all" && hasConversations)
+    const meLower = currentUserHandle().toLowerCase();
+    const nonHumanAgents = (state.view?.agents || []).filter(
+      (a) => a.model !== "human" && a.handle.toLowerCase() !== meLower
     );
+    const hideDockForColdStart = !state.replyTo && (
+      (!state.view && !state.activeSwarm)
+      || (Boolean(state.view) && state.selectedTarget?.kind === "workspace" && nonHumanAgents.length === 0)
+    );
+
+    const composerDock = document.getElementById("composer-dock");
+    if (composerDock) {
+      const hadFocusInDock = Boolean(document.activeElement && composerDock.contains(document.activeElement));
+      composerDock.hidden = hideDockForColdStart;
+      if (hideDockForColdStart && hadFocusInDock) {
+        document.getElementById("active-title")?.focus?.({ preventScroll: true });
+      }
+    }
+
+    const peerOnlyDM = !state.replyTo && isPeerOnlyDM(state.selectedTarget);
+    const forYouTriage = !state.replyTo && state.selectedTarget?.kind === "for-you";
+    const isReadonlyView = peerOnlyDM || forYouTriage;
 
     const composerRow = document.getElementById("composer-row");
     const readonlyHint = document.getElementById("composer-readonly-hint");
     if (composerRow && readonlyHint) {
       const hadFocusInside = Boolean(document.activeElement && composerRow.contains(document.activeElement));
-      composerRow.hidden = isCrossChannelTriage;
-      readonlyHint.hidden = !isCrossChannelTriage;
-      if (isCrossChannelTriage) {
-        readonlyHint.textContent = "Click Reply on any message above, or choose a channel on the left to post.";
+      composerRow.hidden = isReadonlyView;
+      readonlyHint.hidden = !isReadonlyView;
+      if (isReadonlyView) {
+        readonlyHint.textContent = peerOnlyDM
+          ? `Direct messages between @${state.selectedTarget.a} and @${state.selectedTarget.b} · Click Reply on a message or select a channel to post.`
+          : "Click Reply on any message above, or choose a channel on the left to post.";
         if (hadFocusInside) {
           document.getElementById("active-title")?.focus?.({ preventScroll: true });
         }
@@ -654,16 +688,7 @@
     const textInput = document.getElementById("send-text");
     const label = document.getElementById("send-text-label");
     if (textInput) {
-      const meLower = currentUserHandle().toLowerCase();
-      const nonHumanAgents = (state.view?.agents || []).filter(
-        (a) => a.model !== "human" && a.handle.toLowerCase() !== meLower
-      );
-      const isColdStartEmpty = Boolean(state.view) && !hasConversations && nonHumanAgents.length === 0;
-      const hint = isColdStartEmpty
-        ? "Or queue a kickoff goal here for joining agents…"
-        : dest
-          ? `Message ${dest}… (@ to mention)`
-          : "Write a message…";
+      const hint = dest ? `Message ${dest}… (@ to mention)` : "Write a message…";
       textInput.placeholder = hint;
       if (label) label.textContent = dest ? `Message ${dest}` : "Message";
     }
@@ -671,8 +696,7 @@
     renderComposerContextBar();
   }
 
-  // renderComposerContextBar renders the active reply banner or agent-pair DM
-  // recipient switcher above the message input.
+  // renderComposerContextBar renders the active reply banner above #send-text.
   function renderComposerContextBar() {
     const bar = document.getElementById("composer-context-bar");
     if (!bar) return;
@@ -694,34 +718,6 @@
             onClick: () => actions.clearReply(),
           }, svgIcon("close", "icon icon-xs")))
       );
-    } else if (state.selectedTarget?.kind === "dm") {
-      const me = currentUserHandle().toLowerCase();
-      const { a, b } = state.selectedTarget;
-      if (a.toLowerCase() !== me && b.toLowerCase() !== me) {
-        const current = state.dmRecipientOverride === b ? b : a;
-        nodes.push(
-          el("div", { className: "dm-recipient-row" },
-            el("span", { className: "reply-context-label" }, "Send direct message to:"),
-            el("button", {
-              type: "button",
-              className: `chip-btn${current === a ? " active" : ""}`,
-              onClick: () => {
-                state.dmRecipientOverride = a;
-                syncComposerUI();
-                window.ChorusMention?.refresh();
-              },
-            }, `@${a}`),
-            el("button", {
-              type: "button",
-              className: `chip-btn${current === b ? " active" : ""}`,
-              onClick: () => {
-                state.dmRecipientOverride = b;
-                syncComposerUI();
-                window.ChorusMention?.refresh();
-              },
-            }, `@${b}`))
-        );
-      }
     }
 
     bar.hidden = nodes.length === 0;
@@ -765,7 +761,6 @@
       if (!same) {
         state.selectedMessage = null;
         state.replyTo = null;
-        state.dmRecipientOverride = "";
       }
       writeHashState();
       renderAll({ forceBottom: !same });
@@ -774,12 +769,16 @@
 
     // togglePlan opens or closes the channel Plan split pane (or compact/mobile sheet).
     togglePlan(force) {
-      const next = typeof force === "boolean" ? force : !state.planOpen;
+      const ch = state.selectedTarget?.kind === "channel"
+        ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
+        : null;
+      const requested = typeof force === "boolean" ? force : !state.planOpen;
+      const next = requested && Boolean(ch?.pin);
       state.planOpen = next;
       if (next) state.mobileNavOpen = false;
       renderAll();
       if (next) {
-        document.getElementById("plan-pane")?.querySelector("button, textarea")?.focus?.({ preventScroll: true });
+        document.getElementById("plan-pane")?.querySelector("button")?.focus?.({ preventScroll: true });
       } else {
         document.getElementById("btn-toggle-plan")?.focus?.({ preventScroll: true });
       }
@@ -806,25 +805,20 @@
     revealMessage(target, seq) {
       state.selectedMessage = { target, seq };
       const msg = findViewMessage(state.view, target, seq);
-      if (state.selectedTarget?.kind !== "all") {
-        if (target.startsWith("#") && (state.selectedTarget?.kind !== "channel" || state.selectedTarget.name !== target)) {
-          state.selectedTarget = { kind: "channel", name: target };
+      if (target.startsWith("#") && (state.selectedTarget?.kind !== "channel" || state.selectedTarget.name !== target)) {
+        state.selectedTarget = { kind: "channel", name: target };
+        writeHashState();
+      } else if (target.startsWith("@") && msg) {
+        const pair = pairForHandles(msg.sender, target.slice(1));
+        if (!isSameTarget(state.selectedTarget, pair)) {
+          state.selectedTarget = pair;
           writeHashState();
-        } else if (target.startsWith("@") && msg) {
-          const pair = pairForHandles(msg.sender, target.slice(1));
-          if (!isSameTarget(state.selectedTarget, pair)) {
-            state.selectedTarget = pair;
-            writeHashState();
-          }
         }
       }
-      if (msg) {
-        if (!matchesMessage(target, msg, state.filterAgent, "")) state.filterAgent = "";
-        if (!matchesMessage(target, msg, "", state.searchQuery)) {
-          state.searchQuery = "";
-          const searchEl = document.getElementById("search-input");
-          if (searchEl) searchEl.value = "";
-        }
+      if (msg && !matchesSearch(target, msg, state.searchQuery)) {
+        state.searchQuery = "";
+        const searchEl = document.getElementById("search-input");
+        if (searchEl) searchEl.value = "";
       }
       renderAll({ revealSelection: true });
     },
@@ -835,14 +829,6 @@
       const streamEl = document.getElementById("message-stream");
       if (streamEl) streamEl.scrollTop = streamEl.scrollHeight;
       updateJumpLatestButton();
-    },
-
-    // setFilterAgent toggles filtering messages by @handle.
-    setFilterAgent(handle) {
-      const clean = String(handle || "").replace(/^@/, "");
-      state.filterAgent = state.filterAgent === clean ? "" : clean;
-      state.mobileNavOpen = false;
-      renderAll();
     },
 
     // setReplyTo attaches a parent channel message to the composer and focuses #send-text.
@@ -881,7 +867,6 @@
       const me = currentUserHandle() || "you";
       const pair = pairForHandles(me, clean);
       state.selectedTarget = pair;
-      state.dmRecipientOverride = clean;
       writeHashState();
       renderAll({ forceBottom: true });
       document.getElementById("send-text")?.focus();
@@ -908,30 +893,6 @@
         // Ignore storage quota failures.
       }
       renderAll();
-    },
-
-    // updatePin publishes a replacement pinned channel plan in swarm/channelName.
-    async updatePin(swarm, channelName, text) {
-      const agent = currentUserHandle();
-      await publishHumanMessage(swarm, { agent, to: channelName, text, pin: true });
-      if (state.activeSwarm === swarm) startSwarmLoop(swarm);
-    },
-
-    // pinExistingMessage promotes an existing channel message to the active plan.
-    async pinExistingMessage(channelName, text) {
-      const swarm = state.activeSwarm;
-      if (!swarm || !channelName.startsWith("#")) return;
-      try {
-        await actions.updatePin(swarm, channelName, text);
-        if (state.activeSwarm === swarm) {
-          state.planOpen = true;
-          renderAll();
-        }
-      } catch (err) {
-        if (state.activeSwarm === swarm) {
-          setComposerFeedback(err.message || "Failed to pin message.");
-        }
-      }
     },
   };
 
@@ -985,7 +946,7 @@
     const pageVisible = document.visibilityState === "visible";
     if (pageVisible && newestMs > seenMs) {
       const sel = state.selectedTarget;
-      const viewingAllIncoming = sel?.kind === "for-you" || sel?.kind === "all";
+      const viewingAllIncoming = sel?.kind === "for-you";
       const viewingNewestTarget = newestIncoming && (
         (sel?.kind === "channel" && sel.name === newestIncoming.target) ||
         (sel?.kind === "dm" && newestIncoming.target.startsWith("@"))
@@ -1004,9 +965,12 @@
     return badgeCount;
   }
 
-  // renderSidebar updates the workspace picker, search visibility, For You +
-  // channel navigation, live Team roster, Direct Messages, and user identity bar.
+  // renderSidebar updates the workspace header/picker, search visibility,
+  // For You + channel navigation, live Team roster, Direct Messages, and user bar.
   function renderSidebar(attention) {
+    const workspaceBar = document.getElementById("sidebar-workspace-bar");
+    const singleLabel = document.getElementById("swarm-single");
+    const picker = document.getElementById("swarm-picker");
     const select = document.getElementById("swarm-select");
     updateSendButtonState();
 
@@ -1014,6 +978,17 @@
     if (state.activeSwarm) allSwarms.add(state.activeSwarm);
     const sortedSwarms = Array.from(allSwarms).sort();
     const swarmListKey = sortedSwarms.length > 0 ? sortedSwarms.join(",") : "__empty__";
+
+    if (workspaceBar) workspaceBar.hidden = sortedSwarms.length === 0;
+    if (singleLabel) {
+      const showSingle = sortedSwarms.length === 1;
+      singleLabel.hidden = !showSingle;
+      if (showSingle) {
+        singleLabel.textContent = sortedSwarms[0];
+        singleLabel.title = sortedSwarms[0];
+      }
+    }
+    if (picker) picker.hidden = sortedSwarms.length <= 1;
     if (select) {
       select.disabled = sortedSwarms.length === 0;
       if (select.dataset.swarmListKey !== swarmListKey) {
@@ -1038,67 +1013,59 @@
     const channels = state.view?.channels || [];
     const agents = state.view?.agents || [];
     const pairedDMs = state.pairedDMs || [];
+    const totalMsgs = channels.reduce((n, c) => n + (c.messages?.length || 0), 0)
+      + (state.view?.inboxes || []).reduce((n, i) => n + (i.messages?.length || 0), 0);
 
-    // Hide message search filter on brand-new workspaces with zero messages.
+    // Hide message search filter until messages exist in an active workspace.
     const searchBox = document.getElementById("sidebar-search") || document.querySelector(".sidebar-search");
     if (searchBox) {
-      const totalMsgs = channels.reduce((n, c) => n + (c.messages?.length || 0), 0)
-        + (state.view?.inboxes || []).reduce((n, i) => n + (i.messages?.length || 0), 0);
-      searchBox.hidden = Boolean(state.view) && totalMsgs === 0 && !state.searchQuery;
+      searchBox.hidden = (!state.view || totalMsgs === 0) && !state.searchQuery;
     }
 
-    // 1. Primary Conversations Nav (For You + Channels + All Activity)
+    // 1. Primary Conversations Nav (For You + Channels; hidden on empty cold-start workspaces)
     const primaryNav = document.getElementById("primary-nav");
     if (primaryNav) {
-      const navItems = [];
-      const forYouActive = state.selectedTarget?.kind === "for-you";
-      const forYouCount = attention.unansweredTotal;
-      navItems.push(
-        el("button", {
-          type: "button",
-          className: `nav-item${forYouActive ? " active" : ""}${forYouCount > 0 ? " has-attention" : ""}`,
-          dataset: { navKey: "for-you" },
-          onClick: () => actions.selectTarget({ kind: "for-you" }),
-        },
-        svgIcon("inbox", "icon icon-sm nav-icon"),
-        el("span", { className: "nav-label" }, "For You"),
-        forYouCount > 0
-          ? el("span", { className: "attention-pill", "aria-label": `${forYouCount} needs reply` }, String(forYouCount))
-          : null)
-      );
-
-      for (const ch of channels) {
-        const isActive = state.selectedTarget?.kind === "channel" && state.selectedTarget.name === ch.name;
-        const chAttn = attention.byChannel.get(ch.name)?.count || 0;
+      const showPrimaryNav = Boolean(state.view) && (channels.length > 0 || pairedDMs.length > 0 || totalMsgs > 0);
+      primaryNav.hidden = !showPrimaryNav;
+      if (!showPrimaryNav) {
+        primaryNav.replaceChildren();
+      } else {
+        const navItems = [];
+        const forYouActive = state.selectedTarget?.kind === "for-you";
+        const forYouCount = attention.unansweredTotal;
         navItems.push(
           el("button", {
             type: "button",
-            className: `nav-item${isActive ? " active" : ""}${chAttn > 0 ? " has-attention" : ""}`,
-            dataset: { navKey: `channel:${ch.name}` },
-            onClick: () => actions.selectTarget({ kind: "channel", name: ch.name }),
+            className: `nav-item${forYouActive ? " active" : ""}${forYouCount > 0 ? " has-attention" : ""}`,
+            dataset: { navKey: "for-you" },
+            onClick: () => actions.selectTarget({ kind: "for-you" }),
           },
-          svgIcon("hash", "icon icon-sm nav-icon"),
-          el("span", { className: "nav-label" }, ch.name.replace(/^#/, "")),
-          chAttn > 0
-            ? el("span", { className: "attention-pill", "aria-label": `${chAttn} needs reply` }, `@${chAttn}`)
+          svgIcon("inbox", "icon icon-sm nav-icon"),
+          el("span", { className: "nav-label" }, "For You"),
+          forYouCount > 0
+            ? el("span", { className: "attention-pill", "aria-label": `${forYouCount} needs reply` }, String(forYouCount))
             : null)
         );
-      }
 
-      if (channels.length + pairedDMs.length > 1) {
-        const allActive = state.selectedTarget?.kind === "all";
-        navItems.push(
-          el("button", {
-            type: "button",
-            className: `nav-item${allActive ? " active" : ""}`,
-            dataset: { navKey: "all" },
-            onClick: () => actions.selectTarget({ kind: "all" }),
-          },
-          svgIcon("layers", "icon icon-sm nav-icon"),
-          el("span", { className: "nav-label" }, "All Activity"))
-        );
+        for (const ch of channels) {
+          const isActive = state.selectedTarget?.kind === "channel" && state.selectedTarget.name === ch.name;
+          const chAttn = attention.byChannel.get(ch.name)?.count || 0;
+          navItems.push(
+            el("button", {
+              type: "button",
+              className: `nav-item${isActive ? " active" : ""}${chAttn > 0 ? " has-attention" : ""}`,
+              dataset: { navKey: `channel:${ch.name}` },
+              onClick: () => actions.selectTarget({ kind: "channel", name: ch.name }),
+            },
+            svgIcon("hash", "icon icon-sm nav-icon"),
+            el("span", { className: "nav-label" }, ch.name.replace(/^#/, "")),
+            chAttn > 0
+              ? el("span", { className: "attention-pill", "aria-label": `${chAttn} needs reply` }, `@${chAttn}`)
+              : null)
+          );
+        }
+        primaryNav.replaceChildren(...navItems);
       }
-      primaryNav.replaceChildren(...navItems);
     }
 
     // Mobile hamburger attention dot
@@ -1132,7 +1099,6 @@
               : "Connected";
           const statusClass = isHuman ? "is-human" : (listening ? "is-online" : "is-idle");
           const subtitle = ag.role || (ag.model && ag.model !== "human" ? ag.model : "");
-          const filtered = state.filterAgent === ag.handle;
 
           const avatar = el("span", { className: `team-avatar ${agentColorClass(ag.handle, ag.model)}`, "aria-hidden": "true" });
           if (identity.iconUrl && !isHuman) {
@@ -1149,7 +1115,7 @@
           return el("li", { className: "team-item" },
             el("button", {
               type: "button",
-              className: `team-row-btn${filtered ? " is-filtered" : ""}`,
+              className: "team-row-btn",
               dataset: { focusKey: `team:${ag.handle}` },
               onClick: (ev) => actions.inspectAgent(ag.handle, ev.currentTarget),
             },
@@ -1199,26 +1165,6 @@
         }));
       }
     }
-  }
-
-  // renderActiveFiltersBar renders active @agent filter chips in the stage header.
-  function renderActiveFiltersBar() {
-    const filtersBar = document.getElementById("active-filters-bar");
-    if (!filtersBar) return;
-    const chips = [];
-    if (state.filterAgent) {
-      chips.push(
-        el("button", {
-          type: "button",
-          className: "chip-btn active",
-          "aria-label": `Clear filter @${state.filterAgent}`,
-          onClick: () => actions.setFilterAgent(""),
-        },
-        handleBadge(state.filterAgent),
-        svgIcon("close", "icon icon-xs"))
-      );
-    }
-    filtersBar.replaceChildren(...chips);
   }
 
   // updateJumpLatestButton toggles the floating "↓ Latest" button and bottom-pin state.
@@ -1312,7 +1258,6 @@
     reconcileAwaiting();
     updateUnseenAndTitle(attention);
     renderSidebar(attention);
-    renderActiveFiltersBar();
     syncComposerUI();
     window.ChorusMention?.refresh();
 
@@ -1388,6 +1333,25 @@
     return state.swarms;
   }
 
+  // sleepWithAbort waits ms milliseconds or resolves immediately when signal aborts.
+  function sleepWithAbort(ms, signal) {
+    return new Promise((resolve) => {
+      if (signal?.aborted) {
+        resolve();
+        return;
+      }
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      function onAbort() {
+        clearTimeout(timer);
+        resolve();
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
   // startSwarmLoop runs the ETag-based long-polling loop for swarmName,
   // reconnecting with bounded exponential backoff on transient failures.
   async function startSwarmLoop(swarmName) {
@@ -1406,7 +1370,6 @@
 
     if (switchedSwarm || !nextSwarm) {
       state.replyTo = null;
-      state.dmRecipientOverride = "";
       state.planOpen = false;
       state.awaiting = null;
       setComposerFeedback("");
@@ -1420,20 +1383,23 @@
     while (!abortCtrl.signal.aborted) {
       try {
         if (!nextSwarm) {
+          const prevConn = state.connectionState;
           const swarms = await fetchSwarms(abortCtrl.signal);
           if (abortCtrl.signal.aborted) return;
           state.connectionState = "live";
           state.retryCountdownSec = 0;
           retryDelaySec = 1;
-          renderLiveStatus();
           const hashSwarm = readHashState().swarm;
           if (hashSwarm || swarms.length > 0) {
+            renderLiveStatus();
             const chosen = hashSwarm || await pickBestInitialSwarm(swarms, abortCtrl.signal);
             if (abortCtrl.signal.aborted) return;
             startSwarmLoop(chosen);
             return;
           }
-          await new Promise((r) => setTimeout(r, 2000));
+          if (prevConn !== "live") renderAll();
+          else renderLiveStatus();
+          await sleepWithAbort(2000, abortCtrl.signal);
           continue;
         }
 
@@ -1497,7 +1463,7 @@
           if (abortCtrl.signal.aborted) return;
           state.retryCountdownSec = rem;
           renderLiveStatus();
-          await new Promise((r) => setTimeout(r, 1000));
+          await sleepWithAbort(1000, abortCtrl.signal);
         }
         retryDelaySec = Math.min(30, retryDelaySec * 2);
       }
@@ -1515,7 +1481,7 @@
   // publishHumanMessage validates and posts a human message to POST /swarms/{swarm}/messages,
   // returning both the message coordinate and server-assigned sent_at_ms timestamp.
   async function publishHumanMessage(swarm, args) {
-    const { agent, to, text, pin, reply_to } = args;
+    const { agent, to, text, reply_to } = args;
     if (!swarm) throw new Error("Select a workspace before sending.");
     if (state.activeSwarm !== swarm || state.view?.swarm !== swarm) {
       throw new Error(`Return to workspace ${swarm} and wait for it to load before sending.`);
@@ -1534,7 +1500,7 @@
     const res = await fetch(`/swarms/${encodeURIComponent(swarm)}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ sender: agent, kind: "human", to, text, pin: Boolean(pin), reply_to }),
+      body: JSON.stringify({ sender: agent, kind: "human", to, text, pin: false, reply_to }),
     });
     const payload = await res.json().catch(() => null);
     if (!res.ok) {
@@ -1573,8 +1539,7 @@
     counter.classList.toggle("is-near-limit", len > MAX_MESSAGE_CHARS - 500);
   }
 
-  // sendMessage publishes the composer draft, transitions agent-pair DM views to
-  // the user's own 1:1 thread when sending a DM, and arms the waiting indicator.
+  // sendMessage publishes the composer draft and arms the inline waiting indicator.
   async function sendMessage() {
     const textInput = document.getElementById("send-text");
     const sendBtn = document.getElementById("btn-send");
@@ -1587,7 +1552,7 @@
     sendBtn.disabled = true;
     setComposerFeedback("");
     try {
-      const sendArgs = { agent, to, text, pin: false };
+      const sendArgs = { agent, to, text };
       if (state.replyTo && to === state.replyTo.target) {
         sendArgs.reply_to = state.replyTo.seq;
       }
@@ -1602,7 +1567,6 @@
         if (to.startsWith("@") && state.selectedTarget?.kind === "dm") {
           const peer = to.slice(1);
           state.selectedTarget = pairForHandles(agent, peer);
-          state.dmRecipientOverride = peer;
           writeHashState();
         }
         state.awaiting = { swarm, handle: agent, sentKey, sentAtMs };
@@ -1790,6 +1754,8 @@
       const tag = document.activeElement?.tagName;
       const inEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || document.activeElement?.isContentEditable;
       if (e.key === "/" && !inEditable && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const searchBox = document.getElementById("sidebar-search");
+        if (searchBox?.hidden) return;
         e.preventDefault();
         if ((window.innerWidth || 1280) < 768 && !state.mobileNavOpen) {
           actions.toggleMobileNav(true);
@@ -1815,14 +1781,6 @@
           return;
         }
         if (state.planOpen) {
-          const pinEditor = document.getElementById("plan-pane")?.querySelector(".pin-editor");
-          if (pinEditor) {
-            if (pinEditor.getAttribute("aria-busy") !== "true") {
-              e.preventDefault();
-              pinEditor.querySelector('[data-focus-key^="pin-cancel:"]')?.click();
-            }
-            return;
-          }
           e.preventDefault();
           actions.togglePlan(false);
         }
@@ -1873,7 +1831,8 @@
     resolveIdentity,
     handleBadge,
     svgIcon,
-    matchesMessage,
+    mentionsHandle,
+    matchesSearch,
     composerTarget,
     computeAttention,
   };

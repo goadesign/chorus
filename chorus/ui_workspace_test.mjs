@@ -1,7 +1,7 @@
 // Exercise the Chorus Studio workspace controller (app.js + stream.js):
 // attention-first channel landing, For You inbox triage and tab badges,
-// Plan split pane + draft preservation across polls, inline waiting-row
-// lifecycle, long-message clamping, and IME-safe Enter / 16,000-char limits.
+// read-only Plan split pane, inline waiting-row lifecycle, long-message
+// clamping, and IME-safe Enter / 16,000-char limits.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -264,6 +264,9 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   };
 
   makeId('aside', 'sidebar');
+  makeId('div', 'sidebar-workspace-bar');
+  makeId('div', 'swarm-single', { hidden: true });
+  makeId('div', 'swarm-picker');
   makeId('select', 'swarm-select');
   makeId('span', 'live-status');
   makeId('span', 'live-dot');
@@ -288,21 +291,26 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   makeId('span', 'mobile-attention-dot', { hidden: true });
   makeId('h1', 'active-title');
   makeId('span', 'active-subtitle');
-  makeId('div', 'active-filters-bar');
   makeId('button', 'btn-toggle-plan', { hidden: true });
   makeId('div', 'goal-bar', { hidden: true });
   makeId('div', 'message-stream');
   makeId('button', 'btn-jump-latest', { hidden: true });
-  makeId('form', 'composer-form');
-  makeId('div', 'composer-context-bar', { hidden: true });
-  makeId('input', 'send-target', { value: '' });
-  makeId('div', 'composer-readonly-hint', { hidden: true });
-  makeId('div', 'composer-row');
-  makeId('label', 'send-text-label');
-  makeId('textarea', 'send-text');
-  makeId('span', 'char-count', { hidden: true });
-  makeId('button', 'btn-send');
-  makeId('div', 'composer-feedback', { hidden: true });
+  const composerDock = makeId('footer', 'composer-dock');
+  const composerForm = makeId('form', 'composer-form');
+  composerDock.append(composerForm);
+  composerForm.append(
+    makeId('div', 'composer-context-bar', { hidden: true }),
+    makeId('input', 'send-target', { value: '' }),
+    makeId('div', 'composer-readonly-hint', { hidden: true }),
+    makeId('div', 'composer-row'),
+    makeId('div', 'composer-feedback', { hidden: true }),
+  );
+  byId.get('composer-row').append(
+    makeId('label', 'send-text-label'),
+    makeId('textarea', 'send-text'),
+    makeId('span', 'char-count', { hidden: true }),
+    makeId('button', 'btn-send'),
+  );
   makeId('aside', 'plan-pane', { hidden: true });
   makeId('div', 'sheet-backdrop', { hidden: true });
   makeId('div', 'agent-details', { hidden: true });
@@ -414,7 +422,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     },
     navigator: { clipboard: { async writeText() {} } },
     fetch,
-    setTimeout,
+    setTimeout: (fn, ms) => setTimeout(fn, ms).unref(),
     clearTimeout,
   };
   context.globalThis = context;
@@ -510,11 +518,15 @@ test('attention-first landing picks #passkeys with human blocker over alphabetic
   assert.equal(h.byId.get('goal-bar').hidden, false);
   assert.equal(h.byId.get('goal-bar').querySelector('.goal-bar-text')?.textContent, 'Ship WebAuthn passkeys');
 
-  // Left rail highlights For You (1) and #passkeys (@1).
+  // Left rail highlights For You (1) and #passkeys (@1), omits All Activity, and uses static label for single workspace.
   const forYouBtn = h.byId.get('primary-nav').querySelector('[data-nav-key="for-you"]');
   assert.equal(forYouBtn.querySelector('.attention-pill')?.textContent, '1');
   const passkeysBtn = h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#passkeys"]');
   assert.equal(passkeysBtn.querySelector('.attention-pill')?.textContent, '@1');
+  assert.equal(h.byId.get('primary-nav').querySelector('[data-nav-key="all"]'), null);
+  assert.equal(h.byId.get('swarm-single').hidden, false);
+  assert.equal(h.byId.get('swarm-single').textContent, 'passkey-rollout');
+  assert.equal(h.byId.get('swarm-picker').hidden, true);
 
   // Switching to For You shows only the message addressed to @raphael with a channel jump tag.
   await forYouBtn.click();
@@ -522,51 +534,71 @@ test('attention-first landing picks #passkeys with human blocker over alphabetic
   assert.equal(forYouRows.length, 1);
   assert.equal(forYouRows[0].dataset.messageKey, '#passkeys:2');
   assert.equal(forYouRows[0].querySelector('.needs-reply-pill')?.textContent, 'Needs reply');
+
+  // Unpinned #benchmarks hides the Plan button altogether (never offering human "Add plan").
+  await h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#benchmarks"]').click();
+  assert.equal(h.byId.get('btn-toggle-plan').hidden, true);
 });
 
-test('Plan split pane preserves unsaved editor drafts across live polls and clamps >28-line messages cleanly', async () => {
+test('read-only Plan split pane opens for pinned channels, closes on Escape, and clamps >28-line messages cleanly', async () => {
   const longLog = Array.from({ length: 35 }, (_, i) => `step ${i + 1}: verified passkey assertion`).join('\n');
   const initialView = {
     swarm: 'passkey-rollout',
     agents: [{ handle: 'claude', model: 'claude-sonnet-4-6', channels: ['#passkeys'], last_seen_unix: 100, watching_on_this_server: true }],
     channels: [{
       name: '#passkeys',
-      head_seq: 1,
+      head_seq: 2,
       positions: [],
-      pin: { seq: 1, sender: 'claude', sent_at_ms: 1000, text: 'Goal: Initial plan' },
-      messages: [{ seq: 1, sender: 'claude', sent_at_ms: 1000, text: longLog }],
+      pin: { seq: 1, sender: 'claude', sent_at_ms: 1000, text: 'Goal: Ship passkeys | Owners: @claude auth | Verify: go test ./...' },
+      messages: [
+        { seq: 1, sender: 'claude', sent_at_ms: 1000, text: 'Goal: Ship passkeys | Owners: @claude auth | Verify: go test ./...' },
+        { seq: 2, sender: 'claude', sent_at_ms: 1500, text: longLog },
+      ],
     }],
     inboxes: [],
   };
 
-  const h = createWorkspaceHarness({ initialView });
+  const h = createWorkspaceHarness({ initialView, swarms: ['billing-v2', 'passkey-rollout'], hash: '#swarm=passkey-rollout' });
   await h.flush();
 
+  // Multiple workspaces reveal the workspace <select> picker and hide the single-workspace static label.
+  assert.equal(h.byId.get('swarm-picker').hidden, false);
+  assert.equal(h.byId.get('swarm-single').hidden, true);
+
+  // Message rows omit per-message Pin and Copy buttons, keeping Reply as the sole hover action.
+  const rows = h.byId.get('message-stream').querySelectorAll('article.message-row');
+  assert.equal(rows[1].querySelector('[data-focus-key^="pin-msg:"]'), null);
+  assert.equal(rows[1].querySelector('[data-focus-key^="copy:"]'), null);
+  assert.ok(rows[1].querySelector('[data-focus-key="reply:#passkeys:2"]'));
+
   // Long message clamps by default and stays expanded across live view refreshes once clicked.
-  let bodyEl = h.byId.get('message-stream').querySelector('.message-body');
-  let clampBtn = h.byId.get('message-stream').querySelector('.clamp-toggle-btn');
+  const bodyEl = rows[1].querySelector('.message-body');
+  const clampBtn = rows[1].querySelector('.clamp-toggle-btn');
   assert.equal(bodyEl.classList.contains('is-clamped'), true);
   assert.match(clampBtn.textContent, /Show full message \(35 lines\)/);
   await clampBtn.click();
   assert.equal(bodyEl.classList.contains('is-clamped'), false);
 
-  // Open Plan pane, start editing, and verify a live poll neither closes the editor nor wipes unsaved edits.
+  // Open read-only Plan pane: renders structured Goal/Owners/Verify with zero Edit or Show original text controls.
+  assert.equal(h.byId.get('btn-toggle-plan').hidden, false);
   await h.byId.get('btn-toggle-plan').click();
   const planPane = h.byId.get('plan-pane');
   assert.equal(planPane.hidden, false);
-  await planPane.querySelector('[data-focus-key="edit-pin:passkey-rollout:#passkeys"]').click();
-  const editorTextarea = planPane.querySelector('.pin-edit-textarea');
-  assert.ok(editorTextarea);
-  editorTextarea.value = 'Goal: Unsaved draft in progress';
+  assert.equal(planPane.querySelector('[data-focus-key^="edit-pin:"]'), null);
+  assert.equal(planPane.querySelector('.pin-raw-toggle'), null);
+  assert.equal(planPane.querySelector('.pin-verify-code')?.textContent, 'go test ./...');
 
   const updatedView = structuredClone(initialView);
-  updatedView.channels[0].messages.push({ seq: 2, sender: 'claude', sent_at_ms: 2000, text: 'New background update' });
+  updatedView.channels[0].messages.push({ seq: 3, sender: 'claude', sent_at_ms: 2000, text: 'New background update' });
   h.pushLiveView(updatedView, '"v2"');
   await h.flush();
 
-  assert.equal(planPane.querySelector('.pin-edit-textarea')?.value, 'Goal: Unsaved draft in progress');
-  const firstRowBody = h.byId.get('message-stream').querySelectorAll('.message-body')[0];
-  assert.equal(firstRowBody.classList.contains('is-clamped'), false);
+  const refreshedRowBody = h.byId.get('message-stream').querySelectorAll('article.message-row')[1].querySelector('.message-body');
+  assert.equal(refreshedRowBody.classList.contains('is-clamped'), false);
+
+  // Escape closes the read-only Plan pane directly.
+  await h.dispatchDocument('keydown', { key: 'Escape' });
+  assert.equal(planPane.hidden, true);
 });
 
 test('composer guards IME Enter, shows >=12k char counter, enforces 16k limit, and advances waiting-row lifecycle', async () => {
@@ -701,7 +733,7 @@ test('triage distinguishes Needs reply questions from FYI @mentions, supports 1-
   const updatedForYouBtn = h.byId.get('primary-nav').querySelector('[data-nav-key="for-you"]');
   assert.equal(updatedForYouBtn.querySelector('.attention-pill'), null);
 
-  // Empty named workspace hides search box, sets workspace title, and renders workspace-aware /chorus command.
+  // Empty 0-agent workspace hides search box, For You nav, and competing composer dock, leaving only the connect card.
   const emptyH = createWorkspaceHarness({
     initialView: { swarm: 'fresh-project', agents: [], channels: [], inboxes: [] },
     swarms: ['fresh-project'],
@@ -710,11 +742,40 @@ test('triage distinguishes Needs reply questions from FYI @mentions, supports 1-
   await emptyH.flush();
   assert.equal(emptyH.byId.get('active-title').textContent, 'fresh-project');
   assert.equal(emptyH.byId.get('sidebar-search').hidden, true);
-  assert.equal(emptyH.byId.get('btn-send').disabled, true);
+  assert.equal(emptyH.byId.get('primary-nav').hidden, true);
+  assert.equal(emptyH.byId.get('composer-dock').hidden, true);
   assert.equal(emptyH.byId.get('message-stream').querySelector('.cold-start-code')?.textContent, '/chorus use swarm fresh-project');
+
+  // As soon as a coding agent connects, #composer-dock appears so the user can kick off #fresh-project.
+  emptyH.pushLiveView({
+    swarm: 'fresh-project',
+    agents: [{ handle: 'codex', model: 'gpt-5.4', channels: [], last_seen_unix: 100, watching_on_this_server: true }],
+    channels: [],
+    inboxes: [],
+  }, '"v-connected"');
+  await emptyH.flush();
+  assert.equal(emptyH.byId.get('composer-dock').hidden, false);
+  assert.equal(emptyH.byId.get('send-target').value, '#fresh-project');
+
+  // Bare http://localhost:9440/ with zero workspaces (GET /swarms -> []) also hides workspace bar,
+  // search box, For You, and composer dock while rendering the copyable /chorus cold-start card.
+  const zeroSwarmsH = createWorkspaceHarness({
+    initialView: null,
+    swarms: [],
+    hash: '',
+  });
+  await zeroSwarmsH.flush();
+  assert.equal(zeroSwarmsH.byId.get('sidebar-workspace-bar').hidden, true);
+  assert.equal(zeroSwarmsH.byId.get('sidebar-search').hidden, true);
+  assert.equal(zeroSwarmsH.byId.get('primary-nav').hidden, true);
+  assert.equal(zeroSwarmsH.byId.get('composer-dock').hidden, true);
+  assert.equal(zeroSwarmsH.byId.get('message-stream').querySelector('.cold-start-code')?.textContent, '/chorus');
+  await zeroSwarmsH.dispatchDocument('keydown', { key: '/' });
+  assert.notEqual(zeroSwarmsH.document.activeElement, zeroSwarmsH.byId.get('search-input'));
+  zeroSwarmsH.window.ChorusUI.state.pollAbort?.abort();
 });
 
-test('popover light-dismisses on action buttons, Escape cancels unfocused Plan editor, and DM reply/send routes and clears awaiting using server timestamps', async () => {
+test('popover omits redundant filter action and light-dismisses, peer-only DMs stay read-only, @handle search works, and DM reply clears awaiting via server timestamps', async () => {
   const initialView = {
     swarm: 'passkey-rollout',
     agents: [
@@ -724,10 +785,13 @@ test('popover light-dismisses on action buttons, Escape cancels unfocused Plan e
     ],
     channels: [{
       name: '#passkeys',
-      head_seq: 1,
+      head_seq: 2,
       positions: [],
       pin: { seq: 1, sender: 'codex', sent_at_ms: 1000, text: 'Goal: Ship passkeys' },
-      messages: [{ seq: 1, sender: 'codex', sent_at_ms: 1000, text: 'Ready for review.' }],
+      messages: [
+        { seq: 1, sender: 'codex', sent_at_ms: 1000, text: 'Ready for review.' },
+        { seq: 2, sender: 'claude', sent_at_ms: 1200, text: 'Updated store tests.' },
+      ],
     }],
     inboxes: [
       {
@@ -755,41 +819,51 @@ test('popover light-dismisses on action buttons, Escape cancels unfocused Plan e
   await dmRow.querySelector('[data-focus-key="quick-reply:@raphael:1"]').click();
   assert.equal(h.byId.get('send-target').value, '@alice');
 
-  // 2. Open #agent-details popover, then pointerdown on a [data-focus-key] Copy button -> popover closes.
+  // 2. Open #agent-details popover: offers Direct message without Filter by @codex, and light-dismisses on action buttons.
   await h.byId.get('team-list').querySelector('[data-focus-key="team:codex"]').click();
   assert.equal(h.byId.get('agent-details').hidden, false);
-  const copyBtn = dmRow.querySelector('[data-focus-key="copy:@raphael:1"]');
-  await h.dispatchDocument('pointerdown', { target: copyBtn });
+  assert.ok(h.byId.get('agent-details').querySelector('[data-focus-key="dm:codex"]'));
+  assert.equal(h.byId.get('agent-details').querySelector('[data-focus-key^="filter-agent:"]'), null);
+  const dismissBtn = dmRow.querySelector('[data-focus-key="dismiss:@raphael:1"]');
+  await h.dispatchDocument('pointerdown', { target: dismissBtn });
   assert.equal(h.byId.get('agent-details').hidden, true);
 
-  // 3. Switch to #passkeys, open Plan editor, move focus to body, press Escape on document -> editor cancels cleanly.
+  // 3. Sidebar search box matches @codex by handle directly without needing a separate filter pill bar.
   await h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#passkeys"]').click();
-  await h.byId.get('btn-toggle-plan').click();
-  await h.byId.get('plan-pane').querySelector('[data-focus-key="edit-pin:passkey-rollout:#passkeys"]').click();
-  assert.ok(h.byId.get('plan-pane').querySelector('.pin-editor'));
-  h.document.activeElement = null;
-  await h.dispatchDocument('keydown', { key: 'Escape' });
-  assert.equal(h.byId.get('plan-pane').querySelector('.pin-editor'), null);
-  assert.equal(h.byId.get('plan-pane').hidden, false, 'first Escape cancels editor without closing Plan pane');
+  const searchInput = h.byId.get('search-input');
+  searchInput.value = '@codex';
+  await searchInput.dispatch('input');
+  assert.equal(h.byId.get('message-stream').querySelectorAll('article.message-row').length, 1);
+  searchInput.value = '';
+  await searchInput.dispatch('input');
+  assert.equal(h.byId.get('message-stream').querySelectorAll('article.message-row').length, 2);
 
-  // 4. Viewing agent-to-agent DM (@claude ↔ @codex) and sending a DM to @claude switches view to @claude ↔ @raphael
-  // and clears waiting-row using server sent_at_ms (10100) even when far earlier than Date.now().
+  // 4. Viewing agent-to-agent DM (@claude ↔ @codex) is read-only (no recipient-picker composer),
+  // while clicking Reply on @codex's message opens @codex ↔ @raphael and clears waiting-row via server sent_at_ms.
   await h.byId.get('dm-nav').querySelector('[data-nav-key="dm:claude↔codex"]').click();
+  assert.equal(h.byId.get('composer-row').hidden, true);
+  assert.equal(h.byId.get('composer-readonly-hint').hidden, false);
+  assert.equal(h.byId.get('composer-context-bar').hidden, true);
+
+  const peerDmRow = h.byId.get('message-stream').querySelector('article.message-row');
+  await peerDmRow.querySelector('[data-focus-key="reply:@claude:1"]').click();
+  assert.equal(h.window.ChorusUI.state.selectedTarget.pairKey, 'codex↔raphael');
+  assert.equal(h.byId.get('composer-row').hidden, false);
+  assert.equal(h.byId.get('send-target').value, '@codex');
+
   const textarea = h.byId.get('send-text');
   textarea.value = 'Please prioritize error wrapping';
   await textarea.dispatch('input');
   await textarea.dispatch('keydown', { key: 'Enter' });
   await h.flush();
-
-  assert.equal(h.window.ChorusUI.state.selectedTarget.pairKey, 'claude↔raphael');
   assert.ok(h.byId.get('message-stream').querySelector('.waiting-row'));
 
-  // Push @claude's reply at Redis sent_at_ms = 10200 (after serverSentAtMs = 10100, far below Date.now()).
+  // Push @codex's reply at Redis sent_at_ms = 10200 (after serverSentAtMs = 10100, far below Date.now()).
   const dmRepliedView = structuredClone(initialView);
   dmRepliedView.inboxes.find((i) => i.recipient === 'raphael').messages.push({
     seq: 2,
-    sender: 'claude',
-    model: 'claude-sonnet-4-6',
+    sender: 'codex',
+    model: 'gpt-5.4',
     sent_at_ms: 10200,
     text: 'Wrapped with %w.',
   });

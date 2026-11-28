@@ -360,6 +360,17 @@ html, body {
   flex-shrink: 0;
 }
 
+.swarm-single-label {
+  padding: 3px 4px 1px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .swarm-picker {
   position: relative;
   inline-size: 100%;
@@ -580,10 +591,6 @@ html, body {
 
 .team-row-btn:hover {
   background: var(--bg-hover);
-}
-
-.team-row-btn.is-filtered {
-  background: var(--accent-soft);
 }
 
 .team-avatar,
@@ -866,12 +873,6 @@ html, body {
   flex-shrink: 0;
 }
 
-.active-filters-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
 /* 1-Line Goal Callout Bar */
 .goal-bar {
   position: relative;
@@ -1082,6 +1083,9 @@ html, body {
   background: var(--bg-elevated);
   color: var(--text-secondary);
   font-family: var(--font-mono);
+}
+
+button.target-chip {
   cursor: pointer;
 }
 
@@ -1412,8 +1416,7 @@ button.target-chip:hover {
   border-start-end-radius: 9px;
 }
 
-.reply-context-row,
-.dm-recipient-row {
+.reply-context-row {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1641,75 +1644,6 @@ button.target-chip:hover {
   min-inline-size: 0;
 }
 
-.pin-raw-text {
-  margin: 0;
-  padding: 10px;
-  border-radius: 8px;
-  background: var(--bg-code);
-  border: 1px solid var(--border);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.pin-raw-toggle {
-  align-self: flex-start;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  font-family: inherit;
-  font-size: 12px;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.pin-editor {
-  display: flex;
-  flex-direction: column;
-  block-size: 100%;
-  min-block-size: 0;
-}
-
-.pin-edit-label {
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.pin-edit-help {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.pin-edit-textarea {
-  flex: 1 1 auto;
-  min-block-size: 180px;
-  inline-size: 100%;
-  padding: 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  line-height: 1.5;
-  resize: vertical;
-}
-
-.pin-edit-error {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--danger);
-}
-
-.pin-edit-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 /* ==========================================================================
    6. Opaque Participant Popover & Buttons
    ========================================================================== */
@@ -1865,28 +1799,6 @@ button.target-chip:hover {
 .icon-btn-sm {
   min-inline-size: 26px;
   min-block-size: 26px;
-}
-
-.chip-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.chip-btn.active {
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--accent);
-  font-weight: 600;
 }
 
 .handle-with-logo {
@@ -2240,10 +2152,6 @@ button.target-chip:hover {
 
   .message-actions {
     opacity: 1;
-  }
-
-  .message-actions [data-focus-key^="pin-msg:"] {
-    display: none;
   }
 
   .icon-btn,

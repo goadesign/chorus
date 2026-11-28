@@ -291,7 +291,8 @@ function loadStream() {
         span.dataset.icon = name;
         return span;
       },
-      matchesMessage() { return true; },
+      mentionsHandle() { return false; },
+      matchesSearch() { return true; },
       agentColorClass() { return 'agent-c0'; },
       actions: { inspectAgent(h, el) { inspected.push({ handle: h, el }); } },
     },
@@ -582,7 +583,7 @@ test('GFM footnotes number in reference order while unreferenced definitions and
   assert.match(bodyText, /\[\^unused\]: Standalone line must remain visible\./);
 });
 
-test('Markdown pins render formatted tables in Plan pane with toggle, and live polls preserve open <details>', async () => {
+test('Markdown pins render formatted tables in read-only Plan pane, and live polls preserve open <details>', async () => {
   const { stream, makeNode } = loadStream();
   const goalBarEl = makeNode('div');
   const planPaneEl = makeNode('aside');
@@ -620,25 +621,20 @@ test('Markdown pins render formatted tables in Plan pane with toggle, and live p
     view,
     selectedTarget: { kind: 'channel', name: '#ops' },
     planOpen: true,
-    filterAgent: '',
     searchQuery: '',
     selectedMessage: null,
   };
   const els = { goalBarEl, planPaneEl, titleEl, subtitleEl, streamEl, scrollEl, detailsEl: null };
-  const actions = { inspectAgent() {}, revealMessage() {}, setReplyTo() {}, composeDM() {}, togglePlan() {}, updatePin: async () => {} };
+  const actions = { inspectAgent() {}, revealMessage() {}, setReplyTo() {}, composeDM() {}, togglePlan() {} };
 
   stream.render(els, state, actions);
 
-  // Markdown pin renders a real table inside #plan-pane and offers Show original text toggle.
+  // Markdown pin renders a real table inside read-only #plan-pane with no editor or raw-wire toggle.
   const pinTable = planPaneEl.querySelector('.pin-markdown-body table.md-table');
   assert.ok(pinTable, 'expected Markdown table inside Plan pane');
-  const rawPre = planPaneEl.querySelector('.pin-raw-text');
-  assert.equal(rawPre.hidden, true);
-  const toggleBtn = planPaneEl.querySelector('.pin-raw-toggle');
-  assert.equal(toggleBtn.textContent, 'Show original text');
-  await toggleBtn.click();
-  assert.equal(rawPre.hidden, false);
-  assert.equal(toggleBtn.textContent, 'Show formatted view');
+  assert.equal(planPaneEl.querySelector('.pin-raw-text'), null);
+  assert.equal(planPaneEl.querySelector('.pin-raw-toggle'), null);
+  assert.equal(planPaneEl.querySelector('.pin-editor'), null);
 
   // Message renders GFM alert callout directly in chronological stream.
   assert.equal(streamEl.querySelector('.md-alert-title')?.textContent, 'Warning');
@@ -815,12 +811,11 @@ test('chronological stream rows, parent-reply previews without <br>, clean Goal 
       },
       selectedTarget: { kind: 'channel', name: '#ops' },
       planOpen,
-      filterAgent: '',
       searchQuery: '',
       selectedMessage: null,
     };
     const els = { goalBarEl, planPaneEl, planToggleBtn, titleEl, subtitleEl, streamEl, scrollEl, detailsEl: null };
-    const actions = { inspectAgent() {}, revealMessage() {}, setReplyTo() {}, composeDM() {}, togglePlan() {}, updatePin: async () => {} };
+    const actions = { inspectAgent() {}, revealMessage() {}, setReplyTo() {}, composeDM() {}, togglePlan() {} };
     stream.render(els, state, actions);
     return { els, state, actions };
   };
