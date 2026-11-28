@@ -1192,7 +1192,7 @@ definitions:
                 description: Message body to save exactly as sent.
                 example: "16"
                 minLength: 1
-                maxLength: 4000
+                maxLength: 16000
             to:
                 type: string
                 description: Channel or direct-message recipient, including '#' or '@'.

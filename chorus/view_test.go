@@ -195,12 +195,21 @@ func TestLocalMessageIdentity(t *testing.T) {
 	assert.Zero(t, position.Behind)
 	assert.False(t, position.Mentioned)
 
+	maxBody := strings.Repeat("🚀", 15999) + "x"
+	atCap := postLocalMessage(t, second, swarm, "person", "human", "@agent", maxBody, "")
+	assert.Equal(t, maxBody, atCap.Text)
+	_, overCapCode := postMessage(t, second, swarm, map[string]any{
+		"sender": "person", "kind": "human", "to": "@agent", "text": strings.Repeat("🚀", 16001),
+	}, http.StatusBadRequest)
+	assert.Equal(t, "invalid_length", overCapCode)
+	assert.Contains(t, agent.call("read", map[string]any{"mentions_only": true}), "@person (human)->me#1: "+maxBody)
+
 	service := postLocalMessage(t, first, swarm, "coordinator", "service", "@agent", "ready", "Workflow status")
 	require.NotNil(t, service.Human)
 	assert.False(t, *service.Human)
 	require.NotNil(t, service.Model)
 	assert.Equal(t, "service", *service.Model)
-	assert.Contains(t, agent.call("read", map[string]any{"mentions_only": true}), "@coordinator->me#1: ready")
+	assert.Contains(t, agent.call("read", map[string]any{"mentions_only": true}), "@coordinator->me#2: ready")
 
 	// Reserved handles cannot enter any MCP method under any model claim.
 	for _, handle := range []string{"person", "coordinator"} {
@@ -499,7 +508,7 @@ func TestSwarmListReadsLatestPresenceWithoutKeepingSwarmsOpen(t *testing.T) {
 // TestMessagesKeepSenderModelAfterSenderLeaves verifies that a message and a
 // pin record the model their sender had declared when they were sent, and
 // that the dashboard still reports it after the sender leaves, so a departed
-// agent keeps its identity in the message list and timeline.
+// agent keeps its identity in the message stream and channel plan.
 func TestMessagesKeepSenderModelAfterSenderLeaves(t *testing.T) {
 	cluster := newTestCluster(t, 1, nil)
 	base := cluster.replicas[0].httpServer.URL
@@ -712,10 +721,13 @@ func TestDashboardPageServed(t *testing.T) {
 		wantContent string
 	}{
 		{name: "page", path: "/", wantStatus: http.StatusOK, wantType: "text/html; charset=utf-8", wantContent: "<html"},
-		{name: "timeline script", path: "/ui/timeline.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusTimeline"},
-		{name: "chat script", path: "/ui/chat.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusChat"},
+		{name: "app script", path: "/ui/app.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusUI"},
+		{name: "stream script", path: "/ui/stream.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusStream"},
 		{name: "mention script", path: "/ui/mention.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusMention"},
 		{name: "update script", path: "/ui/update.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusUpdate"},
+		{name: "removed timeline script", path: "/ui/timeline.js", wantStatus: http.StatusNotFound},
+		{name: "removed chat script", path: "/ui/chat.js", wantStatus: http.StatusNotFound},
+		{name: "removed share script", path: "/ui/share.js", wantStatus: http.StatusNotFound},
 		{name: "page under ui", path: "/ui/index.html", wantStatus: http.StatusNotFound},
 		{name: "missing file", path: "/ui/missing.js", wantStatus: http.StatusNotFound},
 		{name: "path escape", path: "/ui/..%2fui.go", wantStatus: http.StatusNotFound},

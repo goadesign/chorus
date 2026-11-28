@@ -256,6 +256,7 @@ function loadStream() {
     querySelectorAll() { return []; },
     createDocumentFragment() { return makeNode('#fragment', true); },
     createTextNode(v) { return makeText(v); },
+    createElementNS(_, tag) { return document.createElement(tag); },
     createElement(tag) {
       const node = makeNode(tag);
       // Guard against accidental innerHTML writes anywhere except the detached
@@ -291,8 +292,8 @@ function loadStream() {
         span.dataset.icon = name;
         return span;
       },
-      formatMessageCount(n) { return { text: String(n), title: `${n} messages` }; },
-      matchesMessage() { return true; },
+      mentionsHandle() { return false; },
+      matchesSearch() { return true; },
       agentColorClass() { return 'agent-c0'; },
       actions: { inspectAgent(h, el) { inspected.push({ handle: h, el }); } },
     },
@@ -308,12 +309,6 @@ function loadStream() {
       clipboard: {
         async writeText(text) { copied.push(text); },
       },
-    },
-    IntersectionObserver: class {
-      constructor(_, opts = {}) { this.root = opts.root || makeNode('div'); }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
     },
     setTimeout() { return 1; },
     clearTimeout() {},
@@ -589,10 +584,10 @@ test('GFM footnotes number in reference order while unreferenced definitions and
   assert.match(bodyText, /\[\^unused\]: Standalone line must remain visible\./);
 });
 
-test('Markdown pins render formatted tables with toggle, and live polls preserve open <details>', async () => {
+test('Markdown pins render formatted tables in read-only Plan pane, and live polls preserve open <details>', async () => {
   const { stream, makeNode } = loadStream();
-  const pinEl = makeNode('div');
-  const mentionsEl = makeNode('div');
+  const discussionMapEl = makeNode('section');
+  const planPaneEl = makeNode('aside');
   const titleEl = makeNode('h1');
   const subtitleEl = makeNode('span');
   const streamEl = makeNode('div');
@@ -626,31 +621,24 @@ test('Markdown pins render formatted tables with toggle, and live polls preserve
     activeSwarm: 'demo',
     view,
     selectedTarget: { kind: 'channel', name: '#ops' },
-    viewMode: 'stream',
-    expandAllMessages: true,
-    filterAgent: '',
+    planOpen: true,
     searchQuery: '',
     selectedMessage: null,
-    timeWindow: null,
   };
-  const els = { pinEl, mentionsEl, titleEl, subtitleEl, streamEl, scrollEl, detailsEl: null };
-  const actions = { inspectAgent() {}, revealMessage() {}, clearMessage() {}, setReplyTo() {}, composeDM() {}, updatePin: async () => {} };
+  const els = { discussionMapEl, planPaneEl, titleEl, subtitleEl, streamEl, scrollEl, detailsEl: null };
+  const actions = { inspectAgent() {}, revealMessage() {}, setReplyTo() {}, composeDM() {}, togglePlan() {} };
 
   stream.render(els, state, actions);
 
-  // Markdown pin renders a real table and offers Show original text toggle.
-  const pinTable = pinEl.querySelector('.pin-markdown-body table.md-table');
-  assert.ok(pinTable, 'expected Markdown table inside pin body');
-  const rawPre = pinEl.querySelector('.pin-raw-text');
-  assert.equal(rawPre.hidden, true);
-  const toggleBtn = pinEl.querySelector('.pin-raw-toggle');
-  assert.equal(toggleBtn.textContent, 'Show original text');
-  await toggleBtn.click();
-  assert.equal(rawPre.hidden, false);
-  assert.equal(toggleBtn.textContent, 'Show formatted view');
+  // Markdown pin renders a real table inside read-only #plan-pane with no editor or raw-wire toggle.
+  const pinTable = planPaneEl.querySelector('.pin-markdown-body table.md-table');
+  assert.ok(pinTable, 'expected Markdown table inside Plan pane');
+  assert.equal(planPaneEl.querySelector('.pin-raw-text'), null);
+  assert.equal(planPaneEl.querySelector('.pin-raw-toggle'), null);
+  assert.equal(planPaneEl.querySelector('.pin-editor'), null);
 
-  // Collapsed message headline strips [!WARNING] to readable "Warning: Check rollout table".
-  assert.equal(streamEl.querySelector('.message-headline')?.textContent, 'Warning: Check rollout table');
+  // Message renders GFM alert callout directly in chronological stream.
+  assert.equal(streamEl.querySelector('.md-alert-title')?.textContent, 'Warning');
 
   // Opening a Markdown <details> inside a message survives a live poll redraw.
   const mdDetails = streamEl.querySelector('details.md-details');
@@ -661,12 +649,6 @@ test('Markdown pins render formatted tables with toggle, and live polls preserve
   stream.render(els, state, actions);
   const mdDetailsAfter = streamEl.querySelector('details.md-details');
   assert.equal(mdDetailsAfter.open, true);
-
-  // resetDisclosures closes message disclosures without corrupting Markdown <details> open state.
-  state.expandAllMessages = false;
-  stream.resetDisclosures(streamEl, state);
-  assert.equal(streamEl.querySelector('details.message-disclosure').open, false);
-  assert.equal(streamEl.querySelector('details.md-details').open, true);
 });
 
 test('tables never corrupt code blocks or mismatched prose and handle tricky GFM table layouts', () => {
@@ -803,17 +785,19 @@ test('<details> handles indented/list code blocks, attribute-bearing inner tags,
   assert.equal(hover.querySelector('.md-details-summary')?.textContent, 'Summary');
 });
 
-test('collapsed previews stay single-line without <br>, number footnotes consistently, and render Markdown pin titles', () => {
+test('chronological stream rows, non-adjacent parent-reply previews without <br>, stage-header goal headlines, SKILL.md slice pins, and Plan <details> reset on pin seq change', () => {
   const { stream, makeNode } = loadStream();
-  const makeEnv = (pinText, messages, pinSeq = 1) => {
-    const pinEl = makeNode('div');
-    const mentionsEl = makeNode('div');
+  const makeEnv = (pinText, messages, pinSeq = 1, planOpen = false) => {
+    const discussionMapEl = makeNode('section');
+    const planPaneEl = makeNode('aside');
+    const planToggleBtn = makeNode('button');
     const titleEl = makeNode('h1');
     const subtitleEl = makeNode('span');
     const streamEl = makeNode('div');
     const scrollEl = makeNode('div');
     const state = {
       activeSwarm: 'demo',
+      userHandle: 'raphael',
       view: {
         swarm: 'demo',
         agents: [],
@@ -827,53 +811,100 @@ test('collapsed previews stay single-line without <br>, number footnotes consist
         inboxes: [],
       },
       selectedTarget: { kind: 'channel', name: '#ops' },
-      viewMode: 'stream',
-      expandAllMessages: false,
-      filterAgent: '',
+      planOpen,
       searchQuery: '',
       selectedMessage: null,
-      timeWindow: null,
     };
-    const els = { pinEl, mentionsEl, titleEl, subtitleEl, streamEl, scrollEl, detailsEl: null };
-    const actions = { inspectAgent() {}, revealMessage() {}, clearMessage() {}, setReplyTo() {}, composeDM() {}, updatePin: async () => {} };
+    const els = { discussionMapEl, planPaneEl, planToggleBtn, titleEl, subtitleEl, streamEl, scrollEl, detailsEl: null };
+    const actions = { inspectAgent() {}, revealMessage() {}, setReplyTo() {}, composeDM() {}, togglePlan() {} };
     stream.render(els, state, actions);
     return { els, state, actions };
   };
 
-  // 1. Table <br> cells, <details><summary> <br>, multi-line footnotes, and code-first alerts.
+  // 1. Chronological message order (#1 -> #5), adjacent reply suppression (#4 -> #3),
+  // and single-line non-adjacent parent reply quote (#5 -> #1) without <br>.
   const { els } = makeEnv(null, [
     { seq: 1, sender: 'alice', sent_at_ms: 1000, text: '| H1<br>H2 | Col2 |\n|---|---|\n| R1<br>R2 | val |' },
     { seq: 2, sender: 'alice', sent_at_ms: 2000, text: '<details>\n<summary>Part A<br>Part B</summary>\nBody\n</details>' },
     { seq: 3, sender: 'alice', sent_at_ms: 3000, text: 'Line one[^a]\nLine two[^b]\n\n[^a]: First\n[^b]: Second' },
-    { seq: 4, sender: 'alice', sent_at_ms: 4000, text: '> [!NOTE]\n>\n> ```html\n> &lt;div&gt; @alice\n> ```' },
+    { seq: 4, sender: 'bob', sent_at_ms: 4000, reply_to: 3, text: '> [!NOTE]\n>\n> ```html\n> &lt;div&gt; @alice\n> ```' },
+    { seq: 5, sender: 'bob', sent_at_ms: 5000, reply_to: 1, text: 'Replying to table message' },
   ]);
 
-  // Stream renders newest first (#4, #3, #2, #1).
-  const rows = els.streamEl.querySelectorAll('details.message-disclosure');
-  assert.equal(rows.length, 4);
-  const codeAlertHeadline = rows[0].querySelector('.message-headline');
-  assert.equal(codeAlertHeadline?.textContent, 'Note: &lt;div&gt; @alice');
-  assert.equal(codeAlertHeadline?.querySelector('.handle-badge'), null);
-  assert.equal(rows[1].querySelector('.message-headline')?.textContent, 'Line one[1]');
-  assert.equal(rows[1].querySelector('.message-supporting')?.textContent, 'Line two[2]');
-  assert.equal(rows[2].querySelector('.message-headline')?.querySelector('br'), null);
-  assert.equal(rows[2].querySelector('.message-headline')?.textContent, 'Part A');
-  assert.equal(rows[2].querySelector('.message-supporting')?.textContent, 'Part B');
-  assert.equal(rows[3].querySelector('.message-headline')?.querySelector('br'), null);
-  assert.equal(rows[3].querySelector('.message-supporting')?.querySelector('br'), null);
-  assert.equal(rows[3].querySelector('.message-headline')?.textContent, 'H1 H2 · Col2');
-  assert.equal(rows[3].querySelector('.message-supporting')?.textContent, 'R1 R2 · val');
+  const rows = els.streamEl.querySelectorAll('article.message-row');
+  assert.equal(rows.length, 5);
+  assert.deepEqual(rows.map((r) => r.dataset.messageKey), ['#ops:1', '#ops:2', '#ops:3', '#ops:4', '#ops:5']);
+  assert.equal(rows[3].querySelector('.message-parent-quote'), null, 'adjacent reply omits redundant parent quote');
 
-  // 2. Multi-line Markdown pin headlines strip tables, <details>, alerts, and footnotes cleanly.
-  assert.equal(makeEnv('| Col1 | Col2 |\n|---|---|\n| a | b |', []).els.pinEl.querySelector('.pin-title')?.textContent, 'Pin #1 · Col1 · Col2');
-  assert.equal(makeEnv('<details>\n<summary>Runbook</summary>\nSteps\n</details>', []).els.pinEl.querySelector('.pin-title')?.textContent, 'Pin #1 · Runbook');
-  assert.equal(makeEnv('> [!WARNING]\n> Do not deploy', []).els.pinEl.querySelector('.pin-title')?.textContent, 'Pin #1 · Warning: Do not deploy');
-  assert.equal(makeEnv('Goal[^a]\n\n[^a]: note', []).els.pinEl.querySelector('.pin-title')?.textContent, 'Pin #1 · Goal');
+  const parentQuote = rows[4].querySelector('.message-parent-excerpt');
+  assert.ok(parentQuote);
+  assert.equal(rows[4].querySelector('.parent-quote-arrow')?.textContent, '↳');
+  assert.equal(rows[4].querySelector('.parent-quote-sender')?.textContent, '@alice');
+  assert.equal(parentQuote.querySelector('br'), null);
+  assert.equal(parentQuote.textContent, 'H1 H2 · Col2');
 
-  // 3. Replacing a pin with a new seq resets <details> open state cleanly.
-  const env = makeEnv('<details>\n<summary>Old</summary>\nBody\n</details>', [], 1);
-  env.els.pinEl.querySelector('details.md-details').open = true;
+  // formattedPreview preserves single-line footnote numbering, <details> summary splits, and code-first alerts.
+  const wrapPreview = (frag) => {
+    const s = makeNode('span');
+    s.append(frag);
+    return s;
+  };
+  const codeAlertPreview = wrapPreview(stream.formattedPreview('> [!NOTE]\n>\n> ```html\n> &lt;div&gt; @alice\n> ```', 0));
+  assert.equal(codeAlertPreview.textContent, 'Note: &lt;div&gt; @alice');
+  assert.equal(codeAlertPreview.querySelector('.handle-badge'), null);
+  assert.equal(wrapPreview(stream.formattedPreview('Line one[^a]\nLine two[^b]\n\n[^a]: First\n[^b]: Second', 0)).textContent, 'Line one[1]');
+  assert.equal(wrapPreview(stream.formattedPreview('Line one[^a]\nLine two[^b]\n\n[^a]: First\n[^b]: Second', 1)).textContent, 'Line two[2]');
+  assert.equal(wrapPreview(stream.formattedPreview('<details>\n<summary>Part A<br>Part B</summary>\nBody\n</details>', 0)).textContent, 'Part A');
+  assert.equal(wrapPreview(stream.formattedPreview('<details>\n<summary>Part A<br>Part B</summary>\nBody\n</details>', 1)).textContent, 'Part B');
+
+  // 2. Stage-header goal subtitle strips tables, <details>, alerts, footnotes, and Goal: prefix without "Pin #1" plumbing.
+  assert.equal(makeEnv('| Col1 | Col2 |\n|---|---|\n| a | b |', []).els.subtitleEl.textContent, 'Col1 · Col2');
+  assert.equal(makeEnv('<details>\n<summary>Runbook</summary>\nSteps\n</details>', []).els.subtitleEl.textContent, 'Runbook');
+  assert.equal(makeEnv('> [!WARNING]\n> Do not deploy', []).els.subtitleEl.textContent, 'Warning: Do not deploy');
+  assert.equal(makeEnv('Goal[^a]\n\n[^a]: note', []).els.subtitleEl.textContent, 'Goal');
+  assert.equal(makeEnv('Goal: Ship passkeys | @alice auth.go | Verify: go test', []).els.subtitleEl.classList.contains('is-plan-summary'), true);
+
+  // 3a. Structured Goal | Owners | Verify pin keeps embedded GFM tables intact inside Owners.
+  const structuredEnv = makeEnv(
+    'Goal: Ship WebAuthn passkeys | Owners:\n| Slice | Agent |\n|---|---|\n| ceremony | @claude |\n| tests | @codex | | Verify: go test -race ./...',
+    [],
+    1,
+    true,
+  );
+  assert.ok(structuredEnv.els.planPaneEl.querySelector('.pin-owner-text table.md-table'));
+  assert.equal(structuredEnv.els.planPaneEl.querySelector('.pin-verify-code')?.textContent, 'go test -race ./...');
+
+  // 3b. SKILL.md pipe-separated slice format ("Goal: ... | @agent file | Verify: ...") renders structured slices cleanly,
+  // preserving inline backtick pipes inside slices and shell pipes inside Verify commands.
+  const skillEnv = makeEnv(
+    'Goal: passkey login | @alice `a | b` in chorus/service.go (review: bob) | @bob chorus/service_test.go | unowned: README.md | Verify: go test -race ./... | head -n 5',
+    [],
+    1,
+    true,
+  );
+  assert.equal(skillEnv.els.subtitleEl.textContent, 'passkey login');
+  const sliceItems = skillEnv.els.planPaneEl.querySelectorAll('.pin-owner-text li.md-list-item');
+  assert.equal(sliceItems.length, 3);
+  assert.match(sliceItems[0].textContent, /a \| b/);
+  assert.equal(skillEnv.els.planPaneEl.querySelector('.pin-verify-code')?.textContent, 'go test -race ./... | head -n 5');
+
+  // 3c. Multi-line Goal: pin with a GFM table (without an explicit "Owners:" header) renders its Markdown table intact
+  // in both #plan-pane and #message-stream rather than shredding table pipes into slice bullets.
+  const multilineTablePin = 'Goal: Ship WebAuthn passkeys\n\n| Slice | Owner |\n| --- | --- |\n| auth/store.go | @claude |\n\nVerify: go test -race ./...';
+  const mlEnv = makeEnv(
+    multilineTablePin,
+    [{ seq: 1, sender: 'alice', sent_at_ms: 1000, text: multilineTablePin }],
+    1,
+    true,
+  );
+  assert.equal(mlEnv.els.subtitleEl.textContent, 'Ship WebAuthn passkeys');
+  assert.ok(mlEnv.els.planPaneEl.querySelector('.pin-markdown-body table.md-table'));
+  assert.ok(mlEnv.els.streamEl.querySelector('article.message-row table.md-table'));
+
+  // 4. Replacing a pin with a new seq resets <details> open state inside Plan pane cleanly.
+  const env = makeEnv('<details>\n<summary>Old</summary>\nBody\n</details>', [], 1, true);
+  env.els.planPaneEl.querySelector('details.md-details').open = true;
   env.state.view.channels[0].pin = { seq: 2, sender: 'alice', sent_at_ms: 2000, text: '<details>\n<summary>New</summary>\nBody\n</details>' };
   stream.render(env.els, env.state, env.actions);
-  assert.equal(env.els.pinEl.querySelector('details.md-details').open, false);
+  assert.equal(env.els.planPaneEl.querySelector('details.md-details').open, false);
 });

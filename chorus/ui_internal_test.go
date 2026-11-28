@@ -23,16 +23,16 @@ func TestUIDigestFollowsDashboardFilesOnly(t *testing.T) {
 		return d
 	}
 	base := fstest.MapFS{
-		"index.html":  {Data: []byte("<html></html>")},
-		"timeline.js": {Data: []byte("render()")},
+		"index.html": {Data: []byte("<html></html>")},
+		"stream.js":  {Data: []byte("render()")},
 	}
 	same := fstest.MapFS{
-		"timeline.js": {Data: []byte("render()")},
-		"index.html":  {Data: []byte("<html></html>")},
+		"stream.js":  {Data: []byte("render()")},
+		"index.html": {Data: []byte("<html></html>")},
 	}
 	changed := fstest.MapFS{
-		"index.html":  {Data: []byte("<html></html>")},
-		"timeline.js": {Data: []byte("render();")},
+		"index.html": {Data: []byte("<html></html>")},
+		"stream.js":  {Data: []byte("render();")},
 	}
 	assert.Equal(t, digest(base), digest(same), "same files, same identity")
 	assert.NotEqual(t, digest(base), digest(changed), "one changed byte changes the identity")
@@ -42,7 +42,7 @@ func TestUIDigestFollowsDashboardFilesOnly(t *testing.T) {
 		"bytes moved between a path and its contents give a different identity")
 	notice := fstest.MapFS{
 		"index.html":        {Data: []byte("<html></html>")},
-		"timeline.js":       {Data: []byte("render()")},
+		"stream.js":         {Data: []byte("render()")},
 		"brands/SOURCES.md": {Data: []byte("corrected license note")},
 	}
 	assert.Equal(t, digest(base), digest(notice), "a file browsers are never served does not change the identity")

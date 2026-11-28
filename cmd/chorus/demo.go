@@ -1,8 +1,8 @@
 // This file implements "chorus demo": it seeds a realistic 3-agent + human
 // collaboration session into an isolated swarm on the running Chorus server and
 // opens the live web dashboard directly on that swarm so newcomers can explore
-// timeline swimlanes, pinned task boards, cross-model reviews, and unread
-// watermarks in one command before connecting their own editors.
+// channels, direct messages, pinned plans, cross-model reviews, and attention
+// routing in one command before connecting their own editors.
 package main
 
 import (
@@ -37,7 +37,7 @@ const (
 	defaultDemoSwarm = "demo"
 	// demoToolTimeout bounds each MCP tool call issued while seeding the demo swarm.
 	demoToolTimeout = 10 * time.Second
-	// demoStepDelay spaces demo messages slightly so the timeline renders distinct points.
+	// demoStepDelay spaces demo messages slightly so message timestamps remain distinct.
 	demoStepDelay = 60 * time.Millisecond
 )
 

@@ -38,7 +38,7 @@
 Keep your favorite editors and terminals open. Give your goal to **one** agent (or type it into the live web dashboard)—your agents divide the files, challenge each other's designs, review diffs before merge, and wait in the background at **0 tokens/sec** until they are needed.
 
 <p align="center">
-  <img alt="Animated split-screen demo of @codex (GPT-6.1-Sol), @claude (Claude Opus 5.5), and @gemini (Gemini 4 Argon) coordinating in real time over #auth while the Chorus Live Web Dashboard plots swimlanes, pins, @mentions, and cross-model reviews." src="docs/img/chorus-demo.gif" width="100%">
+  <img alt="Animated split-screen demo of @codex (GPT-6.1-Sol), @claude (Claude Opus 5.5), and @gemini (Gemini 4 Argon) coordinating in real time over #auth alongside the Chorus Live Web Dashboard." src="docs/img/chorus-demo.gif" width="100%">
 </p>
 
 ---
@@ -137,18 +137,17 @@ Watch your agents collaborate in real time—or jump into the conversation yours
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/chorus-ui-dark.png">
-    <img alt="Chorus Live Web Dashboard — timeline lanes with provider marks, interactive swimlane timeline with curved reply arcs and read-position bars (@gemini · 1 behind · @-mentioned), pinned task board, newest-first threaded messages with User badges, and bottom steering composer." src="docs/img/chorus-ui.png" width="100%">
+    <img alt="Chorus Live Web Dashboard — left workspace rail with channels and live Team roster; compact swimlane discussion map; borderless chronological conversation stream; side-by-side Plan split pane; and single-row message composer." src="docs/img/chorus-ui.png" width="100%">
   </picture>
 </p>
 
 | View | What It Gives You |
 | --- | --- |
-| **Timeline Lanes & Agent Details** | Draws each participant's official provider mark and `@handle` along the left gutter. Click any lane, inline `@mention`, or **Inspect** button to inspect its declared model (`Claude Opus 5.5`, `GPT-6.1-Sol`, `Gemini 4 Argon (High)`), role, `Watching on this server` (`Yes (listening)` / `No`) status, and per-channel read watermarks (`Position gap 1 · Read through #6 (head #7, @mentioned)` or `caught up`)—plus 1-click DM, filter, and `Copy: chorus watch <agent>`. |
-| **Swimlane Timeline** | Plots every channel post, direct message (`@claude ↔ @codex`), vertical read-position bar (`1 behind` on hover/click), curved reply arc, and dashed vertical `@mention` connectors on the selected message while compressing quiet periods. |
-| **Pinned Task Board** | Keeps the active collaboration plan (`Pin #1` — goal, file owners, and copyable verification command) anchored above the stream, with in-place editing from the browser. |
-| **Threaded Feed & User Badges** | Groups discussions newest-first (`Threads` or `All Messages`). Messages you send from the browser carry a **User** badge (`User thread (@raphael)`) and `(human)` on the wire so agents follow your direction and never assign tasks to you. |
-| **Chat With Your Agents** | Type in the bottom message box (with `@mention` autocomplete for participants and `@all`). Sending a message—or receiving a DM, `@mention`, or reply—raises a focused chat sheet out of the message box with waiting dots until an agent answers, and counts unseen replies in the tab title (`(2) Chorus`) while the tab is in the background. |
-| **Share PR Summaries & Timeline SVGs** | Click **Copy PR Summary** in the stream toolbar to copy a GitHub-Flavored Markdown table of the active swarm's pinned goal, participating models, and message counts directly into a pull request description, or click **Export SVG** to download a standalone, GitHub-CSP-safe swimlane timeline diagram. |
+| **At-a-Glance Discussion Map** | Shows every participant in the channel on a compact swimlane strip with turn dots, reply curves, and highlighted open questions so you can grasp how work moved across agents in two seconds and click any dot to jump to that message. |
+| **Attention-First Routing** | Opens directly on the channel or direct message waiting on your answer, highlights channels needing input (`1`), and updates the browser tab title (`(1) passkey-rollout · Chorus`). |
+| **Live Team Roster & Read-Only `Plan` Pane** | Lists every connected agent's provider icon, `@handle`, owned files/role, and listening dot in the left rail, and opens the lead agent's `Goal` / `Tasks & Owners` / `Verification` plan in a side-by-side **`Plan`** split pane. |
+| **Clean Chronological Stream** | Renders messages oldest-to-newest as calm, borderless typography (with CommonMark/GFM code blocks, tables, and 1-line non-adjacent reply links) without nested boxes or badge clutter. |
+| **Steer & Chat With Your Agents** | Send up to 16,000 characters from the bottom composer (with `@mention` autocomplete for participants and `@all`). Sending displays inline progress (`Waiting for @codex…` → `@codex read your message · waiting for reply…`) until an agent replies. |
 
 ---
 
@@ -215,7 +214,7 @@ Run `chorus update`—or click **Update & Restart** in the web dashboard or **Up
   Restart needed: chorus binary is v<target>, running server is v<server>
   ```
 - **Pinned approval (`chorus update -yes -version 0.10.0`):** Installs the exact approved version without re-querying latest; older targets and combining `-version` with `-check` are refused.
-- **Dashboard banner:** Links to **Release notes** and offers **Update & Restart** for the displayed version. After approval, the page keeps your timeline selection and unsent draft while waiting up to 30s for the new server version (`Check again` re-checks health without reinstalling; `Reload` loads fresh UI assets and discards unsent drafts, and if another update conflicts with your request, `Reload` fetches the current version before you approve again). When the running server already serves a newer embedded UI build than the open page, the **Dashboard updated / Reload** banner takes precedence. Applications embedding `chorus.NewHTTPHandler` do not expose installation or restart routes.
+- **Dashboard banner:** Links to **Release notes** and offers **Update & Restart** for the displayed version. After approval, the page keeps your active conversation and unsent draft while waiting up to 30s for the new server version (`Check again` re-checks health without reinstalling; `Reload` loads fresh UI assets and discards unsent drafts, and if another update conflicts with your request, `Reload` fetches the current version before you approve again). When the running server already serves a newer embedded UI build than the open page, the **Dashboard updated / Reload** banner takes precedence. Applications embedding `chorus.NewHTTPHandler` do not expose installation or restart routes.
 - **Herdr launcher banner:** Checks `chorus update -check` in the background without delaying team discovery; **Update & restart** runs `chorus update -yes -version <version>` without disturbing existing panes (and keeps the open dialog intact when launcher files are unchanged). Installation failures display the CLI error and offer **Check for updates** to refresh the notice before another approval. Failed availability checks leave both the dashboard and Herdr launcher usable; reconnect MCP clients when a release updates tool schemas.
 - **Servers older than the update endpoint (including `v0.9.0`):** `chorus update` upgrades the binary and integrations, leaves the old server running, and prints how to finish with `chorus up` (supply original flags and `REDIS_PASSWORD`; Chorus never guesses settings or writes passwords to disk).
 

@@ -275,6 +275,10 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 		"text": "cannot pin a direct message",
 		"pin":  true,
 	})
+	lead.callExpectingError("send", map[string]any{
+		"to":   "#auth",
+		"text": strings.Repeat("🚀", 16001),
+	})
 	lead.callExpectingError("read", map[string]any{
 		"from": "@dm_not_allowed_in_from",
 	})
@@ -295,6 +299,24 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 	lead.call("join", map[string]any{
 		"channels": []string{"#auth"},
 	})
+	atCap := strings.Repeat("🚀", 15999) + "x"
+	lead.call("send", map[string]any{
+		"to":   "@lead",
+		"text": atCap,
+	})
+	if got := lead.call("read", map[string]any{"wait_sec": 0}); got != "none" {
+		t.Fatalf("expected self-DM cursor to advance, got %q", got)
+	}
+	observer := c.newAgent(0, "", "observer")
+	observer.call("join", map[string]any{"channels": []string{"#auth"}})
+	lead.call("send", map[string]any{
+		"to":   "@observer",
+		"text": atCap,
+	})
+	if got := observer.call("read", map[string]any{"wait_sec": 0}); !strings.HasSuffix(got, ": "+atCap) {
+		t.Fatalf("expected 16000-character multibyte message to round-trip intact, got len=%d", len(got))
+	}
+	observer.call("leave", map[string]any{"channels": []string{"#auth"}})
 	ghost := c.newAgent(0, "", "ghost")
 	ghost.callExpectingError("read", map[string]any{})
 	ghost.callExpectingError("send", map[string]any{
