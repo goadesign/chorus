@@ -99,11 +99,12 @@ function nodeText(node) {
 
 // createWorkspaceHarness boots marked.umd.js, stream.js, and app.js inside an
 // isolated vm context with deterministic fetch/long-poll control.
-function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], handle = '', hash = '', conflictSender = '', reducedMotion = false } = {}) {
+function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], handle = '', hash = '', conflictSender = '', reducedMotion = false, initialStorage = [] } = {}) {
   let currentView = initialView;
   let currentEtag = '"v1"';
   const posted = [];
   const storage = new Map(handle ? [['chorus_handle', handle]] : []);
+  for (const [k, v] of initialStorage) storage.set(k, String(v));
 
   class FakeNode {
     constructor(tag, isFragment = false) {
@@ -135,6 +136,23 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
       this.childNodes = [];
       this.parentElement = null;
       this._listeners = new Map();
+      this._activePointers = new Set();
+      this._capturedPointers = new Set();
+    }
+    setPointerCapture(pointerId) {
+      if (!this._activePointers.has(pointerId)) {
+        throw new DOMException('No active pointer with the given id is found.', 'NotFoundError');
+      }
+      this._capturedPointers.add(pointerId);
+    }
+    hasPointerCapture(pointerId) {
+      return this._capturedPointers.has(pointerId);
+    }
+    releasePointerCapture(pointerId) {
+      if (!this._activePointers.has(pointerId)) {
+        throw new DOMException('No active pointer with the given id is found.', 'NotFoundError');
+      }
+      this._capturedPointers.delete(pointerId);
     }
     get className() { return this._className; }
     set className(v) {
@@ -176,13 +194,26 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
       this._listeners.set(type, list.filter((fn) => fn !== cb));
     }
     async dispatch(type, init = {}) {
+      if (type === 'pointerdown' && init.pointerId !== undefined && init.trusted !== false) {
+        this._activePointers.add(init.pointerId);
+      } else if ((type === 'pointercancel' || type === 'lostpointercapture') && init.pointerId !== undefined) {
+        this._capturedPointers.delete(init.pointerId);
+        this._activePointers.delete(init.pointerId);
+      } else if (type === 'pointerup' && init.pointerId !== undefined && init.pointerType === 'touch') {
+        this._capturedPointers.delete(init.pointerId);
+        this._activePointers.delete(init.pointerId);
+      }
       let prevented = false;
+      let stopped = false;
       const ev = {
         type,
         target: init.target || this,
         currentTarget: this,
         key: init.key || '',
         keyCode: init.keyCode || 0,
+        button: init.button,
+        pointerId: init.pointerId,
+        clientX: Number(init.clientX) || 0,
         deltaX: Number(init.deltaX) || 0,
         deltaY: Number(init.deltaY) || 0,
         offsetX: Number(init.offsetX) || 0,
@@ -193,11 +224,16 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
         altKey: Boolean(init.altKey),
         isComposing: Boolean(init.isComposing),
         get defaultPrevented() { return prevented; },
+        get propagationStopped() { return stopped; },
         preventDefault() { prevented = true; },
-        stopPropagation() {},
+        stopPropagation() { stopped = true; },
       };
       for (const cb of [...(this._listeners.get(type) || [])]) {
         await cb(ev);
+      }
+      if (type === 'pointerup' && init.pointerId !== undefined) {
+        this._capturedPointers.delete(init.pointerId);
+        this._activePointers.delete(init.pointerId);
       }
       return ev;
     }
@@ -357,12 +393,22 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     },
   };
 
+  const windowListeners = new Map();
   const location = { hash };
   const window = {
     innerWidth: 1280,
     innerHeight: 820,
     location,
-    addEventListener() {},
+    addEventListener(type, cb) {
+      const list = windowListeners.get(type) || [];
+      list.push(cb);
+      windowListeners.set(type, list);
+    },
+    async dispatch(type, ev = { type }) {
+      for (const cb of windowListeners.get(type) || []) {
+        await cb(ev);
+      }
+    },
     matchMedia(query = '') {
       const q = String(query);
       const matches = q.includes('prefers-reduced-motion')
@@ -449,12 +495,17 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     URLSearchParams,
     Intl,
     CSS: { supports: () => false },
+    getComputedStyle: (el) => ({
+      direction: el?.attributes?.dir || root.attributes?.dir || 'ltr',
+      getPropertyValue: () => '',
+    }),
     history: {
       replaceState(_, __, nextHash) { location.hash = nextHash; },
     },
     localStorage: {
       getItem: (k) => (storage.has(k) ? storage.get(k) : null),
       setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k),
     },
     navigator: { clipboard: { async writeText() {} } },
     fetch,
@@ -1418,4 +1469,208 @@ test('SVG discussion map renders 120+ turns without truncation, scrolls horizont
   await compactMultiDay.flush();
   const compactTicks = compactMap.querySelectorAll('.map-time-label');
   assert.equal(compactTicks.length, 1, '203px multi-day axis omits second 16-char date+time label rather than overlapping');
+});
+
+test('Plan split pane supports pointer/keyboard resize with bounds, persists width, preserves resizer across polls, and animates exit cleanly', async () => {
+  const initialView = {
+    swarm: 'passkey-rollout',
+    agents: [{ handle: 'claude', model: 'claude-sonnet-4-6', channels: ['#passkeys', '#general'], last_seen_unix: 100, watching_on_this_server: true }],
+    channels: [
+      {
+        name: '#passkeys',
+        head_seq: 2,
+        positions: [],
+        pin: { seq: 1, sender: 'claude', sent_at_ms: 1000, text: 'Goal: Ship passkeys | @claude auth | Verify: go test ./...' },
+        messages: [
+          { seq: 1, sender: 'claude', sent_at_ms: 1000, text: 'Goal: Ship passkeys | @claude auth | Verify: go test ./...' },
+          { seq: 2, sender: 'claude', sent_at_ms: 1500, text: 'Ready for review' },
+        ],
+      },
+      {
+        name: '#general',
+        head_seq: 1,
+        positions: [],
+        messages: [{ seq: 1, sender: 'claude', sent_at_ms: 1200, text: 'Hello team' }],
+      },
+    ],
+    inboxes: [],
+  };
+
+  const h = createWorkspaceHarness({ initialView });
+  h.window.innerWidth = 1440; // sidebar = 248px, stage floor = 440px -> maxW = 752px, minW = 352px, defaultW = 461px
+  await h.flush();
+
+  const planPane = h.byId.get('plan-pane');
+  await h.byId.get('btn-toggle-plan').click();
+  assert.equal(planPane.hidden, false);
+
+  const resizer = planPane.querySelector('.plan-resizer');
+  const surface = planPane.querySelector('.plan-surface');
+  assert.ok(resizer, 'expected vertical separator inside #plan-pane');
+  assert.ok(surface, 'expected fixed-width .plan-surface wrapper inside #plan-pane');
+  assert.equal(resizer.getAttribute('role'), 'separator');
+  assert.equal(resizer.getAttribute('aria-orientation'), 'vertical');
+  assert.equal(resizer.getAttribute('aria-valuemin'), '352');
+  assert.equal(resizer.getAttribute('aria-valuemax'), '752');
+
+  // Pointer drag clamps to [352, 752], sets data-resizing on :root, and persists on pointerup.
+  planPane.parentElement.getBoundingClientRect = () => ({ left: 0, right: 1440, width: 1440, top: 0, bottom: 900, height: 900 });
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 7, clientX: 980 });
+  assert.equal(planPane.classList.contains('is-resizing'), true);
+  assert.equal(h.document.documentElement.dataset.resizing, 'plan');
+
+  // Live ETag poll arriving mid-drag keeps the exact same resizer node mounted.
+  const nextView = structuredClone(initialView);
+  nextView.channels[0].head_seq = 3;
+  nextView.channels[0].messages.push({ seq: 3, sender: 'claude', sent_at_ms: 2000, text: 'Mid-drag update' });
+  h.pushLiveView(nextView, '"v2"');
+  await h.flush();
+  assert.equal(planPane.querySelector('.plan-resizer'), resizer, 'live poll must not replace .plan-resizer mid-drag');
+
+  await resizer.dispatch('pointermove', { pointerId: 7, clientX: 500 }); // 1440 - 500 = 940 -> clamped to 752
+  assert.equal(planPane.style['--plan-user-w'], '752px');
+  assert.equal(resizer.getAttribute('aria-valuenow'), '752');
+
+  await resizer.dispatch('pointermove', { pointerId: 7, clientX: 920 }); // 1440 - 920 = 520
+  await resizer.dispatch('pointerup', { pointerId: 7 });
+  assert.equal(planPane.classList.contains('is-resizing'), false);
+  assert.equal(h.document.documentElement.dataset.resizing, undefined);
+  assert.equal(h.storage.get('chorus_plan_width'), '520');
+
+  // Cancelling mid-drag (closing Plan before pointerup) aborts drag without overwriting localStorage.
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 9, clientX: 920 });
+  await resizer.dispatch('pointermove', { pointerId: 9, clientX: 800 }); // uncommitted 640px
+  await h.byId.get('btn-toggle-plan').click(); // close mid-drag
+  await resizer.dispatch('pointermove', { pointerId: 9, clientX: 1080 }); // must be ignored
+  await resizer.dispatch('pointerup', { pointerId: 9 }); // must not persist 360 or 640
+  assert.equal(h.storage.get('chorus_plan_width'), '520', 'cancelled drag must preserve saved width');
+  assert.equal(planPane.style['--plan-user-w'], '520px', 'cancelled drag reverts uncommitted in-memory width');
+  await h.byId.get('btn-toggle-plan').click(); // re-open for pointercancel/touch/keyboard checks
+
+  // Browser-initiated pointercancel and touch pointerup (where pointer capture is already released) must not throw NotFoundError.
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 11, clientX: 920 });
+  await resizer.dispatch('pointermove', { pointerId: 11, clientX: 820 }); // uncommitted 620px
+  await resizer.dispatch('pointercancel', { pointerId: 11 });
+  assert.equal(planPane.style['--plan-user-w'], '520px', 'pointercancel reverts uncommitted width cleanly');
+  assert.equal(h.storage.get('chorus_plan_width'), '520');
+
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 12, clientX: 920 });
+  await resizer.dispatch('pointermove', { pointerId: 12, clientX: 900 }); // 540px
+  await resizer.dispatch('pointerup', { pointerId: 12, pointerType: 'touch' });
+  assert.equal(h.storage.get('chorus_plan_width'), '540', 'touch pointerup persists width even after implicit pointer deactivation');
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 13, clientX: 900, trusted: false }); // synthetic PointerEvent without active pointer entry
+  await resizer.dispatch('pointermove', { pointerId: 13, clientX: 840 }); // 600px
+  await resizer.dispatch('lostpointercapture', { pointerId: 13 }); // reverts back to 540px
+  assert.equal(planPane.style['--plan-user-w'], '540px', 'lostpointercapture reverts uncommitted drag cleanly');
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 14, clientX: 900 });
+  await resizer.dispatch('pointermove', { pointerId: 14, clientX: 920 }); // back to 520px
+  await resizer.dispatch('pointerup', { pointerId: 14 });
+  assert.equal(h.storage.get('chorus_plan_width'), '520');
+
+  // Secondary multi-touch pointerId and mid-drag Escape cancel uncommitted drag without closing Plan.
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 15, clientX: 920 });
+  await resizer.dispatch('pointermove', { pointerId: 15, clientX: 860 }); // uncommitted 580px
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 16, clientX: 800 }); // ignored second finger
+  await resizer.dispatch('lostpointercapture', { pointerId: 16 }); // ignored non-matching pointer
+  assert.equal(planPane.classList.contains('is-resizing'), true, 'secondary pointer must not abort active primary drag');
+  const escEv = await resizer.dispatch('keydown', { key: 'Escape' });
+  assert.equal(escEv.propagationStopped, true, 'Escape mid-drag stops propagation so Plan stays open');
+  assert.equal(planPane.hidden, false);
+  assert.equal(planPane.style['--plan-user-w'], '520px', 'Escape mid-drag reverts uncommitted width');
+  assert.equal(h.storage.get('chorus_plan_width'), '520');
+
+  // Keyboard resize (ArrowLeft widens, Shift+ArrowRight narrows, End -> min, Home -> max, Enter & dblclick reset, stationary click preserves saved width).
+  await resizer.dispatch('keydown', { key: 'ArrowLeft' });
+  assert.equal(planPane.style['--plan-user-w'], '544px');
+  await resizer.dispatch('keydown', { key: 'Enter' });
+  assert.equal(planPane.style['--plan-user-w'], undefined, 'Enter resets Plan width to responsive default');
+  assert.equal(h.storage.has('chorus_plan_width'), false);
+  await resizer.dispatch('keydown', { key: 'Home' });
+  assert.equal(planPane.style['--plan-user-w'], '752px');
+  assert.equal(h.storage.get('chorus_plan_width'), '752');
+
+  // Narrowing viewport to 1100px (maxW 442px) and clicking resizer without moving must NOT clobber saved 752px in localStorage.
+  h.window.innerWidth = 1100;
+  await h.window.dispatch('resize');
+  assert.equal(resizer.getAttribute('aria-valuenow'), '442');
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 17, clientX: 658 });
+  await resizer.dispatch('pointerup', { pointerId: 17 });
+  assert.equal(h.storage.get('chorus_plan_width'), '752', 'stationary click on clamped viewport must not overwrite saved width');
+  await resizer.dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(planPane.style['--plan-user-w'], '418px', 'ArrowRight steps from clamped active width without dead keystroke');
+
+  // At 960px desktop split-pane floor (sidebar 218px, stage floor 440px -> maxW = minW = 302px), stage stays >= 440px.
+  h.window.innerWidth = 960;
+  await h.window.dispatch('resize');
+  assert.equal(resizer.getAttribute('aria-valuemin'), '302');
+  assert.equal(resizer.getAttribute('aria-valuemax'), '302');
+  assert.equal(resizer.getAttribute('aria-valuenow'), '302');
+
+  h.window.innerWidth = 1440;
+  await h.window.dispatch('resize');
+
+  // RTL direction inverts pointer drag and ArrowRight/ArrowLeft widening.
+  planPane.setAttribute('dir', 'rtl');
+  await resizer.dispatch('pointerdown', { button: 0, pointerId: 18, clientX: 500 });
+  await resizer.dispatch('pointermove', { pointerId: 18, clientX: 500 }); // 500 - 0 = 500px in RTL
+  await resizer.dispatch('pointerup', { pointerId: 18 });
+  assert.equal(planPane.style['--plan-user-w'], '500px');
+  await resizer.dispatch('keydown', { key: 'ArrowRight' }); // widens in RTL
+  assert.equal(planPane.style['--plan-user-w'], '524px');
+  planPane.removeAttribute('dir');
+
+  planPane.getBoundingClientRect = () => ({ left: 688, right: 1440, width: 752, top: 0, bottom: 900, height: 900 });
+  await resizer.dispatch('dblclick');
+  assert.equal(planPane.style['--plan-user-w'], undefined);
+  assert.equal(h.storage.has('chorus_plan_width'), false);
+  assert.equal(resizer.getAttribute('aria-valuenow'), '461', 'dblclick reset immediately reports responsive default width');
+
+  // Discrete exit keeps .plan-surface content mounted until animations finish, and cancels if re-opened mid-close.
+  let resolveAnim;
+  planPane.getAnimations = () => [{ finished: new Promise((r) => { resolveAnim = r; }) }];
+  await h.byId.get('btn-toggle-plan').click(); // close
+  assert.equal(planPane.hidden, false, 'stays visible while exit animation runs');
+  assert.equal(planPane.getAttribute('data-closing'), '');
+  assert.ok(surface.querySelector('.plan-header'), 'keeps Channel Plan content mounted during slide-out');
+
+  // Re-opening mid-animation cancels pending hide.
+  await h.byId.get('btn-toggle-plan').click(); // re-open
+  assert.equal(planPane.hidden, false);
+  assert.equal(planPane.getAttribute('data-closing'), null);
+  resolveAnim();
+  await h.flush();
+  assert.equal(planPane.hidden, false, 'stale close promise must not hide re-opened pane');
+
+  // Switching to an unpinned channel (#general) keeps .plan-surface mounted during slide-out, then clears it once hidden.
+  planPane.getAnimations = () => [{ finished: new Promise((r) => { resolveAnim = r; }) }];
+  const generalNav = [...h.byId.get('primary-nav').querySelectorAll('button')].find((b) => b.dataset.navKey === 'channel:#general');
+  await generalNav.click();
+  assert.equal(planPane.hidden, false, 'slides closed smoothly when switching to unpinned channel');
+  assert.equal(planPane.getAttribute('data-closing'), '');
+  assert.ok(surface.querySelector('.plan-header'), 'does not wipe .plan-surface to blank shell on frame 0');
+  resolveAnim();
+  await h.flush();
+  assert.equal(planPane.hidden, true);
+  assert.equal(planPane.getAttribute('data-closing'), null);
+  assert.equal(surface.querySelector('.plan-header'), null, 'clears stale pin content once unpinned exit completes');
+
+  // Ultrawide saved widths (> 1800px) and 960px split-floor widths (302px) restore cleanly while sub-minimum (<= 300px) values are ignored.
+  const ultra = createWorkspaceHarness({ initialView, initialStorage: [['chorus_plan_width', '1872']] });
+  ultra.window.innerWidth = 2560; // maxW = 2560 - 248 - 440 = 1872
+  await ultra.flush();
+  await ultra.byId.get('btn-toggle-plan').click();
+  assert.equal(ultra.byId.get('plan-pane').style['--plan-user-w'], '1872px');
+
+  const splitFloor = createWorkspaceHarness({ initialView, initialStorage: [['chorus_plan_width', '302']] });
+  splitFloor.window.innerWidth = 960;
+  await splitFloor.flush();
+  await splitFloor.byId.get('btn-toggle-plan').click();
+  assert.equal(splitFloor.byId.get('plan-pane').style['--plan-user-w'], '302px');
+
+  const subMin = createWorkspaceHarness({ initialView, initialStorage: [['chorus_plan_width', '300']] });
+  subMin.window.innerWidth = 1440;
+  await subMin.flush();
+  await subMin.byId.get('btn-toggle-plan').click();
+  assert.equal(subMin.byId.get('plan-pane').style['--plan-user-w'], undefined);
+  assert.equal(subMin.byId.get('plan-pane').querySelector('.plan-resizer').getAttribute('aria-valuenow'), '461');
 });
