@@ -132,3 +132,40 @@ func BuildPostMessagePayload(viewPostMessageBody *string, viewPostMessageSwarm *
 
 	return v, nil
 }
+
+// BuildResetPayload builds the payload for the view reset endpoint from CLI
+// flags.
+func BuildResetPayload(viewResetBody *string, viewResetSwarm *string) (*view.ResetPayload, error) {
+	var err error
+	var body ResetRequestBody
+	{
+		if viewResetBody == nil {
+			return nil, fmt.Errorf("missing required flag --body")
+		}
+		err = json.Unmarshal([]byte(*viewResetBody), &body)
+		if err != nil {
+			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"sender\": \"C\"\n   }'")
+		}
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.sender", body.Sender, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var swarm string
+	{
+		if viewResetSwarm == nil {
+			return nil, fmt.Errorf("missing required flag --swarm")
+		}
+		swarm = *viewResetSwarm
+		err = goa.MergeErrors(err, goa.ValidatePattern("swarm", swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	v := &view.ResetPayload{
+		Sender: body.Sender,
+	}
+	v.Swarm = swarm
+
+	return v, nil
+}

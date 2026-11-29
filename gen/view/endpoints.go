@@ -18,6 +18,7 @@ type Endpoints struct {
 	Swarms      goa.Endpoint
 	View        goa.Endpoint
 	PostMessage goa.Endpoint
+	Reset       goa.Endpoint
 }
 
 // NewEndpoints wraps the methods of the "view" service with endpoints.
@@ -26,6 +27,7 @@ func NewEndpoints(s Service) *Endpoints {
 		Swarms:      NewSwarmsEndpoint(s),
 		View:        NewViewEndpoint(s),
 		PostMessage: NewPostMessageEndpoint(s),
+		Reset:       NewResetEndpoint(s),
 	}
 }
 
@@ -34,6 +36,7 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.Swarms = m(e.Swarms)
 	e.View = m(e.View)
 	e.PostMessage = m(e.PostMessage)
+	e.Reset = m(e.Reset)
 }
 
 // NewSwarmsEndpoint returns an endpoint function that calls the method
@@ -59,5 +62,14 @@ func NewPostMessageEndpoint(s Service) goa.Endpoint {
 	return func(ctx context.Context, req any) (any, error) {
 		p := req.(*PostMessagePayload)
 		return s.PostMessage(ctx, p)
+	}
+}
+
+// NewResetEndpoint returns an endpoint function that calls the method "reset"
+// of service "view".
+func NewResetEndpoint(s Service) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*ResetPayload)
+		return nil, s.Reset(ctx, p)
 	}
 }

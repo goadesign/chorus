@@ -100,6 +100,49 @@ paths:
                                 name: handle_in_use
                                 temporary: false
                                 timeout: false
+    /swarms/{swarm}/reset:
+        post:
+            tags:
+                - view
+            summary: reset view
+            description: 'Clear the swarm so it can start a new project: delete every channel''s messages, pinned plan, and topic, and every direct message, then post a note from sender in each channel saying the swarm was reset. Participants stay joined and message numbers keep counting up, so agents keep valid read positions and see the next message.'
+            operationId: view#reset
+            parameters:
+                - name: swarm
+                  in: path
+                  description: Swarm to reset.
+                  required: true
+                  schema:
+                    type: string
+                    description: Swarm to reset.
+                    example: wI
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                  example: wI
+            requestBody:
+                description: Request body for reset.
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/ResetRequestBody'
+                        example:
+                            sender: C
+            responses:
+                "204":
+                    description: No Content response.
+                "409":
+                    description: 'handle_in_use: The sender handle is active in a different swarm or belongs to an agent or service.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: handle_in_use
+                                temporary: false
+                                timeout: false
     /swarms/{swarm}/view:
         get:
             tags:
@@ -930,6 +973,19 @@ components:
             required:
                 - target
                 - message
+        ResetRequestBody:
+            type: object
+            properties:
+                sender:
+                    type: string
+                    description: Handle, without '@', of the person resetting the swarm. The reset note is posted under this handle.
+                    example: C
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+            description: Request body for reset.
+            example:
+                sender: C
+            required:
+                - sender
         SwarmView:
             type: object
             properties:

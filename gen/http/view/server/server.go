@@ -22,6 +22,7 @@ type Server struct {
 	Swarms      http.Handler
 	View        http.Handler
 	PostMessage http.Handler
+	Reset       http.Handler
 }
 
 // MountPoint holds information about the mounted endpoints.
@@ -54,10 +55,12 @@ func New(
 			{"Swarms", "GET", "/swarms"},
 			{"View", "GET", "/swarms/{swarm}/view"},
 			{"PostMessage", "POST", "/swarms/{swarm}/messages"},
+			{"Reset", "POST", "/swarms/{swarm}/reset"},
 		},
 		Swarms:      NewSwarmsHandler(e.Swarms, mux, decoder, encoder, errhandler, formatter),
 		View:        NewViewHandler(e.View, mux, decoder, encoder, errhandler, formatter),
 		PostMessage: NewPostMessageHandler(e.PostMessage, mux, decoder, encoder, errhandler, formatter),
+		Reset:       NewResetHandler(e.Reset, mux, decoder, encoder, errhandler, formatter),
 	}
 }
 
@@ -69,6 +72,7 @@ func (s *Server) Use(m func(http.Handler) http.Handler) {
 	s.Swarms = m(s.Swarms)
 	s.View = m(s.View)
 	s.PostMessage = m(s.PostMessage)
+	s.Reset = m(s.Reset)
 }
 
 // MethodNames returns the methods served.
@@ -79,6 +83,7 @@ func Mount(mux goahttp.Muxer, h *Server) {
 	MountSwarmsHandler(mux, h.Swarms)
 	MountViewHandler(mux, h.View)
 	MountPostMessageHandler(mux, h.PostMessage)
+	MountResetHandler(mux, h.Reset)
 }
 
 // Mount configures the mux to serve the view endpoints.
@@ -215,6 +220,59 @@ func NewPostMessageHandler(
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
 		ctx = context.WithValue(ctx, goa.MethodKey, "post_message")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "view")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountResetHandler configures the mux to serve the "view" service "reset"
+// endpoint.
+func MountResetHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("POST", "/swarms/{swarm}/reset", f)
+}
+
+// NewResetHandler creates a HTTP handler which loads the HTTP request and
+// calls the "view" service "reset" endpoint.
+func NewResetHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeResetRequest(mux, decoder)
+		encodeResponse = EncodeResetResponse(encoder)
+		encodeError    = EncodeResetError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "reset")
 		ctx = context.WithValue(ctx, goa.ServiceKey, "view")
 		payload, err := decodeRequest(r)
 		if err != nil {

@@ -62,6 +62,7 @@
             <path d="m6 9 6 6 6-6" />
           </svg>
         </div>
+        <button type="button" id="btn-reset-workspace" class="workspace-reset-btn" aria-haspopup="dialog" aria-controls="reset-dialog" hidden>Reset</button>
       </div>
 
       <search class="sidebar-search" id="sidebar-search" hidden>
@@ -165,6 +166,19 @@
     <!-- Opaque Anchored Participant Details Dialog -->
     <div id="agent-details" class="agent-popover" hidden></div>
   </div>
+
+  <!-- Workspace Reset Confirmation (native modal; Cancel is the default action) -->
+  <dialog id="reset-dialog" class="confirm-dialog" aria-labelledby="reset-dialog-title" aria-describedby="reset-dialog-body">
+    <form method="dialog" class="confirm-dialog-form">
+      <h1 id="reset-dialog-title" class="confirm-dialog-title">Reset workspace?</h1>
+      <p id="reset-dialog-body" class="confirm-dialog-body"></p>
+      <p id="reset-dialog-error" class="confirm-dialog-error" role="alert"></p>
+      <div class="confirm-dialog-actions">
+        <button value="cancel" id="btn-reset-cancel" class="btn-tonal" autofocus>Cancel</button>
+        <button type="button" id="btn-reset-confirm" class="btn-danger">Reset</button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="/ui/marked.umd.js" defer></script>
   <script src="/ui/stream.js" defer></script>

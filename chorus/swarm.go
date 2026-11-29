@@ -18,7 +18,6 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"goa.design/pulse/rmap"
-	"goa.design/pulse/semaphore"
 	"goa.design/pulse/streaming"
 	"goa.design/pulse/streaming/options"
 )
@@ -649,11 +648,8 @@ func (s *swarmHandle) publish(
 }
 
 // appendUnderSemaphore acquires the 1-slot publication semaphore for target,
-// increments the target sequence number, appends the message event to the
-// target's Pulse stream, advances sender's own cursor when caught up so
-// concurrent watchers for sender never wake on self-sent messages, records any
-// channel @mentions, reply targets, or pinned manifest in rmap, and commits the
-// updated head sequence to rmap via SetAndWait before releasing the semaphore.
+// syncs the local replicated map copy, and delegates to appendLocked to number,
+// store, and commit the message before releasing the semaphore.
 func (s *swarmHandle) appendUnderSemaphore(
 	ctx context.Context,
 	sender string,
@@ -663,33 +659,42 @@ func (s *swarmHandle) appendUnderSemaphore(
 	pin bool,
 	kind string,
 ) (*publishedMessage, error) {
-	sem, err := semaphore.New(
-		s.rdb,
-		semaphoreName(s.name, target),
-		1,
-		semaphore.WithLeaseTTL(publishLeaseTTL),
-		semaphore.WithHeartbeatInterval(publishHeartbeatInterval),
-	)
+	release, err := s.acquirePublishLease(ctx, target)
 	if err != nil {
-		return nil, fmt.Errorf("create semaphore for %s: %w", target, err)
-	}
-	lease, err := sem.Acquire(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("acquire publish lease for %s: %w", target, err)
+		return nil, err
 	}
 	defer func() {
-		_ = lease.Release(context.Background())
+		_ = release()
 	}()
 
-	// The sender's declared model at publication time decides, once and for
-	// good, whether this message came from a person; the role is free text and
-	// never decides it. Sync first brings this server's copy up to date with
-	// every write that completed before the send, so a who or join that just
-	// finished through another server is included. It runs before the sequence
-	// number is taken, so a failure leaves no gap in the numbering.
+	// Sync first brings this server's copy up to date with every write that
+	// completed before the send, so a who or join that just finished through
+	// another server is included. It runs before the sequence number is taken,
+	// so a failure leaves no gap in the numbering.
 	if err := s.state.Sync(ctx); err != nil {
 		return nil, fmt.Errorf("sync swarm state before publishing to %s: %w", target, err)
 	}
+	return s.appendLocked(ctx, sender, target, text, replyTo, pin, kind)
+}
+
+// appendLocked increments the target sequence number, appends the message event
+// to target's Pulse stream, advances sender's own cursor when caught up so
+// concurrent watchers for sender never wake on self-sent messages, records any
+// channel @mentions, reply targets, or pinned manifest in rmap, and commits the
+// updated head sequence via SetAndWait. The caller must hold target's
+// publication lease and have already synced s.state.
+func (s *swarmHandle) appendLocked(
+	ctx context.Context,
+	sender string,
+	target string,
+	text string,
+	replyTo int,
+	pin bool,
+	kind string,
+) (*publishedMessage, error) {
+	// The sender's declared model at publication time decides, once and for
+	// good, whether this message came from a person; the role is free text and
+	// never decides it.
 	senderModel, _ := s.state.Get(modelMapKey(sender))
 	if participantKind(senderModel) != kind {
 		return nil, fmt.Errorf("%w: %q belongs to a different participant kind", errHandleInUse, sender)

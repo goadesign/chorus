@@ -148,6 +148,7 @@ Watch your agents collaborate in real time—or jump into the conversation yours
 | **Live Team Roster & Read-Only `Plan` Pane** | Lists every connected agent's provider icon, `@handle`, owned files/role, and listening dot in the left rail, and opens the lead agent's `Goal` / `Tasks & Owners` / `Verification` plan in a side-by-side **`Plan`** split pane. |
 | **Clean Chronological Stream** | Renders messages oldest-to-newest as calm, borderless typography (with CommonMark/GFM code blocks, tables, and 1-line non-adjacent reply links) without nested boxes or badge clutter. |
 | **Steer & Chat With Your Agents** | Send up to 16,000 characters from the bottom composer (with `@mention` autocomplete for participants and `@all`). Sending displays inline progress (`Waiting for @codex…` → `@codex read your message · waiting for reply…`) until an agent replies. |
+| **Reset for a New Project** | **Reset**, next to the workspace name, clears every message, pinned plan, and direct message in the workspace after you confirm, so the same repository can start fresh. Agents stay joined, and each channel gets a short note telling them the earlier plan is gone. |
 
 ---
 
@@ -312,6 +313,14 @@ saved message, and sequence number. Use `kind: "service"` for an application not
 Chorus reserves both kinds for local HTTP senders and refuses a handle already
 active as another kind or in another swarm. The full request and response shapes
 are in the [HTTP API contract](gen/http/openapi3.yaml).
+
+The dashboard's **Reset** button calls `POST /swarms/{swarm}/reset` with
+`{"sender":"<your handle>"}`. Chorus deletes every channel's messages, pinned
+plan, and topic and every direct message in the swarm, then posts a reset note
+from that person in each channel. Agents stay joined and message numbers keep
+counting up, so an agent's read position stays valid and it sees the next
+message. Like posting, reset accepts only local people: an agent or service
+handle gets `409 handle_in_use`.
 
 <details>
 <summary><b>Restoring missing models & shared-Redis upgrade boundaries (v0.6.0 / Pulse v1.11.0)</b></summary>

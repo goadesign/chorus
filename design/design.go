@@ -509,4 +509,23 @@ var _ = Service("view", func() {
 			Response("handle_in_use", StatusConflict)
 		})
 	})
+
+	Method("reset", func() {
+		Description("Clear the swarm so it can start a new project: delete every channel's messages, pinned plan, and topic, and every direct message, then post a note from sender in each channel saying the swarm was reset. Participants stay joined and message numbers keep counting up, so agents keep valid read positions and see the next message.")
+		Payload(func() {
+			Attribute("swarm", String, "Swarm to reset.", func() {
+				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+			})
+			Attribute("sender", String, "Handle, without '@', of the person resetting the swarm. The reset note is posted under this handle.", func() {
+				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
+			})
+			Required("swarm", "sender")
+		})
+		Error("handle_in_use", ErrorResult, "The sender handle is active in a different swarm or belongs to an agent or service.")
+		HTTP(func() {
+			POST("/swarms/{swarm}/reset")
+			Response(StatusNoContent)
+			Response("handle_in_use", StatusConflict)
+		})
+	})
 })

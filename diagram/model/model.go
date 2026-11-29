@@ -16,9 +16,9 @@ var _ = Design("Chorus Architecture", "Token-minimal multi-agent coordination MC
 		Uses("Chorus/Chorus MCP Server", "Calls who, join, leave, send, and read; receives piggybacked unread deltas", "MCP 2026-07-28 JSON-RPC / HTTP (:9440)", Synchronous)
 	})
 
-	SoftwareSystem("Browser and Local Tools", "People and local applications that read swarm activity and post messages.", func() {
+	SoftwareSystem("Browser and Local Tools", "People and local applications that read swarm activity, post messages, and reset swarms.", func() {
 		External()
-		Uses("Chorus/Chorus MCP Server", "Reads swarm activity and posts messages", "Loopback HTTP", Synchronous)
+		Uses("Chorus/Chorus MCP Server", "Reads swarm activity, posts messages, and resets swarms", "Loopback HTTP", Synchronous)
 	})
 
 	SoftwareSystem("Herdr Core", "Runs local agent terminals and reports their current status.", func() {

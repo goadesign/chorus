@@ -381,6 +381,102 @@ func DecodePostMessageResponse(decoder func(*http.Response) goahttp.Decoder, res
 	}
 }
 
+// BuildResetRequest instantiates a HTTP request object with method and path
+// set to call the "view" service "reset" endpoint
+func (c *Client) BuildResetRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		swarm string
+	)
+	{
+		p, ok := v.(*view.ResetPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("view", "reset", "*view.ResetPayload", v)
+		}
+		swarm = p.Swarm
+	}
+
+	rawPath := fmt.Sprintf("/swarms/%v/reset", url.PathEscape(fmt.Sprint(swarm)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ResetViewPath(swarm), RawPath: rawPath}
+	req, err := http.NewRequest("POST", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("view", "reset", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeResetRequest returns an encoder for requests sent to the view reset
+// server.
+func EncodeResetRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*view.ResetPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("view", "reset", "*view.ResetPayload", v)
+		}
+		body := NewResetRequestBody(p)
+		if err := encoder(req).Encode(&body); err != nil {
+			return goahttp.ErrEncodingError("view", "reset", err)
+		}
+		return nil
+	}
+}
+
+// DecodeResetResponse returns a decoder for responses returned by the view
+// reset endpoint. restoreBody controls whether the response body should be
+// restored after having been read.
+// DecodeResetResponse may return the following errors:
+//   - "handle_in_use" (type *goa.ServiceError): http.StatusConflict
+//   - error: internal error
+func DecodeResetResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("view", "reset", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("view", "reset", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusNoContent:
+			return nil, nil
+		case http.StatusConflict:
+			var (
+				body ResetHandleInUseResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "reset", err)
+			}
+			err = ValidateResetHandleInUseResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "reset", err)
+			}
+			return nil, NewResetHandleInUse(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "reset", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("view", "reset", resp.StatusCode, string(body))
+		}
+	}
+}
+
 // unmarshalAgentResponseBodyToViewAgent builds a value of type *view.Agent
 // from a value of type *AgentResponseBody.
 func unmarshalAgentResponseBodyToViewAgent(v *AgentResponseBody) *view.Agent {

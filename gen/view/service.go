@@ -33,6 +33,12 @@ type Service interface {
 	// Publish as a person or local service and return the saved message. Posting
 	// to a channel creates it if needed and subscribes the sender.
 	PostMessage(context.Context, *PostMessagePayload) (res *PostMessageResult, err error)
+	// Clear the swarm so it can start a new project: delete every channel's
+	// messages, pinned plan, and topic, and every direct message, then post a note
+	// from sender in each channel saying the swarm was reset. Participants stay
+	// joined and message numbers keep counting up, so agents keep valid read
+	// positions and see the next message.
+	Reset(context.Context, *ResetPayload) (err error)
 }
 
 // APIName is the name of the API as defined in the design.
@@ -49,7 +55,7 @@ const ServiceName = "view"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [3]string{"swarms", "view", "post_message"}
+var MethodNames = [4]string{"swarms", "view", "post_message", "reset"}
 
 // A registered participant.
 type Agent struct {
@@ -182,6 +188,15 @@ type PostMessageResult struct {
 	Target string
 	// The published message.
 	Message *Message
+}
+
+// ResetPayload is the payload type of the view service reset method.
+type ResetPayload struct {
+	// Swarm to reset.
+	Swarm string
+	// Handle, without '@', of the person resetting the swarm. The reset note is
+	// posted under this handle.
+	Sender string
 }
 
 // SwarmView is the result type of the view service view method.

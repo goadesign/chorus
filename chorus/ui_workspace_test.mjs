@@ -99,7 +99,7 @@ function nodeText(node) {
 
 // createWorkspaceHarness boots marked.umd.js, stream.js, and app.js inside an
 // isolated vm context with deterministic fetch/long-poll control.
-function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], handle = '', hash = '', conflictSender = '', reducedMotion = false, initialStorage = [] } = {}) {
+function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], handle = '', hash = '', conflictSender = '', reducedMotion = false, initialStorage = [], innerWidth = 1280 } = {}) {
   let currentView = initialView;
   let currentEtag = '"v1"';
   const posted = [];
@@ -390,6 +390,34 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   makeId('aside', 'plan-pane', { hidden: true });
   makeId('div', 'sheet-backdrop', { hidden: true });
   makeId('div', 'agent-details', { hidden: true });
+  byId.get('sidebar-workspace-bar').append(makeId('button', 'btn-reset-workspace', { hidden: true }));
+  const resetDialog = makeId('dialog', 'reset-dialog', {
+    open: false,
+    returnValue: '',
+    _opener: null,
+    showModal() {
+      this._opener = document.activeElement;
+      this.open = true;
+    },
+    close(value = '') {
+      this.open = false;
+      this.returnValue = value;
+      if (this._opener?.focus) this._opener.focus();
+    },
+  });
+  resetDialog.append(
+    makeId('h1', 'reset-dialog-title'),
+    makeId('p', 'reset-dialog-body'),
+    makeId('p', 'reset-dialog-error'),
+    makeId('button', 'btn-reset-cancel'),
+    makeId('button', 'btn-reset-confirm'),
+  );
+  // resets records each POST /swarms/<swarm>/reset body; failNextReset makes the
+  // next one answer HTTP 500 so tests can check the dialog's error path, and
+  // resetGate (when set) holds the next reset response until the test releases it.
+  const resets = [];
+  let failNextReset = false;
+  let resetGate = null;
 
   const documentListeners = new Map();
   const document = {
@@ -415,7 +443,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   const windowListeners = new Map();
   const location = { hash };
   const window = {
-    innerWidth: 1280,
+    innerWidth,
     innerHeight: 820,
     location,
     addEventListener(type, cb) {
@@ -441,6 +469,32 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   async function fetch(url, opts = {}) {
     if (url === '/swarms') {
       return { ok: true, status: 200, headers: new Map(), async json() { return { swarms }; } };
+    }
+    if (url.endsWith('/reset') && opts.method === 'POST') {
+      const body = JSON.parse(opts.body);
+      if (resetGate) {
+        const gate = resetGate;
+        resetGate = null;
+        await gate;
+      }
+      const blocked = Array.isArray(conflictSender) ? conflictSender.includes(body.sender) : (conflictSender && body.sender === conflictSender);
+      if (blocked) {
+        return { ok: false, status: 409, headers: new Map(), async json() { return { message: 'handle in use' }; } };
+      }
+      if (failNextReset) {
+        failNextReset = false;
+        return { ok: false, status: 500, headers: new Map(), async json() { return { message: 'redis unreachable' }; } };
+      }
+      resets.push({ url, ...body });
+      for (const ch of currentView.channels) {
+        ch.pin = null;
+        ch.topic = undefined;
+        ch.head_seq = (ch.head_seq || 0) + 1;
+        ch.messages = [{ seq: ch.head_seq, sender: body.sender, human: true, sent_at_ms: 20000, text: 'Workspace reset: earlier messages, pinned plans, and direct messages were cleared.' }];
+      }
+      currentView.inboxes = [];
+      currentEtag = `"reset-${resets.length}"`;
+      return { ok: true, status: 204, headers: new Map(), async json() { throw new Error('no body'); } };
     }
     if (url.includes('/messages') && opts.method === 'POST') {
       const body = JSON.parse(opts.body);
@@ -543,8 +597,15 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     document,
     byId,
     posted,
+    resets,
     storage,
     flush,
+    failNextReset() { failNextReset = true; },
+    holdNextReset() {
+      let release;
+      resetGate = new Promise((resolve) => { release = resolve; });
+      return release;
+    },
     async dispatchDocument(type, init = {}) {
       let prevented = false;
       const ev = {
@@ -1914,4 +1975,174 @@ test('Timeline and Plan toggles execute in O(1) without rebuilding stream rows, 
   assert.equal(rowsAfter241.length, 241);
   assert.ok(rowsAfter241[0] === rowsBefore[0], 'live append must preserve existing row #1 node');
   assert.ok(rowsAfter241[239] === rowsBefore[239], 'live append must preserve existing row #240 node');
+});
+
+test('Reset asks for confirmation, keeps Escape inside the dialog, clears the workspace as a free local handle, and shows failures inside the dialog', async () => {
+  const view = {
+    swarm: 'passkey-rollout',
+    agents: [
+      { handle: 'claude', model: 'claude-sonnet-4-6', role: 'Lead', channels: ['#passkeys'], last_seen_unix: Math.floor(Date.now() / 1000), watching_on_this_server: true },
+    ],
+    channels: [{
+      name: '#passkeys',
+      topic: 'Old project',
+      head_seq: 2,
+      positions: [{ handle: 'claude', read_seq: 2, behind: 0, mentioned: false }],
+      pin: { seq: 1, sender: 'claude', text: 'Goal: old project | @claude verify.go' },
+      messages: [
+        { seq: 1, sender: 'claude', model: 'claude-sonnet-4-6', sent_at_ms: 1000, text: 'Goal: old project | @claude verify.go' },
+        { seq: 2, sender: 'claude', model: 'claude-sonnet-4-6', sent_at_ms: 2000, text: 'Old status update' },
+      ],
+    }],
+    inboxes: [{ recipient: 'claude', head_seq: 1, read_seq: 0, behind: 1, messages: [{ seq: 1, sender: 'you', human: true, sent_at_ms: 1500, text: 'old DM' }] }],
+  };
+  const h = createWorkspaceHarness({ initialView: view, swarms: ['passkey-rollout'], conflictSender: 'you' });
+  await h.flush();
+  const resetBtn = h.byId.get('btn-reset-workspace');
+  const dialog = h.byId.get('reset-dialog');
+  const confirmBtn = h.byId.get('btn-reset-confirm');
+  const errorEl = h.byId.get('reset-dialog-error');
+  assert.equal(resetBtn.hidden, false, 'Reset is offered when the workspace has content');
+
+  // Opening the dialog names the workspace and what is deleted; nothing is sent yet.
+  await resetBtn.click();
+  assert.equal(dialog.open, true);
+  assert.equal(h.byId.get('reset-dialog-title').textContent, 'Reset passkey-rollout?');
+  assert.match(h.byId.get('reset-dialog-body').textContent, /every message, pinned plan, and direct message in passkey-rollout/);
+  assert.equal(h.resets.length, 0);
+
+  // Escape belongs to the native dialog: the dashboard must not also close the open Plan pane.
+  h.window.ChorusUI.state.planOpen = true;
+  await h.dispatchDocument('keydown', { key: 'Escape' });
+  assert.equal(h.window.ChorusUI.state.planOpen, true);
+
+  // A server failure keeps the dialog open with the reason and re-enables Reset.
+  // While the request is in flight, Cancel is disabled and Escape (the dialog's
+  // cancel event) is refused, so the failure is shown in an open dialog.
+  h.failNextReset();
+  const release = h.holdNextReset();
+  await confirmBtn.click();
+  await h.flush();
+  assert.equal(confirmBtn.disabled, true);
+  assert.equal(h.byId.get('btn-reset-cancel').disabled, true);
+  const escapeWhileBusy = await dialog.dispatch('cancel');
+  assert.equal(escapeWhileBusy.defaultPrevented, true, 'Escape must not close the dialog mid-request');
+  release();
+  await h.flush();
+  assert.equal(dialog.open, true);
+  assert.equal(errorEl.textContent, 'redis unreachable');
+  assert.equal(confirmBtn.disabled, false);
+  assert.equal(h.byId.get('btn-reset-cancel').disabled, false);
+  const escapeWhenIdle = await dialog.dispatch('cancel');
+  assert.equal(escapeWhenIdle.defaultPrevented, false, 'Escape closes the dialog again once idle');
+  assert.equal(h.document.activeElement, confirmBtn, 'focus returns to Reset after a failure');
+
+  // If the dialog was closed anyway during a slow request, a failure reopens it.
+  h.failNextReset();
+  const releaseClosed = h.holdNextReset();
+  await confirmBtn.click();
+  await h.flush();
+  dialog.close();
+  releaseClosed();
+  await h.flush();
+  assert.equal(dialog.open, true, 'a failure reopens a dialog closed mid-request');
+  assert.equal(errorEl.textContent, 'redis unreachable');
+
+  // Confirming retries past a handle owned by someone else ("you" answers 409) and clears local state.
+  h.window.ChorusUI.state.replyTo = { target: '#passkeys', seq: 2, sender: 'claude' };
+  await confirmBtn.click();
+  await h.flush();
+  assert.equal(h.resets.length, 1);
+  assert.equal(h.resets[0].url, '/swarms/passkey-rollout/reset');
+  assert.equal(h.resets[0].sender, 'you-passkey-rollout');
+  assert.equal(h.storage.get('chorus_handle:passkey-rollout'), 'you-passkey-rollout');
+  assert.equal(dialog.open, false);
+  assert.equal(errorEl.textContent, '');
+  assert.equal(h.window.ChorusUI.state.replyTo, null);
+  assert.equal(h.window.ChorusUI.state.planOpen, false);
+});
+
+test('Reset from an open DM on mobile closes the drawer, drops the deleted DM, and lands on the channel reset note', async () => {
+  const view = {
+    swarm: 'auth-work',
+    agents: [
+      { handle: 'claude', model: 'claude-sonnet-4-6', role: 'Lead', channels: ['#auth'], last_seen_unix: Math.floor(Date.now() / 1000), watching_on_this_server: true },
+    ],
+    channels: [{
+      name: '#auth',
+      topic: 'Old work',
+      head_seq: 1,
+      positions: [{ handle: 'claude', read_seq: 1, behind: 0, mentioned: false }],
+      pin: null,
+      messages: [{ seq: 1, sender: 'claude', model: 'claude-sonnet-4-6', sent_at_ms: 1000, text: 'Old channel message' }],
+    }],
+    inboxes: [{
+      recipient: 'you',
+      head_seq: 1,
+      read_seq: 0,
+      behind: 1,
+      messages: [{ seq: 1, sender: 'claude', model: 'claude-sonnet-4-6', sent_at_ms: 2000, text: 'Old unanswered DM' }],
+    }],
+  };
+  const h = createWorkspaceHarness({ initialView: view, swarms: ['auth-work'], innerWidth: 390 });
+  await h.flush();
+
+  // Initial load opens the unanswered DM automatically.
+  assert.equal(h.window.ChorusUI.state.selectedTarget?.kind, 'dm');
+  assert.match(h.window.location.hash, /target=dm/);
+  assert.equal(h.byId.get('dm-section').hidden, false);
+
+  // Open the mobile sidebar drawer, open Reset from it, and confirm.
+  await h.byId.get('btn-open-sidebar').click();
+  assert.equal(h.window.ChorusUI.state.mobileNavOpen, true);
+  assert.equal(h.byId.get('stage-column').inert, true);
+  const resetBtn = h.byId.get('btn-reset-workspace');
+  resetBtn.focus();
+  await resetBtn.click();
+  await h.byId.get('btn-reset-confirm').click();
+  await h.flush();
+
+  assert.equal(h.window.ChorusUI.state.mobileNavOpen, false, 'mobile drawer must close after Reset');
+  assert.equal(h.byId.get('stage-column').inert, false, 'stage must become interactive after Reset');
+  assert.equal(h.byId.get('sheet-backdrop').hidden, true, 'backdrop must hide after Reset');
+  assert.equal(h.window.ChorusUI.state.selectedTarget?.kind, 'channel');
+  assert.equal(h.window.ChorusUI.state.selectedTarget?.name, '#auth');
+  assert.doesNotMatch(h.window.location.hash, /target=dm/, 'stale DM hash target must be cleared');
+  assert.equal(h.byId.get('dm-section').hidden, true, 'deleted DM section must disappear');
+  assert.equal(h.byId.get('composer-row').hidden, false, 'composer must be ready for the next goal');
+  assert.equal(h.byId.get('send-target').value, '#auth');
+  assert.match(h.byId.get('message-stream').textContent, /Workspace reset/);
+  assert.equal(h.document.activeElement, h.byId.get('active-title'), 'focus must leave inert mobile sidebar');
+});
+
+test('Reset on a DM-only workspace hides the Reset button and rescues focus to the stage title', async () => {
+  const view = {
+    swarm: 'dm-only',
+    agents: [
+      { handle: 'claude', model: 'claude-sonnet-4-6', role: 'Lead', channels: [], last_seen_unix: Math.floor(Date.now() / 1000), watching_on_this_server: true },
+    ],
+    channels: [],
+    inboxes: [{
+      recipient: 'you',
+      head_seq: 1,
+      read_seq: 0,
+      behind: 1,
+      messages: [{ seq: 1, sender: 'claude', model: 'claude-sonnet-4-6', sent_at_ms: 2000, text: 'Only DM' }],
+    }],
+  };
+  const h = createWorkspaceHarness({ initialView: view, swarms: ['dm-only'] });
+  await h.flush();
+
+  const resetBtn = h.byId.get('btn-reset-workspace');
+  assert.equal(resetBtn.hidden, false);
+  resetBtn.focus();
+  await resetBtn.click();
+  await h.byId.get('btn-reset-confirm').click();
+  await h.flush();
+
+  assert.equal(resetBtn.hidden, true, 'Reset hides once no channels or DMs remain');
+  assert.equal(h.window.ChorusUI.state.selectedTarget?.kind, 'workspace');
+  assert.equal(h.byId.get('dm-section').hidden, true);
+  assert.equal(h.window.location.hash, '#swarm=dm-only');
+  assert.equal(h.document.activeElement, h.byId.get('active-title'), 'focus must move off the hidden Reset button');
 });
