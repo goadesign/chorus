@@ -941,16 +941,34 @@ html, body {
 }
 
 .map-rail {
-  flex: 0 0 auto;
   background: var(--bg-panel);
-  z-index: 2;
-  transition: box-shadow 0.16s ease, border-color 0.16s ease;
   border-inline-end: 1px solid transparent;
 }
 
-.discussion-map.is-scrolled-x .map-rail {
-  border-inline-end-color: var(--border);
-  box-shadow: 6px 0 12px color-mix(in srgb, var(--text-primary) 7%, transparent);
+.map-viewport {
+  position: relative;
+  min-inline-size: 0;
+}
+
+/* Keep the overflow cues over the plot, out of its layout and hit testing. */
+.discussion-map.has-earlier .map-viewport::before,
+.discussion-map.has-later .map-viewport::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  inline-size: 18px;
+  pointer-events: none;
+}
+
+.discussion-map.has-earlier .map-viewport::before {
+  inset-inline-start: 0;
+  background: linear-gradient(to right, var(--bg-panel), transparent);
+}
+
+.discussion-map.has-later .map-viewport::after {
+  inset-inline-end: 0;
+  background: linear-gradient(to left, var(--bg-panel), transparent);
 }
 
 .map-scroller {
@@ -963,73 +981,14 @@ html, body {
   overflow-y: hidden;
   overscroll-behavior-x: contain;
   padding-block-end: 4px;
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
-.discussion-map.is-scrolled-x .map-scroller {
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px);
-  mask-image: linear-gradient(to right, transparent 0, #000 22px);
-}
-
-.map-nav {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-inline: 4px;
-  border-block-start: 1px solid var(--border);
-}
-
-.map-scroll-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-inline-size: 48px;
-  min-block-size: 48px;
-  padding-inline: 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.map-scroll-button[aria-disabled="false"]:hover {
-  background: var(--bg-hover);
-}
-
-.map-scroll-button[aria-disabled="true"] {
-  color: var(--text-muted);
-  cursor: default;
-}
-
-.map-scroll-button:focus-visible {
-  outline-offset: -3px;
-}
-
-.map-scroll-button:first-child::before,
-.map-scroll-button:last-child::after {
-  content: "";
-  inline-size: 6px;
-  block-size: 6px;
-  border-inline-start: 1.5px solid currentColor;
-  border-block-end: 1.5px solid currentColor;
-  transform: rotate(45deg);
-}
-
-.map-scroll-button:last-child::after {
-  transform: rotate(225deg);
-}
-
-.map-range {
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
+.discussion-map.is-scrollable .map-scroller.is-dragging,
+.map-scroller.is-dragging .map-dot {
+  cursor: grabbing;
 }
 
 .map-rail-svg,

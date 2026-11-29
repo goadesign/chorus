@@ -217,7 +217,9 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
         keyCode: init.keyCode || 0,
         detail: init.detail ?? 1,
         button: init.button,
+        buttons: init.buttons,
         pointerId: init.pointerId,
+        pointerType: init.pointerType,
         clientX: Number(init.clientX) || 0,
         cancelable: init.cancelable ?? true,
         deltaMode: init.deltaMode ?? 0,
@@ -420,10 +422,13 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     innerWidth: 1280,
     innerHeight: 820,
     location,
-    addEventListener(type, cb) {
+    addEventListener(type, cb, { signal } = {}) {
       const list = windowListeners.get(type) || [];
       list.push(cb);
       windowListeners.set(type, list);
+      signal?.addEventListener('abort', () => {
+        windowListeners.set(type, (windowListeners.get(type) || []).filter((fn) => fn !== cb));
+      }, { once: true });
     },
     async dispatch(type, ev = { type }) {
       for (const cb of windowListeners.get(type) || []) {
@@ -1411,13 +1416,9 @@ test('SVG discussion map renders 120+ turns without truncation, scrolls horizont
   assert.equal(plotW, 865);
   assert.ok(svgW >= 119 * 28 + 36 && svgW > plotW);
   assert.equal(scrollerEl.scrollLeft, maxLeft, 'auto-pins horizontally to newest right edge on load');
-  const nav = mapEl.querySelector('.map-nav');
-  const earlier = nav.querySelector('[data-focus-key="map-earlier"]');
-  const later = nav.querySelector('[data-focus-key="map-later"]');
-  const range = nav.querySelector('.map-range');
-  assert.equal(range.textContent, 'Messages 90–120 of 120');
-  assert.equal(earlier.getAttribute('aria-disabled'), 'false');
-  assert.equal(later.getAttribute('aria-disabled'), 'true');
+  assert.ok(!mapEl.querySelector('.map-nav'), 'the plot uses the full height of the timeline');
+  assert.equal(mapEl.classList.contains('has-earlier'), true);
+  assert.equal(mapEl.classList.contains('has-later'), false);
 
   // Keyboard navigation must reveal the focused dot even when native smooth scroll is available.
   scrollerEl.scrollTo = () => Promise.resolve();
@@ -1429,23 +1430,56 @@ test('SVG discussion map renders 120+ turns without truncation, scrolls horizont
   assert.equal(dots[119].getAttribute('tabindex'), '-1');
   assert.equal(scrollerEl.scrollLeft, 0, 'Home key scrolls horizontally to reveal turn #1');
   assert.deepEqual(visibleParticipants(), ['claude', 'codex', 'early-only', 'raphael']);
-  assert.equal(range.textContent, 'Messages 1–31 of 120');
-  assert.equal(earlier.getAttribute('aria-disabled'), 'true');
+  assert.equal(mapEl.classList.contains('has-earlier'), false);
+  assert.equal(mapEl.classList.contains('has-later'), true);
   await dots[0].dispatch('keydown', { key: 'End' });
   assert.equal(dots[119].getAttribute('tabindex'), '0');
   assert.equal(scrollerEl.scrollLeft, maxLeft, 'End key returns horizontally to newest turn');
   assert.deepEqual(visibleParticipants(), ['claude', 'codex', 'late-only', 'raphael']);
-  await earlier.click();
-  assert.ok(scrollerEl.scrollLeft < maxLeft, 'Earlier scrolls to older history');
-  assert.deepEqual(visibleParticipants(), ['claude', 'codex', 'raphael']);
-  await later.click();
-  assert.equal(scrollerEl.scrollLeft, maxLeft, 'Later returns to the newest page');
   delete scrollerEl.scrollTo;
 
-  // A mouse wheel pans the timeline over the plot or participant labels.
   const frameEl = mapEl.querySelector('.map-frame');
   scrollerEl.scrollWidth = svgW;
   scrollerEl.clientWidth = plotW;
+
+  // A mouse press stays a click until it moves far enough to pan.
+  const mouse = { button: 0, buttons: 1, pointerType: 'mouse', pointerId: 1, clientX: 100, target: dots[119] };
+  const move = (clientX, buttons = 1) => h.window.dispatch('pointermove', {
+    ...mouse, clientX, buttons, preventDefault() {},
+  });
+  await scrollerEl.dispatch('pointerdown', mouse);
+  await move(102);
+  assert.equal(scrollerEl.scrollLeft, maxLeft);
+  await h.window.dispatch('pointerup', mouse);
+  assert.equal((await scrollerEl.dispatch('click')).defaultPrevented, false);
+
+  await scrollerEl.dispatch('pointerdown', mouse);
+  await move(225);
+  assert.equal(scrollerEl.scrollLeft, maxLeft - 125);
+  assert.equal(scrollerEl.hasPointerCapture(mouse.pointerId), true);
+  assert.equal(mapEl.classList.contains('has-earlier'), true);
+  assert.equal(mapEl.classList.contains('has-later'), true);
+  await h.window.dispatch('pointerup', mouse);
+  assert.equal(scrollerEl.hasPointerCapture(mouse.pointerId), false);
+  assert.equal((await scrollerEl.dispatch('click', { detail: 0 })).defaultPrevented, false);
+  assert.equal((await scrollerEl.dispatch('click')).defaultPrevented, true, 'releasing a drag does not click a dot');
+  await move(250);
+  assert.equal(scrollerEl.scrollLeft, maxLeft - 125, 'pointer release ends the drag');
+
+  await scrollerEl.dispatch('pointerdown', mouse);
+  await move(180);
+  await scrollerEl.dispatch('lostpointercapture', mouse);
+  await move(240);
+  assert.equal(scrollerEl.scrollLeft, maxLeft - 265, 'the pressed mouse can keep dragging after capture is lost');
+  await move(300, 2);
+  assert.equal(scrollerEl.scrollLeft, maxLeft - 265, 'releasing the left button ends the drag');
+  await scrollerEl.dispatch('pointerdown', { ...mouse, pointerType: 'touch' });
+  await move(240);
+  assert.equal(scrollerEl.scrollLeft, maxLeft - 265, 'touch scrolling stays native');
+  assert.equal((await scrollerEl.dispatch('click')).defaultPrevented, false, 'a new tap is independent of the drag');
+  await dots[0].dispatch('keydown', { key: 'End' });
+
+  // A mouse wheel pans the timeline over the plot or participant labels.
   const wheel = await frameEl.dispatch('wheel', { target: dots[119], deltaY: -135 });
   assert.equal(wheel.defaultPrevented, true);
   assert.equal(scrollerEl.scrollLeft, maxLeft - 135);
@@ -1482,10 +1516,12 @@ test('SVG discussion map renders 120+ turns without truncation, scrolls horizont
     assert.ok(tickBounds[i].left >= tickBounds[i - 1].right + 16, `timeline labels ${i - 1} and ${i} overlap`);
   }
 
-  // Panning left manually unpins right-edge auto-scroll so new turn #121 preserves horizontal inspection position.
-  scrollerEl.scrollLeft = 180;
-  await scrollerEl.dispatch('scroll');
-  assert.equal(mapEl.classList.contains('is-scrolled-x'), true);
+  // New messages must not move the chart while it is held, even near the right edge.
+  await scrollerEl.dispatch('pointerdown', mouse);
+  await move(108);
+  const heldLeft = maxLeft - 8;
+  assert.equal(mapEl.classList.contains('has-earlier'), true);
+  assert.equal(mapEl.classList.contains('has-later'), true);
 
   const view121 = structuredClone(initialView);
   view121.channels[0].head_seq = 121;
@@ -1499,7 +1535,11 @@ test('SVG discussion map renders 120+ turns without truncation, scrolls horizont
   });
   h.pushLiveView(view121, '"v-121"');
   await h.flush();
-  assert.equal(scrollerEl.scrollLeft, 180, 'horizontal scroll position stays put when user scrolled left');
+  assert.equal(scrollerEl.scrollLeft, heldLeft, 'new messages leave a held plot in place');
+  await h.window.dispatch('pointerup', mouse);
+  h.pushLiveView(view121, '"v-121-poll"');
+  await h.flush();
+  assert.equal(scrollerEl.scrollLeft, heldLeft, 'releasing after a new message uses the current right edge');
 
   // Clicking jumpToLatest() also re-pins the SVG map back to the newest right edge smoothly.
   const mapScrollCalls = [];
@@ -1527,14 +1567,12 @@ test('SVG discussion map renders 120+ turns without truncation, scrolls horizont
   const maxLeft122 = Number(scrollerEl.dataset.svgWidth) - Number(scrollerEl.dataset.plotWidth);
   assert.deepEqual({ ...mapScrollCalls.at(-1) }, { left: maxLeft122, behavior: 'smooth' });
 
-  // A wider timeline can fit all turns and remove the focused navigation button.
-  earlier.focus();
+  // A wider timeline that fits all turns clears both overflow indicators.
   mapEl.clientWidth = 5000;
   h.pushLiveView(view122, '"v-wide"');
   await h.flush();
-  assert.equal(nav.hidden, true);
-  assert.ok(h.document.activeElement === scrollerEl.querySelector('.map-dot[tabindex="0"]'),
-    'keep keyboard focus on the timeline when scroll controls disappear');
+  assert.equal(mapEl.classList.contains('has-earlier'), false);
+  assert.equal(mapEl.classList.contains('has-later'), false);
 
   // Compact 300px multi-day channel omits colliding end timestamp instead of overlapping labels.
   const compactMultiDay = createWorkspaceHarness({
@@ -1557,7 +1595,7 @@ test('SVG discussion map renders 120+ turns without truncation, scrolls horizont
   const compactMap = compactMultiDay.byId.get('discussion-map');
   compactMap.clientWidth = 300; // availPlotW = max(160, 300 - 96 - 1) = 203px
   await compactMultiDay.flush();
-  assert.equal(compactMap.querySelector('.map-nav').hidden, true, 'hide scroll controls when all history fits');
+  assert.equal(compactMap.classList.contains('is-scrollable'), false);
   const compactTicks = compactMap.querySelectorAll('.map-time-label');
   assert.equal(compactTicks.length, 1, '203px multi-day axis omits second 16-char date+time label rather than overlapping');
 });
