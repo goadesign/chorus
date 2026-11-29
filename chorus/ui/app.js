@@ -1962,6 +1962,10 @@
     } catch (err) {
       errorEl.textContent = err?.message || "Failed to reset workspace.";
       setBusy(false);
+      // A repeated Escape can still close the dialog mid-request; reopen it so
+      // the failure is seen, and return focus to the button that was pressed.
+      if (!dialog.open) dialog.showModal();
+      confirmBtn.focus?.();
     }
   }
 

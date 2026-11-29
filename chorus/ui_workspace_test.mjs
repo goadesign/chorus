@@ -2027,6 +2027,18 @@ test('Reset asks for confirmation, keeps Escape inside the dialog, clears the wo
   assert.equal(h.byId.get('btn-reset-cancel').disabled, false);
   const escapeWhenIdle = await dialog.dispatch('cancel');
   assert.equal(escapeWhenIdle.defaultPrevented, false, 'Escape closes the dialog again once idle');
+  assert.equal(h.document.activeElement, confirmBtn, 'focus returns to Reset after a failure');
+
+  // If the dialog was closed anyway during a slow request, a failure reopens it.
+  h.failNextReset();
+  const releaseClosed = h.holdNextReset();
+  await confirmBtn.click();
+  await h.flush();
+  dialog.close();
+  releaseClosed();
+  await h.flush();
+  assert.equal(dialog.open, true, 'a failure reopens a dialog closed mid-request');
+  assert.equal(errorEl.textContent, 'redis unreachable');
 
   // Confirming retries past a handle owned by someone else ("you" answers 409) and clears local state.
   h.window.ChorusUI.state.replyTo = { target: '#passkeys', seq: 2, sender: 'claude' };
