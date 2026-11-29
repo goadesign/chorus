@@ -925,7 +925,8 @@ html, body {
 .map-frame {
   min-block-size: 0;
   min-inline-size: 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: stretch;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -940,20 +941,37 @@ html, body {
 }
 
 .map-rail {
-  flex: 0 0 auto;
   background: var(--bg-panel);
-  z-index: 2;
-  transition: box-shadow 0.16s ease, border-color 0.16s ease;
   border-inline-end: 1px solid transparent;
 }
 
-.discussion-map.is-scrolled-x .map-rail {
-  border-inline-end-color: var(--border);
-  box-shadow: 6px 0 12px color-mix(in srgb, var(--text-primary) 7%, transparent);
+.map-viewport {
+  position: relative;
+  min-inline-size: 0;
+}
+
+/* Keep the overflow cues over the plot, out of its layout and hit testing. */
+.discussion-map.has-earlier .map-viewport::before,
+.discussion-map.has-later .map-viewport::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  inline-size: 18px;
+  pointer-events: none;
+}
+
+.discussion-map.has-earlier .map-viewport::before {
+  inset-inline-start: 0;
+  background: linear-gradient(to right, var(--bg-panel), transparent);
+}
+
+.discussion-map.has-later .map-viewport::after {
+  inset-inline-end: 0;
+  background: linear-gradient(to left, var(--bg-panel), transparent);
 }
 
 .map-scroller {
-  flex: 1 1 auto;
   min-inline-size: 0;
   overflow: hidden;
 }
@@ -963,16 +981,14 @@ html, body {
   overflow-y: hidden;
   overscroll-behavior-x: contain;
   padding-block-end: 4px;
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
-.discussion-map.is-scrolled-x .map-scroller {
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px);
-  mask-image: linear-gradient(to right, transparent 0, #000 22px);
-}
-
-.discussion-map.is-scrolled-x:dir(rtl) .map-scroller {
-  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 22px);
-  mask-image: linear-gradient(to left, transparent 0, #000 22px);
+.discussion-map.is-scrollable .map-scroller.is-dragging,
+.map-scroller.is-dragging .map-dot {
+  cursor: grabbing;
 }
 
 .map-rail-svg,
