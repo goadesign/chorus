@@ -17,9 +17,10 @@ import (
 )
 
 // resetNoteText is the note a reset posts in every channel, signed by the
-// person who reset the workspace, so an agent that wakes later learns why the
-// earlier plan and history are gone instead of restoring them from memory.
-const resetNoteText = "Workspace reset: earlier messages, pinned plans, and direct messages were cleared. Wait for the next goal before resuming work."
+// person who reset the workspace, so an agent that wakes later learns the
+// earlier project is over and drops prior tasks instead of restoring them from
+// memory.
+const resetNoteText = "Workspace reset: the previous project is over and earlier messages, pinned plans, and direct messages were cleared. Drop earlier tasks and assumptions from prior context and wait for the next goal."
 
 // resetContent clears every direct-message inbox and channel in s and posts
 // resetNoteText from sender in each channel. Inboxes are cleared first so
