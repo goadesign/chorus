@@ -1073,6 +1073,19 @@ test('auto-derives human handle without bottom-left footer, orders oldest-to-new
   assert.equal(h.window.ChorusUI.state.pinnedToBottom, true);
   assert.equal(jumpBtn.hidden, true);
 
+  // A Timeline expand or Plan slide shrinks the viewport mid-transition before a queued scroll event
+  // runs at the unchanged scrollTop (dist = 900 - 500 - 330 = 70px > 32px): the reader never scrolled up,
+  // so the stream stays pinned and re-anchors to the bottom without showing "↓ Latest".
+  streamEl.clientHeight = 330;
+  await streamEl.dispatch('scroll');
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, true, 'layout shrink beneath a pinned reader must not unpin');
+  assert.equal(streamEl.scrollTop, 900, 're-anchors to the bottom after the viewport shrinks');
+  assert.equal(jumpBtn.hidden, true);
+  streamEl.clientHeight = 400;
+  streamEl.scrollTop = 500;
+  await streamEl.dispatch('scroll');
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, true);
+
   // Incoming message #4 while pinned to bottom auto-scrolls to the new scrollHeight (1100).
   streamEl.scrollHeight = 1100;
   const viewWith4 = structuredClone(freshView);

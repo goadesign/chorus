@@ -31,6 +31,12 @@
     cleanup: null,
   };
 
+  // lastStreamScrollTop records #message-stream's scrollTop after each scroll
+  // event or programmatic bottom pin so updateJumpLatestButton unpins only when
+  // the reader actually scrolls upward, never when layout grows or the viewport
+  // shrinks beneath an unchanged scrollTop (Timeline expand, Plan slide, rewrap).
+  let lastStreamScrollTop = 0;
+
   // state holds all mutable UI and long-poll state for the active browser tab.
   const state = {
     swarms: [],
@@ -1332,7 +1338,15 @@
       if (typeof streamEl.scrollTo === "function") {
         streamEl.scrollTo({ top: streamEl.scrollTop, behavior: "auto" });
       }
-      if (syncPin) updateJumpLatestButton({ fromScroll: true });
+      if (syncPin) {
+        // The reader interrupted the glide (wheel, touch, keyboard, or scrollbar press), so
+        // stay pinned only when already within BOTTOM_PIN_THRESHOLD_PX of the bottom.
+        const dist = Math.max(0, streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight);
+        state.pinnedToBottom = dist <= BOTTOM_PIN_THRESHOLD_PX;
+        if (state.pinnedToBottom) state.hasNewBelow = false;
+        lastStreamScrollTop = streamEl.scrollTop;
+        updateJumpLatestButton({ fromScroll: false });
+      }
     }
   }
 
@@ -1352,18 +1366,12 @@
       smoothBottomScroll.cleanup();
       smoothBottomScroll.cleanup = null;
     }
-    if (!smooth || prefersReducedMotion() || typeof streamEl.scrollTo !== "function") {
+    if (!smooth || prefersReducedMotion() || typeof streamEl.scrollTo !== "function" || maxScroll - streamEl.scrollTop <= 1) {
       smoothBottomScroll.token++;
       smoothBottomScroll.active = false;
       smoothBottomScroll.targetMax = 0;
       streamEl.scrollTop = streamEl.scrollHeight;
-      return;
-    }
-    if (maxScroll - streamEl.scrollTop <= 1) {
-      smoothBottomScroll.token++;
-      smoothBottomScroll.active = false;
-      smoothBottomScroll.targetMax = 0;
-      streamEl.scrollTop = streamEl.scrollHeight;
+      lastStreamScrollTop = streamEl.scrollTop;
       return;
     }
 
@@ -1435,10 +1443,17 @@
           state.pinnedToBottom = true;
           state.hasNewBelow = false;
         }
+      } else if (dist <= BOTTOM_PIN_THRESHOLD_PX) {
+        state.pinnedToBottom = true;
+        state.hasNewBelow = false;
+      } else if (state.pinnedToBottom && streamEl.scrollTop >= lastStreamScrollTop) {
+        // The viewport shrank or content grew beneath a pinned reader whose scrollTop
+        // did not move up (a queued scroll event measured mid-transition): stay pinned.
+        scrollStreamToBottom(streamEl, false);
       } else {
-        state.pinnedToBottom = dist <= BOTTOM_PIN_THRESHOLD_PX;
-        if (state.pinnedToBottom) state.hasNewBelow = false;
+        state.pinnedToBottom = false;
       }
+      lastStreamScrollTop = streamEl.scrollTop;
     } else if (maxScroll <= BOTTOM_PIN_THRESHOLD_PX) {
       state.pinnedToBottom = true;
       state.hasNewBelow = false;
