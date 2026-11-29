@@ -1166,8 +1166,13 @@
     const resetBtn = document.getElementById("btn-reset-workspace");
     if (resetBtn) {
       const hasContent = totalMsgs > 0 || channels.some((c) => c.pin || c.topic);
-      resetBtn.hidden = !state.view || state.view.swarm !== state.activeSwarm || !hasContent;
+      const nextHidden = !state.view || state.view.swarm !== state.activeSwarm || !hasContent;
+      const hadFocusInReset = Boolean(nextHidden && document.activeElement && resetBtn.contains(document.activeElement));
+      resetBtn.hidden = nextHidden;
       resetBtn.title = state.activeSwarm ? `Reset ${state.activeSwarm} for a new project` : "Reset workspace";
+      if (hadFocusInReset) {
+        document.getElementById("active-title")?.focus?.({ preventScroll: true });
+      }
     }
 
     // Keep message filter tucked behind the header search button or "/" unless active.
@@ -1495,7 +1500,12 @@
 
     if (sidebar) {
       sidebar.classList.toggle("is-open", mobileNavModal);
-      sidebar.inert = isMobileNavViewport ? !mobileNavModal : mobilePlanModal;
+      const nextInert = isMobileNavViewport ? !mobileNavModal : mobilePlanModal;
+      const hadFocusInSidebar = Boolean(nextInert && document.activeElement && sidebar.contains(document.activeElement));
+      sidebar.inert = nextInert;
+      if (hadFocusInSidebar) {
+        document.getElementById("active-title")?.focus?.({ preventScroll: true });
+      }
     }
     if (openBtn) {
       openBtn.setAttribute("aria-expanded", String(mobileNavModal));
@@ -1893,7 +1903,8 @@
 
   // resetWorkspace asks the server to delete every message, pinned plan, topic,
   // and direct message in swarm (agents stay joined), then clears the local
-  // reply, selection, Plan, search, and waiting state that pointed at them.
+  // reply, selection, DM target, Plan, search, drawer, and waiting state that
+  // pointed at them.
   async function resetWorkspace(swarm) {
     if (!swarm || state.activeSwarm !== swarm || state.view?.swarm !== swarm) {
       throw new Error(`Return to workspace ${swarm} and wait for it to load before resetting.`);
@@ -1911,6 +1922,15 @@
     state.planOpen = false;
     state.searchOpen = false;
     state.searchQuery = "";
+    state.mobileNavOpen = false;
+    state.pinnedToBottom = true;
+    state.hasNewBelow = false;
+    if (state.selectedTarget?.kind === "dm") {
+      // Every DM inbox was cleared; drop the deleted DM and its hash target so
+      // the refreshed view lands on a channel or the empty workspace stage.
+      state.selectedTarget = null;
+      writeHashState();
+    }
     const searchEl = document.getElementById("search-input");
     if (searchEl) searchEl.value = "";
   }
@@ -1958,7 +1978,14 @@
       await resetWorkspace(swarm);
       setBusy(false);
       dialog.close("reset");
-      renderAll({ forceBottom: true });
+      if (state.activeSwarm === swarm) {
+        syncModalOverlays();
+        syncComposerUI();
+        // Disabling the confirm button mid-request clears native dialog focus
+        // restoration; anchor focus on the stage heading for keyboard users.
+        document.getElementById("active-title")?.focus?.({ preventScroll: true });
+        startSwarmLoop(swarm);
+      }
     } catch (err) {
       errorEl.textContent = err?.message || "Failed to reset workspace.";
       setBusy(false);

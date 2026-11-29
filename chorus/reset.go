@@ -21,51 +21,55 @@ import (
 // earlier plan and history are gone instead of restoring them from memory.
 const resetNoteText = "Workspace reset: earlier messages, pinned plans, and direct messages were cleared. Wait for the next goal before resuming work."
 
-// resetContent clears every channel and direct-message inbox in s and then
-// posts resetNoteText from sender in each channel. For each channel it deletes
-// the retained messages, the pinned plan, the topic, and the mention records;
-// for each inbox it deletes the retained messages. Every member's read position
-// moves to the current head, so nothing cleared is reported as unread.
-// Sequence numbers are kept, so read positions held by agents that stay joined
-// remain valid and the next message continues the numbering.
-//
-// Each target is cleared while holding its publication lock, so a concurrent
-// send either lands before the reset and is cleared, or after it and is kept.
+// resetContent clears every direct-message inbox and channel in s and posts
+// resetNoteText from sender in each channel. Inboxes are cleared first so
+// watchers woken by channel updates never observe stale direct messages. For
+// each channel, deleting the retained messages, clearing the pinned plan,
+// topic, and mention records, moving read positions to the head, and posting
+// resetNoteText all run under one publication lock, so a concurrent send lands
+// either before the reset (and is cleared) or after the reset note (and is
+// kept). Sequence numbers are kept so read positions held by agents that stay
+// joined remain valid and the next message continues the numbering.
 // resetContent returns the channels and inboxes it cleared.
 func (s *swarmHandle) resetContent(ctx context.Context, sender string) (channels, inboxes []string, err error) {
 	if err := s.state.Sync(ctx); err != nil {
 		return nil, nil, fmt.Errorf("sync swarm state before reset: %w", err)
 	}
+	inboxSet := map[string]struct{}{}
 	for key := range s.state.Map() {
 		if name, ok := strings.CutPrefix(key, prefixChannel); ok {
 			channels = append(channels, name)
 		} else if recipient, ok := strings.CutPrefix(key, prefixHead+"@"); ok {
-			inboxes = append(inboxes, "@"+recipient)
+			inboxSet["@"+recipient] = struct{}{}
+		} else if recipient, ok := strings.CutPrefix(key, prefixSeq+"@"); ok {
+			// Also check seq:@<recipient> so an inbox whose first DM stopped
+			// between stream.Add and head commit is still wiped.
+			inboxSet["@"+recipient] = struct{}{}
 		}
+	}
+	for inbox := range inboxSet {
+		inboxes = append(inboxes, inbox)
 	}
 	slices.Sort(channels)
 	slices.Sort(inboxes)
 
-	for _, target := range slices.Concat(channels, inboxes) {
-		if err := s.clearTarget(ctx, target); err != nil {
+	for _, inbox := range inboxes {
+		if err := s.clearInbox(ctx, inbox); err != nil {
 			return nil, nil, err
 		}
 	}
 	for _, ch := range channels {
-		if err := s.subscribePoster(ctx, sender, ch); err != nil {
-			return nil, nil, err
-		}
-		if _, err := s.appendUnderSemaphore(ctx, sender, ch, resetNoteText, 0, false, "human"); err != nil {
+		if err := s.resetChannel(ctx, sender, ch); err != nil {
 			return nil, nil, err
 		}
 	}
 	return channels, inboxes, nil
 }
 
-// clearTarget deletes target's retained messages and, for a channel, its pin,
-// topic, and mention records, then moves every read position on target to its
-// head. It holds target's publication lock for the whole operation.
-func (s *swarmHandle) clearTarget(ctx context.Context, target string) (err error) {
+// clearInbox deletes a direct-message inbox's retained messages and moves every
+// read position on target to its highest sequence number under target's
+// publication lock.
+func (s *swarmHandle) clearInbox(ctx context.Context, target string) (err error) {
 	release, err := s.acquirePublishLease(ctx, target)
 	if err != nil {
 		return err
@@ -78,7 +82,91 @@ func (s *swarmHandle) clearTarget(ctx context.Context, target string) (err error
 	if err := s.state.Sync(ctx); err != nil {
 		return fmt.Errorf("sync swarm state before clearing %s: %w", target, err)
 	}
+	if err := s.destroyStream(ctx, target); err != nil {
+		return err
+	}
 
+	snap := s.state.Map()
+	head := strconv.Itoa(max(parseSeq(snap[headMapKey(target)]), parseSeq(snap[seqMapKey(target)])))
+	recipient := strings.TrimPrefix(target, "@")
+	cursorSuffix := ":" + target
+	for key := range snap {
+		if rest, ok := strings.CutPrefix(key, prefixCursor); ok && strings.HasSuffix(rest, cursorSuffix) {
+			handle := strings.TrimSuffix(rest, cursorSuffix)
+			if handle == recipient {
+				continue
+			}
+			if _, err := s.state.Set(ctx, cursorMapKey(handle, target), head); err != nil {
+				return fmt.Errorf("move read position of %q on %s: %w", handle, target, err)
+			}
+		}
+	}
+	if _, err := s.state.SetAndWait(ctx, cursorMapKey(recipient, target), head); err != nil {
+		return fmt.Errorf("move read position of %q on %s: %w", recipient, target, err)
+	}
+	return nil
+}
+
+// resetChannel subscribes sender to channel, then under channel's single
+// publication lock destroys retained messages, removes the pin, mentions, and
+// topic, moves every reader's cursor to the current head, and appends
+// resetNoteText. Holding one lease across the wipe and note prevents a
+// concurrent send from landing between them and surviving with an old pin.
+func (s *swarmHandle) resetChannel(ctx context.Context, sender, channel string) (err error) {
+	if err := s.subscribePoster(ctx, sender, channel); err != nil {
+		return err
+	}
+	release, err := s.acquirePublishLease(ctx, channel)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if releaseErr := release(); releaseErr != nil {
+			err = errors.Join(err, releaseErr)
+		}
+	}()
+	if err := s.state.Sync(ctx); err != nil {
+		return fmt.Errorf("sync swarm state before resetting %s: %w", channel, err)
+	}
+	senderModel, _ := s.state.Get(modelMapKey(sender))
+	if participantKind(senderModel) != "human" {
+		return fmt.Errorf("%w: %q belongs to a different participant kind", errHandleInUse, sender)
+	}
+	if err := s.destroyStream(ctx, channel); err != nil {
+		return err
+	}
+
+	snap := s.state.Map()
+	head := strconv.Itoa(max(parseSeq(snap[headMapKey(channel)]), parseSeq(snap[seqMapKey(channel)])))
+	if err := s.clearChannelMetadata(ctx, channel, snap); err != nil {
+		return err
+	}
+	readers := map[string]struct{}{}
+	cursorSuffix := ":" + channel
+	for key := range snap {
+		if rest, ok := strings.CutPrefix(key, prefixCursor); ok && strings.HasSuffix(rest, cursorSuffix) {
+			readers[strings.TrimSuffix(rest, cursorSuffix)] = struct{}{}
+		}
+		if handle, ok := strings.CutPrefix(key, prefixSub); ok {
+			if subs, _ := s.state.GetValues(key); slices.Contains(subs, channel) {
+				readers[handle] = struct{}{}
+			}
+		}
+	}
+	for handle := range readers {
+		if _, err := s.state.Set(ctx, cursorMapKey(handle, channel), head); err != nil {
+			return fmt.Errorf("move read position of %q on %s: %w", handle, channel, err)
+		}
+	}
+	if _, err := s.appendLocked(ctx, sender, channel, resetNoteText, 0, false, "human"); err != nil {
+		return err
+	}
+	return nil
+}
+
+// destroyStream deletes target's Pulse message stream, treating an already
+// absent or destroyed stream as cleared.
+func (s *swarmHandle) destroyStream(ctx context.Context, target string) error {
 	stream, err := s.openStream(target)
 	if err != nil {
 		return err
@@ -87,37 +175,6 @@ func (s *swarmHandle) clearTarget(ctx context.Context, target string) (err error
 		!errors.Is(err, streaming.ErrStreamNotFound) &&
 		!errors.Is(err, streaming.ErrStreamDestroyed) {
 		return fmt.Errorf("delete messages in %s: %w", target, err)
-	}
-
-	snap := s.state.Map()
-	head := strconv.Itoa(parseSeq(snap[headMapKey(target)]))
-	readers := map[string]struct{}{}
-	cursorSuffix := ":" + target
-	for key := range snap {
-		if rest, ok := strings.CutPrefix(key, prefixCursor); ok && strings.HasSuffix(rest, cursorSuffix) {
-			readers[strings.TrimSuffix(rest, cursorSuffix)] = struct{}{}
-		}
-	}
-	if recipient, ok := strings.CutPrefix(target, "@"); ok {
-		readers[recipient] = struct{}{}
-	} else {
-		for key := range snap {
-			handle, ok := strings.CutPrefix(key, prefixSub)
-			if !ok {
-				continue
-			}
-			if subs, _ := s.state.GetValues(key); slices.Contains(subs, target) {
-				readers[handle] = struct{}{}
-			}
-		}
-		if err := s.clearChannelMetadata(ctx, target, snap); err != nil {
-			return err
-		}
-	}
-	for handle := range readers {
-		if _, err := s.state.Set(ctx, cursorMapKey(handle, target), head); err != nil {
-			return fmt.Errorf("move read position of %q on %s: %w", handle, target, err)
-		}
 	}
 	return nil
 }

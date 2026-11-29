@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ func TestResetClearsWorkspaceForNextProject(t *testing.T) {
 	lead.send("#auth", "@api old task detail", 0)
 	lead.send("@api", "old follow-up DM", 0)
 	postLocalMessage(t, first, "auth", "dana", "human", "#auth", "Looks good", "")
-	before, _ := getView(t, first, "auth", "", 0, http.StatusOK)
+	before, beforeETag := getView(t, first, "auth", "", 0, http.StatusOK)
 	require.Len(t, before.Channels, 1)
 	oldHead := before.Channels[0].HeadSeq
 	require.Equal(t, 3, oldHead)
@@ -40,7 +41,7 @@ func TestResetClearsWorkspaceForNextProject(t *testing.T) {
 
 	assert.Equal(t, "", resetSwarm(t, second, "auth", "dana", http.StatusNoContent))
 
-	after, _ := getView(t, first, "auth", "", 0, http.StatusOK)
+	after, _ := getView(t, first, "auth", beforeETag, 5, http.StatusOK)
 	require.Len(t, after.Agents, 3, "participants stay joined")
 	require.Len(t, after.Channels, 1)
 	ch := after.Channels[0]
@@ -102,6 +103,59 @@ func TestResetRejectsAgentHandleAndRemotePeer(t *testing.T) {
 	view, _ := getView(t, base, "auth", "", 0, http.StatusOK)
 	require.Len(t, view.Channels, 1)
 	require.NotNil(t, view.Channels[0].Pin, "refused resets leave the plan in place")
+}
+
+// TestResetSerializesConcurrentPinWithResetNote verifies that clearing a
+// channel and posting its reset note run under one publication lock: a
+// concurrent pinned send lands either before the reset (and is wiped) or after
+// the reset note, never leaving an earlier message or pin ahead of the note.
+func TestResetSerializesConcurrentPinWithResetNote(t *testing.T) {
+	cluster := newTestCluster(t, 1, nil)
+	base := cluster.replicas[0].httpServer.URL
+	lead := cluster.newAgent(0, "race", "lead")
+	lead.call("join", map[string]any{"channels": []string{"#a", "#b", "#c"}})
+	postLocalMessage(t, base, "race", "dana", "human", "#a", "seed", "")
+
+	for i := range 8 {
+		lead.send("@lead", "old dm", 0)
+		lead.call("send", map[string]any{"to": "#b", "text": "old b", "pin": true})
+		lead.call("send", map[string]any{"to": "#c", "text": "old c", "pin": true})
+
+		stop := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func(iter int) {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					lead.call("send", map[string]any{
+						"to":   "#a",
+						"text": "Goal: racing pin",
+						"pin":  true,
+					})
+				}
+			}
+		}(i)
+
+		assert.Equal(t, "", resetSwarm(t, base, "race", "dana", http.StatusNoContent))
+		close(stop)
+		wg.Wait()
+
+		view, _ := getView(t, base, "race", "", 0, http.StatusOK)
+		require.NotEmpty(t, view.Channels)
+		ch := view.Channels[0]
+		require.Equal(t, "#a", ch.Name)
+		require.NotEmpty(t, ch.Messages)
+		assert.Contains(t, ch.Messages[0].Text, "Workspace reset",
+			"iteration %d: reset note must be the first remaining message, got %+v", i, ch.Messages)
+		if ch.Pin != nil {
+			assert.Greater(t, ch.Pin.Seq, ch.Messages[0].Seq,
+				"iteration %d: any surviving pin must come after the reset note", i)
+		}
+	}
 }
 
 // resetSwarm sends the dashboard's reset request for swarm as sender, asserts

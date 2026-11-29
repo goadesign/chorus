@@ -38,8 +38,8 @@
 
   --success: #0d9488;
   --success-soft: rgba(13, 148, 136, 0.12);
-  --danger: #dc2626;
-  --danger-soft: rgba(220, 38, 38, 0.1);
+  --danger: #b91c1c;
+  --danger-soft: rgba(185, 28, 28, 0.1);
   --danger-contrast: #ffffff;
 
   --scrollbar-thumb: #94a3b8;
@@ -2135,11 +2135,16 @@ html, body {
   transition: background-color 0.1s ease, border-color 0.1s ease, color 0.1s ease, scale 0.08s ease;
 }
 
-.btn-tonal:hover,
+.btn-tonal:hover:not(:disabled),
 .btn-tonal.active {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
   color: var(--accent);
+}
+
+.btn-tonal:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .btn-sm {
@@ -2660,6 +2665,8 @@ html, body {
   .icon-btn,
   .btn-primary,
   .btn-tonal,
+  .btn-danger,
+  .workspace-reset-btn,
   .nav-item {
     min-block-size: 40px;
   }
@@ -2685,6 +2692,9 @@ html, body {
     min-block-size: 44px;
   }
   .btn-primary,
+  .btn-tonal,
+  .btn-danger,
+  .workspace-reset-btn,
   .nav-item {
     min-block-size: 44px;
   }
