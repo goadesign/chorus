@@ -1446,7 +1446,7 @@
       } else if (dist <= BOTTOM_PIN_THRESHOLD_PX) {
         state.pinnedToBottom = true;
         state.hasNewBelow = false;
-      } else if (state.pinnedToBottom && streamEl.scrollTop >= lastStreamScrollTop - 0.5) {
+      } else if (state.pinnedToBottom && streamEl.scrollTop >= lastStreamScrollTop) {
         // The viewport shrank or content grew beneath a pinned reader whose scrollTop
         // did not move up (a queued scroll event measured mid-transition): stay pinned.
         scrollStreamToBottom(streamEl, false);
