@@ -925,7 +925,8 @@ html, body {
 .map-frame {
   min-block-size: 0;
   min-inline-size: 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: stretch;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -953,7 +954,6 @@ html, body {
 }
 
 .map-scroller {
-  flex: 1 1 auto;
   min-inline-size: 0;
   overflow: hidden;
 }
@@ -970,9 +970,66 @@ html, body {
   mask-image: linear-gradient(to right, transparent 0, #000 22px);
 }
 
-.discussion-map.is-scrolled-x:dir(rtl) .map-scroller {
-  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 22px);
-  mask-image: linear-gradient(to left, transparent 0, #000 22px);
+.map-nav {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 4px;
+  border-block-start: 1px solid var(--border);
+}
+
+.map-scroll-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-inline-size: 48px;
+  min-block-size: 48px;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.map-scroll-button[aria-disabled="false"]:hover {
+  background: var(--bg-hover);
+}
+
+.map-scroll-button[aria-disabled="true"] {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.map-scroll-button:focus-visible {
+  outline-offset: -3px;
+}
+
+.map-scroll-button:first-child::before,
+.map-scroll-button:last-child::after {
+  content: "";
+  inline-size: 6px;
+  block-size: 6px;
+  border-inline-start: 1.5px solid currentColor;
+  border-block-end: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.map-scroll-button:last-child::after {
+  transform: rotate(225deg);
+}
+
+.map-range {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 .map-rail-svg,
