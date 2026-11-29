@@ -401,12 +401,15 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     makeId('h1', 'reset-dialog-title'),
     makeId('p', 'reset-dialog-body'),
     makeId('p', 'reset-dialog-error'),
+    makeId('button', 'btn-reset-cancel'),
     makeId('button', 'btn-reset-confirm'),
   );
   // resets records each POST /swarms/<swarm>/reset body; failNextReset makes the
-  // next one answer HTTP 500 so tests can check the dialog's error path.
+  // next one answer HTTP 500 so tests can check the dialog's error path, and
+  // resetGate (when set) holds the next reset response until the test releases it.
   const resets = [];
   let failNextReset = false;
+  let resetGate = null;
 
   const documentListeners = new Map();
   const document = {
@@ -461,6 +464,11 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     }
     if (url.endsWith('/reset') && opts.method === 'POST') {
       const body = JSON.parse(opts.body);
+      if (resetGate) {
+        const gate = resetGate;
+        resetGate = null;
+        await gate;
+      }
       const blocked = Array.isArray(conflictSender) ? conflictSender.includes(body.sender) : (conflictSender && body.sender === conflictSender);
       if (blocked) {
         return { ok: false, status: 409, headers: new Map(), async json() { return { message: 'handle in use' }; } };
@@ -585,6 +593,11 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     storage,
     flush,
     failNextReset() { failNextReset = true; },
+    holdNextReset() {
+      let release;
+      resetGate = new Promise((resolve) => { release = resolve; });
+      return release;
+    },
     async dispatchDocument(type, init = {}) {
       let prevented = false;
       const ev = {
@@ -1996,12 +2009,24 @@ test('Reset asks for confirmation, keeps Escape inside the dialog, clears the wo
   assert.equal(h.window.ChorusUI.state.planOpen, true);
 
   // A server failure keeps the dialog open with the reason and re-enables Reset.
+  // While the request is in flight, Cancel is disabled and Escape (the dialog's
+  // cancel event) is refused, so the failure is shown in an open dialog.
   h.failNextReset();
+  const release = h.holdNextReset();
   await confirmBtn.click();
+  await h.flush();
+  assert.equal(confirmBtn.disabled, true);
+  assert.equal(h.byId.get('btn-reset-cancel').disabled, true);
+  const escapeWhileBusy = await dialog.dispatch('cancel');
+  assert.equal(escapeWhileBusy.defaultPrevented, true, 'Escape must not close the dialog mid-request');
+  release();
   await h.flush();
   assert.equal(dialog.open, true);
   assert.equal(errorEl.textContent, 'redis unreachable');
   assert.equal(confirmBtn.disabled, false);
+  assert.equal(h.byId.get('btn-reset-cancel').disabled, false);
+  const escapeWhenIdle = await dialog.dispatch('cancel');
+  assert.equal(escapeWhenIdle.defaultPrevented, false, 'Escape closes the dialog again once idle');
 
   // Confirming retries past a handle owned by someone else ("you" answers 409) and clears local state.
   h.window.ChorusUI.state.replyTo = { target: '#passkeys', seq: 2, sender: 'claude' };

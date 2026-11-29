@@ -1936,24 +1936,32 @@
   }
 
   // confirmResetDialog runs the reset for the workspace the dialog was opened
-  // on, closing the dialog on success or showing the error inside it.
+  // on, closing the dialog on success or showing the error inside it. While the
+  // request runs, Cancel is disabled and Escape is refused (see the dialog's
+  // cancel listener) so a failure is never reported into a closed dialog.
   async function confirmResetDialog() {
     const dialog = document.getElementById("reset-dialog");
     const confirmBtn = document.getElementById("btn-reset-confirm");
+    const cancelBtn = document.getElementById("btn-reset-cancel");
     const errorEl = document.getElementById("reset-dialog-error");
     const swarm = dialog?.dataset.swarm || "";
     if (!dialog || !confirmBtn || confirmBtn.disabled) return;
-    confirmBtn.disabled = true;
-    confirmBtn.textContent = "Resetting…";
+    const setBusy = (busy) => {
+      dialog.dataset.busy = busy ? "1" : "";
+      confirmBtn.disabled = busy;
+      confirmBtn.textContent = busy ? "Resetting…" : "Reset";
+      if (cancelBtn) cancelBtn.disabled = busy;
+    };
+    setBusy(true);
     errorEl.textContent = "";
     try {
       await resetWorkspace(swarm);
+      setBusy(false);
       dialog.close("reset");
       renderAll({ forceBottom: true });
     } catch (err) {
       errorEl.textContent = err?.message || "Failed to reset workspace.";
-      confirmBtn.disabled = false;
-      confirmBtn.textContent = "Reset";
+      setBusy(false);
     }
   }
 
@@ -2106,6 +2114,10 @@
     });
     document.getElementById("btn-reset-confirm")?.addEventListener("click", () => {
       void confirmResetDialog();
+    });
+    // Keep the confirmation open while its request runs so its outcome stays visible.
+    document.getElementById("reset-dialog")?.addEventListener("cancel", (e) => {
+      if (e.currentTarget.dataset.busy === "1") e.preventDefault();
     });
 
     // Guard against synthetic CDP/automation drivers that dispatch a separate char/input
