@@ -18,7 +18,6 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"goa.design/pulse/rmap"
-	"goa.design/pulse/semaphore"
 	"goa.design/pulse/streaming"
 	"goa.design/pulse/streaming/options"
 )
@@ -663,22 +662,12 @@ func (s *swarmHandle) appendUnderSemaphore(
 	pin bool,
 	kind string,
 ) (*publishedMessage, error) {
-	sem, err := semaphore.New(
-		s.rdb,
-		semaphoreName(s.name, target),
-		1,
-		semaphore.WithLeaseTTL(publishLeaseTTL),
-		semaphore.WithHeartbeatInterval(publishHeartbeatInterval),
-	)
+	release, err := s.acquirePublishLease(ctx, target)
 	if err != nil {
-		return nil, fmt.Errorf("create semaphore for %s: %w", target, err)
-	}
-	lease, err := sem.Acquire(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("acquire publish lease for %s: %w", target, err)
+		return nil, err
 	}
 	defer func() {
-		_ = lease.Release(context.Background())
+		_ = release()
 	}()
 
 	// The sender's declared model at publication time decides, once and for

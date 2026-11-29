@@ -1162,6 +1162,14 @@
     const totalMsgs = channels.reduce((n, c) => n + (c.messages?.length || 0), 0)
       + (state.view?.inboxes || []).reduce((n, i) => n + (i.messages?.length || 0), 0);
 
+    // Offer Reset only when the active workspace has something to clear.
+    const resetBtn = document.getElementById("btn-reset-workspace");
+    if (resetBtn) {
+      const hasContent = totalMsgs > 0 || channels.some((c) => c.pin || c.topic);
+      resetBtn.hidden = !state.view || state.view.swarm !== state.activeSwarm || !hasContent;
+      resetBtn.title = state.activeSwarm ? `Reset ${state.activeSwarm} for a new project` : "Reset workspace";
+    }
+
     // Keep message filter tucked behind the header search button or "/" unless active.
     const canSearch = Boolean(state.view) && totalMsgs > 0;
     const searchVisible = canSearch && (state.searchOpen || Boolean(state.searchQuery));
@@ -1829,16 +1837,6 @@
     if (state.activeSwarm !== swarm || state.view?.swarm !== swarm) {
       throw new Error(`Return to workspace ${swarm} and wait for it to load before sending.`);
     }
-    const scopedBase = scopedHumanHandle(swarm);
-    const candidates = [
-      agent,
-      "you",
-      scopedBase,
-      ...Array.from({ length: 8 }, (_, i) => suffixedHumanHandle(scopedBase, i + 2)),
-    ].filter((h, idx, arr) => isValidHumanCandidate(state.view, h) && arr.indexOf(h) === idx);
-    if (candidates.length === 0) {
-      throw new Error("No available participant handle in this workspace.");
-    }
     if (!/^(#|@)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(to)) {
       throw new Error("Select a channel or participant before sending.");
     }
@@ -1847,22 +1845,8 @@
       throw new Error(`Message exceeds ${MAX_MESSAGE_CHARS.toLocaleString()} character limit.`);
     }
 
-    const postAs = async (handle) => {
-      const res = await fetch(`/swarms/${encodeURIComponent(swarm)}/messages`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ sender: handle, kind: "human", to, text, pin: false, reply_to }),
-      });
-      const payload = await res.json().catch(() => null);
-      return { res, payload };
-    };
-
-    let sender = candidates[0];
-    let { res, payload } = await postAs(sender);
-    for (let i = 1; res.status === 409 && i < candidates.length; i++) {
-      sender = candidates[i];
-      ({ res, payload } = await postAs(sender));
-    }
+    const { res, payload, sender } = await postAsLocalPerson(swarm, "messages", agent,
+      (handle) => ({ sender: handle, kind: "human", to, text, pin: false, reply_to }));
     if (!res.ok) {
       throw new Error(payload?.message || `Failed to send message (HTTP ${res.status}).`);
     }
@@ -1872,6 +1856,105 @@
       sentKey: `${payload.target}:${payload.message.seq}`,
       sentAtMs: Number(payload.message.sent_at_ms) || 0,
     };
+  }
+
+  // postAsLocalPerson POSTs bodyFor(handle) to /swarms/<swarm>/<path> as the
+  // local person, starting with preferred and moving to the next free fallback
+  // handle ("you", then "you-<swarm>" variants) while the server answers 409
+  // because a handle belongs to an agent, a service, or another workspace.
+  async function postAsLocalPerson(swarm, path, preferred, bodyFor) {
+    const scopedBase = scopedHumanHandle(swarm);
+    const candidates = [
+      preferred,
+      "you",
+      scopedBase,
+      ...Array.from({ length: 8 }, (_, i) => suffixedHumanHandle(scopedBase, i + 2)),
+    ].filter((h, idx, arr) => isValidHumanCandidate(state.view, h) && arr.indexOf(h) === idx);
+    if (candidates.length === 0) {
+      throw new Error("No available participant handle in this workspace.");
+    }
+    const postAs = async (handle) => {
+      const res = await fetch(`/swarms/${encodeURIComponent(swarm)}/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(bodyFor(handle)),
+      });
+      const payload = res.status === 204 ? null : await res.json().catch(() => null);
+      return { res, payload };
+    };
+    let sender = candidates[0];
+    let { res, payload } = await postAs(sender);
+    for (let i = 1; res.status === 409 && i < candidates.length; i++) {
+      sender = candidates[i];
+      ({ res, payload } = await postAs(sender));
+    }
+    return { res, payload, sender };
+  }
+
+  // resetWorkspace asks the server to delete every message, pinned plan, topic,
+  // and direct message in swarm (agents stay joined), then clears the local
+  // reply, selection, Plan, search, and waiting state that pointed at them.
+  async function resetWorkspace(swarm) {
+    if (!swarm || state.activeSwarm !== swarm || state.view?.swarm !== swarm) {
+      throw new Error(`Return to workspace ${swarm} and wait for it to load before resetting.`);
+    }
+    const { res, payload, sender } = await postAsLocalPerson(swarm, "reset", currentUserHandle(),
+      (handle) => ({ sender: handle }));
+    if (!res.ok) {
+      throw new Error(payload?.message || `Failed to reset workspace (HTTP ${res.status}).`);
+    }
+    localStorage.setItem(`chorus_handle:${swarm}`, sender);
+    if (state.activeSwarm !== swarm) return;
+    state.replyTo = null;
+    state.selectedMessage = null;
+    state.awaiting = null;
+    state.planOpen = false;
+    state.searchOpen = false;
+    state.searchQuery = "";
+    const searchEl = document.getElementById("search-input");
+    if (searchEl) searchEl.value = "";
+  }
+
+  // openResetDialog fills the confirmation for the active workspace and shows
+  // it as a native modal whose default (autofocused) action is Cancel.
+  function openResetDialog() {
+    const dialog = document.getElementById("reset-dialog");
+    const swarm = state.activeSwarm;
+    if (!dialog || !swarm || dialog.open) return;
+    dialog.dataset.swarm = swarm;
+    document.getElementById("reset-dialog-title").textContent = `Reset ${swarm}?`;
+    document.getElementById("reset-dialog-body").replaceChildren(
+      "Deletes every message, pinned plan, and direct message in ",
+      el("strong", {}, swarm),
+      ". Agents stay connected and see your next message. This can't be undone.",
+    );
+    document.getElementById("reset-dialog-error").textContent = "";
+    const confirmBtn = document.getElementById("btn-reset-confirm");
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = "Reset";
+    dialog.showModal();
+  }
+
+  // confirmResetDialog runs the reset for the workspace the dialog was opened
+  // on, closing the dialog on success or showing the error inside it.
+  async function confirmResetDialog() {
+    const dialog = document.getElementById("reset-dialog");
+    const confirmBtn = document.getElementById("btn-reset-confirm");
+    const errorEl = document.getElementById("reset-dialog-error");
+    const swarm = dialog?.dataset.swarm || "";
+    if (!dialog || !confirmBtn || confirmBtn.disabled) return;
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = "Resetting…";
+    errorEl.textContent = "";
+    try {
+      await resetWorkspace(swarm);
+      dialog.close("reset");
+      renderAll({ forceBottom: true });
+    } catch (err) {
+      errorEl.textContent = err?.message || "Failed to reset workspace.";
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = "Reset";
+    }
   }
 
   // updateTextareaHeight provides a JS height fallback when CSS field-sizing is unsupported.
@@ -2016,6 +2099,13 @@
         startSwarmLoop(next);
         writeHashState();
       }
+    });
+
+    document.getElementById("btn-reset-workspace")?.addEventListener("click", () => {
+      openResetDialog();
+    });
+    document.getElementById("btn-reset-confirm")?.addEventListener("click", () => {
+      void confirmResetDialog();
     });
 
     // Guard against synthetic CDP/automation drivers that dispatch a separate char/input
@@ -2186,6 +2276,8 @@
 
     document.addEventListener("keydown", (e) => {
       if (e.defaultPrevented || e.isComposing) return;
+      // The native Reset confirmation owns Escape and keyboard focus while open.
+      if (document.getElementById("reset-dialog")?.open) return;
       const tag = document.activeElement?.tagName;
       const inEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || document.activeElement?.isContentEditable;
       if (e.key === "/" && !inEditable && !e.metaKey && !e.ctrlKey && !e.altKey) {

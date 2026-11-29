@@ -40,6 +40,7 @@
   --success-soft: rgba(13, 148, 136, 0.12);
   --danger: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.1);
+  --danger-contrast: #ffffff;
 
   --scrollbar-thumb: #94a3b8;
   --scrollbar-track: transparent;
@@ -100,6 +101,7 @@
     --success-soft: rgba(45, 212, 191, 0.14);
     --danger: #f87171;
     --danger-soft: rgba(248, 113, 113, 0.14);
+    --danger-contrast: #0f172a;
 
     --scrollbar-thumb: #475569;
     --scrollbar-track: transparent;
@@ -155,6 +157,7 @@
   --success-soft: rgba(45, 212, 191, 0.14);
   --danger: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.14);
+  --danger-contrast: #0f172a;
 
   --scrollbar-thumb: #475569;
   --scrollbar-track: transparent;
@@ -378,8 +381,126 @@ html, body {
 }
 
 .sidebar-workspace-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 10px 10px 0;
   flex-shrink: 0;
+}
+
+.sidebar-workspace-bar > .swarm-single-label,
+.sidebar-workspace-bar > .swarm-picker {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+/* Quiet, destructive-on-hover workspace Reset action beside the workspace name */
+.workspace-reset-btn {
+  flex-shrink: 0;
+  min-inline-size: 24px;
+  min-block-size: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.workspace-reset-btn:hover {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  color: var(--danger);
+}
+
+/* Native modal confirmation (Reset workspace) */
+.confirm-dialog {
+  inline-size: min(420px, calc(100vw - 32px));
+  padding: 20px 22px 18px;
+  border: 1px solid var(--border-popover);
+  border-radius: 12px;
+  background: var(--bg-popover);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-lg);
+}
+
+.confirm-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+.confirm-dialog::backdrop {
+  background: rgb(15 23 42 / 0.45);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.confirm-dialog-title {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.confirm-dialog-body {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.confirm-dialog-body strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* Reserve the error line so the action buttons never move under the pointer */
+.confirm-dialog-error {
+  min-block-size: 1lh;
+  margin: 8px 0 0;
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.confirm-dialog-error:empty {
+  visibility: hidden;
+}
+
+.confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--danger);
+  color: var(--danger-contrast);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 86%, #000000);
+}
+
+.btn-danger:disabled {
+  opacity: 0.6;
+  cursor: progress;
 }
 
 .swarm-single-label {

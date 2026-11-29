@@ -18,14 +18,16 @@ type Client struct {
 	SwarmsEndpoint      goa.Endpoint
 	ViewEndpoint        goa.Endpoint
 	PostMessageEndpoint goa.Endpoint
+	ResetEndpoint       goa.Endpoint
 }
 
 // NewClient initializes a "view" service client given the endpoints.
-func NewClient(swarms, view, postMessage goa.Endpoint) *Client {
+func NewClient(swarms, view, postMessage, reset goa.Endpoint) *Client {
 	return &Client{
 		SwarmsEndpoint:      swarms,
 		ViewEndpoint:        view,
 		PostMessageEndpoint: postMessage,
+		ResetEndpoint:       reset,
 	}
 }
 
@@ -64,4 +66,13 @@ func (c *Client) PostMessage(ctx context.Context, p *PostMessagePayload) (res *P
 		return
 	}
 	return ires.(*PostMessageResult), nil
+}
+
+// Reset calls the "reset" endpoint of the "view" service.
+// Reset may return the following errors:
+//   - "handle_in_use" (type *goa.ServiceError): The sender handle is active in a different swarm or belongs to an agent or service.
+//   - error: internal error
+func (c *Client) Reset(ctx context.Context, p *ResetPayload) (err error) {
+	_, err = c.ResetEndpoint(ctx, p)
+	return
 }

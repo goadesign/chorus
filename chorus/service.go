@@ -155,7 +155,8 @@ func WithClock(clock func() time.Time) Option {
 // svc at POST /mcp, the embedded dashboard and its local message API, and the
 // GET /healthz probe. Callers serving the dashboard must include its own
 // origin (for example http://localhost:9440) in origins. The dashboard API
-// requires a loopback Host, and posting messages also requires a loopback peer.
+// requires a loopback Host, and posting messages or resetting a swarm also
+// requires a loopback peer.
 func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 	chorusEndpoints := genchorus.NewEndpoints(svc)
 	mcpAdapter := genmcpchorus.NewMCPAdapter(chorusEndpoints, nil)
@@ -181,6 +182,7 @@ func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 	viewSrv.Use(LocalOnly(origins...))
 	viewSrv.Use(uiBuildStamp)
 	viewSrv.PostMessage = localMessagePeer(viewSrv.PostMessage)
+	viewSrv.Reset = localMessagePeer(viewSrv.Reset)
 	genviewsrv.Mount(mux, viewSrv)
 	mountUI(mux)
 	mux.Handle(http.MethodGet, "/healthz", func(w http.ResponseWriter, r *http.Request) {

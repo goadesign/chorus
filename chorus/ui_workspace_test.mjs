@@ -390,6 +390,23 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   makeId('aside', 'plan-pane', { hidden: true });
   makeId('div', 'sheet-backdrop', { hidden: true });
   makeId('div', 'agent-details', { hidden: true });
+  byId.get('sidebar-workspace-bar').append(makeId('button', 'btn-reset-workspace', { hidden: true }));
+  const resetDialog = makeId('dialog', 'reset-dialog', {
+    open: false,
+    returnValue: '',
+    showModal() { this.open = true; },
+    close(value = '') { this.open = false; this.returnValue = value; },
+  });
+  resetDialog.append(
+    makeId('h1', 'reset-dialog-title'),
+    makeId('p', 'reset-dialog-body'),
+    makeId('p', 'reset-dialog-error'),
+    makeId('button', 'btn-reset-confirm'),
+  );
+  // resets records each POST /swarms/<swarm>/reset body; failNextReset makes the
+  // next one answer HTTP 500 so tests can check the dialog's error path.
+  const resets = [];
+  let failNextReset = false;
 
   const documentListeners = new Map();
   const document = {
@@ -441,6 +458,27 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   async function fetch(url, opts = {}) {
     if (url === '/swarms') {
       return { ok: true, status: 200, headers: new Map(), async json() { return { swarms }; } };
+    }
+    if (url.endsWith('/reset') && opts.method === 'POST') {
+      const body = JSON.parse(opts.body);
+      const blocked = Array.isArray(conflictSender) ? conflictSender.includes(body.sender) : (conflictSender && body.sender === conflictSender);
+      if (blocked) {
+        return { ok: false, status: 409, headers: new Map(), async json() { return { message: 'handle in use' }; } };
+      }
+      if (failNextReset) {
+        failNextReset = false;
+        return { ok: false, status: 500, headers: new Map(), async json() { return { message: 'redis unreachable' }; } };
+      }
+      resets.push({ url, ...body });
+      for (const ch of currentView.channels) {
+        ch.pin = null;
+        ch.topic = undefined;
+        ch.head_seq = (ch.head_seq || 0) + 1;
+        ch.messages = [{ seq: ch.head_seq, sender: body.sender, human: true, sent_at_ms: 20000, text: 'Workspace reset: earlier messages, pinned plans, and direct messages were cleared.' }];
+      }
+      currentView.inboxes = [];
+      currentEtag = `"reset-${resets.length}"`;
+      return { ok: true, status: 204, headers: new Map(), async json() { throw new Error('no body'); } };
     }
     if (url.includes('/messages') && opts.method === 'POST') {
       const body = JSON.parse(opts.body);
@@ -543,8 +581,10 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     document,
     byId,
     posted,
+    resets,
     storage,
     flush,
+    failNextReset() { failNextReset = true; },
     async dispatchDocument(type, init = {}) {
       let prevented = false;
       const ev = {
@@ -1914,4 +1954,65 @@ test('Timeline and Plan toggles execute in O(1) without rebuilding stream rows, 
   assert.equal(rowsAfter241.length, 241);
   assert.ok(rowsAfter241[0] === rowsBefore[0], 'live append must preserve existing row #1 node');
   assert.ok(rowsAfter241[239] === rowsBefore[239], 'live append must preserve existing row #240 node');
+});
+
+test('Reset asks for confirmation, keeps Escape inside the dialog, clears the workspace as a free local handle, and shows failures inside the dialog', async () => {
+  const view = {
+    swarm: 'passkey-rollout',
+    agents: [
+      { handle: 'claude', model: 'claude-sonnet-4-6', role: 'Lead', channels: ['#passkeys'], last_seen_unix: Math.floor(Date.now() / 1000), watching_on_this_server: true },
+    ],
+    channels: [{
+      name: '#passkeys',
+      topic: 'Old project',
+      head_seq: 2,
+      positions: [{ handle: 'claude', read_seq: 2, behind: 0, mentioned: false }],
+      pin: { seq: 1, sender: 'claude', text: 'Goal: old project | @claude verify.go' },
+      messages: [
+        { seq: 1, sender: 'claude', model: 'claude-sonnet-4-6', sent_at_ms: 1000, text: 'Goal: old project | @claude verify.go' },
+        { seq: 2, sender: 'claude', model: 'claude-sonnet-4-6', sent_at_ms: 2000, text: 'Old status update' },
+      ],
+    }],
+    inboxes: [{ recipient: 'claude', head_seq: 1, read_seq: 0, behind: 1, messages: [{ seq: 1, sender: 'you', human: true, sent_at_ms: 1500, text: 'old DM' }] }],
+  };
+  const h = createWorkspaceHarness({ initialView: view, swarms: ['passkey-rollout'], conflictSender: 'you' });
+  await h.flush();
+  const resetBtn = h.byId.get('btn-reset-workspace');
+  const dialog = h.byId.get('reset-dialog');
+  const confirmBtn = h.byId.get('btn-reset-confirm');
+  const errorEl = h.byId.get('reset-dialog-error');
+  assert.equal(resetBtn.hidden, false, 'Reset is offered when the workspace has content');
+
+  // Opening the dialog names the workspace and what is deleted; nothing is sent yet.
+  await resetBtn.click();
+  assert.equal(dialog.open, true);
+  assert.equal(h.byId.get('reset-dialog-title').textContent, 'Reset passkey-rollout?');
+  assert.match(h.byId.get('reset-dialog-body').textContent, /every message, pinned plan, and direct message in passkey-rollout/);
+  assert.equal(h.resets.length, 0);
+
+  // Escape belongs to the native dialog: the dashboard must not also close the open Plan pane.
+  h.window.ChorusUI.state.planOpen = true;
+  await h.dispatchDocument('keydown', { key: 'Escape' });
+  assert.equal(h.window.ChorusUI.state.planOpen, true);
+
+  // A server failure keeps the dialog open with the reason and re-enables Reset.
+  h.failNextReset();
+  await confirmBtn.click();
+  await h.flush();
+  assert.equal(dialog.open, true);
+  assert.equal(errorEl.textContent, 'redis unreachable');
+  assert.equal(confirmBtn.disabled, false);
+
+  // Confirming retries past a handle owned by someone else ("you" answers 409) and clears local state.
+  h.window.ChorusUI.state.replyTo = { target: '#passkeys', seq: 2, sender: 'claude' };
+  await confirmBtn.click();
+  await h.flush();
+  assert.equal(h.resets.length, 1);
+  assert.equal(h.resets[0].url, '/swarms/passkey-rollout/reset');
+  assert.equal(h.resets[0].sender, 'you-passkey-rollout');
+  assert.equal(h.storage.get('chorus_handle:passkey-rollout'), 'you-passkey-rollout');
+  assert.equal(dialog.open, false);
+  assert.equal(errorEl.textContent, '');
+  assert.equal(h.window.ChorusUI.state.replyTo, null);
+  assert.equal(h.window.ChorusUI.state.planOpen, false);
 });

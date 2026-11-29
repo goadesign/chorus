@@ -223,6 +223,85 @@ func EncodePostMessageError(encoder func(context.Context, http.ResponseWriter) g
 	}
 }
 
+// EncodeResetResponse returns an encoder for responses returned by the view
+// reset endpoint.
+func EncodeResetResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
+	return func(ctx context.Context, w http.ResponseWriter, v any) error {
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+}
+
+// DecodeResetRequest returns a decoder for requests sent to the view reset
+// endpoint.
+func DecodeResetRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*view.ResetPayload, error) {
+	return func(r *http.Request) (*view.ResetPayload, error) {
+		var payload *view.ResetPayload
+		var (
+			body ResetRequestBody
+			err  error
+		)
+		err = decoder(r).Decode(&body)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return payload, goa.MissingPayloadError()
+			}
+			var gerr *goa.ServiceError
+			if errors.As(err, &gerr) {
+				return payload, gerr
+			}
+			return payload, goa.DecodePayloadError(err.Error())
+		}
+		err = ValidateResetRequestBody(&body)
+		if err != nil {
+			return payload, err
+		}
+
+		var (
+			swarm string
+
+			params = mux.Vars(r)
+		)
+		swarm = params["swarm"]
+		err = goa.MergeErrors(err, goa.ValidatePattern("swarm", swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
+		if err != nil {
+			return payload, err
+		}
+		payload = NewResetPayload(&body, swarm)
+
+		return payload, nil
+	}
+}
+
+// EncodeResetError returns an encoder for errors returned by the reset view
+// endpoint.
+func EncodeResetError(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder, formatter func(ctx context.Context, err error) goahttp.Statuser) func(context.Context, http.ResponseWriter, error) error {
+	encodeError := goahttp.ErrorEncoder(encoder, formatter)
+	return func(ctx context.Context, w http.ResponseWriter, v error) error {
+		var en goa.GoaErrorNamer
+		if !errors.As(v, &en) {
+			return encodeError(ctx, w, v)
+		}
+		switch en.GoaErrorName() {
+		case "handle_in_use":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewResetHandleInUseResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusConflict)
+			return enc.Encode(body)
+		default:
+			return encodeError(ctx, w, v)
+		}
+	}
+}
+
 // marshalViewAgentToAgentResponseBody builds a value of type
 // *AgentResponseBody from a value of type *view.Agent.
 func marshalViewAgentToAgentResponseBody(v *view.Agent) *AgentResponseBody {

@@ -23,3 +23,8 @@ func ViewViewPath(swarm string) string {
 func PostMessageViewPath(swarm string) string {
 	return fmt.Sprintf("/swarms/%v/messages", swarm)
 }
+
+// ResetViewPath returns the URL path to the view service reset HTTP endpoint.
+func ResetViewPath(swarm string) string {
+	return fmt.Sprintf("/swarms/%v/reset", swarm)
+}

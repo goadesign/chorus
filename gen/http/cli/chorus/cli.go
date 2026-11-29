@@ -23,7 +23,7 @@ import (
 //	command (subcommand1|subcommand2|...)
 func UsageCommands() []string {
 	return []string{
-		"view (swarms|view|post-message)",
+		"view (swarms|view|post-message|reset)",
 	}
 }
 
@@ -74,16 +74,23 @@ func ParseEndpoint(
 		viewPostMessageFlags     = flag.NewFlagSet("post-message", flag.ExitOnError)
 		viewPostMessageBodyFlag  = new(cliStringFlag)
 		viewPostMessageSwarmFlag = new(cliStringFlag)
+
+		viewResetFlags     = flag.NewFlagSet("reset", flag.ExitOnError)
+		viewResetBodyFlag  = new(cliStringFlag)
+		viewResetSwarmFlag = new(cliStringFlag)
 	)
 	viewViewFlags.Var(viewViewSwarmFlag, "swarm", "Swarm name.")
 	viewViewFlags.Var(viewViewIfNoneMatchFlag, "if-none-match", "")
 	viewPostMessageFlags.Var(viewPostMessageBodyFlag, "body", "")
 	viewPostMessageFlags.Var(viewPostMessageSwarmFlag, "swarm", "Swarm containing the sender and target.")
+	viewResetFlags.Var(viewResetBodyFlag, "body", "")
+	viewResetFlags.Var(viewResetSwarmFlag, "swarm", "Swarm to reset.")
 
 	viewFlags.Usage = viewUsage
 	viewSwarmsFlags.Usage = viewSwarmsUsage
 	viewViewFlags.Usage = viewViewUsage
 	viewPostMessageFlags.Usage = viewPostMessageUsage
+	viewResetFlags.Usage = viewResetUsage
 
 	if err := flag.CommandLine.Parse(os.Args[1:]); err != nil {
 		return nil, nil, err
@@ -128,6 +135,9 @@ func ParseEndpoint(
 			case "post-message":
 				epf = viewPostMessageFlags
 
+			case "reset":
+				epf = viewResetFlags
+
 			}
 
 		}
@@ -161,6 +171,9 @@ func ParseEndpoint(
 			case "post-message":
 				endpoint = c.PostMessage()
 				data, err = viewc.BuildPostMessagePayload(viewPostMessageBodyFlag.value, viewPostMessageSwarmFlag.value)
+			case "reset":
+				endpoint = c.Reset()
+				data, err = viewc.BuildResetPayload(viewResetBodyFlag.value, viewResetSwarmFlag.value)
 			}
 		}
 	}
@@ -179,6 +192,7 @@ func viewUsage() {
 	fmt.Fprintln(os.Stderr, `    swarms: List swarms with at least one participant who is active within the online window or watching, sorted by name.`)
 	fmt.Fprintln(os.Stderr, `    view: Return one swarm's agents, channels, inboxes, and retained messages. With if_none_match and wait, block until the snapshot differs or the wait ends.`)
 	fmt.Fprintln(os.Stderr, `    post-message: Publish as a person or local service and return the saved message. Posting to a channel creates it if needed and subscribes the sender.`)
+	fmt.Fprintln(os.Stderr, `    reset: Clear the swarm so it can start a new project: delete every channel's messages, pinned plan, and topic, and every direct message, then post a note from sender in each channel saying the swarm was reset. Participants stay joined and message numbers keep counting up, so agents keep valid read positions and see the next message.`)
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Additional help:")
 	fmt.Fprintf(os.Stderr, "    %s view COMMAND --help\n", os.Args[0])
@@ -239,4 +253,24 @@ func viewPostMessageUsage() {
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")
 	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view post-message --body '{\n      \"kind\": \"service\",\n      \"pin\": true,\n      \"reply_to\": 5201900765074847246,\n      \"role\": \"nbb\",\n      \"sender\": \"HA\",\n      \"text\": \"16\",\n      \"to\": \"@u\"\n   }' --swarm \"v\"")
+}
+
+func viewResetUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] view reset", os.Args[0])
+	fmt.Fprint(os.Stderr, " -body JSON")
+	fmt.Fprint(os.Stderr, " -swarm STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Clear the swarm so it can start a new project: delete every channel's messages, pinned plan, and topic, and every direct message, then post a note from sender in each channel saying the swarm was reset. Participants stay joined and message numbers keep counting up, so agents keep valid read positions and see the next message.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -body JSON: `)
+	fmt.Fprintln(os.Stderr, `    -swarm STRING: Swarm to reset.`)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view reset --body '{\n      \"sender\": \"C\"\n   }' --swarm \"wI\"")
 }

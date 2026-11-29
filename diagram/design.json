@@ -7,12 +7,12 @@
             {
                 "id": "1cta2d6",
                 "name": "Browser and Local Tools",
-                "description": "People and local applications that read swarm activity and post messages.",
+                "description": "People and local applications that read swarm activity, post messages, and reset swarms.",
                 "tags": "Element,Software System",
                 "relationships": [
                     {
-                        "id": "40ghaq",
-                        "description": "Reads swarm activity and posts messages",
+                        "id": "shdq8f",
+                        "description": "Reads swarm activity, posts messages, and resets swarms",
                         "tags": "Relationship",
                         "sourceId": "1cta2d6",
                         "destinationId": "1fnj5rf",
@@ -171,10 +171,6 @@
                         "description": "Appends messages and snapshots unread deltas when head \u003e watermark"
                     },
                     {
-                        "id": "40ghaq",
-                        "description": "Reads swarm activity and posts messages"
-                    },
-                    {
                         "id": "nbsalm",
                         "description": "Acquires 1-slot lease to linearize sequence numbers and head updates"
                     },
@@ -185,6 +181,10 @@
                     {
                         "id": "ro0jkd",
                         "description": "Replicates state in memory (0ms directory reads \u0026 Subscribe wakeups)"
+                    },
+                    {
+                        "id": "shdq8f",
+                        "description": "Reads swarm activity, posts messages, and resets swarms"
                     }
                 ],
                 "externalSoftwareSystemBoundariesVisible": true,

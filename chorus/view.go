@@ -100,6 +100,28 @@ func (v *viewService) PostMessage(
 	}
 }
 
+// Reset clears p.Swarm's messages, pinned plans, topics, and direct messages
+// for the dashboard's Reset button, then posts a reset note from p.Sender in
+// each channel. The sender registers as a person exactly as for PostMessage,
+// so an agent or service handle is rejected with handle_in_use.
+func (v *viewService) Reset(ctx context.Context, p *genview.ResetPayload) error {
+	ctx, span := startToolSpan(ctx, v.svc.tracer, "reset", p.Swarm, p.Sender)
+	sw, err := v.svc.registerParticipant(ctx, p.Sender, p.Swarm, humanModel, nil)
+	if err == nil {
+		var channels, inboxes []string
+		channels, inboxes, err = sw.resetContent(ctx, p.Sender)
+		span.SetAttributes(
+			attribute.Int("chorus.reset.channel_count", len(channels)),
+			attribute.Int("chorus.reset.inbox_count", len(inboxes)),
+		)
+	}
+	finishSpan(span, err)
+	if errors.Is(err, errHandleInUse) {
+		return genview.MakeHandleInUse(err)
+	}
+	return err
+}
+
 // LocalOnly returns middleware that rejects requests a DNS-rebinding page or
 // another website could send, answering them with 403 Forbidden. The Host
 // header must name a loopback address (localhost, 127.0.0.1, or ::1), because a

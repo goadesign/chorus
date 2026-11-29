@@ -33,6 +33,14 @@ type PostMessageRequestBody struct {
 	Pin *bool `form:"pin,omitempty" json:"pin,omitempty" xml:"pin,omitempty"`
 }
 
+// ResetRequestBody is the type of the "view" service "reset" endpoint HTTP
+// request body.
+type ResetRequestBody struct {
+	// Handle, without '@', of the person resetting the swarm. The reset note is
+	// posted under this handle.
+	Sender *string `form:"sender,omitempty" json:"sender,omitempty" xml:"sender,omitempty"`
+}
+
 // SwarmsResponseBody is the type of the "view" service "swarms" endpoint HTTP
 // response body.
 type SwarmsResponseBody struct {
@@ -83,6 +91,24 @@ type PostMessageInvalidTargetResponseBody struct {
 // PostMessageHandleInUseResponseBody is the type of the "view" service
 // "post_message" endpoint HTTP response body for the "handle_in_use" error.
 type PostMessageHandleInUseResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// ResetHandleInUseResponseBody is the type of the "view" service "reset"
+// endpoint HTTP response body for the "handle_in_use" error.
+type ResetHandleInUseResponseBody struct {
 	// Name is the name of this class of errors.
 	Name string `form:"name" json:"name" xml:"name"`
 	// ID is a unique identifier for this particular occurrence of the problem.
@@ -302,6 +328,20 @@ func NewPostMessageHandleInUseResponseBody(res *goa.ServiceError) *PostMessageHa
 	return body
 }
 
+// NewResetHandleInUseResponseBody builds the HTTP response body from the
+// result of the "reset" endpoint of the "view" service.
+func NewResetHandleInUseResponseBody(res *goa.ServiceError) *ResetHandleInUseResponseBody {
+	body := &ResetHandleInUseResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
 // NewViewPayload builds a view service view endpoint payload.
 func NewViewPayload(swarm string, wait int, ifNoneMatch *string) *view.ViewPayload {
 	v := &view.ViewPayload{}
@@ -327,6 +367,16 @@ func NewPostMessagePayload(body *PostMessageRequestBody, swarm string) *view.Pos
 	}
 	if body.Pin == nil {
 		v.Pin = false
+	}
+	v.Swarm = swarm
+
+	return v
+}
+
+// NewResetPayload builds a view service reset endpoint payload.
+func NewResetPayload(body *ResetRequestBody, swarm string) *view.ResetPayload {
+	v := &view.ResetPayload{
+		Sender: *body.Sender,
 	}
 	v.Swarm = swarm
 
@@ -376,6 +426,17 @@ func ValidatePostMessageRequestBody(body *PostMessageRequestBody) (err error) {
 		if *body.ReplyTo < 1 {
 			err = goa.MergeErrors(err, goa.InvalidRangeError("body.reply_to", *body.ReplyTo, 1, true))
 		}
+	}
+	return
+}
+
+// ValidateResetRequestBody runs the validations defined on ResetRequestBody
+func ValidateResetRequestBody(body *ResetRequestBody) (err error) {
+	if body.Sender == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("sender", "body"))
+	}
+	if body.Sender != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.sender", *body.Sender, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
 	}
 	return
 }
