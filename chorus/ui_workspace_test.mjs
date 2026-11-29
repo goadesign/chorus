@@ -127,7 +127,6 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
       this.scrollWidth = 0;
       this.clientHeight = 400;
       this.clientWidth = 0;
-      this.isConnected = true;
       this.dataset = {};
       this.attributes = {};
       this.style = {};
@@ -158,6 +157,11 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     set className(v) {
       this._className = String(v || '');
       this.classList = classSet(this._className);
+    }
+    get isConnected() {
+      let cur = this;
+      while (cur.parentElement) cur = cur.parentElement;
+      return cur === root;
     }
     get children() { return this.childNodes.filter((c) => c.nodeType === 1); }
     get firstChild() { return this.childNodes[0] || null; }
@@ -211,6 +215,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
         currentTarget: this,
         key: init.key || '',
         keyCode: init.keyCode || 0,
+        detail: init.detail ?? 1,
         button: init.button,
         pointerId: init.pointerId,
         clientX: Number(init.clientX) || 0,
@@ -251,6 +256,9 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
             this.childNodes.push(ch);
           }
         } else {
+          if (item.parentElement) {
+            item.parentElement.childNodes = item.parentElement.childNodes.filter((c) => c !== item);
+          }
           item.parentElement = this;
           this.childNodes.push(item);
         }
@@ -267,6 +275,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
       return item;
     }
     replaceChildren(...items) {
+      for (const ch of this.childNodes) ch.parentElement = null;
       this.childNodes = [];
       this.append(...items);
     }
@@ -323,38 +332,48 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     return n;
   };
 
-  makeId('aside', 'sidebar');
-  makeId('div', 'sidebar-workspace-bar');
-  makeId('div', 'swarm-single', { hidden: true });
-  makeId('div', 'swarm-picker');
-  makeId('select', 'swarm-select');
-  makeId('span', 'live-status');
-  makeId('span', 'live-dot');
-  makeId('span', 'live-text');
-  makeId('button', 'btn-toggle-search', { hidden: true });
-  makeId('button', 'btn-close-sidebar');
+  const sidebar = makeId('aside', 'sidebar');
+  sidebar.append(
+    makeId('div', 'sidebar-workspace-bar'),
+    makeId('div', 'swarm-single', { hidden: true }),
+    makeId('div', 'swarm-picker'),
+    makeId('select', 'swarm-select'),
+    makeId('span', 'live-status'),
+    makeId('span', 'live-dot'),
+    makeId('span', 'live-text'),
+    makeId('button', 'btn-toggle-search', { hidden: true }),
+    makeId('button', 'btn-close-sidebar'),
+  );
   const sidebarSearch = makeId('search', 'sidebar-search', { hidden: true });
   sidebarSearch.append(
     makeId('input', 'search-input'),
     makeId('button', 'btn-clear-search'),
   );
-  makeId('nav', 'primary-nav');
-  makeId('ul', 'team-list');
-  makeId('div', 'dm-section', { hidden: true });
-  makeId('nav', 'dm-nav');
-  makeId('button', 'theme-toggle');
-  makeId('div', 'stage-column');
-  makeId('button', 'btn-open-sidebar');
-  makeId('span', 'mobile-attention-dot', { hidden: true });
-  makeId('h1', 'active-title');
-  makeId('span', 'active-subtitle');
-  makeId('button', 'btn-toggle-plan', { hidden: true });
-  makeId('section', 'discussion-map', { hidden: true });
-  makeId('div', 'message-stream');
-  makeId('button', 'btn-jump-latest', { hidden: true });
+  const dmSection = makeId('div', 'dm-section', { hidden: true });
+  dmSection.append(makeId('nav', 'dm-nav'));
+  sidebar.append(
+    sidebarSearch,
+    makeId('nav', 'primary-nav'),
+    dmSection,
+    makeId('ul', 'team-list'),
+    makeId('button', 'theme-toggle'),
+  );
+  const stageColumn = makeId('div', 'stage-column');
   const composerDock = makeId('footer', 'composer-dock');
   const composerForm = makeId('form', 'composer-form');
   composerDock.append(composerForm);
+  stageColumn.append(
+    makeId('button', 'btn-open-sidebar'),
+    makeId('span', 'mobile-attention-dot', { hidden: true }),
+    makeId('h1', 'active-title'),
+    makeId('span', 'active-subtitle'),
+    makeId('button', 'btn-toggle-map', { hidden: true }),
+    makeId('button', 'btn-toggle-plan', { hidden: true }),
+    makeId('section', 'discussion-map', { hidden: true }),
+    makeId('div', 'message-stream'),
+    makeId('button', 'btn-jump-latest', { hidden: true }),
+    composerDock,
+  );
   composerForm.append(
     makeId('div', 'composer-context-bar', { hidden: true }),
     makeId('input', 'send-target', { value: '' }),
@@ -379,7 +398,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     title: 'Chorus',
     activeElement: null,
     documentElement: { dataset: {} },
-    getElementById(id) { return byId.get(id) || root.querySelector(`#${id}`); },
+    getElementById(id) { return byId.get(id) || null; },
     querySelector(sel) { return root.querySelector(sel); },
     querySelectorAll(sel) { return root.querySelectorAll(sel); },
     createElement(tag) { return new FakeNode(tag); },
@@ -1363,12 +1382,12 @@ test('SVG discussion map renders 120+ turns without truncation, scrolls horizont
   assert.equal(scrollerEl.querySelectorAll('.map-lane-actor').length, 0);
 
   // All 120 messages render as clickable dots (no 26-message truncation) at >= 28px spacing,
-  // using deterministic plotWidth = 1000 - 132 - 1 = 867px on initial mount.
+  // using deterministic plotWidth = 1000 - 132 - 3 = 865px on initial mount.
   const dots = scrollerEl.querySelectorAll('.map-dot');
   assert.equal(dots.length, 120);
   const svgW = Number(scrollerEl.dataset.svgWidth);
   const plotW = Number(scrollerEl.dataset.plotWidth);
-  assert.equal(plotW, 867);
+  assert.equal(plotW, 865);
   assert.ok(svgW >= 119 * 28 + 36 && svgW > plotW);
   assert.equal(scrollerEl.scrollLeft, svgW - plotW, 'auto-pins horizontally to newest right edge on load');
 
@@ -1623,7 +1642,46 @@ test('Plan split pane supports pointer/keyboard resize with bounds, persists wid
   await resizer.dispatch('dblclick');
   assert.equal(planPane.style['--plan-user-w'], undefined);
   assert.equal(h.storage.has('chorus_plan_width'), false);
-  assert.equal(resizer.getAttribute('aria-valuenow'), '461', 'dblclick reset immediately reports responsive default width');
+  assert.equal(resizer.getAttribute('aria-valuenow'), '547', 'dblclick reset immediately reports responsive default width (1440 * 0.38 = 547)');
+
+  // Timeline toggle collapses and re-expands #discussion-map while persisting preference.
+  const mapToggle = h.byId.get('btn-toggle-map');
+  assert.equal(mapToggle.hidden, false);
+  assert.equal(mapToggle.getAttribute('aria-expanded'), 'true');
+  await mapToggle.click();
+  assert.equal(h.byId.get('discussion-map').hidden, true);
+  assert.equal(mapToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(h.storage.get('chorus_map_collapsed'), '1');
+  await mapToggle.click();
+  assert.equal(h.byId.get('discussion-map').hidden, false);
+  assert.equal(mapToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(h.storage.has('chorus_map_collapsed'), false);
+
+  // cleanPinHeadline strips leading routing @mentions (including hyphenated handles and @mention-only opening lines).
+  assert.equal(
+    h.window.ChorusStream.cleanPinHeadline('@codex @fable-2 UNIFIED SPEC LOCKED — moving to parallel implementation'),
+    'UNIFIED SPEC LOCKED — moving to parallel implementation'
+  );
+  assert.equal(
+    h.window.ChorusStream.cleanPinHeadline('@codex @fable-2\nUNIFIED SPEC LOCKED — moving to parallel implementation'),
+    'UNIFIED SPEC LOCKED — moving to parallel implementation'
+  );
+  assert.equal(
+    h.window.ChorusStream.cleanPinHeadline('@codex @fable-2\n\n# Unified Studio UX Plan\nDetails here'),
+    'Unified Studio UX Plan'
+  );
+  assert.equal(
+    h.window.ChorusStream.cleanPinHeadline('@codex, @fable-2:\nGoal: Ship unified Studio UX | @codex ui/ | Verify: make test'),
+    'Ship unified Studio UX'
+  );
+  assert.equal(
+    h.window.ChorusStream.cleanPinHeadline('@all:\nShip unified Studio UX'),
+    'Ship unified Studio UX'
+  );
+  assert.equal(
+    h.window.ChorusStream.cleanPinHeadline('@codex @fable-2'),
+    'Channel plan'
+  );
 
   // Discrete exit keeps .plan-surface content mounted until animations finish, and cancels if re-opened mid-close.
   let resolveAnim;
@@ -1656,15 +1714,17 @@ test('Plan split pane supports pointer/keyboard resize with bounds, persists wid
 
   // Ultrawide saved widths (> 1800px) and 960px split-floor widths (302px) restore cleanly while sub-minimum (<= 300px) values are ignored.
   const ultra = createWorkspaceHarness({ initialView, initialStorage: [['chorus_plan_width', '1872']] });
-  ultra.window.innerWidth = 2560; // maxW = 2560 - 248 - 440 = 1872
+  ultra.window.innerWidth = 2560; // maxW = 2560 - 248 - 440 = 1872, defaultW = 900
   await ultra.flush();
-  await ultra.byId.get('btn-toggle-plan').click();
+  await ultra.byId.get('btn-toggle-plan').click(); // pointer click (detail=1) focuses #plan-pane container, not Close button
+  assert.equal(ultra.document.activeElement, ultra.byId.get('plan-pane'));
   assert.equal(ultra.byId.get('plan-pane').style['--plan-user-w'], '1872px');
 
   const splitFloor = createWorkspaceHarness({ initialView, initialStorage: [['chorus_plan_width', '302']] });
   splitFloor.window.innerWidth = 960;
   await splitFloor.flush();
-  await splitFloor.byId.get('btn-toggle-plan').click();
+  await splitFloor.byId.get('btn-toggle-plan').dispatch('click', { detail: 0 }); // keyboard activation focuses Close button
+  assert.equal(splitFloor.document.activeElement, splitFloor.byId.get('plan-pane').querySelector('.plan-close-btn'));
   assert.equal(splitFloor.byId.get('plan-pane').style['--plan-user-w'], '302px');
 
   const subMin = createWorkspaceHarness({ initialView, initialStorage: [['chorus_plan_width', '300']] });
@@ -1672,5 +1732,173 @@ test('Plan split pane supports pointer/keyboard resize with bounds, persists wid
   await subMin.flush();
   await subMin.byId.get('btn-toggle-plan').click();
   assert.equal(subMin.byId.get('plan-pane').style['--plan-user-w'], undefined);
-  assert.equal(subMin.byId.get('plan-pane').querySelector('.plan-resizer').getAttribute('aria-valuenow'), '461');
+  assert.equal(subMin.byId.get('plan-pane').querySelector('.plan-resizer').getAttribute('aria-valuenow'), '547');
+});
+
+test('Timeline and Plan toggles execute in O(1) without rebuilding stream rows, sidebar, or cached SVG/Plan DOM on 240-message channels', async () => {
+  const mdBody = [
+    '### Investigation on `views_page_test.go:789`',
+    '@codex @fable-2 Verified both races under `go test -race ./...`:',
+    '- Checked `f1dadf6f`, `c3c8c8d3`, and `6d1e0a47` in `ui/checkpoint/src/app.tsx`.',
+    '```go',
+    'if openBuild != activeChangeID { loadBuildAndVerifications(activeChangeID) }',
+    '```',
+  ].join('\n');
+  const pinText = 'Goal: Ship unified Studio UX | @codex internal/controlplane | @fable-2 ui/checkpoint | Verify: go test -race ./...';
+  const messages = Array.from({ length: 240 }, (_, i) => ({
+    seq: i + 1,
+    sender: ['raphael', 'agy', 'codex', 'fable-2'][i % 4],
+    model: ['human', 'gemini-3.1-pro', 'gpt-5.4', 'claude-opus-4-6'][i % 4],
+    human: i % 4 === 0,
+    sent_at_ms: 1764360000000 + i * 30_000,
+    reply_to: i > 0 ? i : 0,
+    text: i === 9 ? pinText : mdBody,
+  }));
+
+  const initialView = {
+    swarm: 'highbay',
+    agents: [
+      { handle: 'codex', role: 'Backend', model: 'gpt-5.4', channels: ['#highbay'], last_seen_unix: 100, watching_on_this_server: true },
+      { handle: 'fable-2', role: 'Reviewer', model: 'claude-opus-4-6', channels: ['#highbay'], last_seen_unix: 100, watching_on_this_server: true },
+    ],
+    channels: [{
+      name: '#highbay',
+      head_seq: 240,
+      positions: [
+        { handle: 'codex', read_seq: 240 },
+        { handle: 'fable-2', read_seq: 240 },
+      ],
+      pin: { seq: 10, sender: 'agy', model: 'gemini-3.1-pro', sent_at_ms: 1764360270000, text: pinText },
+      messages,
+    }],
+    inboxes: [],
+  };
+
+  const h = createWorkspaceHarness({ initialView, swarms: ['highbay'] });
+  h.window.innerWidth = 2560;
+  const mapEl = h.byId.get('discussion-map');
+  mapEl.clientWidth = 1040;
+  await h.flush();
+
+  const streamEl = h.byId.get('message-stream');
+  const detailsEl = h.byId.get('agent-details');
+  const navBtnBefore = h.byId.get('primary-nav').querySelector('button');
+  const rowsBefore = streamEl.querySelectorAll('article.message-row');
+  assert.equal(rowsBefore.length, 240);
+  const planEventBtn = streamEl.querySelector('.plan-event-btn');
+  assert.equal(planEventBtn.textContent, 'View plan');
+  const mapSvgBefore = mapEl.querySelector('.map-svg');
+  const mapScroller = mapEl.querySelector('.map-scroller');
+  assert.ok(mapSvgBefore && mapScroller, 'expected initial .map-svg and .map-scroller inside #discussion-map');
+
+  // 1. Opening, closing, and re-opening Plan preserves all 240 message-row DOM nodes, sidebar nav, and cached Plan DOM.
+  await h.byId.get('btn-toggle-plan').click(); // first open
+  assert.equal(planEventBtn.textContent, 'Hide plan');
+  const planHeaderFirst = h.byId.get('plan-pane').querySelector('.plan-header');
+  assert.ok(planHeaderFirst);
+  assert.ok(h.byId.get('primary-nav').querySelector('button') === navBtnBefore, 'Plan toggle must not rebuild sidebar');
+  assert.ok(streamEl.querySelectorAll('article.message-row')[0] === rowsBefore[0], 'Plan toggle must not recreate message rows');
+  assert.ok(streamEl.querySelectorAll('article.message-row')[239] === rowsBefore[239]);
+
+  // Opening #agent-details from inside #plan-pane and closing Plan via keyboard dismisses #agent-details cleanly.
+  const planMentionBtn = h.byId.get('plan-pane').querySelector('[data-inspect-handle="codex"]');
+  assert.ok(planMentionBtn, 'expected @codex mention trigger inside #plan-pane');
+  await planMentionBtn.click();
+  assert.equal(detailsEl.hidden, false);
+  await h.byId.get('plan-pane').querySelector('.plan-close-btn').dispatch('click', { detail: 0 });
+  assert.equal(detailsEl.hidden, true, 'closing Plan must dismiss #agent-details anchored inside #plan-pane');
+  assert.ok(h.document.activeElement === h.byId.get('btn-toggle-plan'));
+  assert.equal(planEventBtn.textContent, 'View plan');
+
+  // Keyboard activation on inline .plan-event-btn (detail=0) and pinned map dot (Enter) routes focus to .plan-close-btn.
+  await planEventBtn.dispatch('click', { detail: 0 });
+  assert.equal(planEventBtn.textContent, 'Hide plan');
+  assert.ok(h.byId.get('plan-pane').querySelector('.plan-header') === planHeaderFirst, 'cached Plan re-open must reuse rendered surface DOM');
+  assert.ok(h.document.activeElement === h.byId.get('plan-pane').querySelector('.plan-close-btn'));
+  await h.byId.get('btn-toggle-plan').click(); // close via pointer
+
+  const pinnedDot = mapEl.querySelector('[data-focus-key="map-dot:#highbay:10"]');
+  assert.ok(pinnedDot);
+  await pinnedDot.dispatch('keydown', { key: 'Enter' });
+  assert.ok(h.document.activeElement === h.byId.get('plan-pane').querySelector('.plan-close-btn'));
+  await h.byId.get('btn-toggle-plan').click(); // close
+
+  // On desktop resize, an open #agent-details popover anchored in #message-stream repositions cleanly.
+  const msgSenderBtn = rowsBefore[2].querySelector('.message-sender-btn');
+  let senderLeft = 900;
+  msgSenderBtn.getBoundingClientRect = () => ({ top: 240, bottom: 264, left: senderLeft, right: senderLeft + 80, width: 80, height: 24 });
+  await msgSenderBtn.click();
+  assert.equal(detailsEl.hidden, false);
+  assert.equal(detailsEl.style.left, '900px');
+  senderLeft = 520;
+  await h.window.dispatch('resize');
+  assert.equal(detailsEl.hidden, false);
+  assert.equal(detailsEl.style.left, '520px', 'resize repositions #agent-details beside shifted #message-stream trigger');
+  await h.dispatchDocument('keydown', { key: 'Escape' });
+  assert.equal(detailsEl.hidden, true);
+
+  // On < 960px sheet viewports, opening modal Plan sheet dismisses #agent-details anchored in inert #sidebar.
+  h.window.innerWidth = 820;
+  await h.window.dispatch('resize');
+  await h.byId.get('team-list').querySelector('.team-row-btn').click();
+  assert.equal(detailsEl.hidden, false);
+  await h.byId.get('btn-toggle-plan').dispatch('click', { detail: 0 });
+  assert.equal(detailsEl.hidden, true, 'modal Plan sheet must dismiss #agent-details anchored behind inert backdrop');
+  await h.byId.get('btn-toggle-plan').click();
+  h.window.innerWidth = 2560;
+  await h.window.dispatch('resize');
+
+  // 2. Timeline collapse supports discrete [data-closing] exit animation, mid-close cancellation, popover dismissal, and horizontal scrollLeft + SVG reuse.
+  await mapEl.querySelector('[data-focus-key="map-lane:codex"]').click();
+  assert.equal(detailsEl.hidden, false);
+  mapScroller.scrollLeft = 420;
+  await mapScroller.dispatch('scroll');
+
+  let resolveMapAnim;
+  mapEl.getAnimations = () => [{ finished: new Promise((r) => { resolveMapAnim = r; }) }];
+  await h.byId.get('btn-toggle-map').click(); // start collapse
+  assert.equal(detailsEl.hidden, true, 'collapsing Timeline must dismiss #agent-details anchored inside #discussion-map');
+  assert.equal(mapEl.hidden, false, 'stays visible while collapse animation runs');
+  assert.equal(mapEl.getAttribute('data-closing'), '');
+  assert.equal(mapEl.inert, true);
+
+  await h.byId.get('btn-toggle-map').click(); // re-expand mid-collapse
+  assert.equal(mapEl.hidden, false);
+  assert.equal(mapEl.getAttribute('data-closing'), null);
+  assert.equal(mapEl.inert, false);
+  resolveMapAnim();
+  await h.flush();
+  assert.equal(mapEl.hidden, false, 'cancelled collapse promise must not hide re-expanded timeline');
+  assert.equal(mapScroller.scrollLeft, 420, 'preserves manual horizontal scrollLeft across Timeline collapse/expand');
+
+  const mapSvgSteady = mapEl.querySelector('.map-svg');
+  assert.ok(mapSvgSteady);
+  mapEl.getAnimations = () => [];
+  await h.byId.get('btn-toggle-map').click(); // synchronous collapse
+  assert.equal(mapEl.hidden, true);
+  mapScroller.scrollLeft = 0; // simulate browser resetting scrollLeft while display: none
+  await h.byId.get('btn-toggle-map').click(); // cached expand
+  assert.equal(mapEl.hidden, false);
+  assert.ok(mapEl.querySelector('.map-svg') === mapSvgSteady, 'Timeline collapse+expand must keep exact .map-svg node');
+  assert.equal(mapScroller.scrollLeft, 420, 'restores saved horizontal scrollLeft after display: none reset');
+  assert.ok(streamEl.querySelectorAll('article.message-row')[239] === rowsBefore[239], 'Timeline toggle must not recreate message rows');
+
+  // 3. Appending turn #241 via live ETag poll keeps all 240 existing message-row nodes mounted in place.
+  const view241 = structuredClone(initialView);
+  view241.channels[0].head_seq = 241;
+  view241.channels[0].messages.push({
+    seq: 241,
+    sender: 'codex',
+    model: 'gpt-5.4',
+    human: false,
+    sent_at_ms: 1764360000000 + 240 * 30_000,
+    reply_to: 240,
+    text: 'Appended turn #241',
+  });
+  h.pushLiveView(view241, '"v-241"');
+  await h.flush();
+  const rowsAfter241 = streamEl.querySelectorAll('article.message-row');
+  assert.equal(rowsAfter241.length, 241);
+  assert.ok(rowsAfter241[0] === rowsBefore[0], 'live append must preserve existing row #1 node');
+  assert.ok(rowsAfter241[239] === rowsBefore[239], 'live append must preserve existing row #240 node');
 });
