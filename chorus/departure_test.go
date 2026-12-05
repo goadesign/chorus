@@ -385,6 +385,94 @@ func TestPeriodicCheckFinishesLeaveOfLastChannel(t *testing.T) {
 	assert.NotContains(t, lead.call("read", map[string]any{}), "left #arch", "no second line")
 }
 
+// TestRegistrationSupersedesUnfinishedLeave verifies that a member whose leave
+// of its last channel stopped partway and who then registers again stays
+// registered. The registration finishes the older leave itself: the channel is
+// told at once, and no later check records the member as left.
+func TestRegistrationSupersedesUnfinishedLeave(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm = "registers-again"
+	arch := map[string]any{"channels": []string{"#arch"}}
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(0, swarm, "api")
+	lead.call("join", arch)
+	api.call("join", arch)
+	lead.call("send", map[string]any{"to": "#arch", "text": "Goal: ship the migration", "pin": true})
+
+	failNextRedisCommand(c, "mention:lead:#arch")
+	api.callExpectingError("leave", arch)
+	assert.Contains(t, api.call("who", map[string]any{}), "me: @api")
+	assert.Equal(t, "#arch#2 ! api left #arch", lead.call("read", map[string]any{"mentions_only": true}))
+
+	c.replicas[0].svc.CheckDepartures(context.Background())
+	assert.Equal(t, "none", api.call("read", map[string]any{}), "the registration stands")
+	out := lead.call("send", map[string]any{"to": "#arch", "text": "@api can you review the migration?"})
+	assert.Equal(t, []string{"! not in #arch: @api (present in swarm, not subscribed)"}, noticeLines(out))
+}
+
+// TestChannelRemovalDoesNotRestoreFinishedLeave verifies that removing a
+// channel cannot bring back the record of a leave that has finished. The
+// member's leave is paused before its last writes, the removal of the channel
+// by its last other member is paused just before it marks that record, the
+// first leave then finishes and deletes the record, and the removal resumes.
+func TestChannelRemovalDoesNotRestoreFinishedLeave(t *testing.T) {
+	ctx := context.Background()
+	c := newTestCluster(t, 1, nil)
+	const swarm = "removal-order"
+	arch := map[string]any{"channels": []string{"#arch"}}
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(0, swarm, "api")
+	lead.call("join", map[string]any{"channels": []string{"#arch", "#ops"}})
+	api.call("join", arch)
+
+	// pauseBefore stops the server just before its next Redis command that
+	// carries arg. reached is closed when the server is there; closing resume
+	// lets it go on.
+	pauseBefore := func(arg string) (reached, resume chan struct{}) {
+		reached, resume = make(chan struct{}), make(chan struct{})
+		beforeNextRedisCommand(c, arg, func() {
+			close(reached)
+			select {
+			case <-resume:
+			case <-time.After(5 * time.Second):
+				t.Errorf("the server paused before %s was never resumed", arg)
+			}
+		})
+		return reached, resume
+	}
+	wait := func(what string, ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+
+	apiClosing, finishAPI := pauseBefore("cur:api:#arch")
+	apiLeft := make(chan struct{})
+	go func() {
+		defer close(apiLeft)
+		assert.Equal(t, "left #arch", api.call("leave", arch))
+	}()
+	wait("the first leave to reach its last writes", apiClosing)
+	leadMarking, finishLead := pauseBefore("leaving:api:#arch")
+	leadLeft := make(chan struct{})
+	go func() {
+		defer close(leadLeft)
+		assert.Equal(t, "left #arch", lead.call("leave", arch))
+	}()
+	wait("the channel removal to reach the leave record", leadMarking)
+	close(finishAPI)
+	wait("the first leave to finish", apiLeft)
+	close(finishLead)
+	wait("the channel removal to finish", leadLeft)
+
+	restored, err := c.rdb.HExists(ctx, "map:chorus:"+swarm+":state:content", "leaving:api:#arch").Result()
+	require.NoError(t, err)
+	assert.False(t, restored, "the record of the finished leave is not written back")
+}
+
 // TestLeaveOfLastChannelSurvivesChannelRemoval verifies that an unfinished
 // leave of a member's last channel is still finished after the channel itself
 // was removed: nobody is owed a line any more, but the member is recorded as

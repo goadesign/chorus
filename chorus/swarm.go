@@ -954,47 +954,92 @@ func (s *swarmHandle) leaveChannel(
 }
 
 // resumeLeave settles a leave that stopped partway, found by its record (see
-// leavingMapKey). If handle is still subscribed, the leave never took effect:
-// the member was told it failed, so only the record is removed. Otherwise the
-// subscription is gone and the rest is owed: the channel is told, a handle
-// with no channel left is recorded as left, and the record is removed last.
+// leavingMapKey), on behalf of the periodic check. If the subscription is gone
+// the rest is owed: the channel is told, a handle with no channel left is
+// recorded as left, and the record is removed last. Nothing has registered
+// handle again since the leave began: a registration settles the handle's
+// unfinished leaves itself (see supersedeLeaves), under the same lease.
 func (s *swarmHandle) resumeLeave(
 	ctx context.Context, handle, channel string, now time.Time,
 ) error {
-	ctx, releaseHandle, err := acquireHandleLease(ctx, s.rdb, handle)
+	ctx, release, err := acquireHandleLease(ctx, s.rdb, handle)
 	if err != nil {
 		return err
 	}
-	defer releaseHandle()
-	ctx, releaseChannel, err := s.acquireTargetLease(ctx, channel)
-	if err != nil {
+	defer release()
+	rec, left, err := s.tellLeave(ctx, handle, channel, now)
+	if err != nil || !left {
 		return err
 	}
-	defer releaseChannel()
-	if err := s.state.Sync(ctx); err != nil {
-		return fmt.Errorf("sync swarm state before finishing a leave of %s: %w", channel, err)
-	}
-	raw, pending := s.state.Get(leavingMapKey(handle, channel))
-	if !pending {
-		return nil
-	}
-	subs, _ := s.state.GetValues(subMapKey(handle))
-	if slices.Contains(subs, channel) {
-		if _, err := s.state.Delete(ctx, leavingMapKey(handle, channel)); err != nil {
-			return fmt.Errorf("delete the record of an abandoned leave of %s: %w", channel, err)
-		}
-		return nil
-	}
-	rec := parseLeaveRecord(raw)
-	if err := s.finishLeave(ctx, handle, channel, rec, true, now); err != nil {
-		return err
-	}
-	if len(subs) == 0 {
+	if subs, _ := s.state.GetValues(subMapKey(handle)); len(subs) == 0 {
 		if err := s.recordLeft(ctx, handle, rec.LeftUnix); err != nil {
 			return err
 		}
 	}
 	return s.closeLeave(ctx, handle, channel)
+}
+
+// supersedeLeaves settles the leaves of handle that stopped partway, on behalf
+// of a registration of handle that has just been accepted. A channel handle
+// has left and not joined again is still told. Handle itself is not recorded
+// as left, whatever its subscriptions: the new registration is the later
+// decision and stands. Afterwards no record of an older leave remains that a
+// periodic check could act on. The caller holds handle's registration lease
+// and has synced the swarm state under it.
+func (s *swarmHandle) supersedeLeaves(ctx context.Context, handle string, now time.Time) error {
+	var channels []string
+	for _, k := range s.state.Keys() {
+		if channel, ok := strings.CutPrefix(k, prefixLeaving+handle+":"); ok {
+			channels = append(channels, channel)
+		}
+	}
+	slices.Sort(channels)
+	for _, channel := range channels {
+		_, left, err := s.tellLeave(ctx, handle, channel, now)
+		if err != nil {
+			return err
+		}
+		if !left {
+			continue
+		}
+		if err := s.closeLeave(ctx, handle, channel); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tellLeave does the channel's part of a leave that stopped partway, under the
+// channel's lease. It returns left false when there is nothing to finish:
+// the record is gone, or handle is subscribed to channel, in which case the
+// leave never took effect or handle has joined again, and the record is
+// dropped without a line. Otherwise the subscription is gone: the members that
+// stay are told (see finishLeave), and tellLeave returns the record with left
+// true. The caller then finishes the leave and calls closeLeave. The caller
+// holds handle's registration lease.
+func (s *swarmHandle) tellLeave(
+	ctx context.Context, handle, channel string, now time.Time,
+) (rec leaveRecord, left bool, err error) {
+	ctx, release, err := s.acquireTargetLease(ctx, channel)
+	if err != nil {
+		return leaveRecord{}, false, err
+	}
+	defer release()
+	if err := s.state.Sync(ctx); err != nil {
+		return leaveRecord{}, false, fmt.Errorf("sync swarm state before finishing a leave of %s: %w", channel, err)
+	}
+	raw, pending := s.state.Get(leavingMapKey(handle, channel))
+	if !pending {
+		return leaveRecord{}, false, nil
+	}
+	if subs, _ := s.state.GetValues(subMapKey(handle)); slices.Contains(subs, channel) {
+		if _, err := s.state.Delete(ctx, leavingMapKey(handle, channel)); err != nil {
+			return leaveRecord{}, false, fmt.Errorf("delete the record of an abandoned leave of %s: %w", channel, err)
+		}
+		return leaveRecord{}, false, nil
+	}
+	rec = parseLeaveRecord(raw)
+	return rec, true, s.finishLeave(ctx, handle, channel, rec, true, now)
 }
 
 // finishLeave does for channel what follows the removal of agent's
@@ -1086,7 +1131,9 @@ func (s *swarmHandle) setLeaveRecord(
 // the leave, the two things a leave keeps until everything else is done: the
 // read position because a repeated departure line wakes by what agent had not
 // read, the record because it is what makes the leave resumable. The caller
-// holds agent's registration lease.
+// holds agent's registration lease but not the channel's, which is why a
+// channel removal marks leave records with a conditional write (see
+// purgeChannel).
 func (s *swarmHandle) closeLeave(ctx context.Context, agent, channel string) error {
 	if _, err := s.state.Delete(ctx, cursorMapKey(agent, channel)); err != nil {
 		return fmt.Errorf("delete cursor for %s: %w", channel, err)
@@ -1133,7 +1180,10 @@ func (s *swarmHandle) purgeChannel(ctx context.Context, channel string, snap map
 			if err != nil {
 				return err
 			}
-			if _, err := s.state.Set(ctx, k, encoded); err != nil {
+			// The member's own leave deletes this record without holding
+			// the channel's lease. The write applies only to the value read
+			// above, so a record deleted in the meantime stays deleted.
+			if _, _, _, err := s.state.TestAndSetEx(ctx, k, snap[k], encoded); err != nil {
 				return fmt.Errorf("mark %s after removing %s: %w", k, channel, err)
 			}
 		case strings.HasPrefix(k, prefixSub):

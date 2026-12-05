@@ -79,9 +79,13 @@ func (s *Service) registerMCPAgent(
 // nil, runs right after the registration and under the same lease; join passes
 // its channel subscriptions here. A leave of the same handle holds that lease
 // too, so it runs entirely before or entirely after: it can never record as
-// left a handle that has just registered and is about to subscribe. The sweep
-// runs after the lease is released, because it takes the lease of each other
-// handle it settles and no caller may hold two.
+// left a handle that has just registered and is about to subscribe. For the
+// same reason the registration finishes, still under the lease, any earlier
+// leave of the handle that stopped partway (see swarmHandle.supersedeLeaves):
+// otherwise a later periodic check would finish that leave and record the
+// newly registered handle as left. The sweep runs after the lease is released,
+// because it takes the lease of each other handle it settles and no caller may
+// hold two.
 func (s *Service) registerParticipant(
 	ctx context.Context, handle, swarm, model string, role *string, enter func(context.Context, *swarmHandle) error,
 ) (*swarmHandle, error) {
@@ -92,6 +96,9 @@ func (s *Service) registerParticipant(
 	sw, err := s.claimParticipant(leaseCtx, handle, swarm, model, role)
 	if err == nil && enter != nil {
 		err = enter(leaseCtx, sw)
+	}
+	if err == nil {
+		err = sw.supersedeLeaves(leaseCtx, handle, s.clock())
 	}
 	release()
 	if err != nil {
