@@ -153,6 +153,78 @@ paths:
                         application/json: {}
             schemes:
                 - http
+    /watch/collect:
+        post:
+            tags:
+                - watch
+            summary: collect watch
+            description: Wait for matching messages and return the text to print and the positions to confirm. Collection leaves the delivery unread.
+            operationId: watch#collect
+            parameters:
+                - name: CollectRequestBody
+                  in: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/WatchCollectRequestBody'
+                    required:
+                        - agent
+                        - wait_sec
+                        - limit
+                        - mentions_only
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/WatchCollectResponseBody'
+                        required:
+                            - outcome
+                "409":
+                    description: 'invalid_caller: The agent is not registered, is not subscribed to the channel, or already has a blocking watch.'
+                    schema:
+                        $ref: '#/definitions/WatchCollectInvalidCallerResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: invalid_caller
+                            temporary: false
+                            timeout: false
+            schemes:
+                - http
+    /watch/confirm:
+        post:
+            tags:
+                - watch
+            summary: confirm watch
+            description: Advance the agent’s read positions for messages it printed. Repeating a confirmation does not move a position backward.
+            operationId: watch#confirm
+            parameters:
+                - name: ConfirmRequestBody
+                  in: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/WatchConfirmRequestBody'
+                    required:
+                        - agent
+                        - confirmation
+            responses:
+                "204":
+                    description: No Content response.
+                "409":
+                    description: 'invalid_caller: The agent cannot confirm deliveries in its original swarm.'
+                    schema:
+                        $ref: '#/definitions/WatchConfirmInvalidCallerResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: invalid_caller
+                            temporary: false
+                            timeout: false
+            schemes:
+                - http
 definitions:
     Agent:
         title: Agent
@@ -1352,3 +1424,328 @@ definitions:
                 - chorus
         required:
             - swarms
+    WatchCollectInvalidCallerResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    WatchCollectRequestBody:
+        title: WatchCollectRequestBody
+        type: object
+        properties:
+            agent:
+                type: string
+                description: Registered agent to watch for.
+                example: sO4l
+                pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+            from:
+                type: string
+                description: Limit the watch to this subscribed channel.
+                example: '#TJ'
+                pattern: ^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+            limit:
+                type: integer
+                description: Maximum unread messages per target.
+                example: 30
+                format: int64
+                minimum: 1
+                maximum: 50
+            mentions_only:
+                type: boolean
+                description: Wait for a direct message, mention, or reply.
+                example: true
+            wait_sec:
+                type: integer
+                description: Seconds to wait for unread messages.
+                example: 233
+                format: int64
+                minimum: 0
+                maximum: 600
+        example:
+            agent: sO4l
+            from: '#TJ'
+            limit: 30
+            mentions_only: true
+            wait_sec: 233
+        required:
+            - agent
+            - wait_sec
+            - limit
+            - mentions_only
+    WatchCollectResponseBody:
+        title: WatchCollectResponseBody
+        type: object
+        properties:
+            outcome:
+                type: object
+                description: A delivery to print, or an empty watch.
+                example:
+                    type: delivery
+                    value:
+                        confirmation:
+                            positions:
+                                - after: 8234577859918466988
+                                  generation: r
+                                  target: '@Z'
+                                  through: 1164175955786157119
+                                - after: 8234577859918466988
+                                  generation: r
+                                  target: '@Z'
+                                  through: 1164175955786157119
+                            swarm: "0"
+                        text: sr
+                anyOf:
+                    - type: object
+                      properties:
+                        type:
+                            type: string
+                            enum:
+                                - delivery
+                        value:
+                            $ref: '#/definitions/outcomeDelivery'
+                            required:
+                                - text
+                                - confirmation
+                      required:
+                        - type
+                        - value
+                    - type: object
+                      properties:
+                        type:
+                            type: string
+                            enum:
+                                - no_messages
+                        value:
+                            type: string
+                            enum:
+                                - none
+                      required:
+                        - type
+                        - value
+        example:
+            outcome:
+                type: delivery
+                value:
+                    confirmation:
+                        positions:
+                            - after: 8234577859918466988
+                              generation: r
+                              target: '@Z'
+                              through: 1164175955786157119
+                            - after: 8234577859918466988
+                              generation: r
+                              target: '@Z'
+                              through: 1164175955786157119
+                        swarm: "0"
+                    text: sr
+        required:
+            - outcome
+    WatchConfirmInvalidCallerResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: true
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: true
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    WatchConfirmRequestBody:
+        title: WatchConfirmRequestBody
+        type: object
+        properties:
+            agent:
+                type: string
+                description: Registered agent that printed the delivery.
+                example: z
+                pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+            confirmation:
+                $ref: '#/definitions/WatchConfirmation'
+        example:
+            agent: z
+            confirmation:
+                positions:
+                    - after: 8234577859918466988
+                      generation: r
+                      target: '@Z'
+                      through: 1164175955786157119
+                    - after: 8234577859918466988
+                      generation: r
+                      target: '@Z'
+                      through: 1164175955786157119
+                swarm: "0"
+        required:
+            - agent
+            - confirmation
+    WatchConfirmation:
+        title: WatchConfirmation
+        type: object
+        properties:
+            positions:
+                type: array
+                items:
+                    $ref: '#/definitions/WatchPosition'
+                description: Positions reached in this delivery.
+                example:
+                    - after: 8234577859918466988
+                      generation: r
+                      target: '@Z'
+                      through: 1164175955786157119
+                    - after: 8234577859918466988
+                      generation: r
+                      target: '@Z'
+                      through: 1164175955786157119
+                minItems: 1
+            swarm:
+                type: string
+                description: Swarm that owns the delivery.
+                example: "0"
+                pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+        example:
+            positions:
+                - after: 8234577859918466988
+                  generation: r
+                  target: '@Z'
+                  through: 1164175955786157119
+                - after: 8234577859918466988
+                  generation: r
+                  target: '@Z'
+                  through: 1164175955786157119
+            swarm: "0"
+        required:
+            - swarm
+            - positions
+    WatchPosition:
+        title: WatchPosition
+        type: object
+        properties:
+            after:
+                type: integer
+                description: Read position from which collection began.
+                example: 8234577859918466988
+                format: int64
+                minimum: 0
+            generation:
+                type: string
+                description: Pulse stream generation used to collect the messages.
+                example: r
+                minLength: 1
+            target:
+                type: string
+                description: Channel or direct-message inbox.
+                example: '@Z'
+                pattern: ^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+            through:
+                type: integer
+                description: Last delivered sequence in the target.
+                example: 1164175955786157119
+                format: int64
+                minimum: 1
+        example:
+            after: 8234577859918466988
+            generation: r
+            target: '@Z'
+            through: 1164175955786157119
+        required:
+            - target
+            - after
+            - through
+            - generation
+    outcomeDelivery:
+        title: outcomeDelivery
+        type: object
+        properties:
+            confirmation:
+                $ref: '#/definitions/WatchConfirmation'
+            text:
+                type: string
+                description: Unread message lines to print.
+                example: sr
+                minLength: 1
+        example:
+            confirmation:
+                positions:
+                    - after: 8234577859918466988
+                      generation: r
+                      target: '@Z'
+                      through: 1164175955786157119
+                    - after: 8234577859918466988
+                      generation: r
+                      target: '@Z'
+                      through: 1164175955786157119
+                swarm: "0"
+            text: sr
+        required:
+            - text
+            - confirmation

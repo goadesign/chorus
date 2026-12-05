@@ -648,17 +648,16 @@ func semaphoreName(swarm, target string) string {
 	return fmt.Sprintf("chorus:%s:pub:%s", swarm, target)
 }
 
-// formatDeltaLines decodes snapshot events with Seq > afterSeq from target up
-// to maxMessages (skipping messages authored by agent while still advancing the
-// sequence watermark), returning the formatted wire lines and the highest
-// sequence number reached. A departure line about agent is not skipped: agent
-// did not write it, and it tells a returning member what the channel was told
-// while it was away.
+// formatDeltaLines returns messages after the read position through the
+// published head, skipping the agent's own messages while advancing over them.
+// Departure lines about the agent share the service's account of its absence
+// and are included in the delivery.
 func formatDeltaLines(
 	now time.Time,
 	agent string,
 	target string,
 	afterSeq int,
+	headSeq int,
 	maxMessages int,
 	events []streaming.SnapshotEvent,
 ) ([]string, int, error) {
@@ -671,6 +670,9 @@ func formatDeltaLines(
 		}
 		if msg.Seq <= afterSeq {
 			continue
+		}
+		if msg.Seq > headSeq {
+			break
 		}
 		if msg.Gone == "" && strings.EqualFold(msg.Sender, agent) {
 			lastSeq = msg.Seq

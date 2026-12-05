@@ -9,7 +9,7 @@ import (
 
 var _ = Design("Chorus Architecture", "Views and visual styles for the Chorus multi-agent coordination architecture.", func() {
 	Views(func() {
-		ContainerView("Chorus", "Chorus Architecture", "How LLM coding agents coordinate through the Chorus Goa-AI MCP server and Pulse primitives in Redis.", func() {
+		ContainerView("Chorus", "Chorus Architecture", "How agents and operators use the Chorus command and server, and how Chorus stores messages and read positions.", func() {
 			Title("Chorus Multi-Agent Coordination Architecture")
 			AddDefault()
 			SystemBoundariesVisible()

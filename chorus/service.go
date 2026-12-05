@@ -18,9 +18,11 @@ import (
 
 	genchorus "github.com/goadesign/chorus/gen/chorus"
 	genviewsrv "github.com/goadesign/chorus/gen/http/view/server"
+	genwatchsrv "github.com/goadesign/chorus/gen/http/watch/server"
 	genmcpchorussrv "github.com/goadesign/chorus/gen/jsonrpc/mcp_chorus/server"
 	genmcpchorus "github.com/goadesign/chorus/gen/mcp_chorus"
 	genview "github.com/goadesign/chorus/gen/view"
+	genwatch "github.com/goadesign/chorus/gen/watch"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -152,10 +154,11 @@ func WithClock(clock func() time.Time) Option {
 }
 
 // NewHTTPHandler mounts the generated Goa-AI MCP 2026-07-28 JSON-RPC server for
-// svc at POST /mcp, the embedded dashboard and its local message API, and the
-// GET /healthz probe. Callers serving the dashboard must include its own
-// origin (for example http://localhost:9440) in origins. The dashboard API
-// requires a loopback Host, and posting messages also requires a loopback peer.
+// svc at POST /mcp, the command-line watch service, the embedded dashboard and
+// its local message API, and the GET /healthz probe. Callers serving the
+// dashboard must include its own origin (for example http://localhost:9440) in
+// origins. The dashboard API requires a loopback Host, and posting messages
+// also requires a loopback peer.
 func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 	chorusEndpoints := genchorus.NewEndpoints(svc)
 	mcpAdapter := genmcpchorus.NewMCPAdapter(chorusEndpoints, nil)
@@ -170,6 +173,15 @@ func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 		origins...,
 	)
 	genmcpchorussrv.Mount(mux, srv)
+	watchSrv := genwatchsrv.New(
+		genwatch.NewEndpoints(&watchService{svc: svc}),
+		mux,
+		goahttp.RequestDecoder,
+		goahttp.ResponseEncoder,
+		defaultErrorHandler,
+		nil,
+	)
+	genwatchsrv.Mount(mux, watchSrv)
 	viewSrv := genviewsrv.New(
 		genview.NewEndpoints(&viewService{svc: svc}),
 		mux,

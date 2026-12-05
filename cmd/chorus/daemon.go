@@ -30,6 +30,7 @@ import (
 	genchorus "github.com/goadesign/chorus/gen/chorus"
 	genmcpchorusclient "github.com/goadesign/chorus/gen/jsonrpc/mcp_chorus/client"
 	genmcpchorus "github.com/goadesign/chorus/gen/mcp_chorus"
+	genwatch "github.com/goadesign/chorus/gen/watch"
 	goahttp "goa.design/goa/v3/http"
 )
 
@@ -44,7 +45,7 @@ const (
 	healthProbeTimeout = 500 * time.Millisecond
 	// defaultWatchWait is the default blocking duration for "chorus watch".
 	defaultWatchWait = 24 * time.Hour
-	// maxReadWaitSec is the maximum wait_sec accepted by a single MCP read call.
+	// maxReadWaitSec is the maximum wait_sec accepted by one watch request.
 	maxReadWaitSec = 600
 	// watchReconnectBackoff is the delay between reconnect attempts when a
 	// blocking "chorus watch" stream is interrupted by a daemon restart.
@@ -316,15 +317,19 @@ func runWatch(args []string, out io.Writer) error {
 			}
 		}
 
-		text, err := callWatchRead(sigCtx, parsedURL, agent, from, chunkSec, limit, mentionsOnly)
+		delivery, err := collectWatch(sigCtx, parsedURL, agent, from, chunkSec, limit, mentionsOnly)
 		if err != nil {
 			if sigCtx.Err() != nil {
 				return nil
 			}
-			if errors.Is(err, errMCPToolError) && watchedOnce {
+			if errors.Is(err, errWatchUnsupported) {
+				return err
+			}
+			callerError := isWatchCallerError(err)
+			if callerError && watchedOnce {
 				return nil
 			}
-			if wait == 0 || errors.Is(err, errMCPToolError) {
+			if wait == 0 || callerError {
 				return err
 			}
 			now := time.Now()
@@ -351,12 +356,22 @@ func runWatch(args []string, out io.Writer) error {
 		}
 		reconnectDeadline = time.Time{}
 		watchedOnce = true
-		if text != "" && text != "none" {
+		if delivery != nil {
+			text := delivery.Text
 			if wait > 0 {
 				text += "\n! watch: " + formatWatchRearmCommand(agent, from, wait, mentionsOnly)
 			}
 			if _, err := fmt.Fprintln(out, text); err != nil {
 				return fmt.Errorf("write watch output: %w", err)
+			}
+			if err := confirmWatch(sigCtx, parsedURL, &genwatch.ConfirmPayload{
+				Agent:        agent,
+				Confirmation: delivery.Confirmation,
+			}); err != nil {
+				return fmt.Errorf(
+					"warning: messages were printed but read positions could not be confirmed (%w); the next watch may repeat them",
+					err,
+				)
 			}
 			return nil
 		}
@@ -731,35 +746,6 @@ func startDetachedProcess(homeDir, stateDir, exePath string, cfg serverConfig) e
 	}
 	_ = cmd.Process.Release()
 	return nil
-}
-
-// callWatchRead invokes the Chorus MCP "read" tool over HTTP JSON-RPC and
-// returns its plain-text wire result.
-func callWatchRead(
-	ctx context.Context,
-	baseURL *url.URL,
-	agent string,
-	from string,
-	waitSec int,
-	limit int,
-	mentionsOnly bool,
-) (string, error) {
-	toolArgs := map[string]any{
-		"agent":         agent,
-		"wait_sec":      waitSec,
-		"limit":         limit,
-		"mentions_only": mentionsOnly,
-	}
-	if from != "" {
-		toolArgs["from"] = from
-	}
-	return callMCPTool(
-		ctx,
-		baseURL,
-		"read",
-		toolArgs,
-		time.Duration(waitSec)*time.Second+10*time.Second,
-	)
 }
 
 // callMCPTool invokes a Chorus MCP tool over HTTP JSON-RPC at baseURL/mcp and

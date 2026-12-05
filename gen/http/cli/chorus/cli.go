@@ -14,6 +14,7 @@ import (
 	"os"
 
 	viewc "github.com/goadesign/chorus/gen/http/view/client"
+	watchc "github.com/goadesign/chorus/gen/http/watch/client"
 	goahttp "goa.design/goa/v3/http"
 	goa "goa.design/goa/v3/pkg"
 )
@@ -24,12 +25,14 @@ import (
 func UsageCommands() []string {
 	return []string{
 		"view (swarms|view|post-message)",
+		"watch (collect|confirm)",
 	}
 }
 
 // UsageExamples produces an example of a valid invocation of the CLI tool.
 func UsageExamples() string {
 	return os.Args[0] + " " + "view swarms" + "\n" +
+		os.Args[0] + " " + "watch collect --body '{\n      \"agent\": \"sO4l\",\n      \"from\": \"#TJ\",\n      \"limit\": 30,\n      \"mentions_only\": true,\n      \"wait_sec\": 233\n   }'" + "\n" +
 		""
 }
 
@@ -74,16 +77,30 @@ func ParseEndpoint(
 		viewPostMessageFlags     = flag.NewFlagSet("post-message", flag.ExitOnError)
 		viewPostMessageBodyFlag  = new(cliStringFlag)
 		viewPostMessageSwarmFlag = new(cliStringFlag)
+
+		watchFlags = flag.NewFlagSet("watch", flag.ContinueOnError)
+
+		watchCollectFlags    = flag.NewFlagSet("collect", flag.ExitOnError)
+		watchCollectBodyFlag = new(cliStringFlag)
+
+		watchConfirmFlags    = flag.NewFlagSet("confirm", flag.ExitOnError)
+		watchConfirmBodyFlag = new(cliStringFlag)
 	)
 	viewViewFlags.Var(viewViewSwarmFlag, "swarm", "Swarm name.")
 	viewViewFlags.Var(viewViewIfNoneMatchFlag, "if-none-match", "")
 	viewPostMessageFlags.Var(viewPostMessageBodyFlag, "body", "")
 	viewPostMessageFlags.Var(viewPostMessageSwarmFlag, "swarm", "Swarm containing the sender and target.")
+	watchCollectFlags.Var(watchCollectBodyFlag, "body", "")
+	watchConfirmFlags.Var(watchConfirmBodyFlag, "body", "")
 
 	viewFlags.Usage = viewUsage
 	viewSwarmsFlags.Usage = viewSwarmsUsage
 	viewViewFlags.Usage = viewViewUsage
 	viewPostMessageFlags.Usage = viewPostMessageUsage
+
+	watchFlags.Usage = watchUsage
+	watchCollectFlags.Usage = watchCollectUsage
+	watchConfirmFlags.Usage = watchConfirmUsage
 
 	if err := flag.CommandLine.Parse(os.Args[1:]); err != nil {
 		return nil, nil, err
@@ -102,6 +119,8 @@ func ParseEndpoint(
 		switch svcn {
 		case "view":
 			svcf = viewFlags
+		case "watch":
+			svcf = watchFlags
 		default:
 			return nil, nil, fmt.Errorf("unknown service %q", svcn)
 		}
@@ -127,6 +146,16 @@ func ParseEndpoint(
 
 			case "post-message":
 				epf = viewPostMessageFlags
+
+			}
+
+		case "watch":
+			switch epn {
+			case "collect":
+				epf = watchCollectFlags
+
+			case "confirm":
+				epf = watchConfirmFlags
 
 			}
 
@@ -161,6 +190,16 @@ func ParseEndpoint(
 			case "post-message":
 				endpoint = c.PostMessage()
 				data, err = viewc.BuildPostMessagePayload(viewPostMessageBodyFlag.value, viewPostMessageSwarmFlag.value)
+			}
+		case "watch":
+			c := watchc.NewClient(scheme, host, doer, enc, dec, restore)
+			switch epn {
+			case "collect":
+				endpoint = c.Collect()
+				data, err = watchc.BuildCollectPayload(watchCollectBodyFlag.value)
+			case "confirm":
+				endpoint = c.Confirm()
+				data, err = watchc.BuildConfirmPayload(watchConfirmBodyFlag.value)
 			}
 		}
 	}
@@ -239,4 +278,51 @@ func viewPostMessageUsage() {
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")
 	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view post-message --body '{\n      \"kind\": \"service\",\n      \"pin\": true,\n      \"reply_to\": 5201900765074847246,\n      \"role\": \"nbb\",\n      \"sender\": \"HA\",\n      \"text\": \"16\",\n      \"to\": \"@u\"\n   }' --swarm \"v\"")
+}
+
+// watchUsage displays the usage of the watch command and its subcommands.
+func watchUsage() {
+	fmt.Fprintln(os.Stderr, `Deliver unread Chorus messages to the command line and mark them read after the command prints them.`)
+	fmt.Fprintf(os.Stderr, "Usage:\n    %s [globalflags] watch COMMAND [flags]\n\n", os.Args[0])
+	fmt.Fprintln(os.Stderr, "COMMAND:")
+	fmt.Fprintln(os.Stderr, `    collect: Wait for matching messages and return the text to print and the positions to confirm. Collection leaves the delivery unread.`)
+	fmt.Fprintln(os.Stderr, `    confirm: Advance the agent’s read positions for messages it printed. Repeating a confirmation does not move a position backward.`)
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Additional help:")
+	fmt.Fprintf(os.Stderr, "    %s watch COMMAND --help\n", os.Args[0])
+}
+func watchCollectUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] watch collect", os.Args[0])
+	fmt.Fprint(os.Stderr, " -body JSON")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Wait for matching messages and return the text to print and the positions to confirm. Collection leaves the delivery unread.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -body JSON: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "watch collect --body '{\n      \"agent\": \"sO4l\",\n      \"from\": \"#TJ\",\n      \"limit\": 30,\n      \"mentions_only\": true,\n      \"wait_sec\": 233\n   }'")
+}
+
+func watchConfirmUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] watch confirm", os.Args[0])
+	fmt.Fprint(os.Stderr, " -body JSON")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Advance the agent’s read positions for messages it printed. Repeating a confirmation does not move a position backward.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -body JSON: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "watch confirm --body '{\n      \"agent\": \"z\",\n      \"confirmation\": {\n         \"positions\": [\n            {\n               \"after\": 8234577859918466988,\n               \"generation\": \"r\",\n               \"target\": \"@Z\",\n               \"through\": 1164175955786157119\n            },\n            {\n               \"after\": 8234577859918466988,\n               \"generation\": \"r\",\n               \"target\": \"@Z\",\n               \"through\": 1164175955786157119\n            }\n         ],\n         \"swarm\": \"0\"\n      }\n   }'")
 }

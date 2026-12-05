@@ -49,12 +49,10 @@ type (
 		watching map[string]struct{}
 	}
 
-	// cursorUpdate records a pending watermark update for an agent on a target stream.
-	cursorUpdate struct {
-		// key is the rmap key ("cur:<agent>:<target>").
-		key string
-		// val is the encoded integer sequence watermark.
-		val string
+	// unreadBatch holds the text of one read and the positions it reached.
+	unreadBatch struct {
+		lines   []string
+		cursors []cursorUpdate
 	}
 
 	// pendingLeave names a leave in progress found in the swarm state: handle
@@ -66,6 +64,17 @@ type (
 		// channel is the channel it was leaving.
 		channel string
 	}
+
+	// cursorUpdate identifies a read through one generation of a target stream.
+	cursorUpdate struct {
+		target     string
+		after      int
+		through    int
+		generation string
+	}
+
+	// getUnread either collects a batch or reads and consumes it in one call.
+	getUnread func(context.Context, string, string, int, bool) (unreadBatch, error)
 
 	// joinedChannel buffers per-channel tail state during a multi-channel join
 	// before the caller's subscription and presence updates are committed to rmap.
@@ -1239,10 +1248,11 @@ func (s *swarmHandle) publish(
 	// Drain any pre-existing unread messages across sender's current
 	// subscriptions before acquiring the target semaphore so sender's cursor on
 	// an already-subscribed target is caught up to head prior to publication.
-	unread, err := s.drainUnread(ctx, sender, "", defaultReadLimit, false)
+	first, err := s.drainUnread(ctx, sender, "", defaultReadLimit, false)
 	if err != nil {
 		return "", err
 	}
+	unread := first.lines
 
 	sent, err := s.appendUnderSemaphore(ctx, sender, target, text, replyTo, pin, "agent")
 	if err != nil {
@@ -1254,14 +1264,14 @@ func (s *swarmHandle) publish(
 		if err != nil {
 			return "", err
 		}
-		unread = append(unread, moreUnread...)
+		unread = append(unread, moreUnread.lines...)
 	}
 	if len(unread) == 0 && waitSec > 0 {
-		waited, err := s.waitForUnread(ctx, sender, "", waitSec, defaultReadLimit, true)
+		waited, err := s.waitForUnread(ctx, sender, "", waitSec, defaultReadLimit, true, s.drainUnread)
 		if err != nil {
 			return "", err
 		}
-		unread = waited
+		unread = waited.lines
 	}
 	absent := s.absentLines(s.clock(), sender, target, sent.addressed)
 	out := formatSendOutput(target, sent.event.Seq, absent, unread)
@@ -1622,36 +1632,45 @@ func (s *swarmHandle) readUnread(
 	limit int,
 	mentionsOnly bool,
 ) (string, error) {
+	batch, err := s.readOrWait(ctx, agent, from, waitSec, limit, mentionsOnly, s.drainUnread)
+	if err != nil {
+		return "", err
+	}
+	return formatReadOutput(batch.lines), nil
+}
+
+// readOrWait validates the subscription and holds the blocking-watch slot while
+// the caller collects messages using its own read-position policy.
+func (s *swarmHandle) readOrWait(
+	ctx context.Context,
+	agent, from string,
+	waitSec, limit int,
+	mentionsOnly bool,
+	get getUnread,
+) (unreadBatch, error) {
 	if from != "" {
 		if err := s.requireChannelMember(agent, from); err != nil {
-			return "", err
+			return unreadBatch{}, err
 		}
 	}
 	if waitSec > 0 {
 		if err := s.acquireWatch(agent); err != nil {
-			return "", err
+			return unreadBatch{}, err
 		}
 		defer s.releaseWatch(agent)
 	}
 	if err := s.touchAgent(ctx, agent, s.clock(), false); err != nil {
-		return "", err
+		return unreadBatch{}, err
 	}
 	if limit <= 0 {
 		limit = defaultReadLimit
 	}
 
-	lines, err := s.drainUnread(ctx, agent, from, limit, mentionsOnly)
-	if err != nil {
-		return "", err
+	batch, err := get(ctx, agent, from, limit, mentionsOnly)
+	if err != nil || len(batch.lines) > 0 || waitSec <= 0 {
+		return batch, err
 	}
-	if len(lines) > 0 || waitSec <= 0 {
-		return formatReadOutput(lines), nil
-	}
-	lines, err = s.waitForUnread(ctx, agent, from, waitSec, limit, mentionsOnly)
-	if err != nil {
-		return "", err
-	}
-	return formatReadOutput(lines), nil
+	return s.waitForUnread(ctx, agent, from, waitSec, limit, mentionsOnly, get)
 }
 
 // waitForUnread subscribes to the swarm's replicated map notification channel
@@ -1664,21 +1683,19 @@ func (s *swarmHandle) waitForUnread(
 	waitSec int,
 	limit int,
 	mentionsOnly bool,
-) ([]string, error) {
+	get getUnread,
+) (unreadBatch, error) {
 	notifyCh := s.state.Subscribe()
 	if notifyCh == nil {
-		return nil, nil
+		return unreadBatch{}, nil
 	}
 	defer s.state.Unsubscribe(notifyCh)
 
 	// Re-check immediately after subscribing so a publication that committed
 	// between the first check and Subscribe cannot be missed.
-	lines, err := s.drainUnread(ctx, agent, from, limit, mentionsOnly)
-	if err != nil {
-		return nil, err
-	}
-	if len(lines) > 0 {
-		return lines, nil
+	batch, err := get(ctx, agent, from, limit, mentionsOnly)
+	if err != nil || len(batch.lines) > 0 {
+		return batch, err
 	}
 
 	timer := time.NewTimer(time.Duration(waitSec) * time.Second)
@@ -1691,50 +1708,74 @@ func (s *swarmHandle) waitForUnread(
 	for {
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return unreadBatch{}, ctx.Err()
 		case <-timer.C:
-			return nil, nil
+			return unreadBatch{}, nil
 		case <-heartbeat.C:
 			if !s.isLiveAgent(agent) {
-				return nil, nil
+				return unreadBatch{}, nil
 			}
 			if err := s.touchAgent(ctx, agent, s.clock(), false); err != nil {
-				return nil, err
+				return unreadBatch{}, err
 			}
 		case _, ok := <-notifyCh:
 			if !ok || !s.isLiveAgent(agent) {
-				return nil, nil
+				return unreadBatch{}, nil
 			}
-			lines, err = s.drainUnread(ctx, agent, from, limit, mentionsOnly)
-			if err != nil {
-				return nil, err
-			}
-			if len(lines) > 0 {
-				return lines, nil
+			batch, err = get(ctx, agent, from, limit, mentionsOnly)
+			if err != nil || len(batch.lines) > 0 {
+				return batch, err
 			}
 		}
 	}
 }
 
-// drainUnread compares agent's watermarks against head sequence numbers in the
+// drainUnread implements the MCP read and send contract, which consumes the
+// selected positions before returning the text.
+func (s *swarmHandle) drainUnread(
+	ctx context.Context,
+	agent, from string,
+	limit int,
+	mentionsOnly bool,
+) (unreadBatch, error) {
+	batch, err := s.collectUnread(ctx, agent, from, limit, mentionsOnly)
+	if err != nil {
+		return unreadBatch{}, err
+	}
+	for i, position := range batch.cursors {
+		key := cursorMapKey(agent, position.target)
+		value := strconv.Itoa(position.through)
+		if i == len(batch.cursors)-1 {
+			if _, err := s.state.SetAndWait(ctx, key, value); err != nil {
+				return unreadBatch{}, fmt.Errorf("commit cursor %s: %w", key, err)
+			}
+			continue
+		}
+		if _, err := s.state.Set(ctx, key, value); err != nil {
+			return unreadBatch{}, fmt.Errorf("update cursor %s: %w", key, err)
+		}
+	}
+	return batch, nil
+}
+
+// collectUnread compares agent's watermarks against head sequence numbers in the
 // in-memory replicated map and reads only targets where headSeq > curSeq. When
 // mentionsOnly is true, channel targets where neither mention:<agent>:<ch> nor
 // mention:all:<ch> exceeds curSeq are skipped in local memory without reading
 // Redis or advancing watermarks.
-func (s *swarmHandle) drainUnread(
+func (s *swarmHandle) collectUnread(
 	ctx context.Context,
 	agent string,
 	from string,
 	limit int,
 	mentionsOnly bool,
-) ([]string, error) {
+) (unreadBatch, error) {
 	snap := s.state.Map()
 	now := s.clock()
 	targets := s.readTargets(agent, from)
 	agentLower := strings.ToLower(agent)
 
-	var lines []string
-	var updates []cursorUpdate
+	var batch unreadBatch
 
 	for _, target := range targets {
 		headSeq := parseSeq(snap[headMapKey(target)])
@@ -1757,33 +1798,23 @@ func (s *swarmHandle) drainUnread(
 
 		events, err := s.snapshotTarget(ctx, target)
 		if err != nil {
-			return nil, err
+			return unreadBatch{}, err
 		}
-		targetLines, newSeq, err := formatDeltaLines(now, agent, target, curSeq, limit, events)
+		targetLines, newSeq, err := formatDeltaLines(now, agent, target, curSeq, headSeq, limit, events)
 		if err != nil {
-			return nil, err
+			return unreadBatch{}, err
 		}
-		lines = append(lines, targetLines...)
+		batch.lines = append(batch.lines, targetLines...)
 		if newSeq > curSeq {
-			updates = append(updates, cursorUpdate{
-				key: cursorMapKey(agent, target),
-				val: strconv.Itoa(newSeq),
+			batch.cursors = append(batch.cursors, cursorUpdate{
+				target:     target,
+				after:      curSeq,
+				through:    newSeq,
+				generation: events[0].StreamGeneration(),
 			})
 		}
 	}
-
-	for i, u := range updates {
-		if i == len(updates)-1 {
-			if _, err := s.state.SetAndWait(ctx, u.key, u.val); err != nil {
-				return nil, fmt.Errorf("commit cursor %s: %w", u.key, err)
-			}
-			continue
-		}
-		if _, err := s.state.Set(ctx, u.key, u.val); err != nil {
-			return nil, fmt.Errorf("update cursor %s: %w", u.key, err)
-		}
-	}
-	return lines, nil
+	return batch, nil
 }
 
 // readTargets returns the ordered list of target streams to check for unread
