@@ -181,6 +181,7 @@ func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 		defaultErrorHandler,
 		nil,
 	)
+	watchSrv.Use(watchOriginPolicy(origins))
 	genwatchsrv.Mount(mux, watchSrv)
 	viewSrv := genviewsrv.New(
 		genview.NewEndpoints(&viewService{svc: svc}),

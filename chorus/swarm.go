@@ -51,7 +51,9 @@ type (
 
 	// unreadBatch holds the text of one read and the positions it reached.
 	unreadBatch struct {
-		lines   []string
+		// lines are the messages in wire order.
+		lines []string
+		// cursors contain the positions reached, even over skipped self messages.
 		cursors []cursorUpdate
 	}
 
@@ -67,14 +69,18 @@ type (
 
 	// cursorUpdate identifies a read through one generation of a target stream.
 	cursorUpdate struct {
-		target     string
-		after      int
-		through    int
+		// target identifies the channel or direct-message inbox.
+		target string
+		// after is the position the reader started from.
+		after int
+		// through is the last sequence reached.
+		through int
+		// generation identifies the stream incarnation that owns those sequences.
 		generation string
 	}
 
 	// getUnread either collects a batch or reads and consumes it in one call.
-	getUnread func(context.Context, string, string, int, bool) (unreadBatch, error)
+	getUnread func(ctx context.Context, agent, from string, limit int, mentionsOnly bool) (unreadBatch, error)
 
 	// joinedChannel buffers per-channel tail state during a multi-channel join
 	// before the caller's subscription and presence updates are committed to rmap.

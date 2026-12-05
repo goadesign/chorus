@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 
 // watchService confirms reads separately from delivering text to the CLI.
 type watchService struct {
+	// svc owns the swarm lookup and durable read positions.
 	svc *Service
 }
 
@@ -100,6 +102,26 @@ func watchCallerError(err error) error {
 		return genwatch.MakeInvalidCaller(err)
 	}
 	return err
+}
+
+// watchOriginPolicy applies the same browser Origin rule as the MCP listener
+// while allowing command-line callers to address a remote Chorus daemon.
+func watchOriginPolicy(origins []string) func(http.Handler) http.Handler {
+	allowed := make(map[string]struct{}, len(origins))
+	for _, origin := range origins {
+		if origin != "" {
+			allowed[origin] = struct{}{}
+		}
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if !viewOriginAllowed(req, allowed) {
+				http.Error(w, "Forbidden", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, req)
+		})
+	}
 }
 
 // finishWatchSpan treats a reported caller conflict as an expected outcome.

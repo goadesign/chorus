@@ -4,6 +4,7 @@ package chorus_test
 import (
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/goadesign/chorus/chorus"
@@ -17,7 +18,8 @@ import (
 // TestWatchConfirmation exercises a real server and Redis because stream
 // generation and message trimming are storage contracts.
 func TestWatchConfirmation(t *testing.T) {
-	cluster := newTestCluster(t, 1, []chorus.Option{chorus.WithStreamMaxLen(2)})
+	const allowedOrigin = "http://chorus.example.test"
+	cluster := newTestCluster(t, 1, []chorus.Option{chorus.WithStreamMaxLen(2)}, allowedOrigin)
 	server := cluster.replicas[0].httpServer
 	base, err := url.Parse(server.URL)
 	require.NoError(t, err)
@@ -71,4 +73,44 @@ func TestWatchConfirmation(t *testing.T) {
 	_, err = client.Confirm()(ctx, receipt)
 	require.NoError(t, err)
 	assert.Equal(t, "#watch#1 @lead: replacement", api.call("read", filter))
+
+	// Browser requests must meet the same Origin policy as MCP. In particular,
+	// a simple cross-origin request can omit Content-Type and skip preflight.
+	for _, route := range []struct {
+		path   string
+		body   string
+		status int
+	}{
+		{"/watch/collect", `{"agent":"api","wait_sec":0,"limit":2,"mentions_only":false}`, http.StatusOK},
+		{"/watch/confirm", `{"agent":"api","confirmation":{"swarm":"watch","positions":[{"target":"#watch","after":0,"through":2,"generation":"1"}]}}`, http.StatusNoContent},
+	} {
+		for _, tc := range []struct {
+			name    string
+			origins []string
+			allowed bool
+		}{
+			{name: "command-line", allowed: true},
+			{name: "allowed browser", origins: []string{allowedOrigin}, allowed: true},
+			{name: "foreign browser", origins: []string{"http://foreign.example.test"}},
+			{name: "empty Origin", origins: []string{""}},
+			{name: "multiple Origins", origins: []string{allowedOrigin, allowedOrigin}},
+		} {
+			t.Run(route.path+"/"+tc.name, func(t *testing.T) {
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+route.path, strings.NewReader(route.body))
+				require.NoError(t, err)
+				req.Host = "chorus.example.test"
+				for _, origin := range tc.origins {
+					req.Header.Add("Origin", origin)
+				}
+				response, err := server.Client().Do(req)
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, response.Body.Close()) })
+				want := http.StatusForbidden
+				if tc.allowed {
+					want = route.status
+				}
+				assert.Equal(t, want, response.StatusCode)
+			})
+		}
+	}
 }

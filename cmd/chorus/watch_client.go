@@ -17,6 +17,7 @@ import (
 
 // watchCollectClient detects a daemon that predates the watch HTTP service.
 type watchCollectClient struct {
+	// Client performs the HTTP request with the timeout for the current wait.
 	*http.Client
 }
 
