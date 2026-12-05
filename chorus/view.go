@@ -178,7 +178,7 @@ func (v *viewService) postMessage(
 		return nil, errPinRequiresChannel
 	}
 
-	sw, err := v.svc.registerParticipant(ctx, p.Sender, p.Swarm, p.Kind, p.Role)
+	sw, err := v.svc.registerParticipant(ctx, p.Sender, p.Swarm, p.Kind, p.Role, nil)
 	if err != nil {
 		return nil, err
 	}

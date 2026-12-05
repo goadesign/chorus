@@ -397,7 +397,8 @@ func (s *swarmHandle) subscribePoster(ctx context.Context, sender, channel strin
 // per channel. A channel the agent is not yet subscribed to starts at the
 // current stream head. A channel it is already subscribed to keeps its read
 // position, so an agent that returns after its registration expired still
-// reads what was sent meanwhile.
+// reads what was sent meanwhile. The caller holds agent's registration lease
+// (see Service.registerParticipant).
 func (s *swarmHandle) joinChannels(
 	ctx context.Context,
 	agent string,
@@ -587,11 +588,13 @@ func (s *swarmHandle) expire(ctx context.Context, handle string, now time.Time) 
 	return nil
 }
 
-// forget deletes what the swarm kept about a departed handle: its record,
-// role, model, subscriptions and channel read positions, and its binding to
-// this swarm. It holds the handle's registration lease and deletes the record
-// only if it is still the departed value it judged, so a handle that registers
-// again at the same moment keeps its fresh registration and binding.
+// forget deletes what the swarm kept about a departed handle: its role, model,
+// subscriptions and channel read positions, its binding to this swarm, and
+// last its record. The record goes last because it is what sweep looks for: if
+// a step fails, the next sweep finds the record and finishes. forget holds the
+// handle's registration lease, so the handle cannot register again while it
+// runs, and it does nothing when the record is no longer the departed one it
+// was called for.
 func (s *swarmHandle) forget(ctx context.Context, handle string, now time.Time) error {
 	ctx, release, err := acquireHandleLease(ctx, s.rdb, handle)
 	if err != nil {
@@ -607,17 +610,16 @@ func (s *swarmHandle) forget(ctx context.Context, handle string, now time.Time) 
 	if !valid || rec.Gone == "" || now.Sub(time.Unix(rec.LastSeenUnix, 0)) <= s.swarmTTL {
 		return nil
 	}
-	_, existed, deleted, err := s.state.TestAndDeleteEx(ctx, key, raw)
-	if err != nil {
-		return fmt.Errorf("forget departed agent %q: %w", handle, err)
-	}
-	if !existed || !deleted {
-		return nil
-	}
 	if err := s.dropMembership(ctx, handle); err != nil {
 		return err
 	}
-	return unbindParticipant(ctx, s.rdb, handle, s.name)
+	if err := unbindParticipant(ctx, s.rdb, handle, s.name); err != nil {
+		return err
+	}
+	if _, err := s.state.TestAndDelete(ctx, key, raw); err != nil {
+		return fmt.Errorf("forget departed agent %q: %w", handle, err)
+	}
+	return nil
 }
 
 // dropMembership deletes the role, model, subscriptions and channel read
@@ -648,7 +650,9 @@ func (s *swarmHandle) dropMembership(ctx context.Context, handle string) error {
 // read positions and subscriptions that expired members still held for it.
 // When agent has no subscribed channel left, leaveChannels deletes its role and
 // model and records it as a handle that left, so the swarm can still tell a
-// sender that mentions it when it went.
+// sender that mentions it when it went. The caller holds agent's registration
+// lease, which keeps a join of the same handle from landing between these
+// steps and being recorded as left.
 func (s *swarmHandle) leaveChannels(ctx context.Context, agent string, channels []string) (string, error) {
 	now := s.clock()
 	unique := deduplicateStrings(channels)
@@ -955,10 +959,8 @@ func (s *swarmHandle) acquireTargetLease(ctx context.Context, target string) (co
 }
 
 // handleStates describes every handle the swarm holds a record for, keyed by
-// the handle in lowercase, which is how a message's text names it. A record
-// that is not live and not yet marked gone counts as expired: sweep records
-// that state only later. When two records differ only by letter case, the
-// present one is kept.
+// the handle exactly as it registered. A record that is not live and not yet
+// marked gone counts as expired: sweep records that state only later.
 func (s *swarmHandle) handleStates(snap map[string]string, now time.Time) map[string]handleState {
 	states := make(map[string]handleState)
 	for k, raw := range snap {
@@ -970,10 +972,6 @@ func (s *swarmHandle) handleStates(snap map[string]string, now time.Time) map[st
 		if !valid {
 			continue
 		}
-		lower := strings.ToLower(handle)
-		if states[lower].present {
-			continue
-		}
 		st := handleState{
 			handle:   handle,
 			agent:    !isHTTPParticipant(snap[modelMapKey(handle)]),
@@ -983,7 +981,7 @@ func (s *swarmHandle) handleStates(snap map[string]string, now time.Time) map[st
 		if !st.present {
 			st.gone = cmp.Or(rec.Gone, goneExpired)
 		}
-		states[lower] = st
+		states[handle] = st
 	}
 	return states
 }
@@ -998,46 +996,76 @@ func (s *swarmHandle) handleStates(snap map[string]string, now time.Time) map[st
 //   - a handle the swarm holds no record for, which may be a typo or a
 //     person's name.
 //
-// For a channel, addressed lists the lowercase handles the message mentions or
-// replies to; for a direct message the recipient is the only handle addressed.
-// The sender, "all", and people and local services (who read on the dashboard
-// and are registered only while they post) get no line.
+// A direct message addresses exactly the handle it names: its inbox is read
+// only by the handle spelled the same way. A channel message addresses the
+// handles in addressed (the lowercase handles it mentions or replies to), which
+// name a member whatever the letter case, as the wake markers do. The sender,
+// "all", and people and local services (who read on the dashboard and are
+// registered only while they post) get no line.
 func (s *swarmHandle) absentLines(
 	snap map[string]string, now time.Time, sender, target string, addressed []string,
 ) []string {
-	channel := strings.HasPrefix(target, "#")
-	if !channel {
-		addressed = []string{strings.ToLower(strings.TrimPrefix(target, "@"))}
-	}
 	states := s.handleStates(snap, now)
-	senderLower := strings.ToLower(sender)
+	if recipient, direct := strings.CutPrefix(target, "@"); direct {
+		if recipient == sender {
+			return nil
+		}
+		st, known := states[recipient]
+		if line := s.absentLine(now, target, recipient, st, known); line != "" {
+			return []string{line}
+		}
+		return nil
+	}
+
+	// Several records may differ only by letter case. A mention then names
+	// the present one, or failing that the one seen last.
+	byLower := make(map[string]handleState, len(states))
+	for handle, st := range states {
+		lower := strings.ToLower(handle)
+		cur, taken := byLower[lower]
+		if !taken || (!cur.present && (st.present || st.lastSeen.After(cur.lastSeen))) {
+			byLower[lower] = st
+		}
+	}
 	addressed = slices.Clone(addressed)
 	slices.Sort(addressed)
-
+	senderLower := strings.ToLower(sender)
 	var lines []string
 	for _, lower := range addressed {
 		if lower == "all" || lower == senderLower {
 			continue
 		}
-		st, known := states[lower]
-		switch {
-		case !known:
-			lines = append(lines, formatUnknownHandleLine(lower))
-		case !st.agent:
-		case !st.present:
-			// An expired member keeps its channel read position, and every
-			// handle keeps its direct-message position, so those messages
-			// are read when it returns. A member that left a channel has no
-			// position there to return to.
-			saved := !channel || st.gone == goneExpired
-			lines = append(lines, formatNotPresentLine(st.handle, st.gone, now.Sub(st.lastSeen), saved))
-		case channel:
-			if subs, _ := s.state.GetValues(subMapKey(st.handle)); !slices.Contains(subs, target) {
-				lines = append(lines, formatNotInChannelLine(st.handle, target))
-			}
+		st, known := byLower[lower]
+		if line := s.absentLine(now, target, lower, st, known); line != "" {
+			lines = append(lines, line)
 		}
 	}
 	return lines
+}
+
+// absentLine returns the send-result line about one addressed handle, or ""
+// when a message to target wakes it. named is the handle as the message
+// addressed it; st is its record, valid when known is true.
+func (s *swarmHandle) absentLine(now time.Time, target, named string, st handleState, known bool) string {
+	if !known {
+		return formatUnknownHandleLine(named)
+	}
+	if !st.agent {
+		return ""
+	}
+	channel := strings.HasPrefix(target, "#")
+	subs, _ := s.state.GetValues(subMapKey(st.handle))
+	subscribed := slices.Contains(subs, target)
+	switch {
+	case !st.present:
+		// A departed handle reads the message when it returns only where it
+		// kept a read position: in its own inbox, and in a channel an expired
+		// member is still subscribed to.
+		return formatNotPresentLine(st.handle, st.gone, now.Sub(st.lastSeen), !channel || subscribed)
+	case channel && !subscribed:
+		return formatNotInChannelLine(st.handle, target)
+	}
+	return ""
 }
 
 // findMessageSender returns the sender handle of the message with sequence

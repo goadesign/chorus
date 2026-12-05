@@ -244,7 +244,7 @@ func (s *Service) Who(ctx context.Context, p *genchorus.WhoPayload) (res *gencho
 		finishSpan(span, err)
 	}()
 
-	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role)
+	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -259,16 +259,18 @@ func (s *Service) Join(ctx context.Context, p *genchorus.JoinPayload) (res *genc
 		finishSpan(span, err)
 	}()
 
-	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role)
-	if err != nil {
-		return nil, err
-	}
 	topic := ""
 	if p.Topic != nil {
 		topic = *p.Topic
 	}
-	out, err := sw.joinChannels(ctx, p.Agent, p.Channels, topic, p.Tail)
-	if err != nil {
+	// The subscriptions are written under the same registration lease as the
+	// registration itself; see registerParticipant.
+	var out string
+	subscribe := func(ctx context.Context, sw *swarmHandle) (err error) {
+		out, err = sw.joinChannels(ctx, p.Agent, p.Channels, topic, p.Tail)
+		return err
+	}
+	if _, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, subscribe); err != nil {
 		return nil, err
 	}
 	return textResult(out), nil
@@ -282,6 +284,15 @@ func (s *Service) Leave(ctx context.Context, p *genchorus.LeavePayload) (res *ge
 		finishSpan(span, err)
 	}()
 
+	// Leave holds the handle's registration lease from the first check to the
+	// last write, as a join of the same handle does. Without it a join could
+	// register and subscribe between leaving the last channel and recording
+	// the departure, and would then be recorded as left and lose its binding.
+	ctx, release, err := acquireHandleLease(ctx, s.rdb, p.Agent)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	sw, err := s.resolveMCPAgentSwarm(ctx, p.Agent)
 	if err != nil {
 		return nil, err

@@ -246,7 +246,7 @@ func formatMessageLine(target string, msg messageEvent) string {
 //
 //	sent #arch#14
 //	! not present: @api (expired, last seen 12m ago; saved for return)
-//	! unknown handle: @alice (never registered in this swarm)
+//	! unknown handle: @alice (no record in this swarm)
 //	--- unread ---
 //	#arch#13 @qa: tests pass
 func formatSendOutput(target string, seq int, absent, unread []string) string {
@@ -283,9 +283,10 @@ func formatNotInChannelLine(handle, channel string) string {
 }
 
 // formatUnknownHandleLine tells a sender that the swarm holds no record of
-// handle: a typo, a person's name, or a handle that never registered here.
+// handle: a typo, a person's name, a handle that has not joined yet, or one
+// that departed so long ago that the swarm forgot it.
 func formatUnknownHandleLine(handle string) string {
-	return fmt.Sprintf("! unknown handle: @%s (never registered in this swarm)", handle)
+	return fmt.Sprintf("! unknown handle: @%s (no record in this swarm)", handle)
 }
 
 // formatAge renders an elapsed time in the single compact unit the dashboard

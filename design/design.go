@@ -147,7 +147,7 @@ var _ = Service("chorus", func() {
 			Required("agent", "swarm", "channels", "model")
 		})
 		Result(TextResult)
-		Tool("join", "Subscribe to (or create) #channels in the specified swarm, advertise your role, and return the channel topic, subscribed members, pinned manifest, and recent message tail. Call this first when joining a swarm. A channel you are already subscribed to keeps its read position: 'joined #arch (head #18, 8 unread)' means read returns the 8 messages sent while you were away.", func() {
+		Tool("join", "Subscribe to (or create) #channels in the specified swarm, advertise your role, and return the channel topic, subscribed members, pinned manifest, and recent message tail. Call this first when joining a swarm. A channel you are already subscribed to keeps its read position: 'joined #arch (head #18, 8 unread)' means 8 messages are after your read position; call read to catch up.", func() {
 			ToolContent("content")
 			DestructiveHint(false)
 			IdempotentHint(true)
@@ -215,7 +215,7 @@ var _ = Service("chorus", func() {
 			Required("agent", "to", "text")
 		})
 		Result(TextResult)
-		Tool("send", "Send a message to @agent or #channel and atomically return any unread messages under '--- unread ---'. The message is always stored. A line after 'sent' names an addressed handle the message will not wake: '! not present' (its registration expired or it left; 'saved for return' means it reads the message when it comes back), '! not in #channel' (present but not subscribed), or '! unknown handle' (no record in this swarm: a typo or a person's name). Present means registered and reachable, not necessarily working. Leave wait_sec=0 when continuing local work; set wait_sec (e.g. 60) when asking a question or handing off work and waiting for a reply. Set pin=true on a #channel message to pin or update the channel's collaboration manifest.", func() {
+		Tool("send", "Send a message to @agent or #channel and atomically return any unread messages under '--- unread ---'. The message is always stored. A line after 'sent' names an addressed handle the message will not wake: '! not present' (its registration expired or it left; 'saved for return' means it reads the message when it comes back), '! not in #channel' (present but not subscribed), or '! unknown handle' (no record in this swarm: e.g. a typo, a person's name, or not yet joined). Present means registered and reachable, not necessarily working. Leave wait_sec=0 when continuing local work; set wait_sec (e.g. 60) when asking a question or handing off work and waiting for a reply. Set pin=true on a #channel message to pin or update the channel's collaboration manifest.", func() {
 			ToolContent("content")
 			DestructiveHint(false)
 		})

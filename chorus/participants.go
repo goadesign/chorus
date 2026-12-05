@@ -61,24 +61,39 @@ func isHTTPParticipant(model string) bool {
 }
 
 // registerMCPAgent prevents the two HTTP participant kinds from being declared
-// by MCP callers, whose model identifiers are otherwise opaque.
+// through MCP and then registers agent; see registerParticipant for enter.
 func (s *Service) registerMCPAgent(
-	ctx context.Context, agent, swarm, model string, role *string,
+	ctx context.Context, agent, swarm, model string, role *string, enter func(context.Context, *swarmHandle) error,
 ) (*swarmHandle, error) {
 	if isHTTPParticipant(model) {
 		return nil, fmt.Errorf("%w: model %q is reserved for HTTP message senders", errInvalidCallerState, model)
 	}
-	return s.registerParticipant(ctx, agent, swarm, model, role)
+	return s.registerParticipant(ctx, agent, swarm, model, role, enter)
 }
 
 // registerParticipant registers handle in swarm and then brings the swarm's
-// records in line with who is still registered (see swarmHandle.sweep). The
-// sweep runs after the handle's own registration lease is released: it takes
-// the lease of each handle it settles, one at a time.
+// records in line with who is still registered (see swarmHandle.sweep).
+//
+// The registration runs under the handle's registration lease, which
+// serializes claims for one handle across server replicas. enter, when not
+// nil, runs right after the registration and under the same lease; join passes
+// its channel subscriptions here. A leave of the same handle holds that lease
+// too, so it runs entirely before or entirely after: it can never record as
+// left a handle that has just registered and is about to subscribe. The sweep
+// runs after the lease is released, because it takes the lease of each other
+// handle it settles and no caller may hold two.
 func (s *Service) registerParticipant(
-	ctx context.Context, handle, swarm, model string, role *string,
+	ctx context.Context, handle, swarm, model string, role *string, enter func(context.Context, *swarmHandle) error,
 ) (*swarmHandle, error) {
-	sw, err := s.claimParticipant(ctx, handle, swarm, model, role)
+	leaseCtx, release, err := acquireHandleLease(ctx, s.rdb, handle)
+	if err != nil {
+		return nil, err
+	}
+	sw, err := s.claimParticipant(leaseCtx, handle, swarm, model, role)
+	if err == nil && enter != nil {
+		err = enter(leaseCtx, sw)
+	}
+	release()
 	if err != nil {
 		return nil, err
 	}
@@ -88,21 +103,15 @@ func (s *Service) registerParticipant(
 	return sw, nil
 }
 
-// claimParticipant serializes claims for a handle across server replicas.
-// An active handle retains its swarm and participant kind; a returning agent
-// may still update its model and role. The stored model also owns provenance for
-// messages later sent by the participant. A handle that expired or left gets a
-// fresh registration; the subscriptions and read positions the swarm kept for
-// an expired handle apply again.
+// claimParticipant gives handle a live registration in swarm. An active handle
+// retains its swarm and participant kind; a returning agent may still update
+// its model and role. The stored model also owns provenance for messages later
+// sent by the participant. A handle that expired or left gets a fresh
+// registration; the subscriptions and read positions the swarm kept for an
+// expired handle apply again. The caller holds the handle's registration lease.
 func (s *Service) claimParticipant(
 	ctx context.Context, handle, swarm, model string, role *string,
 ) (*swarmHandle, error) {
-	ctx, release, err := acquireHandleLease(ctx, s.rdb, handle)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	sw, err := s.checkAgentSwarmAvailable(ctx, handle, swarm)
 	if err != nil {
 		return nil, err
