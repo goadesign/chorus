@@ -283,23 +283,24 @@ func (b *Bindings) liveBinding(
 	return callerMatches, peer, nil
 }
 
-// prune checks the current labels of a local terminal under the label guard.
-// It removes an ended claim or a proof that belongs to a different binding.
-func (b *Bindings) prune(ctx context.Context, address string) error {
+// prune removes labels for a program that ended, under the label guard. An
+// observation may predate a fresh bind, so it checks Herdr before writing.
+func (b *Bindings) prune(ctx context.Context, observed Terminal) error {
+	if !b.canPrune(observed) {
+		return nil
+	}
 	release, err := b.beginChange(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	term, found, err := b.hc.Terminal(ctx, address)
+	term, found, err := b.hc.Terminal(ctx, observed.Address)
 	if err != nil || !found {
 		return err
 	}
-	if term.Labels[boundLabel] != "" && !b.running(term) {
+	if term.Labels[boundLabel] == observed.Labels[boundLabel] &&
+		labelsMatch(term, observed.Labels[swarmLabel], observed.Labels[handleLabel]) && b.canPrune(term) {
 		return b.clear(ctx, term)
-	}
-	if hasUnattachedProcessIdentity(term) {
-		return b.hc.SetLabels(ctx, term.Address, map[string]string{processIdentityLabel: ""})
 	}
 	return nil
 }
@@ -325,6 +326,17 @@ func (b *Bindings) running(term Terminal) bool {
 	}
 	// An unavailable identity cannot prove recovery or invalidate a live PID.
 	return b.processAlive(pid)
+}
+
+// canPrune identifies Chorus-owned labels eligible for the existing cleanup
+// when a program ends. A mismatched identity gives no presence to the old
+// process, but the next claim can replace its label while the new PID is live.
+func (b *Bindings) canPrune(term Terminal) bool {
+	if term.Labels[boundLabel] == "" || strings.Contains(term.Address, "/") {
+		return false
+	}
+	pid := boundPID(term)
+	return term.PID == nil || !roleRunning(term, b.shell) || pid <= 0 || !b.processAlive(pid)
 }
 
 // canBind refuses an idle terminal and a manually invoked Chorus watcher.
@@ -385,11 +397,6 @@ func boundProcessIdentity(term Terminal) string {
 		return ""
 	}
 	return identity
-}
-
-// hasUnattachedProcessIdentity finds evidence left by a different binding.
-func hasUnattachedProcessIdentity(term Terminal) bool {
-	return term.Labels[processIdentityLabel] != "" && boundProcessIdentity(term) == ""
 }
 
 // labelsMatch checks that a terminal's claims refer to this participant.

@@ -93,9 +93,6 @@ type (
 		shell string
 		// wakes survives reconnection so lost replies cannot cause duplicates.
 		wakes map[string]delivery
-		// pendingCleanup contains local addresses Herdr has not yet checked or
-		// cleaned. Retries read current labels, including after reconnection.
-		pendingCleanup []string
 	}
 
 	// delivery records the last submit attempt that may have typed.
@@ -249,11 +246,8 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 		case <-presence:
 			check := d.managedTerminalCheck()
 			for address, term := range terminals {
-				tracked := d.tracked(term)
-				if d.needsLabelCleanup(term, tracked) {
-					d.queueLabelCleanup(address)
-				}
-				if !tracked {
+				if !d.tracked(term) {
+					d.prune(ctx, term)
 					delete(terminals, address)
 					delete(d.wakes, address)
 					if attempt := inFlight[address]; attempt != nil {
@@ -264,7 +258,6 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 				}
 				d.touch(ctx, term, check)
 			}
-			d.cleanupLabels(ctx)
 			d.watchSwarms(ctx, &workers, terminals, swarms, changed)
 		case <-changed:
 		}
@@ -300,26 +293,13 @@ func (d *driver) subscribe(ctx context.Context, dst chan<- Update, ended chan<- 
 // applyUpdate retains only local labeled terminal sessions with a running
 // program. New registrations get a presence check immediately.
 func (d *driver) applyUpdate(ctx context.Context, terminals map[string]Terminal, update Update) {
-	var outstanding map[string]struct{}
 	if update.Snapshot {
 		clear(terminals)
-		if len(d.pendingCleanup) > 0 {
-			outstanding = make(map[string]struct{}, len(d.pendingCleanup))
-		}
 	}
 	check := d.managedTerminalCheck()
-	var queued bool
 	for _, term := range update.Terminals {
-		tracked := d.tracked(term)
-		if d.needsLabelCleanup(term, tracked) {
-			if outstanding != nil {
-				outstanding[term.Address] = struct{}{}
-			}
-			queued = d.queueLabelCleanup(term.Address) || queued
-		} else if !update.Snapshot {
-			d.retireLabelCleanup(func(address string) bool { return address == term.Address })
-		}
-		if !tracked {
+		if !d.tracked(term) {
+			d.prune(ctx, term)
 			delete(terminals, term.Address)
 			delete(d.wakes, term.Address)
 			continue
@@ -340,17 +320,6 @@ func (d *driver) applyUpdate(ctx context.Context, terminals map[string]Terminal,
 				delete(d.wakes, address)
 			}
 		}
-		if outstanding != nil {
-			d.retireLabelCleanup(func(address string) bool {
-				_, stillNeeded := outstanding[address]
-				return !stillNeeded
-			})
-		}
-	}
-	// Existing cleanup retries wait for a presence tick unless this update
-	// brings a new address that needs a check.
-	if queued {
-		d.cleanupLabels(ctx)
 	}
 }
 
@@ -523,56 +492,14 @@ func (d *driver) tracked(term Terminal) bool {
 	return !strings.Contains(term.Address, "/") && term.PID != nil && roleRunning(term, d.shell)
 }
 
-// needsLabelCleanup recognizes ended claims and leftover proof labels. A
-// remote or launcher-only terminal has no local managed labels to remove.
-func (d *driver) needsLabelCleanup(term Terminal, tracked bool) bool {
-	if d.bindings == nil || strings.Contains(term.Address, "/") {
-		return false
-	}
-	return hasUnattachedProcessIdentity(term) || !tracked && term.Labels[boundLabel] != ""
-}
-
-// queueLabelCleanup retains only the address needed to revisit current labels.
-func (d *driver) queueLabelCleanup(address string) bool {
-	if slices.Contains(d.pendingCleanup, address) {
-		return false
-	}
-	d.pendingCleanup = append(d.pendingCleanup, address)
-	return true
-}
-
-// retireLabelCleanup discards work that the new Herdr observation supersedes,
-// keeping the retry order for addresses that still need a check.
-func (d *driver) retireLabelCleanup(retired func(string) bool) {
-	d.pendingCleanup = slices.DeleteFunc(d.pendingCleanup, retired)
-	if len(d.pendingCleanup) == 0 {
-		d.pendingCleanup = nil
-	}
-}
-
-// cleanupLabels runs after the pass's presence refreshes. Skipped and failed
-// addresses remain for a later check. Failed addresses go after ones the
-// deadline skipped, so the first stalled pane cannot prevent every other check.
-func (d *driver) cleanupLabels(ctx context.Context) {
-	if len(d.pendingCleanup) == 0 {
+// prune checks managed labels that no longer point to a running program.
+func (d *driver) prune(ctx context.Context, term Terminal) {
+	if d.bindings == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, d.bindings.changeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, activityTimeout)
 	defer cancel()
-	var retry []string
-	for len(d.pendingCleanup) > 0 && ctx.Err() == nil {
-		address := d.pendingCleanup[0]
-		d.pendingCleanup[0] = ""
-		d.pendingCleanup = d.pendingCleanup[1:]
-		if err := d.bindings.prune(ctx, address); err != nil {
-			recordFailure(ctx, "release_binding", err)
-			retry = append(retry, address)
-		}
-	}
-	d.pendingCleanup = append(d.pendingCleanup, retry...)
-	if len(d.pendingCleanup) == 0 {
-		d.pendingCleanup = nil
-	}
+	recordFailure(ctx, "release_binding", d.bindings.prune(ctx, term))
 }
 
 // roleRunning treats a live terminal with unreported foreground as running.

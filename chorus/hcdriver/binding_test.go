@@ -55,12 +55,12 @@ func TestTerminalBindingLifecycle(t *testing.T) {
 	withEditor := terminals["t1"]
 	withEditor.Foreground = &Foreground{PID: 55, Argv: []string{"vim"}}
 	terminals["t1"] = withEditor
-	require.NoError(t, bind.prune(ctx, withEditor.Address))
+	require.NoError(t, bind.prune(ctx, withEditor))
 	assert.Equal(t, "11", terminals["t1"].Labels[boundLabel])
 	delete(alive, 11)
 	require.NoError(t, bind.CheckLeave(ctx, "t2", "work", "api"), "an exited process cannot block leave while its labels remain")
 	require.NoError(t, bind.Bind(ctx, "t2", "work", "api"), "an exited process cannot block rejoin while its labels remain")
-	require.NoError(t, bind.prune(ctx, withEditor.Address))
+	require.NoError(t, bind.prune(ctx, withEditor))
 	assert.Empty(t, terminals["t1"].Labels)
 	require.NoError(t, bind.Release(ctx, "work", "api"))
 	assert.Empty(t, terminals["t2"].Labels)
@@ -111,24 +111,38 @@ func TestMatchingClaimUpgradesPIDOnlyBinding(t *testing.T) {
 	verified, err = check(ctx, "work", "api")
 	require.NoError(t, err)
 	assert.False(t, verified, "a process that cannot be verified cannot restore a registration")
-	require.NoError(t, bind.prune(ctx, "t1"))
+	require.NoError(t, bind.prune(ctx, terminals["t1"]))
 	assert.Equal(t, "11", terminals["t1"].Labels[boundLabel], "an unavailable identity does not remove live labels")
 	require.NoError(t, bind.Release(ctx, "work", "api"))
 	assert.Empty(t, terminals["t1"].Labels, "release removes the process proof too")
 }
 
-// TestUnattachedProcessIdentityIsIgnoredAndRemoved models a rollback where
-// the older server cleared its PID label and left the newer proof behind.
-func TestUnattachedProcessIdentityIsIgnoredAndRemoved(t *testing.T) {
-	term := runningBindingTerminal("t1", 11, "agent")
-	term.Labels = map[string]string{swarmLabel: "work", handleLabel: "api", processIdentityLabel: "start"}
-	terminals := bindingTerminals{"t1": term}
-	bind := NewBindings(terminals, "zsh", func(int) bool { return true }, func(int) string { return "start" })
-	verified, err := bind.ManagedTerminalCheck()(t.Context(), "work", "api")
-	require.NoError(t, err)
-	assert.False(t, verified)
-	require.NoError(t, bind.prune(t.Context(), term.Address))
-	assert.Equal(t, map[string]string{swarmLabel: "work", handleLabel: "api"}, terminals["t1"].Labels)
+// TestUnattachedProcessIdentityCannotRecover models rollback to a server
+// that removed or replaced the original PID label and left its proof behind.
+func TestUnattachedProcessIdentityCannotRecover(t *testing.T) {
+	for _, tc := range []struct{ name, bound string }{
+		{name: "no binding"},
+		{name: "binding for a different PID", bound: "11"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			term := runningBindingTerminal("t1", 11, "agent")
+			term.Labels = map[string]string{swarmLabel: "work", handleLabel: "api", processIdentityLabel: "22:start"}
+			if tc.bound != "" {
+				term.Labels[boundLabel] = tc.bound
+			}
+			terminals := bindingTerminals{"t1": term}
+			bind := NewBindings(terminals, "zsh", func(int) bool { return true }, func(int) string { return "start" })
+			verified, err := bind.ManagedTerminalCheck()(t.Context(), "work", "api")
+			require.NoError(t, err)
+			assert.False(t, verified, "a rollback label for another process proves nothing about this one")
+			assert.True(t, bind.running(term), "the original heartbeat path still accepts the live terminal")
+			assert.Equal(t, term.Labels, terminals["t1"].Labels)
+			if tc.bound != "" {
+				require.NoError(t, bind.Bind(t.Context(), "t1", "work", "api"))
+				assert.Equal(t, "11:start", terminals["t1"].Labels[processIdentityLabel])
+			}
+		})
+	}
 }
 
 // TestLauncherSwarmAcceptsAJoin verifies that a pane opened without a roster
@@ -164,7 +178,7 @@ func TestLauncherSwarmAcceptsAJoin(t *testing.T) {
 			}
 			if tc.prune {
 				alive = false
-				require.NoError(t, bindings.prune(ctx, bound.Address))
+				require.NoError(t, bindings.prune(ctx, bound))
 			} else {
 				require.NoError(t, bindings.Release(ctx, tc.swarm, "api"))
 			}

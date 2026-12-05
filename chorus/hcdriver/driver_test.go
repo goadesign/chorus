@@ -158,9 +158,9 @@ func TestTerminalUpdatesRemoveBindings(t *testing.T) {
 	}
 }
 
-// TestDriverRemovesStaleProcessIdentity exercises an old proof after rollback
-// and a proof that belongs to a PID whose program really changed.
-func TestDriverRemovesStaleProcessIdentity(t *testing.T) {
+// TestDriverIgnoresStaleProcessIdentity preserves the ordinary heartbeat
+// after rollback and rejects a reused bound PID without querying Herdr.
+func TestDriverIgnoresStaleProcessIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		label       string
@@ -173,188 +173,21 @@ func TestDriverRemovesStaleProcessIdentity(t *testing.T) {
 			term := trackedTerminal()
 			term.Labels[boundLabel] = "100"
 			term.Labels[processIdentityLabel] = tc.label
-			terminals := bindingTerminals{term.Address: term}
+			terminals := &countingBindingReads{bindingTerminals: bindingTerminals{term.Address: term}}
 			bindings := NewBindings(terminals, "zsh", func(int) bool { return true }, func(int) string { return "current-start" })
 			bus := &testBus{touches: make(chan string, 1)}
 			d := &driver{bus: bus, bindings: bindings, wakes: make(map[string]delivery)}
 			tracked := make(map[string]Terminal)
 			d.applyUpdate(t.Context(), tracked, Update{Snapshot: true, Terminals: []Terminal{term}})
-			labels := terminals[term.Address].Labels
+			labels := terminals.bindingTerminals[term.Address].Labels
+			assert.Zero(t, terminals.gets, "mismatched proof does not trigger a Herdr lookup")
+			assert.Equal(t, term.Labels, labels, "neither invalid proof needs a Herdr label write")
 			if tc.keepsLabels {
-				assert.Equal(t, map[string]string{swarmLabel: "review", handleLabel: "guide", boundLabel: "100"}, labels)
 				assert.Len(t, bus.touches, 1, "a stale proof must not stop ordinary heartbeats")
 			} else {
-				assert.Empty(t, labels, "a replacement process must lose the old claim")
 				assert.Empty(t, bus.touches)
 				assert.Empty(t, tracked)
 			}
-		})
-	}
-}
-
-// TestDriverCleanupKeepsANewerClaim supplies an old Herdr event after the
-// terminal acquired a valid claim. Cleanup must judge the current labels.
-func TestDriverCleanupKeepsANewerClaim(t *testing.T) {
-	old := runningBindingTerminal("t1", 11, "agent")
-	old.Labels = map[string]string{processIdentityLabel: "91:old"}
-	current := old
-	current.Labels = map[string]string{
-		swarmLabel: "work", handleLabel: "api", boundLabel: "11", processIdentityLabel: "11:start",
-	}
-	inventory := bindingTerminals{"t1": current}
-	bindings := NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string { return "start" })
-	bus := &testBus{touches: make(chan string, 1)}
-	d := &driver{bus: bus, bindings: bindings, wakes: make(map[string]delivery)}
-	d.applyUpdate(t.Context(), make(map[string]Terminal), Update{Snapshot: true, Terminals: []Terminal{old}})
-	assert.Equal(t, current.Labels, inventory["t1"].Labels)
-	assert.Empty(t, d.pendingCleanup)
-}
-
-// TestDriverRefreshesBeforeCleaningUpStaleIdentities stalls a rollback
-// cleanup read. Both panes still get their refresh and the next orphan cannot
-// spend another deadline in the same snapshot or tick.
-func TestDriverRefreshesBeforeCleaningUpStaleIdentities(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	first := runningBindingTerminal("t1", 11, "agent")
-	first.Labels = map[string]string{swarmLabel: "work", handleLabel: "api", boundLabel: "11", processIdentityLabel: "51:old"}
-	second := runningBindingTerminal("t2", 22, "agent")
-	second.Labels = map[string]string{swarmLabel: "work", handleLabel: "db", boundLabel: "22", processIdentityLabel: "52:old"}
-	removedBinding := runningBindingTerminal("t3", 33, "agent")
-	removedBinding.Labels = map[string]string{processIdentityLabel: "53:old"}
-	reused := runningBindingTerminal("t4", 44, "agent")
-	reused.Labels = map[string]string{swarmLabel: "work", handleLabel: "retired", boundLabel: "44", processIdentityLabel: "44:old"}
-	bus := &testBus{touches: make(chan string, 2)}
-	lookups := make(chan orphanLookup, 4)
-	inventory := &stalledOrphanReads{
-		bindingTerminals: bindingTerminals{"t1": first, "t2": second, "t3": removedBinding, "t4": reused},
-		touches:          bus.touches,
-		entered:          lookups,
-	}
-	bindings := NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string { return "start" })
-	bindings.changeTimeout = 20 * time.Millisecond
-	updates := make(chan Update, 1)
-	d := &driver{hc: &testHC{updates: updates}, bus: bus, bindings: bindings, wakes: make(map[string]delivery)}
-	ticks := make(chan time.Time)
-	done := make(chan error, 1)
-	go func() { done <- d.runSession(ctx, ticks) }()
-	t.Cleanup(func() {
-		cancel()
-		assert.ErrorIs(t, <-done, context.Canceled)
-	})
-	updates <- Update{Snapshot: true, Terminals: []Terminal{reused, removedBinding, first, second}}
-	for _, pass := range []string{"snapshot", "tick"} {
-		if pass == "tick" {
-			select {
-			case ticks <- time.Now():
-			case <-ctx.Done():
-				t.Fatal("the cleanup stalled the next driver tick")
-			}
-		}
-		select {
-		case lookup := <-lookups:
-			assert.Equal(t, 2, lookup.refreshed, pass)
-			assert.LessOrEqual(t, lookup.wait, bindings.changeTimeout, pass)
-		case <-ctx.Done():
-			t.Fatal("the driver did not attempt rollback cleanup")
-		}
-		for range 2 {
-			select {
-			case <-bus.touches:
-			case <-ctx.Done():
-				t.Fatalf("%s did not refresh both panes", pass)
-			}
-		}
-	}
-	assert.Empty(t, lookups, "one stalled orphan used the pass's entire cleanup deadline")
-}
-
-// TestDriverRetriesCleanupForUntrackedPanes times out twice on the first
-// rollback pane. The driver keeps both addresses for later ticks and lets
-// the healthy lookup run before trying the first one again.
-func TestDriverRetriesCleanupForUntrackedPanes(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	first := runningBindingTerminal("t1", 11, "agent")
-	first.Labels = map[string]string{processIdentityLabel: "91:old"}
-	second := runningBindingTerminal("t2", 22, "agent")
-	second.Labels = map[string]string{processIdentityLabel: "92:old"}
-	healthy := runningBindingTerminal("t3", 33, "agent")
-	healthy.Labels = map[string]string{swarmLabel: "work", handleLabel: "api"}
-	inventory := &retryLabelReads{
-		bindingTerminals: bindingTerminals{"t1": first, "t2": second, "t3": healthy},
-		stallAddress:     "t1",
-		stallsLeft:       2,
-	}
-	bindings := NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string { return "start" })
-	bindings.changeTimeout = 20 * time.Millisecond
-	bus := &testBus{touches: make(chan string, 1)}
-	updates := make(chan Update, 1)
-	d := &driver{hc: &testHC{updates: updates}, bus: bus, bindings: bindings, wakes: make(map[string]delivery)}
-	ticks := make(chan time.Time)
-	done := make(chan error, 1)
-	go func() { done <- d.runSession(ctx, ticks) }()
-	updates <- Update{Snapshot: true, Terminals: []Terminal{first, second, healthy}}
-	for pass := range 4 {
-		if pass > 0 {
-			select {
-			case ticks <- time.Now():
-			case <-ctx.Done():
-				t.Fatal("driver stalled before another presence tick")
-			}
-		}
-		select {
-		case refresh := <-bus.touches:
-			assert.Equal(t, "work/api", refresh)
-		case <-ctx.Done():
-			t.Fatal("driver did not refresh the healthy pane")
-		}
-	}
-	cancel()
-	assert.ErrorIs(t, <-done, context.Canceled)
-	assert.Equal(t, []string{"t1", "t2", "t1", "t1"}, inventory.lookups)
-	assert.Empty(t, inventory.bindingTerminals["t1"].Labels)
-	assert.Empty(t, inventory.bindingTerminals["t2"].Labels)
-	assert.Empty(t, d.pendingCleanup)
-}
-
-// TestDriverDropsCleanupForRemovedPanes removes a pane while its lookup is
-// pending. The remaining addresses keep their retry order, including across a
-// replacement snapshot that reports the two surviving panes in reverse order.
-func TestDriverDropsCleanupForRemovedPanes(t *testing.T) {
-	for _, mode := range []string{"removed event", "replacement snapshot"} {
-		t.Run(mode, func(t *testing.T) {
-			removed := runningBindingTerminal("t1", 11, "agent")
-			removed.Labels = map[string]string{processIdentityLabel: "91:old"}
-			first := runningBindingTerminal("t2", 22, "agent")
-			first.Labels = map[string]string{processIdentityLabel: "92:old"}
-			second := runningBindingTerminal("t3", 33, "agent")
-			second.Labels = map[string]string{processIdentityLabel: "93:old"}
-			inventory := &retryLabelReads{
-				bindingTerminals: bindingTerminals{"t1": removed, "t2": first, "t3": second},
-				stallAddress:     "t1",
-				stallsLeft:       1,
-			}
-			bindings := NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string { return "start" })
-			bindings.changeTimeout = 20 * time.Millisecond
-			bus := &testBus{touches: make(chan string, 1)}
-			d := &driver{bus: bus, bindings: bindings, wakes: make(map[string]delivery)}
-			tracked := make(map[string]Terminal)
-			d.applyUpdate(t.Context(), tracked, Update{Snapshot: true, Terminals: []Terminal{removed, first, second}})
-			require.Equal(t, []string{"t1"}, inventory.lookups)
-
-			delete(inventory.bindingTerminals, "t1")
-			update := Update{Terminals: []Terminal{{Address: "t1"}}}
-			if mode == "replacement snapshot" {
-				update = Update{Snapshot: true, Terminals: []Terminal{second, first}}
-			}
-			d.applyUpdate(t.Context(), tracked, update)
-			d.cleanupLabels(t.Context())
-			assert.Equal(t, []string{"t1", "t2", "t3"}, inventory.lookups,
-				"a removal cancels the retry without reordering the others")
-			assert.Empty(t, inventory.bindingTerminals["t2"].Labels)
-			assert.Empty(t, inventory.bindingTerminals["t3"].Labels)
-			assert.Empty(t, d.pendingCleanup)
 		})
 	}
 }
@@ -658,43 +491,15 @@ type unavailableBindingInventory struct {
 	lists atomic.Int32
 }
 
-// orphanLookup observes the work that reached the driver before a label read.
-type orphanLookup struct {
-	refreshed int
-	wait      time.Duration
-}
-
-// stalledOrphanReads stops a label lookup until its own context expires.
-type stalledOrphanReads struct {
+// countingBindingReads observes cleanup lookups, independent of label writes.
+type countingBindingReads struct {
 	bindingTerminals
-	touches <-chan string
-	entered chan<- orphanLookup
+	gets int
 }
 
-// retryLabelReads times out on one address a fixed number of times, then
-// serves its latest labels. The driver session owns these fixture records.
-type retryLabelReads struct {
-	bindingTerminals
-	stallAddress string
-	stallsLeft   int
-	lookups      []string
-}
-
-func (i *retryLabelReads) Terminal(ctx context.Context, address string) (Terminal, bool, error) {
-	i.lookups = append(i.lookups, address)
-	if address == i.stallAddress && i.stallsLeft > 0 {
-		i.stallsLeft--
-		<-ctx.Done()
-		return Terminal{}, false, ctx.Err()
-	}
+func (i *countingBindingReads) Terminal(ctx context.Context, address string) (Terminal, bool, error) {
+	i.gets++
 	return i.bindingTerminals.Terminal(ctx, address)
-}
-
-func (i *stalledOrphanReads) Terminal(ctx context.Context, _ string) (Terminal, bool, error) {
-	deadline, _ := ctx.Deadline()
-	i.entered <- orphanLookup{refreshed: len(i.touches), wait: time.Until(deadline)}
-	<-ctx.Done()
-	return Terminal{}, false, ctx.Err()
 }
 
 func (i *unavailableBindingInventory) Terminals(context.Context, bool) ([]Terminal, error) {
