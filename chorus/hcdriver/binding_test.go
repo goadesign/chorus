@@ -31,12 +31,14 @@ func TestTerminalBindingLifecycle(t *testing.T) {
 	assert.Equal(t, "work", terminals["t1"].Labels[swarmLabel])
 	assert.Equal(t, "api", terminals["t1"].Labels[handleLabel])
 	assert.Equal(t, "11", terminals["t1"].Labels[boundLabel])
+	require.NoError(t, bind.Bind(ctx, "t1", "work", "api-helper"))
+	assert.Equal(t, "api", terminals["t1"].Labels[handleLabel], "a second handle cannot replace the running owner")
+	require.NoError(t, bind.Release(ctx, "work", "api-helper"))
+	assert.Equal(t, "11", terminals["t1"].Labels[boundLabel], "the second handle's leave preserves the owner's binding")
 	err := bind.Bind(ctx, "t2", "work", "api")
 	require.ErrorIs(t, err, ErrHandleBound)
 	assert.Equal(t, `handle in use: @api is already bound to terminal t1 in swarm "work"; choose a distinct handle (do not call leave on @api)`, err.Error())
 	assert.Empty(t, terminals["t2"].Labels)
-	require.NoError(t, bind.Release(ctx, "t2", "work", "api"))
-	assert.Equal(t, "11", terminals["t1"].Labels[boundLabel])
 
 	// A concurrent editor does not replace the agent already associated with
 	// the terminal. A dead agent still loses its claim while the editor lives.
@@ -49,7 +51,7 @@ func TestTerminalBindingLifecycle(t *testing.T) {
 	require.NoError(t, bind.prune(ctx, withEditor))
 	assert.Empty(t, terminals["t1"].Labels)
 	require.NoError(t, bind.Bind(ctx, "t2", "work", "api"))
-	require.NoError(t, bind.Release(ctx, "", "work", "api"))
+	require.NoError(t, bind.Release(ctx, "work", "api"))
 	assert.Empty(t, terminals["t2"].Labels)
 
 	require.NoError(t, bind.Bind(ctx, "t3", "work", "manual"))
@@ -68,7 +70,7 @@ func TestLauncherLabelsRemainOwnedByHerdr(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, bind.Bind(ctx, "t1", "work", "api"))
 	require.NoError(t, bind.Bind(ctx, "t1", "work", "other"))
-	require.NoError(t, bind.Release(ctx, "t1", "work", "api"))
+	require.NoError(t, bind.Release(ctx, "work", "api"))
 	assert.Equal(t, term.Labels, terminals["t1"].Labels)
 }
 

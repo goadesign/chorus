@@ -43,6 +43,8 @@ type (
 		onlineWindow time.Duration
 		// clock returns the current time for presence timestamps and heartbeats.
 		clock func() time.Time
+		// onLeft lets the daemon release a terminal after a final leave is saved.
+		onLeft func(context.Context, string, string)
 		// watchMu guards watching.
 		watchMu sync.Mutex
 		// watching tracks agent handles with an active blocking watch on this swarm handle.
@@ -169,6 +171,7 @@ func openSwarm(
 	streamMaxLen int,
 	onlineWindow time.Duration,
 	clock func() time.Time,
+	onLeft func(context.Context, string, string),
 ) (*swarmHandle, error) {
 	state, err := rmap.Join(ctx, swarmStateMapName(name), rdb, rmap.WithSlidingTTL(swarmTTL))
 	if err != nil {
@@ -182,6 +185,7 @@ func openSwarm(
 		streamMaxLen: streamMaxLen,
 		onlineWindow: onlineWindow,
 		clock:        clock,
+		onLeft:       onLeft,
 		watching:     make(map[string]struct{}),
 	}, nil
 }
@@ -1125,6 +1129,7 @@ func (s *swarmHandle) recordLeft(ctx context.Context, agent string, left int64) 
 	if _, err := s.state.SetAndWait(ctx, agentMapKey(agent), encoded); err != nil {
 		return fmt.Errorf("record departure of %q: %w", agent, err)
 	}
+	s.onLeft(ctx, s.name, agent)
 	return nil
 }
 

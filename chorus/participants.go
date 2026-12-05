@@ -131,6 +131,7 @@ func (s *Service) claimParticipant(
 	if live && participantKind(current) != participantKind(model) {
 		return nil, fmt.Errorf("%w: %q belongs to a different participant kind in swarm %q", errHandleInUse, handle, swarm)
 	}
+	// Check the terminal's claim before changing the participant's profile.
 	if err := s.bindTerminal(ctx, sw.name, handle); err != nil {
 		return nil, err
 	}
@@ -151,8 +152,6 @@ func (s *Service) claimParticipant(
 	if role != nil {
 		roleText = *role
 	}
-	// Bind before making the profile live so a failed bind cannot leave an
-	// active registration that is invisible to another replica.
 	if err := s.recordAgentSwarm(ctx, handle, swarm); err != nil {
 		return nil, err
 	}

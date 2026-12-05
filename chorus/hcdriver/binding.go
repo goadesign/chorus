@@ -53,8 +53,9 @@ func NewBindings(hc LabelClient, shell string, processAlive func(int) bool) *Bin
 }
 
 // Bind assigns a participant to a terminal with a live foreground program.
-// Launcher labels are left under the launcher's ownership. A different live
-// terminal with the same participant causes an ErrHandleBound error.
+// An inherited terminal claim cannot replace a running owner. Launcher labels
+// remain under the launcher's ownership. A different live terminal with the
+// same participant causes an ErrHandleBound error.
 func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) error {
 	if strings.Contains(address, "/") {
 		return nil
@@ -88,7 +89,7 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 			)
 		}
 	}
-	if term.Labels[boundLabel] == "" && (term.Labels[swarmLabel] != "" || term.Labels[handleLabel] != "") {
+	if b.running(term) && (term.Labels[swarmLabel] != "" || term.Labels[handleLabel] != "") {
 		return nil
 	}
 	return b.hc.SetLabels(ctx, address, map[string]string{
@@ -98,12 +99,9 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 	})
 }
 
-// Release removes labels Chorus owns for the participant. An address, when
-// provided by the caller, restricts removal to its own terminal.
-func (b *Bindings) Release(ctx context.Context, address, swarm, handle string) error {
-	if strings.Contains(address, "/") {
-		return nil
-	}
+// Release removes labels Chorus owns for the departed participant, including
+// when its final leave came from a different client.
+func (b *Bindings) Release(ctx context.Context, swarm, handle string) error {
 	ctx, cancel := context.WithTimeout(ctx, activityTimeout)
 	defer cancel()
 	release, err := b.beginChange(ctx)
@@ -111,16 +109,6 @@ func (b *Bindings) Release(ctx context.Context, address, swarm, handle string) e
 		return err
 	}
 	defer release()
-	if address != "" {
-		term, found, err := b.hc.Terminal(ctx, address)
-		if err != nil || !found {
-			return err
-		}
-		if term.Labels[boundLabel] != "" && labelsMatch(term, swarm, handle) && !strings.Contains(term.Address, "/") {
-			return b.clear(ctx, term.Address)
-		}
-		return nil
-	}
 	terminals, err := b.hc.Terminals(ctx, true)
 	if err != nil {
 		return err

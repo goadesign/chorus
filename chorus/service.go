@@ -316,9 +316,6 @@ func (s *Service) Leave(ctx context.Context, p *genchorus.LeavePayload) (res *ge
 		return nil, err
 	}
 	span.SetAttributes(attribute.String("chorus.swarm", sw.name))
-	if err := s.releaseTerminalOnLeave(ctx, sw, p.Agent, p.Channels); err != nil {
-		return nil, err
-	}
 	out, err := sw.leaveChannels(ctx, p.Agent, p.Channels)
 	if err != nil {
 		return nil, err
@@ -462,7 +459,9 @@ func (s *Service) swarm(ctx context.Context, name string) (*swarmHandle, error) 
 	}
 	s.mu.Unlock()
 
-	created, err := openSwarm(ctx, s.rdb, name, s.swarmTTL, s.streamMaxLen, s.onlineWindow, s.clock)
+	created, err := openSwarm(
+		ctx, s.rdb, name, s.swarmTTL, s.streamMaxLen, s.onlineWindow, s.clock, s.releaseTerminal,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("open swarm %q: %w", name, err)
 	}

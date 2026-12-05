@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"slices"
 
 	"github.com/goadesign/chorus/chorus/hcdriver"
 )
@@ -47,18 +46,23 @@ func requestTerminal(ctx context.Context) string {
 	return address
 }
 
-// bindTerminal delegates an accepted claim to the daemon's Herdr driver. The
+// bindTerminal delegates an accepted claim to the daemon's Herdr driver. A
+// confirmed conflicting claim refuses the call. A failed attempt to talk to
+// Herdr is recorded separately so Chorus can still serve the caller. The
 // caller holds the handle lease while it changes or uses the registration.
 func (s *Service) bindTerminal(ctx context.Context, swarm, handle string) error {
 	address := requestTerminal(ctx)
 	if s.terminalBindings == nil || address == "" {
 		return nil
 	}
+	ctx, span := s.tracer.Start(ctx, "chorus.hc.bind")
 	err := s.terminalBindings.Bind(ctx, address, swarm, handle)
 	if errors.Is(err, hcdriver.ErrHandleBound) {
+		span.End()
 		return fmt.Errorf("%w: %w", errInvalidCallerState, err)
 	}
-	return err
+	finishSpan(span, err)
+	return nil
 }
 
 // resolveTerminalAgent uses the ordinary lookup for unclaimed requests. A
@@ -83,20 +87,13 @@ func (s *Service) resolveTerminalAgent(ctx context.Context, handle string) (*swa
 	return sw, nil
 }
 
-// releaseTerminalOnLeave removes a daemon-made binding when all of the
-// handle's remaining channels are being left. The caller holds the handle
-// lease until the departure is saved.
-func (s *Service) releaseTerminalOnLeave(
-	ctx context.Context, sw *swarmHandle, handle string, channels []string,
-) error {
+// releaseTerminal cleans up daemon-made bindings after a final departure is
+// saved. The caller still holds the handle lease, so a rejoin has to wait for
+// the cleanup attempt. A Herdr failure cannot undo the departure.
+func (s *Service) releaseTerminal(ctx context.Context, swarm, handle string) {
 	if s.terminalBindings == nil {
-		return nil
+		return
 	}
-	subs, _ := sw.state.GetValues(subMapKey(handle))
-	for _, channel := range subs {
-		if !slices.Contains(channels, channel) {
-			return nil
-		}
-	}
-	return s.terminalBindings.Release(ctx, requestTerminal(ctx), sw.name, handle)
+	ctx, span := s.tracer.Start(ctx, "chorus.hc.release_binding")
+	finishSpan(span, s.terminalBindings.Release(ctx, swarm, handle))
 }

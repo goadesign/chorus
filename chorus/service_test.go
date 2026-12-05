@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/goadesign/chorus/chorus"
+	"github.com/goadesign/chorus/chorus/hcdriver"
 	genmcpchorusclient "github.com/goadesign/chorus/gen/jsonrpc/mcp_chorus/client"
 	genmcpchorus "github.com/goadesign/chorus/gen/mcp_chorus"
 	"github.com/redis/go-redis/v9"
@@ -102,9 +104,21 @@ type (
 		// text is the message body.
 		text string
 	}
+
+	// claimedTerminalTransport forwards the request as a local client claiming
+	// the Herdr terminal it runs inside.
+	claimedTerminalTransport struct {
+		http.RoundTripper
+	}
+
+	// unavailableTerminalLabels supplies errors at the daemon's Herdr boundary.
+	unavailableTerminalLabels struct{}
 )
 
 var (
+	// errTerminalUnavailable represents an outage before Herdr applies a label change.
+	errTerminalUnavailable = errors.New("Herdr is unavailable")
+
 	// sharedRedisAddr holds the address of the Redis server started by TestMain.
 	sharedRedisAddr string
 
@@ -1391,6 +1405,38 @@ func TestSendUsesLatestDeclaration(t *testing.T) {
 	assert.Equal(t, "updated", *view.Channels[0].Messages[0].Model)
 }
 
+// TestTerminalOutageDoesNotStopChorus verifies that a local agent can still
+// join, exchange messages and leave when Herdr cannot read its terminal.
+func TestTerminalOutageDoesNotStopChorus(t *testing.T) {
+	bindings := hcdriver.NewBindings(unavailableTerminalLabels{}, "zsh", func(int) bool { return true })
+	c := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+	client := c.replicas[0].httpServer.Client()
+	client.Transport = claimedTerminalTransport{client.Transport}
+	const swarm = "unavailable-terminal"
+	worker := c.newAgent(0, swarm, "worker")
+	guide := c.newAgent(0, swarm, "guide")
+	channels := map[string]any{"channels": []string{"#work"}}
+	assert.Contains(t, worker.call("join", channels), "joined #work")
+	assert.Contains(t, worker.call("who", map[string]any{}), "me: @worker")
+	assert.Contains(t, worker.call("send", map[string]any{"to": "#work", "text": "ready"}), "sent #work#1")
+	assert.Equal(t, "none", worker.call("read", map[string]any{}))
+	guide.call("join", channels)
+	guide.call("send", map[string]any{"to": "#work", "text": "@worker message while Herdr is down"})
+
+	watch, err := client.Post(
+		c.replicas[0].httpServer.URL+"/watch/collect", "application/json",
+		strings.NewReader(`{"agent":"worker","wait_sec":0,"limit":20,"mentions_only":true}`),
+	)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, watch.Body.Close()) }()
+	data, err := io.ReadAll(watch.Body)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, watch.StatusCode, string(data))
+	assert.Contains(t, string(data), "@worker message while Herdr is down")
+	assert.Equal(t, "left #work", worker.call("leave", channels))
+	worker.callExpectingError("read", map[string]any{})
+}
+
 // newTestCluster flushes the shared Redis database and starts numReplicas
 // Chorus HTTP server replicas sharing Redis and a synthetic clock.
 func newTestCluster(t *testing.T, numReplicas int, opts []chorus.Option, origins ...string) *testCluster {
@@ -1803,4 +1849,26 @@ func (a *emulatedAgent) send(to, text string, replyTo int) parsedSendResult {
 		seq:    seq,
 		unread: unread,
 	}
+}
+
+// RoundTrip adds a local terminal claim without mutating the caller's request.
+func (t claimedTerminalTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	claimed := req.Clone(req.Context())
+	claimed.Header.Set(chorus.TerminalHeader, "test-terminal")
+	return t.RoundTripper.RoundTrip(claimed)
+}
+
+// Terminal fails to load the requesting terminal's record.
+func (unavailableTerminalLabels) Terminal(context.Context, string) (hcdriver.Terminal, bool, error) {
+	return hcdriver.Terminal{}, false, errTerminalUnavailable
+}
+
+// Terminals fails to load Herdr's terminal list.
+func (unavailableTerminalLabels) Terminals(context.Context, bool) ([]hcdriver.Terminal, error) {
+	return nil, errTerminalUnavailable
+}
+
+// SetLabels fails to write labels while Herdr is unavailable.
+func (unavailableTerminalLabels) SetLabels(context.Context, string, map[string]string) error {
+	return errTerminalUnavailable
 }
