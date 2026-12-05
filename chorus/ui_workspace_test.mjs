@@ -103,6 +103,9 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   let currentView = initialView;
   let currentEtag = '"v1"';
   const posted = [];
+  // scrolledIntoView lists, in order, the message rows the page scrolled to:
+  // the row's message key and the scroll behavior it asked for.
+  const scrolledIntoView = [];
   const storage = new Map(handle ? [['chorus_handle', handle]] : []);
   for (const [k, v] of initialStorage) storage.set(k, String(v));
 
@@ -322,7 +325,9 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     getBoundingClientRect() { return { top: 0, bottom: 32, left: 0, right: 200, width: 200, height: 32 }; }
     focus() { document.activeElement = this; }
     select() {}
-    scrollIntoView() {}
+    scrollIntoView(options = {}) {
+      scrolledIntoView.push({ key: this.dataset?.messageKey || '', behavior: options.behavior || '' });
+    }
   }
 
   const root = new FakeNode('body');
@@ -557,6 +562,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     document,
     byId,
     posted,
+    scrolledIntoView,
     storage,
     flush,
     async dispatchDocument(type, init = {}) {
@@ -677,6 +683,147 @@ test('attention-first landing picks #passkeys with human blocker, folds goal int
   await h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#benchmarks"]').click();
   assert.equal(h.byId.get('discussion-map').hidden, true);
   assert.equal(h.byId.get('btn-toggle-plan').hidden, true);
+});
+
+test('clicking a conversation that shows a number opens it at the oldest message waiting for a reply, and each further click shows the next one', async () => {
+  const agents = ['claude', 'codex'].map((handle) => ({
+    handle, model: 'gpt-5.4', channels: ['#benchmarks', '#notes', '#passkeys'], last_seen_unix: 100, watching_on_this_server: true,
+  }));
+  const from = (seq, sender, text) => ({ seq, sender, model: 'gpt-5.4', sent_at_ms: 1000 * seq, text });
+  const initialView = {
+    swarm: 'passkey-rollout',
+    agents,
+    channels: [
+      { name: '#benchmarks', head_seq: 1, positions: [], pin: null, messages: [from(1, 'codex', '@raphael which baseline should I compare against?')] },
+      { name: '#notes', head_seq: 1, positions: [], pin: null, messages: [from(1, 'codex', 'Routine check complete.')] },
+      {
+        name: '#passkeys',
+        head_seq: 5,
+        positions: [],
+        pin: null,
+        messages: [
+          { seq: 1, sender: 'raphael', human: true, sent_at_ms: 1000, text: 'Return 401 on expired challenges.' },
+          from(2, 'codex', '@raphael should residentKey default to required or preferred?'),
+          from(3, 'claude', '@raphael the store tests are merged.'),
+          from(4, 'claude', '@raphael can I delete the legacy handler?'),
+          from(5, 'codex', 'Benchmarks are unchanged.'),
+        ],
+      },
+    ],
+    inboxes: [{
+      recipient: 'raphael',
+      head_seq: 1,
+      read_seq: 0,
+      messages: [from(1, 'codex', 'Can you approve the deploy?')],
+    }],
+  };
+  const h = createWorkspaceHarness({ initialView, handle: 'raphael', hash: '#swarm=passkey-rollout&target=%23notes' });
+  await h.flush();
+  const state = h.window.ChorusUI.state;
+  const streamEl = h.byId.get('message-stream');
+  const channelRow = (name) => h.byId.get('primary-nav').querySelector(`[data-nav-key="channel:${name}"]`);
+  const shown = () => (state.selectedMessage ? `${state.selectedMessage.target}:${state.selectedMessage.seq}` : null);
+  const highlighted = () => streamEl.querySelectorAll('.message-row.is-selected').map((row) => row.dataset.messageKey);
+  const lastScroll = () => h.scrolledIntoView[h.scrolledIntoView.length - 1];
+
+  assert.equal(state.selectedTarget.name, '#notes');
+  assert.equal(channelRow('#passkeys').querySelector('.attention-pill').textContent, '2');
+  assert.equal(channelRow('#benchmarks').querySelector('.attention-pill').textContent, '1');
+  assert.equal(channelRow('#notes').querySelector('.attention-pill'), null);
+  assert.equal(shown(), null);
+  h.scrolledIntoView.length = 0;
+
+  // A screen reader hears the row's name once, with what the number means;
+  // the number itself is explained on hover and hidden from the name.
+  assert.equal(channelRow('#passkeys').getAttribute('aria-label'), '#passkeys, 2 messages waiting for your reply');
+  assert.equal(channelRow('#benchmarks').getAttribute('aria-label'), '#benchmarks, 1 message waiting for your reply');
+  assert.equal(channelRow('#notes').getAttribute('aria-label'), null);
+  const pill = channelRow('#passkeys').querySelector('.attention-pill');
+  assert.equal(pill.getAttribute('aria-hidden'), 'true');
+  assert.equal(pill.getAttribute('title'), '2 messages waiting for your reply');
+  assert.equal(pill.getAttribute('aria-label'), null);
+
+  // The first click opens the conversation at the oldest waiting message, in
+  // place at once: nothing glides in a conversation that was just opened.
+  // The row is activated from the keyboard here: it has the focus, and the
+  // row drawn in its place has it afterwards.
+  const focusedRow = channelRow('#passkeys');
+  focusedRow.focus();
+  await focusedRow.click();
+  assert.equal(state.selectedTarget.name, '#passkeys');
+  assert.equal(shown(), '#passkeys:2');
+  assert.deepEqual(highlighted(), ['#passkeys:2']);
+  assert.deepEqual(lastScroll(), { key: '#passkeys:2', behavior: 'auto' });
+  assert.equal(h.document.activeElement, channelRow('#passkeys'));
+  assert.notEqual(h.document.activeElement, focusedRow, 'the sidebar was redrawn');
+
+  // A second activation of the focused row shows the next waiting message
+  // and glides to it; the mention that asks nothing (#3) is not one of them.
+  await h.document.activeElement.click();
+  assert.equal(shown(), '#passkeys:4');
+  assert.deepEqual(highlighted(), ['#passkeys:4']);
+  assert.deepEqual(lastScroll(), { key: '#passkeys:4', behavior: 'smooth' });
+
+  // After the newest waiting message the next click returns to the oldest.
+  await channelRow('#passkeys').click();
+  assert.equal(shown(), '#passkeys:2');
+  assert.deepEqual(lastScroll(), { key: '#passkeys:2', behavior: 'smooth' });
+
+  // Another conversation with a number opens at its own oldest waiting
+  // message, whatever was highlighted before.
+  await channelRow('#benchmarks').click();
+  assert.equal(state.selectedTarget.name, '#benchmarks');
+  assert.equal(shown(), '#benchmarks:1');
+  assert.deepEqual(lastScroll(), { key: '#benchmarks:1', behavior: 'auto' });
+  assert.equal(h.window.location.hash, '#swarm=passkey-rollout&target=%23benchmarks');
+
+  // A direct-message row with a number does the same.
+  const dmRow = h.byId.get('dm-nav').querySelector('[data-nav-key="dm:codex↔raphael"]');
+  assert.equal(dmRow.querySelector('.attention-pill').textContent, '1');
+  assert.equal(dmRow.getAttribute('aria-label'), '@codex, 1 message waiting for your reply');
+  dmRow.focus();
+  await dmRow.click();
+  assert.equal(state.selectedTarget.kind, 'dm');
+  assert.equal(shown(), '@raphael:1');
+  assert.deepEqual(highlighted(), ['@raphael:1']);
+  assert.equal(h.document.activeElement.dataset.navKey, 'dm:codex↔raphael');
+
+  // A conversation without a number opens as before: at its latest message,
+  // with nothing highlighted and no scroll to a single message.
+  h.scrolledIntoView.length = 0;
+  await channelRow('#notes').click();
+  assert.equal(state.selectedTarget.name, '#notes');
+  assert.equal(shown(), null);
+  assert.deepEqual(highlighted(), []);
+  assert.deepEqual(h.scrolledIntoView, []);
+
+  // In the mobile navigation the row cannot keep the focus, because the
+  // navigation closes: the focus goes to the title of the conversation.
+  h.window.innerWidth = 500;
+  await h.window.ChorusUI.actions.toggleMobileNav(true);
+  channelRow('#passkeys').focus();
+  await channelRow('#passkeys').click();
+  assert.equal(state.mobileNavOpen, false);
+  assert.equal(shown(), '#passkeys:2');
+  assert.equal(h.document.activeElement, h.byId.get('active-title'));
+  await h.window.ChorusUI.actions.toggleMobileNav(true);
+  channelRow('#notes').focus();
+  await channelRow('#notes').click();
+  assert.equal(h.document.activeElement, h.byId.get('active-title'), 'a row without a number hands the focus over too');
+  await h.window.ChorusUI.actions.toggleMobileNav(true);
+  await channelRow('#passkeys').click();
+  h.window.innerWidth = 1280;
+
+  // Sending a message answers what was highlighted: the highlight is gone
+  // and the stream is at its latest message again.
+  const textarea = h.byId.get('send-text');
+  textarea.value = 'required, and yes: delete the handler';
+  await textarea.dispatch('input');
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  await h.flush();
+  assert.equal(h.posted.length, 1);
+  assert.equal(shown(), null);
+  assert.deepEqual(highlighted(), []);
 });
 
 test('read-only Plan split pane opens for pinned channels, closes on Escape, and clamps >28-line messages cleanly', async () => {

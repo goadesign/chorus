@@ -812,7 +812,7 @@
     if (els.streamEl) els.streamEl.dataset.targetSig = nextTargetSig;
 
     if (els.revealSelection && state.selectedMessage) {
-      revealSelectedMessage(els.streamEl, state);
+      revealSelectedMessage(els.streamEl, state, switchedTarget);
     } else {
       restoreScrollSnapshot(
         els.streamEl,
@@ -3151,16 +3151,18 @@
     scroller.scrollTop = snapshot.scrollTop;
   }
 
-  // revealSelectedMessage scrolls a target message into view when navigating
-  // from a parent-reply quote.
-  function revealSelectedMessage(root, state) {
+  // revealSelectedMessage scrolls the highlighted message to the middle of the
+  // stream. It glides there when the reader was already in this conversation,
+  // so the direction shows; when the conversation was just opened (opened) or
+  // the reader asked for reduced motion, the message is in place at once.
+  function revealSelectedMessage(root, state, opened) {
     if (!root || !state.selectedMessage) return;
     const key = `${state.selectedMessage.target}:${state.selectedMessage.seq}`;
     const node = [...root.querySelectorAll("[data-message-key]")]
       .find((item) => item.dataset.messageKey === key);
     if (node && typeof node.scrollIntoView === "function") {
       const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
-      node.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
+      node.scrollIntoView({ block: "center", behavior: reducedMotion || opened ? "auto" : "smooth" });
     }
   }
 

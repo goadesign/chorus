@@ -1174,6 +1174,14 @@ html, body {
   padding-inline: 10px;
 }
 
+/* The amber bar of a message that waits for a reply stays straight and the
+   text stays in place when the message is highlighted. */
+.message-row.is-unanswered.is-selected {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  padding-inline-start: 12px;
+}
+
 .message-main {
   flex: 1 1 auto;
   min-inline-size: 0;

@@ -510,7 +510,9 @@
 
   // computeAttention summarizes unanswered questions and direct messages
   // addressed to the person across channels and inboxes, excluding the person's
-  // own posts and active channel plan manifests.
+  // own posts and active channel plan manifests. byChannel and byDMPair list,
+  // per conversation, the messages that need a reply as { target, seq } from
+  // oldest to newest; the sidebar shows how many there are and opens them.
   function computeAttention(view, me) {
     const byChannel = new Map();
     const byDMPair = new Map();
@@ -530,7 +532,7 @@
           ownSeqs.add(m.seq);
         }
       }
-      let chUnanswered = 0;
+      const waiting = [];
       let newestUnansweredMs = 0;
       for (const m of ch.messages || []) {
         // A departure line (m.gone) is addressed to nobody.
@@ -543,12 +545,12 @@
         incoming.push({ target: ch.name, message: m });
         if (m.seq > lastMineSeq && messageAsksForReply(ch.name, m.text)) {
           unansweredKeys.add(key);
-          chUnanswered += 1;
+          waiting.push({ target: ch.name, seq: m.seq });
           newestUnansweredMs = Math.max(newestUnansweredMs, m.sent_at_ms);
         }
       }
-      if (chUnanswered > 0) {
-        byChannel.set(ch.name, { count: chUnanswered, newestMs: newestUnansweredMs });
+      if (waiting.length > 0) {
+        byChannel.set(ch.name, { waiting, newestMs: newestUnansweredMs });
       }
     }
 
@@ -572,20 +574,17 @@
           unansweredKeys.add(key);
           const [a, b] = m.sender <= ib.recipient ? [m.sender, ib.recipient] : [ib.recipient, m.sender];
           const pairKey = `${a}↔${b}`;
-          const prev = byDMPair.get(pairKey) || { count: 0, newestMs: 0, a, b };
-          byDMPair.set(pairKey, {
-            count: prev.count + 1,
-            newestMs: Math.max(prev.newestMs, m.sent_at_ms),
-            a,
-            b,
-          });
+          const entry = byDMPair.get(pairKey) || { waiting: [], newestMs: 0, a, b };
+          entry.waiting.push({ target: `@${ib.recipient}`, seq: m.seq });
+          entry.newestMs = Math.max(entry.newestMs, m.sent_at_ms);
+          byDMPair.set(pairKey, entry);
         }
       }
     }
 
     let unansweredTotal = 0;
-    for (const v of byChannel.values()) unansweredTotal += v.count;
-    for (const v of byDMPair.values()) unansweredTotal += v.count;
+    for (const v of byChannel.values()) unansweredTotal += v.waiting.length;
+    for (const v of byDMPair.values()) unansweredTotal += v.waiting.length;
     incoming.sort((a, b) => a.message.sent_at_ms - b.message.sent_at_ms || a.message.seq - b.message.seq);
     return { unansweredTotal, byChannel, byDMPair, incoming, unansweredKeys };
   }
@@ -870,24 +869,79 @@
     return true;
   }
 
+  // openTarget makes targetObj the open conversation without drawing it. It
+  // closes the mobile navigation, closes the plan when targetObj is not a
+  // channel, updates location.hash and, when the conversation changes, drops
+  // the highlighted message and the reply being written. It reports whether
+  // the conversation changed.
+  function openTarget(targetObj) {
+    const changed = !isSameTarget(state.selectedTarget, targetObj);
+    state.selectedTarget = targetObj;
+    state.mobileNavOpen = false;
+    if (targetObj.kind !== "channel") {
+      state.planOpen = false;
+    }
+    if (changed) {
+      state.selectedMessage = null;
+      state.replyTo = null;
+    }
+    writeHashState();
+    return changed;
+  }
+
+  // focusConversation moves the keyboard focus to the title of the open
+  // conversation. A row of the mobile navigation calls it after it opened a
+  // conversation: the navigation closes then and can no longer hold the focus.
+  function focusConversation() {
+    document.getElementById("active-title")?.focus?.({ preventScroll: true });
+  }
+
+  // replaceNavKeepingFocus swaps the rows of a sidebar list. When one of the
+  // old rows had the keyboard focus, the new row for the same conversation
+  // (data-nav-key) gets it, so a row stays focused through the redraw that
+  // its own activation causes and can be activated again.
+  function replaceNavKeepingFocus(nav, rows) {
+    const active = document.activeElement;
+    const navKey = active && nav.contains(active) ? active.dataset?.navKey : null;
+    nav.replaceChildren(...rows);
+    if (navKey) {
+      [...nav.querySelectorAll("[data-nav-key]")]
+        .find((row) => row.dataset.navKey === navKey)?.focus({ preventScroll: true });
+    }
+  }
+
+  // waitingLabel says how many messages wait for the person's reply, for the
+  // accessible name of a sidebar row and the tooltip of its number.
+  function waitingLabel(count) {
+    return `${count} ${count === 1 ? "message" : "messages"} waiting for your reply`;
+  }
+
   // actions exposes UI state transitions shared across sidebar, stream, and popovers.
   const actions = {
     // selectTarget switches the active conversation view and updates location.hash.
     selectTarget(targetObj) {
       if (!targetObj) return false;
-      const same = isSameTarget(state.selectedTarget, targetObj);
-      state.selectedTarget = targetObj;
-      state.mobileNavOpen = false;
-      if (targetObj.kind !== "channel") {
-        state.planOpen = false;
-      }
-      if (!same) {
-        state.selectedMessage = null;
-        state.replyTo = null;
-      }
-      writeHashState();
-      renderAll({ forceBottom: !same });
-      return !same;
+      const fromMobileNav = state.mobileNavOpen;
+      const changed = openTarget(targetObj);
+      renderAll({ forceBottom: changed });
+      if (fromMobileNav) focusConversation();
+      return changed;
+    },
+
+    // showWaitingMessage opens targetObj and highlights one of waiting, the
+    // messages in it that need the person's reply, oldest first. The first
+    // call shows the oldest. While one of them is highlighted, the next call
+    // shows the one after it, and the oldest again after the newest.
+    showWaitingMessage(targetObj, waiting) {
+      const shown = state.selectedMessage;
+      const at = shown
+        ? waiting.findIndex((w) => w.target === shown.target && w.seq === shown.seq)
+        : -1;
+      const next = waiting[(at + 1) % waiting.length];
+      const fromMobileNav = state.mobileNavOpen;
+      openTarget(targetObj);
+      actions.revealMessage(next.target, next.seq);
+      if (fromMobileNav) focusConversation();
     },
 
     // togglePlan opens or closes the channel Plan split pane (or compact/mobile sheet)
@@ -1189,19 +1243,24 @@
       if (!showChannels) {
         primaryNav.replaceChildren();
       } else {
-        primaryNav.replaceChildren(...channels.map((ch) => {
+        replaceNavKeepingFocus(primaryNav, channels.map((ch) => {
           const isActive = state.selectedTarget?.kind === "channel" && state.selectedTarget.name === ch.name;
-          const chAttn = attention.byChannel.get(ch.name)?.count || 0;
+          const waiting = attention.byChannel.get(ch.name)?.waiting || [];
+          const chAttn = waiting.length;
+          const target = { kind: "channel", name: ch.name };
           return el("button", {
             type: "button",
             className: `nav-item${isActive ? " active" : ""}${chAttn > 0 ? " has-attention" : ""}`,
             dataset: { navKey: `channel:${ch.name}` },
-            onClick: () => actions.selectTarget({ kind: "channel", name: ch.name }),
+            "aria-label": chAttn > 0 ? `${ch.name}, ${waitingLabel(chAttn)}` : null,
+            onClick: () => (chAttn > 0
+              ? actions.showWaitingMessage(target, waiting)
+              : actions.selectTarget(target)),
           },
           svgIcon("hash", "icon icon-sm nav-icon"),
           el("span", { className: "nav-label" }, ch.name.replace(/^#/, "")),
           chAttn > 0
-            ? el("span", { className: "attention-pill", "aria-label": `${chAttn} needs reply` }, String(chAttn))
+            ? el("span", { className: "attention-pill", "aria-hidden": "true", title: waitingLabel(chAttn) }, String(chAttn))
             : null);
         }));
       }
@@ -1247,9 +1306,11 @@
     if (dmSection && dmNav) {
       dmSection.hidden = displayPairs.length === 0;
       if (displayPairs.length > 0) {
-        dmNav.replaceChildren(...displayPairs.map((pair) => {
+        replaceNavKeepingFocus(dmNav, displayPairs.map((pair) => {
           const isActive = state.selectedTarget?.kind === "dm" && state.selectedTarget.pairKey === pair.pairKey;
-          const dmAttn = attention.byDMPair.get(pair.pairKey)?.count || 0;
+          const waiting = attention.byDMPair.get(pair.pairKey)?.waiting || [];
+          const dmAttn = waiting.length;
+          const target = { kind: "dm", pairKey: pair.pairKey, a: pair.a, b: pair.b };
           const label = pair.a.toLowerCase() === meLower
             ? `@${pair.b}`
             : pair.b.toLowerCase() === meLower
@@ -1259,10 +1320,15 @@
             type: "button",
             className: `nav-item dm-nav-item${isActive ? " active" : ""}${dmAttn > 0 ? " has-attention" : ""}`,
             dataset: { navKey: `dm:${pair.pairKey}` },
-            onClick: () => actions.selectTarget({ kind: "dm", pairKey: pair.pairKey, a: pair.a, b: pair.b }),
+            "aria-label": dmAttn > 0 ? `${label}, ${waitingLabel(dmAttn)}` : null,
+            onClick: () => (dmAttn > 0
+              ? actions.showWaitingMessage(target, waiting)
+              : actions.selectTarget(target)),
           },
           el("span", { className: "nav-label", title: label }, label),
-          dmAttn > 0 ? el("span", { className: "attention-pill" }, String(dmAttn)) : null);
+          dmAttn > 0
+            ? el("span", { className: "attention-pill", "aria-hidden": "true", title: waitingLabel(dmAttn) }, String(dmAttn))
+            : null);
         }));
       }
     }
@@ -1953,6 +2019,9 @@
         updateCharCounter(textInput);
         window.ChorusMention?.refresh();
         state.replyTo = null;
+        // The person has answered; the message they were shown is no longer
+        // the place to look.
+        state.selectedMessage = null;
         state.pinnedToBottom = true;
         state.hasNewBelow = false;
         if (to.startsWith("@") && state.selectedTarget?.kind === "dm") {
