@@ -631,3 +631,27 @@ func TestDepartureWakesTheSenderOfAnUnreadReply(t *testing.T) {
 	assert.Equal(t, "#arch#4 ! api expired (last seen 2m ago; not reachable)", db.call("read", onlyAddressed))
 	assert.Equal(t, "none", lead.call("read", onlyAddressed))
 }
+
+// TestDepartureWakesTheSenderOfAReplyStoredByAnOlderServer covers the same
+// wait across an upgrade: the unread reply was stored by a server that did not
+// yet save whom a reply answers, and the message it answers is still retained.
+func TestDepartureWakesTheSenderOfAReplyStoredByAnOlderServer(t *testing.T) {
+	c := newTestCluster(t, 1, []chorus.Option{chorus.WithOnlineWindow(2 * time.Minute)})
+	storeAsAnOlderServer(c)
+	const swarm = "older-unread-reply"
+	db := c.newAgent(0, swarm, "db")
+	api := c.newAgent(0, swarm, "api")
+	db.call("join", map[string]any{"channels": []string{"#arch"}})
+	api.call("join", map[string]any{"channels": []string{"#arch"}})
+	api.send("#arch", "which port does staging use?", 0)
+	db.call("read", map[string]any{})
+	db.send("#arch", "8443", 1)
+
+	onlyAddressed := map[string]any{"mentions_only": true}
+	c.advanceClock(90 * time.Second)
+	db.call("read", onlyAddressed)
+	c.advanceClock(60 * time.Second)
+	c.replicas[0].svc.CheckDepartures(context.Background())
+
+	assert.Equal(t, "#arch#3 ! api expired (last seen 2m ago; not reachable)", db.call("read", onlyAddressed))
+}

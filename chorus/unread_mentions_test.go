@@ -1,17 +1,32 @@
 package chorus_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/goadesign/chorus/chorus"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// olderServer rewrites the Redis commands of a test cluster so that every
+// message is stored the way a server older than messageEvent.ReplyToSender
+// stored it: without the handle a reply answers.
+type olderServer struct {
+	// rewrites counts the stored values the hook changed, so a test can
+	// check that its replies really were stored in the older form.
+	rewrites atomic.Int64
+}
+
+// savedReplySender matches the field a current server adds to a stored reply.
+var savedReplySender = regexp.MustCompile(`,"reply_to_sender":"[^"]*"`)
 
 // TestUnreadMentionsAndDepartedMembersAreVisible follows a lead that addresses
 // four members who then stop reading: one stays present and is mentioned once,
@@ -202,46 +217,58 @@ func TestUnreadMentionsCountOnlyWhatAMemberCanBeWaitingOn(t *testing.T) {
 // itself is no longer retained: the pin keeps its author, as it does for the
 // wake.
 func TestReplyToTrimmedPinIsAnUnreadMention(t *testing.T) {
-	c := newTestCluster(t, 1, []chorus.Option{chorus.WithStreamMaxLen(5)})
-	const swarm = "trimmed-pin"
-	lead := c.newAgent(0, swarm, "lead")
-	api := c.newAgent(0, swarm, "api")
-	arch := map[string]any{"channels": []string{"#arch"}}
-	lead.call("join", arch)
-	api.call("join", arch)
-	lead.call("send", map[string]any{"to": "#arch", "text": "Goal: ship the migration", "pin": true})
-	for i := range 5 {
-		api.send("#arch", fmt.Sprintf("progress %d", i+1), 0)
-	}
-	api.send("#arch", "the first part is done", 1)
+	for _, form := range []string{"current", "older server"} {
+		t.Run(form, func(t *testing.T) {
+			c := newTestCluster(t, 1, []chorus.Option{chorus.WithStreamMaxLen(5)})
+			if form == "older server" {
+				storeAsAnOlderServer(c)
+			}
+			const swarm = "trimmed-pin"
+			lead := c.newAgent(0, swarm, "lead")
+			api := c.newAgent(0, swarm, "api")
+			arch := map[string]any{"channels": []string{"#arch"}}
+			lead.call("join", arch)
+			api.call("join", arch)
+			lead.call("send", map[string]any{"to": "#arch", "text": "Goal: ship the migration", "pin": true})
+			for i := range 5 {
+				api.send("#arch", fmt.Sprintf("progress %d", i+1), 0)
+			}
+			api.send("#arch", "the first part is done", 1)
 
-	doc, _ := getView(t, c.replicas[0].httpServer.URL, swarm, "", 0, http.StatusOK)
-	require.Len(t, doc.Channels, 1)
-	require.Equal(t, 3, doc.Channels[0].Messages[0].Seq, "the pinned message #arch#1 must be trimmed")
-	assert.Contains(t, api.call("who", map[string]any{}), "\n@lead [1 unread mention, 0s ago]\n")
+			doc, _ := getView(t, c.replicas[0].httpServer.URL, swarm, "", 0, http.StatusOK)
+			require.Len(t, doc.Channels, 1)
+			require.Equal(t, 3, doc.Channels[0].Messages[0].Seq, "the pinned message #arch#1 must be trimmed")
+			assert.Contains(t, api.call("who", map[string]any{}), "\n@lead [1 unread mention, 0s ago]\n")
+		})
+	}
 }
 
 // TestReplyStaysAnUnreadMentionAfterTheMessageItAnswersIsTrimmed covers a
 // reply that does not spell the handle it answers. The reply is addressed to
 // the sender of the message it answers, and stays so once that earlier
 // message is trimmed from the channel: who, the view, and the member's own
-// read must still agree that it is waiting.
+// read must still agree that it is waiting. A later reply that an older server
+// stored, whose addressee is looked up among the retained messages, must not
+// cost the first reply the addressee it saved.
 func TestReplyStaysAnUnreadMentionAfterTheMessageItAnswersIsTrimmed(t *testing.T) {
 	c := newTestCluster(t, 1, []chorus.Option{chorus.WithStreamMaxLen(2)})
 	const swarm = "trimmed-question"
 	lead := c.newAgent(0, swarm, "lead")
+	db := c.newAgent(0, swarm, "db")
 	api := c.newAgent(0, swarm, "api")
-	arch := map[string]any{"channels": []string{"#arch"}}
-	lead.call("join", arch)
-	api.call("join", arch)
+	for _, a := range []*emulatedAgent{lead, db, api} {
+		a.call("join", map[string]any{"channels": []string{"#arch"}})
+	}
 	api.send("#arch", "which table first?", 0)
 	lead.send("#arch", "users first", 1)
-	lead.send("#arch", "the staging database is back", 0)
+	storeAsAnOlderServer(c)
+	db.send("#arch", "agreed", 2)
 
 	doc, _ := getView(t, c.replicas[0].httpServer.URL, swarm, "", 0, http.StatusOK)
 	require.Len(t, doc.Channels, 1)
 	require.Equal(t, 2, doc.Channels[0].Messages[0].Seq, "the question #arch#1 must be trimmed")
-	assert.Contains(t, lead.call("who", map[string]any{}), "\n@api [1 unread mention, 0s ago]\n")
+	assert.Contains(t, db.call("who", map[string]any{}),
+		"\n@api [1 unread mention, 0s ago]\n@db\n@lead [1 unread mention, 0s ago]\n")
 	for _, a := range doc.Agents {
 		if a.Handle == "api" {
 			assert.Equal(t, 1, a.UnreadMentions)
@@ -249,7 +276,8 @@ func TestReplyStaysAnUnreadMentionAfterTheMessageItAnswersIsTrimmed(t *testing.T
 			assert.Equal(t, doc.Channels[0].Messages[0].SentAtMs, *a.OldestUnreadMentionMs)
 		}
 	}
-	assert.Contains(t, api.call("read", map[string]any{"mentions_only": true}), "#arch#2↩#1 @lead: users first")
+	assert.Equal(t, "#arch#2↩#1 @lead: users first\n#arch#3↩#2 @db: agreed",
+		api.call("read", map[string]any{"mentions_only": true}))
 }
 
 // TestUnreadMentionsNeverCountAMessageTheMemberCannotRead registers two
@@ -272,4 +300,79 @@ func TestUnreadMentionsNeverCountAMessageTheMemberCannotRead(t *testing.T) {
 	who := lead.call("who", map[string]any{})
 	assert.Contains(t, who, "\n@API\n@api\n@lead [1 unread mention, 0s ago]\n")
 	assert.Equal(t, "none", lower.call("read", map[string]any{"mentions_only": true}))
+}
+
+// TestRepliesStoredByAnOlderServerStillCount covers the unread backlog a
+// swarm carries across an upgrade. Two members answered a question without
+// spelling its author's handle, and the server that stored the replies did not
+// yet save whom a reply answers. The question is still retained, so who, the
+// view and the member's own read must agree that both replies are waiting.
+func TestRepliesStoredByAnOlderServerStillCount(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	older := storeAsAnOlderServer(c)
+	const swarm = "older-replies"
+	lead := c.newAgent(0, swarm, "lead")
+	db := c.newAgent(0, swarm, "db")
+	api := c.newAgent(0, swarm, "api")
+	for _, a := range []*emulatedAgent{lead, db, api} {
+		a.call("join", map[string]any{"channels": []string{"#arch"}})
+	}
+	api.send("#arch", "which port does staging use?", 0)
+	lead.send("#arch", "8443", 1)
+	db.send("#arch", "and the firewall needs a rule", 1)
+	require.EqualValues(t, 2, older.rewrites.Load(), "both replies must be stored in the older form")
+
+	assert.Contains(t, lead.call("who", map[string]any{}), "\n@api [2 unread mentions, oldest 0s ago]\n")
+	doc, _ := getView(t, c.replicas[0].httpServer.URL, swarm, "", 0, http.StatusOK)
+	for _, a := range doc.Agents {
+		if a.Handle == "api" {
+			assert.Equal(t, 2, a.UnreadMentions)
+		}
+	}
+	assert.Equal(t,
+		"#arch#2↩#1 @lead: 8443\n#arch#3↩#1 @db: and the firewall needs a rule",
+		api.call("read", map[string]any{"mentions_only": true}))
+}
+
+// storeAsAnOlderServer makes c store messages as olderServer describes, from
+// now on.
+func storeAsAnOlderServer(c *testCluster) *olderServer {
+	older := &olderServer{}
+	c.rdb.AddHook(older)
+	return older
+}
+
+// DialHook leaves connection setup unchanged.
+func (o *olderServer) DialHook(next redis.DialHook) redis.DialHook {
+	return next
+}
+
+// ProcessPipelineHook leaves pipelined commands unchanged.
+func (o *olderServer) ProcessPipelineHook(
+	next redis.ProcessPipelineHook,
+) redis.ProcessPipelineHook {
+	return next
+}
+
+// ProcessHook removes the saved reply sender from every argument that holds a
+// stored message.
+func (o *olderServer) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		args := cmd.Args()
+		for i, arg := range args {
+			switch value := arg.(type) {
+			case string:
+				if older := savedReplySender.ReplaceAllString(value, ""); older != value {
+					args[i] = older
+					o.rewrites.Add(1)
+				}
+			case []byte:
+				if older := savedReplySender.ReplaceAll(value, nil); len(older) != len(value) {
+					args[i] = older
+					o.rewrites.Add(1)
+				}
+			}
+		}
+		return next(ctx, cmd)
+	}
 }

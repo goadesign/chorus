@@ -439,7 +439,7 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle) (*genview.Swar
 		if err != nil {
 			return nil, err
 		}
-		msgs, err := storedMessages(events)
+		msgs, err := channelMessages(events, snap[pinMapKey(name)])
 		if err != nil {
 			return nil, err
 		}

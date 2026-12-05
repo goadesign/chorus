@@ -466,7 +466,7 @@ func (s *swarmHandle) directory(ctx context.Context, caller string) (string, err
 		if err != nil {
 			return "", err
 		}
-		msgs, err := storedMessages(events)
+		msgs, err := channelMessages(events, snap[pinMapKey(channel)])
 		if err != nil {
 			return "", err
 		}
@@ -885,11 +885,16 @@ func (s *swarmHandle) appendDeparture(ctx context.Context, handle, channel, gone
 	// read is the last message of channel that handle read.
 	rawRead, _ := s.state.Get(cursorMapKey(handle, channel))
 	read := parseSeq(rawRead)
+	rawPin, _ := s.state.Get(pinMapKey(channel))
 	var pin messageEvent
-	if rawPin, _ := s.state.Get(pinMapKey(channel)); rawPin != "" {
+	if rawPin != "" {
 		if err := json.Unmarshal([]byte(rawPin), &pin); err != nil {
 			return fmt.Errorf("decode pin of %s: %w", channel, err)
 		}
+	}
+	msgs, err := channelMessages(events, rawPin)
+	if err != nil {
+		return err
 	}
 	// announced is the sequence number of handle's latest departure line, and
 	// since reports whether handle sent or was addressed by a later message.
@@ -898,11 +903,7 @@ func (s *swarmHandle) appendDeparture(ctx context.Context, handle, channel, gone
 	var announced, own int
 	var since bool
 	var wake []string
-	for _, ev := range events {
-		var msg messageEvent
-		if err := json.Unmarshal(ev.Payload(), &msg); err != nil {
-			return fmt.Errorf("decode message event %s in %s: %w", ev.ID(), channel, err)
-		}
+	for _, msg := range msgs {
 		switch {
 		case msg.Gone != "":
 			if msg.Sender == handle {

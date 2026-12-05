@@ -727,6 +727,42 @@ func storedMessages(events []streaming.SnapshotEvent) ([]storedMessage, error) {
 	return msgs, nil
 }
 
+// channelMessages decodes the retained messages of one channel, oldest first,
+// like storedMessages, and completes the replies among them that were stored
+// without ReplyToSender, which a server older than that field wrote. It looks
+// the answered message up among the retained messages and, for a pinned
+// message that was trimmed, in rawPin, the channel's stored pin, as
+// publication does now. A reply to a departure line, or to a message that is
+// neither retained nor pinned, stays addressed to nobody. This lookup can be
+// deleted once no channel can still hold a reply from such a server.
+func channelMessages(events []streaming.SnapshotEvent, rawPin string) ([]storedMessage, error) {
+	msgs, err := storedMessages(events)
+	if err != nil {
+		return nil, err
+	}
+	incomplete := func(m storedMessage) bool { return m.ReplyTo > 0 && m.ReplyToSender == "" }
+	if !slices.ContainsFunc(msgs, incomplete) {
+		return msgs, nil
+	}
+	senders := make(map[int]string, len(msgs))
+	if rawPin != "" {
+		var pin messageEvent
+		// An unreadable pin names no author, as for join and the dashboard.
+		if err := json.Unmarshal([]byte(rawPin), &pin); err == nil {
+			senders[pin.Seq] = pin.Sender
+		}
+	}
+	for i := range msgs {
+		if incomplete(msgs[i]) {
+			msgs[i].ReplyToSender = senders[msgs[i].ReplyTo]
+		}
+		if msgs[i].Gone == "" {
+			senders[msgs[i].Seq] = msgs[i].Sender
+		}
+	}
+	return msgs, nil
+}
+
 // formatDeltaLines returns messages after the read position through the
 // published head, skipping the agent's own messages while advancing over them.
 // Departure lines about the agent share the service's account of its absence
