@@ -236,9 +236,16 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 			retrySignal = nil
 		case <-presence:
 			check := d.managedTerminalCheck()
+			var unattached []Terminal
 			for address, term := range terminals {
+				orphan := hasUnattachedProcessIdentity(term)
+				if orphan {
+					unattached = append(unattached, term)
+				}
 				if !d.tracked(term) {
-					d.prune(ctx, term)
+					if !orphan {
+						d.prune(ctx, term)
+					}
 					delete(terminals, address)
 					delete(d.wakes, address)
 					if attempt := inFlight[address]; attempt != nil {
@@ -247,11 +254,9 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 					}
 					continue
 				}
-				if hasUnattachedProcessIdentity(term) {
-					d.prune(ctx, term)
-				}
 				d.touch(ctx, term, check)
 			}
+			d.pruneUnattached(ctx, unattached)
 			d.watchSwarms(ctx, &workers, terminals, swarms, changed)
 		case <-changed:
 		}
@@ -291,15 +296,19 @@ func (d *driver) applyUpdate(ctx context.Context, terminals map[string]Terminal,
 		clear(terminals)
 	}
 	check := d.managedTerminalCheck()
+	var unattached []Terminal
 	for _, term := range update.Terminals {
+		orphan := hasUnattachedProcessIdentity(term)
+		if orphan {
+			unattached = append(unattached, term)
+		}
 		if !d.tracked(term) {
-			d.prune(ctx, term)
+			if !orphan {
+				d.prune(ctx, term)
+			}
 			delete(terminals, term.Address)
 			delete(d.wakes, term.Address)
 			continue
-		}
-		if hasUnattachedProcessIdentity(term) {
-			d.prune(ctx, term)
 		}
 		old, existed := terminals[term.Address]
 		terminals[term.Address] = term
@@ -318,6 +327,7 @@ func (d *driver) applyUpdate(ctx context.Context, terminals map[string]Terminal,
 			}
 		}
 	}
+	d.pruneUnattached(ctx, unattached)
 }
 
 // watchSwarms subscribes once per represented swarm and cancels subscriptions
@@ -494,6 +504,22 @@ func (d *driver) prune(ctx context.Context, term Terminal) {
 	ctx, cancel := context.WithTimeout(ctx, activityTimeout)
 	defer cancel()
 	recordFailure(ctx, "release_binding", d.bindings.prune(ctx, term))
+}
+
+// pruneUnattached removes rollback residue after sending the pass's presence
+// refreshes. All leftover labels share the existing Herdr operation deadline.
+func (d *driver) pruneUnattached(ctx context.Context, terminals []Terminal) {
+	if len(terminals) == 0 || d.bindings == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, d.bindings.changeTimeout)
+	defer cancel()
+	for _, term := range terminals {
+		if ctx.Err() != nil {
+			return
+		}
+		recordFailure(ctx, "release_binding", d.bindings.prune(ctx, term))
+	}
 }
 
 // roleRunning treats a live terminal with unreported foreground as running.

@@ -192,6 +192,63 @@ func TestDriverRemovesStaleProcessIdentity(t *testing.T) {
 	}
 }
 
+// TestDriverRefreshesBeforeCleaningUpStaleIdentities stalls a rollback
+// cleanup read. Both panes still get their refresh and the next orphan cannot
+// spend another deadline in the same snapshot or tick.
+func TestDriverRefreshesBeforeCleaningUpStaleIdentities(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	first := runningBindingTerminal("t1", 11, "agent")
+	first.Labels = map[string]string{swarmLabel: "work", handleLabel: "api", boundLabel: "11", processIdentityLabel: "51:old"}
+	second := runningBindingTerminal("t2", 22, "agent")
+	second.Labels = map[string]string{swarmLabel: "work", handleLabel: "db", boundLabel: "22", processIdentityLabel: "52:old"}
+	removedBinding := runningBindingTerminal("t3", 33, "agent")
+	removedBinding.Labels = map[string]string{processIdentityLabel: "53:old"}
+	bus := &testBus{touches: make(chan string, 2)}
+	lookups := make(chan orphanLookup, 4)
+	inventory := &stalledOrphanReads{
+		bindingTerminals: bindingTerminals{"t1": first, "t2": second, "t3": removedBinding},
+		touches:          bus.touches,
+		entered:          lookups,
+	}
+	bindings := NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string { return "start" })
+	bindings.changeTimeout = 20 * time.Millisecond
+	updates := make(chan Update, 1)
+	d := &driver{hc: &testHC{updates: updates}, bus: bus, bindings: bindings, wakes: make(map[string]delivery)}
+	ticks := make(chan time.Time)
+	done := make(chan error, 1)
+	go func() { done <- d.runSession(ctx, ticks) }()
+	t.Cleanup(func() {
+		cancel()
+		assert.ErrorIs(t, <-done, context.Canceled)
+	})
+	updates <- Update{Snapshot: true, Terminals: []Terminal{removedBinding, first, second}}
+	for _, pass := range []string{"snapshot", "tick"} {
+		if pass == "tick" {
+			select {
+			case ticks <- time.Now():
+			case <-ctx.Done():
+				t.Fatal("the cleanup stalled the next driver tick")
+			}
+		}
+		select {
+		case lookup := <-lookups:
+			assert.Equal(t, 2, lookup.refreshed, pass)
+			assert.LessOrEqual(t, lookup.wait, bindings.changeTimeout, pass)
+		case <-ctx.Done():
+			t.Fatal("the driver did not attempt rollback cleanup")
+		}
+		for range 2 {
+			select {
+			case <-bus.touches:
+			case <-ctx.Done():
+				t.Fatalf("%s did not refresh both panes", pass)
+			}
+		}
+	}
+	assert.Empty(t, lookups, "one stalled orphan used the pass's entire cleanup deadline")
+}
+
 // TestDriverSharesTerminalObservation ensures several expired registrations
 // in a pass use one Herdr list, even when that list fails.
 func TestDriverSharesTerminalObservation(t *testing.T) {
@@ -485,6 +542,26 @@ func (b *testBus) TouchManagedAgent(ctx context.Context, swarm, handle string, c
 type unavailableBindingInventory struct {
 	bindingTerminals
 	lists atomic.Int32
+}
+
+// orphanLookup observes the work that reached the driver before a label read.
+type orphanLookup struct {
+	refreshed int
+	wait      time.Duration
+}
+
+// stalledOrphanReads stops a label lookup until its own context expires.
+type stalledOrphanReads struct {
+	bindingTerminals
+	touches <-chan string
+	entered chan<- orphanLookup
+}
+
+func (i *stalledOrphanReads) Terminal(ctx context.Context, _ string) (Terminal, bool, error) {
+	deadline, _ := ctx.Deadline()
+	i.entered <- orphanLookup{refreshed: len(i.touches), wait: time.Until(deadline)}
+	<-ctx.Done()
+	return Terminal{}, false, ctx.Err()
 }
 
 func (i *unavailableBindingInventory) Terminals(context.Context, bool) ([]Terminal, error) {
