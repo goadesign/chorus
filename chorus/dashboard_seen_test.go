@@ -120,6 +120,79 @@ func TestDashboardSeenScopesPositionsToViewerAndConversation(t *testing.T) {
 	assert.Equal(t, remaining, final, "the later request cannot lower a saved position")
 }
 
+// TestDashboardSeenDistinguishesHumanHandleSpellings checks channel authors
+// and reply recipients by their registered handles. Text mentions still
+// address both spellings.
+func TestDashboardSeenDistinguishesHumanHandleSpellings(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm, channel = "seen-human-case", "#review"
+	base := c.replicas[0].httpServer.URL
+	lead := c.newAgent(0, swarm, "lead")
+	lead.call("join", map[string]any{"channels": []string{channel}})
+	broadcast := postLocalMessage(t, base, swarm, "maria", "human", channel, "@all results are in", "")
+	upperPost := postLocalMessage(t, base, swarm, "Maria", "human", channel, "The next topic", "")
+	lead.send(channel, "Reply to the next topic", upperPost.Seq)
+	mention := lead.send(channel, "@mArIa the figures are ready", 0)
+
+	lower, lowerETag := scopedDashboardView(t, base, swarm, "maria", "", http.StatusOK)
+	require.Len(t, lower.Conversations, 1)
+	assert.Equal(t, 1, lower.Conversations[0].Count, "only the written mention is addressed to maria")
+	assert.Equal(t, mention.seq, lower.Conversations[0].OldestSeq)
+	upper, _ := scopedDashboardView(t, base, swarm, "Maria", "", http.StatusOK)
+	require.Len(t, upper.Conversations, 1)
+	assert.Equal(t, 3, upper.Conversations[0].Count, "Maria receives the broadcast, exact reply and written mention")
+	assert.Equal(t, broadcast.Seq, upper.Conversations[0].OldestSeq)
+
+	acknowledgeDashboard(t, base, swarm, "Maria", upper.Conversations[0].Position, http.StatusNoContent)
+	scopedDashboardView(t, base, swarm, "maria", lowerETag, http.StatusNotModified)
+	seen, _ := scopedDashboardView(t, base, swarm, "Maria", "", http.StatusOK)
+	assert.Empty(t, seen.Conversations)
+}
+
+// TestDashboardSeenAllowsInactiveAgentHandles verifies that a person can see
+// and acknowledge a conversation before posting under a now-available name.
+func TestDashboardSeenAllowsInactiveAgentHandles(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		leave bool
+	}{
+		{name: "left", leave: true},
+		{name: "expired"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestCluster(t, 1, []chorus.Option{chorus.WithOnlineWindow(2 * time.Minute)})
+			const swarm, viewer, channel = "seen-former-agent", "you", "#review"
+			base := c.replicas[0].httpServer.URL
+			lead := c.newAgent(0, swarm, "lead")
+			previous := c.newAgent(0, swarm, viewer)
+			join := map[string]any{"channels": []string{channel}}
+			lead.call("join", join)
+			previous.call("join", join)
+			lead.send(channel, "@all progress update", 0)
+			if tc.leave {
+				previous.call("leave", join)
+			} else {
+				c.advanceClock(90 * time.Second)
+				lead.call("read", nil)
+				c.advanceClock(90 * time.Second)
+			}
+			witness, _ := scopedDashboardView(t, base, swarm, "witness", "", http.StatusOK)
+			require.Len(t, witness.Conversations, 1)
+
+			t.Run("view", func(t *testing.T) {
+				view, _ := scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
+				require.Len(t, view.Conversations, 1)
+				assert.Equal(t, 1, view.Conversations[0].Count)
+			})
+			t.Run("acknowledge", func(t *testing.T) {
+				acknowledgeDashboard(t, base, swarm, viewer, witness.Conversations[0].Position, http.StatusNoContent)
+				view, _ := scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
+				assert.Empty(t, view.Conversations)
+			})
+		})
+	}
+}
+
 // TestDashboardSeenUpdatesAnAlreadyWaitingReplica checks that a dashboard
 // acknowledgement releases a conditional poll and leaves agent wakes intact.
 func TestDashboardSeenUpdatesAnAlreadyWaitingReplica(t *testing.T) {

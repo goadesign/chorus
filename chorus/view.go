@@ -268,7 +268,7 @@ func emptyView(swarm string, viewer *string) (*genview.SwarmView, error) {
 		Channels: []*genview.Channel{},
 		Inboxes:  []*genview.Inbox{},
 	}
-	if viewer != nil && validateDashboardViewer(nil, *viewer) == nil {
+	if viewer != nil && !strings.EqualFold(*viewer, "all") {
 		res.Attention = &genview.DashboardAttention{Viewer: *viewer, Conversations: []*genview.ConversationAttention{}}
 	}
 	etag, err := viewETag(res)
@@ -399,11 +399,11 @@ func (v *viewService) openBoundSwarm(ctx context.Context, name string) (*swarmHa
 func (v *viewService) build(ctx context.Context, sw *swarmHandle, viewer *string) (*genview.SwarmView, error) {
 	snap := sw.state.Map()
 	now := sw.clock()
-	var attention []attentionCandidate
+	var attention *genview.DashboardAttention
 	// A browser can only resolve the person's handle once it has the roster.
 	// Always return that roster, even if the requested handle is unavailable.
-	if viewer != nil && validateDashboardViewer(snap, *viewer) != nil {
-		viewer = nil
+	if viewer != nil && !strings.EqualFold(*viewer, "all") && !sw.dashboardViewerClaimed(snap, *viewer, now) {
+		attention = &genview.DashboardAttention{Viewer: *viewer, Conversations: []*genview.ConversationAttention{}}
 	}
 
 	// Phase 1: present participants with their subscriptions, and the agents
@@ -447,10 +447,9 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle, viewer *string
 		departed = append(departed, d)
 	}
 
-	// Phase 2: channels with pins, member read positions, and history. A
-	// channel's messages are decoded once: for its history, and to count what
-	// each agent, present or departed, has been addressed with there and has
-	// not read.
+	// Phase 2: channels with pins, member read positions, and history. The
+	// decoded messages also supply unread counts for agents and unseen counts
+	// for the dashboard viewer.
 	readers := sw.mentionReaders(snap, slices.Concat(present, gone))
 	backlogs := make(map[string]mentionBacklog)
 	channels := []*genview.Channel{}
@@ -470,10 +469,10 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle, viewer *string
 		channel := viewChannel(snap, subsByAgent, name, topic, msgs, undecoded)
 		addUnreadMentions(backlogs, msgs, channel.HeadSeq, readers[name])
 		channels = append(channels, channel)
-		if viewer != nil && len(msgs) > 0 {
-			candidate := channelAttention(*viewer, events[0].StreamGeneration(), channel, msgs)
-			if len(candidate.addressed) > 0 {
-				attention = append(attention, candidate)
+		if attention != nil && len(msgs) > 0 {
+			conversation := channelAttention(ctx, snap, attention.Viewer, events[0].StreamGeneration(), channel, msgs)
+			if conversation != nil {
+				attention.Conversations = append(attention.Conversations, conversation)
 			}
 		}
 	}
@@ -515,8 +514,9 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle, viewer *string
 		}
 		msgs := viewMessages(stored)
 		head := parseSeq(snap[headMapKey(target)])
-		if viewer != nil && r == *viewer {
-			attention = appendInboxAttention(attention, *viewer, target, events[0].StreamGeneration(), head, stored)
+		if attention != nil && r == attention.Viewer {
+			attention.Conversations = appendInboxAttention(
+				ctx, snap, attention.Conversations, r, target, events[0].StreamGeneration(), head, stored)
 		}
 		read := parseSeq(snap[cursorMapKey(r, target)])
 		inboxes = append(inboxes, &genview.Inbox{
@@ -528,16 +528,22 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle, viewer *string
 		})
 	}
 	slices.SortFunc(inboxes, func(a, b *genview.Inbox) int { return strings.Compare(a.Recipient, b.Recipient) })
+	if attention != nil {
+		slices.SortFunc(attention.Conversations, func(a, b *genview.ConversationAttention) int {
+			if order := strings.Compare(a.Position.Source, b.Position.Source); order != 0 || a.Position.Peer == nil {
+				return order
+			}
+			return strings.Compare(*a.Position.Peer, *b.Position.Peer)
+		})
+	}
 
 	res := &genview.SwarmView{
-		Swarm:    sw.name,
-		Agents:   agents,
-		Departed: departed,
-		Channels: channels,
-		Inboxes:  inboxes,
-	}
-	if viewer != nil {
-		res.Attention = dashboardAttention(ctx, snap, *viewer, attention)
+		Swarm:     sw.name,
+		Agents:    agents,
+		Departed:  departed,
+		Channels:  channels,
+		Inboxes:   inboxes,
+		Attention: attention,
 	}
 	etag, err := viewETag(res)
 	if err != nil {

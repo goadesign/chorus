@@ -234,8 +234,13 @@ func acquireLease(ctx context.Context, rdb *redis.Client, name string) (context.
 // and the sender of the message it replies to. Handles are compared without
 // regard to letter case.
 func addressed(mentions []string, replyToSender, handle string) bool {
-	return strings.EqualFold(replyToSender, handle) ||
-		slices.Contains(mentions, strings.ToLower(handle)) || slices.Contains(mentions, "all")
+	return strings.EqualFold(replyToSender, handle) || mentionsHandle(mentions, handle)
+}
+
+// mentionsHandle matches a typed mention against a handle, including @all.
+// The text parser supplies mentions in lowercase.
+func mentionsHandle(mentions []string, handle string) bool {
+	return slices.Contains(mentions, strings.ToLower(handle)) || slices.Contains(mentions, "all")
 }
 
 // addUnreadMentions adds to backlogs (keyed by handle) the messages of one
