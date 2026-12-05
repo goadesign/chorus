@@ -175,6 +175,40 @@ wait
 	}
 }
 
+// TestHCCancelledWriteReturnsContextError fills the helper's input pipe while
+// its process is still starting and checks what the caller can classify.
+func TestHCCancelledWriteReturnsContextError(t *testing.T) {
+	root := t.TempDir()
+	program, started := filepath.Join(root, "hc"), filepath.Join(root, "started")
+	const script = `#!/bin/sh
+: > "$CHORUS_TEST_HC_STARTED"
+exec /bin/sleep 3
+`
+	t.Setenv("CHORUS_TEST_HC_STARTED", started)
+	require.NoError(t, os.WriteFile(program, []byte(script), 0o755))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var submitted bool
+	var writeErr error
+	done := make(chan struct{})
+	go func() {
+		submitted, writeErr = (hcConnect{binary: program}).exchange(ctx, "terminal.list", strings.Repeat("x", 1<<20), nil)
+		close(done)
+	}()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	}, time.Second, 5*time.Millisecond, "the helper must start without reading its input")
+	cancel()
+	select {
+	case <-done:
+		assert.False(t, submitted)
+		assert.ErrorIs(t, writeErr, context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("the cancelled write did not return")
+	}
+}
+
 // TestHCMissedEventsReplaceTerminalFacts checks the delta owning code without
 // launching a process just to deliver JSON packets.
 func TestHCMissedEventsReplaceTerminalFacts(t *testing.T) {

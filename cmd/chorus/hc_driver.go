@@ -333,22 +333,25 @@ func (hc hcConnect) exchange(
 	if err := cmd.Start(); err != nil {
 		return false, fmt.Errorf("start hc connect: %w", err)
 	}
+	// Stop and reap the helper even when it continues waiting after a reply.
+	defer cmd.Wait()
+	defer cancel(nil)
 	// The decoder runs before Wait. Close our pipe ends on cancellation so a
-	// descendant of the helper cannot keep a read or write blocked.
+	// descendant cannot keep I/O blocked. Stop the callback before normal cleanup.
 	stopClosing := context.AfterFunc(ctx, func() {
 		stdin.Close()
 		stdout.Close()
 	})
 	defer stopClosing()
-	// Stop and reap the helper even when it continues waiting after a reply.
-	defer cmd.Wait()
-	defer cancel(nil)
 	var handshake *time.Timer
 	if method == "events.subscribe" {
 		handshake = time.AfterFunc(15*time.Second, func() { cancel(context.DeadlineExceeded) })
 		defer handshake.Stop()
 	}
 	if err := json.NewEncoder(stdin).Encode(hcRequest{"2.0", 1, method, params}); err != nil {
+		if ctx.Err() != nil {
+			return false, context.Cause(ctx)
+		}
 		return false, fmt.Errorf("write hc %s: %w", method, err)
 	}
 	decoder := json.NewDecoder(stdout)

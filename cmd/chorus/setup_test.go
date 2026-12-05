@@ -399,7 +399,11 @@ func TestMergeCodexConfigFile(t *testing.T) {
 		{name: "inline mcp_servers", before: "mcp_servers = { other = { url = \"x\" } }\n", wantErr: "inline table"},
 		{name: "dotted keys without url", before: "[mcp_servers]\nchorus.command = \"chorus\"\n", wantErr: "dotted keys"},
 		{name: "array of tables", before: "[[mcp_servers.chorus]]\nurl = \"x\"\n", wantErr: "array of tables"},
-		{name: "mcp_servers array of tables", before: "[[mcp_servers]]\nchorus.url = \"x\"\n", wantErr: "array of tables"},
+		{
+			name:    "mcp_servers array of tables",
+			before:  "[[mcp_servers]]\nchorus.url = \"x\"\n",
+			wantErr: "Codex needs mcp_servers to be a table",
+		},
 		{name: "invalid TOML", before: "[mcp_servers.chorus\n", wantErr: "not valid TOML"},
 	}
 	for _, tc := range cases {

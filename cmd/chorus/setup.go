@@ -705,14 +705,14 @@ func mergeCodexConfigFile(path, mcpURL string) error {
 	local := localMCPDestination(mcpURL)
 	edit, err := locateCodexChorusURL(content)
 	if err != nil {
-		return fmt.Errorf("%s: %w; set mcp_servers.chorus.url = %s by hand", path, err, urlValue)
+		return fmt.Errorf("%s: %w. After fixing the config, set mcp_servers.chorus.url = %s by hand", path, err, urlValue)
 	}
 	if !local && edit.terminalHeader.Length != 0 {
 		start, end := edit.terminalHeader.Offset, edit.terminalHeader.Offset+edit.terminalHeader.Length
 		content = slices.Delete(content, int(start), int(end))
 		edit, err = locateCodexChorusURL(content)
 		if err != nil {
-			return fmt.Errorf("%s: %w; set mcp_servers.chorus.url = %s by hand", path, err, urlValue)
+			return fmt.Errorf("%s: %w. After fixing the config, set mcp_servers.chorus.url = %s by hand", path, err, urlValue)
 		}
 	}
 
@@ -785,7 +785,7 @@ func locateCodexChorusURL(doc []byte) (codexURLEdit, error) {
 			table, last = tomlKeyPath(nil, expr.Key())
 			isChorus := slices.Equal(table, chorus)
 			if expr.Kind == unstable.ArrayTable && (isChorus || slices.Equal(table, chorus[:1])) {
-				return edit, fmt.Errorf("%s is defined as an array of tables", strings.Join(table, "."))
+				return edit, fmt.Errorf("Codex needs %s to be a table, but it is defined as an array of tables", strings.Join(table, "."))
 			}
 			if generated && slices.Equal(table, []string{"mcp_servers", "chorus", "env_http_headers"}) {
 				edit.terminalHeader = codexTerminalHeaderRange(doc, int(last.Raw.Offset))
