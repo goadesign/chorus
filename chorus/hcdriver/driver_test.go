@@ -318,6 +318,47 @@ func TestDriverRetriesCleanupForUntrackedPanes(t *testing.T) {
 	assert.Empty(t, d.pendingCleanup)
 }
 
+// TestDriverDropsCleanupForRemovedPanes removes a pane while its lookup is
+// pending. The remaining addresses keep their retry order, including across a
+// replacement snapshot that reports the two surviving panes in reverse order.
+func TestDriverDropsCleanupForRemovedPanes(t *testing.T) {
+	for _, mode := range []string{"removed event", "replacement snapshot"} {
+		t.Run(mode, func(t *testing.T) {
+			removed := runningBindingTerminal("t1", 11, "agent")
+			removed.Labels = map[string]string{processIdentityLabel: "91:old"}
+			first := runningBindingTerminal("t2", 22, "agent")
+			first.Labels = map[string]string{processIdentityLabel: "92:old"}
+			second := runningBindingTerminal("t3", 33, "agent")
+			second.Labels = map[string]string{processIdentityLabel: "93:old"}
+			inventory := &retryLabelReads{
+				bindingTerminals: bindingTerminals{"t1": removed, "t2": first, "t3": second},
+				stallAddress:     "t1",
+				stallsLeft:       1,
+			}
+			bindings := NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string { return "start" })
+			bindings.changeTimeout = 20 * time.Millisecond
+			bus := &testBus{touches: make(chan string, 1)}
+			d := &driver{bus: bus, bindings: bindings, wakes: make(map[string]delivery)}
+			tracked := make(map[string]Terminal)
+			d.applyUpdate(t.Context(), tracked, Update{Snapshot: true, Terminals: []Terminal{removed, first, second}})
+			require.Equal(t, []string{"t1"}, inventory.lookups)
+
+			delete(inventory.bindingTerminals, "t1")
+			update := Update{Terminals: []Terminal{{Address: "t1"}}}
+			if mode == "replacement snapshot" {
+				update = Update{Snapshot: true, Terminals: []Terminal{second, first}}
+			}
+			d.applyUpdate(t.Context(), tracked, update)
+			d.cleanupLabels(t.Context())
+			assert.Equal(t, []string{"t1", "t2", "t3"}, inventory.lookups,
+				"a removal cancels the retry without reordering the others")
+			assert.Empty(t, inventory.bindingTerminals["t2"].Labels)
+			assert.Empty(t, inventory.bindingTerminals["t3"].Labels)
+			assert.Empty(t, d.pendingCleanup)
+		})
+	}
+}
+
 // TestDriverSharesTerminalObservation ensures several expired registrations
 // in a pass use one Herdr list, even when that list fails.
 func TestDriverSharesTerminalObservation(t *testing.T) {

@@ -249,8 +249,11 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 		case <-presence:
 			check := d.managedTerminalCheck()
 			for address, term := range terminals {
-				if !d.tracked(term) {
-					d.queueLabelCleanup(term)
+				tracked := d.tracked(term)
+				if d.needsLabelCleanup(term, tracked) {
+					d.queueLabelCleanup(address)
+				}
+				if !tracked {
 					delete(terminals, address)
 					delete(d.wakes, address)
 					if attempt := inFlight[address]; attempt != nil {
@@ -258,9 +261,6 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 						attempt.cancel()
 					}
 					continue
-				}
-				if hasUnattachedProcessIdentity(term) {
-					d.queueLabelCleanup(term)
 				}
 				d.touch(ctx, term, check)
 			}
@@ -300,20 +300,29 @@ func (d *driver) subscribe(ctx context.Context, dst chan<- Update, ended chan<- 
 // applyUpdate retains only local labeled terminal sessions with a running
 // program. New registrations get a presence check immediately.
 func (d *driver) applyUpdate(ctx context.Context, terminals map[string]Terminal, update Update) {
+	var outstanding map[string]struct{}
 	if update.Snapshot {
 		clear(terminals)
+		if len(d.pendingCleanup) > 0 {
+			outstanding = make(map[string]struct{}, len(d.pendingCleanup))
+		}
 	}
 	check := d.managedTerminalCheck()
 	var queued bool
 	for _, term := range update.Terminals {
-		if !d.tracked(term) {
-			queued = d.queueLabelCleanup(term) || queued
+		tracked := d.tracked(term)
+		if d.needsLabelCleanup(term, tracked) {
+			if outstanding != nil {
+				outstanding[term.Address] = struct{}{}
+			}
+			queued = d.queueLabelCleanup(term.Address) || queued
+		} else if !update.Snapshot {
+			d.retireLabelCleanup(func(address string) bool { return address == term.Address })
+		}
+		if !tracked {
 			delete(terminals, term.Address)
 			delete(d.wakes, term.Address)
 			continue
-		}
-		if hasUnattachedProcessIdentity(term) {
-			queued = d.queueLabelCleanup(term) || queued
 		}
 		old, existed := terminals[term.Address]
 		terminals[term.Address] = term
@@ -330,6 +339,12 @@ func (d *driver) applyUpdate(ctx context.Context, terminals map[string]Terminal,
 			if _, ok := terminals[address]; !ok {
 				delete(d.wakes, address)
 			}
+		}
+		if outstanding != nil {
+			d.retireLabelCleanup(func(address string) bool {
+				_, stillNeeded := outstanding[address]
+				return !stillNeeded
+			})
 		}
 	}
 	// Existing cleanup retries wait for a presence tick unless this update
@@ -508,20 +523,31 @@ func (d *driver) tracked(term Terminal) bool {
 	return !strings.Contains(term.Address, "/") && term.PID != nil && roleRunning(term, d.shell)
 }
 
-// queueLabelCleanup retains only the address needed to revisit existing
-// Chorus labels. A remote or launcher-only terminal needs no cleanup.
-func (d *driver) queueLabelCleanup(term Terminal) bool {
+// needsLabelCleanup recognizes ended claims and leftover proof labels. A
+// remote or launcher-only terminal has no local managed labels to remove.
+func (d *driver) needsLabelCleanup(term Terminal, tracked bool) bool {
 	if d.bindings == nil || strings.Contains(term.Address, "/") {
 		return false
 	}
-	if term.Labels[boundLabel] == "" && term.Labels[processIdentityLabel] == "" {
+	return hasUnattachedProcessIdentity(term) || !tracked && term.Labels[boundLabel] != ""
+}
+
+// queueLabelCleanup retains only the address needed to revisit current labels.
+func (d *driver) queueLabelCleanup(address string) bool {
+	if slices.Contains(d.pendingCleanup, address) {
 		return false
 	}
-	if slices.Contains(d.pendingCleanup, term.Address) {
-		return false
-	}
-	d.pendingCleanup = append(d.pendingCleanup, term.Address)
+	d.pendingCleanup = append(d.pendingCleanup, address)
 	return true
+}
+
+// retireLabelCleanup discards work that the new Herdr observation supersedes,
+// keeping the retry order for addresses that still need a check.
+func (d *driver) retireLabelCleanup(retired func(string) bool) {
+	d.pendingCleanup = slices.DeleteFunc(d.pendingCleanup, retired)
+	if len(d.pendingCleanup) == 0 {
+		d.pendingCleanup = nil
+	}
 }
 
 // cleanupLabels runs after the pass's presence refreshes. Skipped and failed
