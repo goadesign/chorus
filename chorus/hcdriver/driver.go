@@ -30,9 +30,15 @@ type (
 	// Chorus supplies registered presence and wake information without opening
 	// message history or consuming an agent's unread messages.
 	Chorus interface {
-		TouchManagedAgent(ctx context.Context, swarm, handle string, check TerminalPresenceCheck) error
+		TouchAgent(ctx context.Context, swarm, handle string) error
 		AgentWakeSequences(ctx context.Context, swarm, handle string) (map[string]int, error)
 		WatchSwarm(ctx context.Context, swarm string, changed func()) error
+	}
+
+	// managedChorus adds recovery for a bus that accepts the driver's process
+	// checks. Existing implementations still support ordinary refreshes.
+	managedChorus interface {
+		TouchManagedAgent(ctx context.Context, swarm, handle string, check TerminalPresenceCheck) error
 	}
 
 	// Terminal holds the hc terminal facts that affect presence and wake-ups.
@@ -79,12 +85,17 @@ type (
 	driver struct {
 		hc  HCClient
 		bus Chorus
+		// managed provides recovery when the supplied bus implements it.
+		managed managedChorus
 		// bindings removes labels that the daemon assigned to exited programs.
 		bindings *Bindings
 		// shell is the login executable used in the idle foreground check.
 		shell string
 		// wakes survives reconnection so lost replies cannot cause duplicates.
 		wakes map[string]delivery
+		// pendingCleanup contains local addresses Herdr has not yet checked or
+		// cleaned. Retries read current labels, including after reconnection.
+		pendingCleanup []string
 	}
 
 	// delivery records the last submit attempt that may have typed.
@@ -161,6 +172,7 @@ var (
 // before closing bus.
 func Run(ctx context.Context, hc HCClient, bus Chorus, bindings *Bindings, onlineWindow time.Duration) {
 	d := &driver{hc: hc, bus: bus, bindings: bindings, wakes: make(map[string]delivery)}
+	d.managed, _ = bus.(managedChorus)
 	ticker := time.NewTicker(min(presenceInterval, max(time.Second, onlineWindow/2)))
 	defer ticker.Stop()
 	for ctx.Err() == nil {
@@ -236,16 +248,9 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 			retrySignal = nil
 		case <-presence:
 			check := d.managedTerminalCheck()
-			var unattached []Terminal
 			for address, term := range terminals {
-				orphan := hasUnattachedProcessIdentity(term)
-				if orphan {
-					unattached = append(unattached, term)
-				}
 				if !d.tracked(term) {
-					if !orphan {
-						d.prune(ctx, term)
-					}
+					d.queueLabelCleanup(term)
 					delete(terminals, address)
 					delete(d.wakes, address)
 					if attempt := inFlight[address]; attempt != nil {
@@ -254,9 +259,12 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 					}
 					continue
 				}
+				if hasUnattachedProcessIdentity(term) {
+					d.queueLabelCleanup(term)
+				}
 				d.touch(ctx, term, check)
 			}
-			d.pruneUnattached(ctx, unattached)
+			d.cleanupLabels(ctx)
 			d.watchSwarms(ctx, &workers, terminals, swarms, changed)
 		case <-changed:
 		}
@@ -296,19 +304,16 @@ func (d *driver) applyUpdate(ctx context.Context, terminals map[string]Terminal,
 		clear(terminals)
 	}
 	check := d.managedTerminalCheck()
-	var unattached []Terminal
+	var queued bool
 	for _, term := range update.Terminals {
-		orphan := hasUnattachedProcessIdentity(term)
-		if orphan {
-			unattached = append(unattached, term)
-		}
 		if !d.tracked(term) {
-			if !orphan {
-				d.prune(ctx, term)
-			}
+			queued = d.queueLabelCleanup(term) || queued
 			delete(terminals, term.Address)
 			delete(d.wakes, term.Address)
 			continue
+		}
+		if hasUnattachedProcessIdentity(term) {
+			queued = d.queueLabelCleanup(term) || queued
 		}
 		old, existed := terminals[term.Address]
 		terminals[term.Address] = term
@@ -327,7 +332,11 @@ func (d *driver) applyUpdate(ctx context.Context, terminals map[string]Terminal,
 			}
 		}
 	}
-	d.pruneUnattached(ctx, unattached)
+	// Existing cleanup retries wait for a presence tick unless this update
+	// brings a new address that needs a check.
+	if queued {
+		d.cleanupLabels(ctx)
+	}
 }
 
 // watchSwarms subscribes once per represented swarm and cancels subscriptions
@@ -376,10 +385,13 @@ func (d *driver) watchSwarm(ctx context.Context, swarm string, changed chan<- st
 func (d *driver) touch(ctx context.Context, term Terminal, check TerminalPresenceCheck) {
 	ctx, cancel := context.WithTimeout(ctx, activityTimeout)
 	defer cancel()
-	if boundProcessIdentity(term) == "" {
-		check = nil
+	swarm, handle := term.Labels[swarmLabel], term.Labels[handleLabel]
+	var err error
+	if d.managed != nil && check != nil && boundProcessIdentity(term) != "" {
+		err = d.managed.TouchManagedAgent(ctx, swarm, handle, check)
+	} else {
+		err = d.bus.TouchAgent(ctx, swarm, handle)
 	}
-	err := d.bus.TouchManagedAgent(ctx, term.Labels[swarmLabel], term.Labels[handleLabel], check)
 	recordFailure(ctx, "touch_agent", err)
 }
 
@@ -496,29 +508,44 @@ func (d *driver) tracked(term Terminal) bool {
 	return !strings.Contains(term.Address, "/") && term.PID != nil && roleRunning(term, d.shell)
 }
 
-// prune checks managed labels that no longer point to a running program.
-func (d *driver) prune(ctx context.Context, term Terminal) {
-	if d.bindings == nil {
-		return
+// queueLabelCleanup retains only the address needed to revisit existing
+// Chorus labels. A remote or launcher-only terminal needs no cleanup.
+func (d *driver) queueLabelCleanup(term Terminal) bool {
+	if d.bindings == nil || strings.Contains(term.Address, "/") {
+		return false
 	}
-	ctx, cancel := context.WithTimeout(ctx, activityTimeout)
-	defer cancel()
-	recordFailure(ctx, "release_binding", d.bindings.prune(ctx, term))
+	if term.Labels[boundLabel] == "" && term.Labels[processIdentityLabel] == "" {
+		return false
+	}
+	if slices.Contains(d.pendingCleanup, term.Address) {
+		return false
+	}
+	d.pendingCleanup = append(d.pendingCleanup, term.Address)
+	return true
 }
 
-// pruneUnattached removes rollback residue after sending the pass's presence
-// refreshes. All leftover labels share the existing Herdr operation deadline.
-func (d *driver) pruneUnattached(ctx context.Context, terminals []Terminal) {
-	if len(terminals) == 0 || d.bindings == nil {
+// cleanupLabels runs after the pass's presence refreshes. Skipped and failed
+// addresses remain for a later check. Failed addresses go after ones the
+// deadline skipped, so the first stalled pane cannot prevent every other check.
+func (d *driver) cleanupLabels(ctx context.Context) {
+	if len(d.pendingCleanup) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, d.bindings.changeTimeout)
 	defer cancel()
-	for _, term := range terminals {
-		if ctx.Err() != nil {
-			return
+	var retry []string
+	for len(d.pendingCleanup) > 0 && ctx.Err() == nil {
+		address := d.pendingCleanup[0]
+		d.pendingCleanup[0] = ""
+		d.pendingCleanup = d.pendingCleanup[1:]
+		if err := d.bindings.prune(ctx, address); err != nil {
+			recordFailure(ctx, "release_binding", err)
+			retry = append(retry, address)
 		}
-		recordFailure(ctx, "release_binding", d.bindings.prune(ctx, term))
+	}
+	d.pendingCleanup = append(d.pendingCleanup, retry...)
+	if len(d.pendingCleanup) == 0 {
+		d.pendingCleanup = nil
 	}
 }
 

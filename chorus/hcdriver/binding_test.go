@@ -55,12 +55,12 @@ func TestTerminalBindingLifecycle(t *testing.T) {
 	withEditor := terminals["t1"]
 	withEditor.Foreground = &Foreground{PID: 55, Argv: []string{"vim"}}
 	terminals["t1"] = withEditor
-	require.NoError(t, bind.prune(ctx, withEditor))
+	require.NoError(t, bind.prune(ctx, withEditor.Address))
 	assert.Equal(t, "11", terminals["t1"].Labels[boundLabel])
 	delete(alive, 11)
 	require.NoError(t, bind.CheckLeave(ctx, "t2", "work", "api"), "an exited process cannot block leave while its labels remain")
 	require.NoError(t, bind.Bind(ctx, "t2", "work", "api"), "an exited process cannot block rejoin while its labels remain")
-	require.NoError(t, bind.prune(ctx, withEditor))
+	require.NoError(t, bind.prune(ctx, withEditor.Address))
 	assert.Empty(t, terminals["t1"].Labels)
 	require.NoError(t, bind.Release(ctx, "work", "api"))
 	assert.Empty(t, terminals["t2"].Labels)
@@ -111,7 +111,7 @@ func TestMatchingClaimUpgradesPIDOnlyBinding(t *testing.T) {
 	verified, err = check(ctx, "work", "api")
 	require.NoError(t, err)
 	assert.False(t, verified, "a process that cannot be verified cannot restore a registration")
-	require.NoError(t, bind.prune(ctx, terminals["t1"]))
+	require.NoError(t, bind.prune(ctx, "t1"))
 	assert.Equal(t, "11", terminals["t1"].Labels[boundLabel], "an unavailable identity does not remove live labels")
 	require.NoError(t, bind.Release(ctx, "work", "api"))
 	assert.Empty(t, terminals["t1"].Labels, "release removes the process proof too")
@@ -127,7 +127,7 @@ func TestUnattachedProcessIdentityIsIgnoredAndRemoved(t *testing.T) {
 	verified, err := bind.ManagedTerminalCheck()(t.Context(), "work", "api")
 	require.NoError(t, err)
 	assert.False(t, verified)
-	require.NoError(t, bind.prune(t.Context(), term))
+	require.NoError(t, bind.prune(t.Context(), term.Address))
 	assert.Equal(t, map[string]string{swarmLabel: "work", handleLabel: "api"}, terminals["t1"].Labels)
 }
 
@@ -164,7 +164,7 @@ func TestLauncherSwarmAcceptsAJoin(t *testing.T) {
 			}
 			if tc.prune {
 				alive = false
-				require.NoError(t, bindings.prune(ctx, bound))
+				require.NoError(t, bindings.prune(ctx, bound.Address))
 			} else {
 				require.NoError(t, bindings.Release(ctx, tc.swarm, "api"))
 			}

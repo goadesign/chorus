@@ -283,31 +283,22 @@ func (b *Bindings) liveBinding(
 	return callerMatches, peer, nil
 }
 
-// prune removes labels for a process that ended. It checks Herdr again after
-// acquiring the label guard because an observation may predate a fresh bind.
-func (b *Bindings) prune(ctx context.Context, observed Terminal) error {
-	if strings.Contains(observed.Address, "/") {
-		return nil
-	}
-	bound := observed.Labels[boundLabel]
-	if !hasUnattachedProcessIdentity(observed) && (bound == "" || b.running(observed)) {
-		return nil
-	}
+// prune checks the current labels of a local terminal under the label guard.
+// It removes an ended claim or a proof that belongs to a different binding.
+func (b *Bindings) prune(ctx context.Context, address string) error {
 	release, err := b.beginChange(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	term, found, err := b.hc.Terminal(ctx, observed.Address)
+	term, found, err := b.hc.Terminal(ctx, address)
 	if err != nil || !found {
 		return err
 	}
-	if bound != "" && term.Labels[boundLabel] == bound &&
-		labelsMatch(term, observed.Labels[swarmLabel], observed.Labels[handleLabel]) && !b.running(term) {
+	if term.Labels[boundLabel] != "" && !b.running(term) {
 		return b.clear(ctx, term)
 	}
-	if term.Labels[boundLabel] == bound &&
-		term.Labels[processIdentityLabel] == observed.Labels[processIdentityLabel] && hasUnattachedProcessIdentity(term) {
+	if hasUnattachedProcessIdentity(term) {
 		return b.hc.SetLabels(ctx, term.Address, map[string]string{processIdentityLabel: ""})
 	}
 	return nil
