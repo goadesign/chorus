@@ -77,9 +77,6 @@ func (v *viewService) View(ctx context.Context, p *genview.ViewPayload) (*genvie
 		span.SetAttributes(attribute.Bool("chorus.view.modified", true))
 	}
 	finishSpan(span, err)
-	if errors.Is(err, errInvalidViewer) {
-		return nil, genview.MakeInvalidViewer(err)
-	}
 	return res, err
 }
 
@@ -271,10 +268,7 @@ func emptyView(swarm string, viewer *string) (*genview.SwarmView, error) {
 		Channels: []*genview.Channel{},
 		Inboxes:  []*genview.Inbox{},
 	}
-	if viewer != nil {
-		if err := validateDashboardViewer(nil, *viewer); err != nil {
-			return nil, err
-		}
+	if viewer != nil && validateDashboardViewer(nil, *viewer) == nil {
 		res.Attention = &genview.DashboardAttention{Viewer: *viewer, Conversations: []*genview.ConversationAttention{}}
 	}
 	etag, err := viewETag(res)
@@ -408,10 +402,10 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle, viewer *string
 	snap := sw.state.Map()
 	now := sw.clock()
 	var attention []attentionCandidate
-	if viewer != nil {
-		if err := validateDashboardViewer(snap, *viewer); err != nil {
-			return nil, err
-		}
+	// A browser can only resolve the person's handle once it has the roster.
+	// Always return that roster, even if the requested handle is unavailable.
+	if viewer != nil && validateDashboardViewer(snap, *viewer) != nil {
+		viewer = nil
 	}
 
 	// Phase 1: present participants with their subscriptions, and the agents
@@ -523,7 +517,7 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle, viewer *string
 		}
 		msgs := viewMessages(stored)
 		head := parseSeq(snap[headMapKey(target)])
-		if viewer != nil && strings.EqualFold(r, *viewer) {
+		if viewer != nil && r == *viewer {
 			attention = appendInboxAttention(attention, *viewer, target, events[0].StreamGeneration(), head, stored)
 		}
 		read := parseSeq(snap[cursorMapKey(r, target)])

@@ -61,8 +61,7 @@ func (v *viewService) seen(
 	ctx context.Context, swarm, viewer string, position *genview.SeenPosition,
 ) error {
 	dm := strings.HasPrefix(position.Source, "@")
-	if dm != (position.Peer != nil) || (dm &&
-		(!strings.EqualFold(position.Source[1:], viewer) || strings.EqualFold(*position.Peer, viewer))) {
+	if dm != (position.Peer != nil) || (dm && (position.Source[1:] != viewer || *position.Peer == viewer)) {
 		return errInvalidPosition
 	}
 	sw, err := v.openBoundSwarm(ctx, swarm)
@@ -140,7 +139,7 @@ func appendInboxAttention(
 ) []attentionCandidate {
 	byPeer := make(map[string]int)
 	for _, msg := range messages {
-		if msg.Seq > head || msg.Gone != "" || msg.sentBy(viewer) {
+		if msg.Seq > head || msg.Gone != "" || msg.Sender == viewer {
 			continue
 		}
 		idx, ok := byPeer[msg.Sender]

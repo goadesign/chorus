@@ -622,13 +622,21 @@
     return { kind: "dm", pairKey: `${a}↔${b}`, a, b };
   }
 
+  // dmPeer returns the other participant's actual address. Check exact
+  // spelling first because two participants can differ only by case.
+  function dmPeer({ a, b }, handle) {
+    if (a === handle) return b;
+    if (b === handle) return a;
+    const lower = handle.toLowerCase();
+    if (a.toLowerCase() === lower) return b;
+    if (b.toLowerCase() === lower) return a;
+    return "";
+  }
+
   // isPeerOnlyDM reports whether target is an agent-to-agent DM pair that does
   // not include the active human handle.
   function isPeerOnlyDM(target) {
-    if (target?.kind !== "dm") return false;
-    const me = currentUserHandle().toLowerCase();
-    if (!me) return true;
-    return target.a.toLowerCase() !== me && target.b.toLowerCase() !== me;
+    return target?.kind === "dm" && !dmPeer(target, currentUserHandle());
   }
 
   // resolveTarget chooses the requested hash target or, when none was given,
@@ -749,9 +757,8 @@
       return sel.name;
     }
     if (sel?.kind === "dm") {
-      if (isPeerOnlyDM(sel)) return "";
-      const me = currentUserHandle().toLowerCase();
-      return sel.a.toLowerCase() === me ? `@${sel.b}` : `@${sel.a}`;
+      const peer = dmPeer(sel, currentUserHandle());
+      return peer ? `@${peer}` : "";
     }
     const channels = state.view?.channels || [];
     if (channels.length > 0) {
@@ -1355,11 +1362,8 @@
           const navKey = sidebarTargetKey(target);
           const counter = unseen.get(navKey);
           const dmAttn = counter?.count || 0;
-          const label = pair.a.toLowerCase() === meLower
-            ? `@${pair.b}`
-            : pair.b.toLowerCase() === meLower
-              ? `@${pair.a}`
-              : `@${pair.a} ↔ @${pair.b}`;
+          const peer = dmPeer(pair, handle);
+          const label = peer ? `@${peer}` : `@${pair.a} ↔ @${pair.b}`;
           return el("button", {
             type: "button",
             className: `nav-item dm-nav-item${isActive ? " active" : ""}${dmAttn > 0 ? " has-attention" : ""}`,

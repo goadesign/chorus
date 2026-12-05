@@ -141,7 +141,6 @@ func EncodeViewRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.R
 // after having been read.
 // DecodeViewResponse may return the following errors:
 //   - "not_modified" (type *goa.ServiceError): http.StatusNotModified
-//   - "invalid_viewer" (type *goa.ServiceError): http.StatusConflict
 //   - error: internal error
 func DecodeViewResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
@@ -252,20 +251,6 @@ func DecodeViewResponse(decoder func(*http.Response) goahttp.Decoder, restoreBod
 				return nil, goahttp.ErrValidationError("view", "view", err)
 			}
 			return nil, NewViewNotModified(name, id, message, temporary, timeout, fault)
-		case http.StatusConflict:
-			var (
-				body ViewInvalidViewerResponseBody
-				err  error
-			)
-			err = decoder(resp).Decode(&body)
-			if err != nil {
-				return nil, goahttp.ErrDecodingError("view", "view", err)
-			}
-			err = ValidateViewInvalidViewerResponseBody(&body)
-			if err != nil {
-				return nil, goahttp.ErrValidationError("view", "view", err)
-			}
-			return nil, NewViewInvalidViewer(&body)
 		default:
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {

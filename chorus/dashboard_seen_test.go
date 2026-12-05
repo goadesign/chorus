@@ -49,7 +49,7 @@ func TestDashboardSeenScopesPositionsToViewerAndConversation(t *testing.T) {
 	postLocalMessage(t, first, swarm, viewer, "human", "@lead", "outbound", "")
 
 	attn, etag := scopedDashboardView(t, first, swarm, viewer, "", http.StatusOK)
-	require.Len(t, attn.Conversations, 4)
+	require.Len(t, attn.Conversations, 3, "only the exact recipient can see or acknowledge an inbox's count")
 	assert.Equal(t, viewer, attn.Viewer)
 	channel := attn.Conversations[0]
 	assert.Equal(t, "#review", channel.Position.Source)
@@ -59,17 +59,20 @@ func TestDashboardSeenScopesPositionsToViewerAndConversation(t *testing.T) {
 	assert.Equal(t, 9, channel.Position.Through, "the position includes every published decoded entry displayed")
 	assert.NotEmpty(t, channel.Position.Generation)
 	assert.NotEmpty(t, channel.Position.Anchor)
-	assert.Equal(t, "@Maria", attn.Conversations[1].Position.Source)
-	assert.Equal(t, "lead", *attn.Conversations[1].Position.Peer)
-	assert.Equal(t, "@maria", attn.Conversations[2].Position.Source)
-	assert.Equal(t, "Lead", *attn.Conversations[2].Position.Peer)
-	assert.Equal(t, 2, attn.Conversations[2].Position.Through)
-	assert.Equal(t, "lead", *attn.Conversations[3].Position.Peer)
-	assert.Equal(t, 1, attn.Conversations[3].Position.Through)
+	assert.Equal(t, "@maria", attn.Conversations[1].Position.Source)
+	assert.Equal(t, "Lead", *attn.Conversations[1].Position.Peer)
+	assert.Equal(t, 2, attn.Conversations[1].Position.Through)
+	assert.Equal(t, "lead", *attn.Conversations[2].Position.Peer)
+	assert.Equal(t, 1, attn.Conversations[2].Position.Through)
 	for _, dm := range attn.Conversations[1:] {
 		assert.Equal(t, 1, dm.Count)
 		assert.Equal(t, dm.Position.Through, dm.OldestSeq)
 	}
+	casePeer, _ := scopedDashboardView(t, first, swarm, "Maria", "", http.StatusOK)
+	require.Len(t, casePeer.Conversations, 2)
+	assert.Equal(t, "@Maria", casePeer.Conversations[1].Position.Source)
+	assert.Equal(t, "invalid_position", acknowledgeDashboard(t, first, swarm, viewer,
+		casePeer.Conversations[1].Position, http.StatusBadRequest))
 	other, otherETag := scopedDashboardView(t, first, swarm, "visitor", "", http.StatusOK)
 	require.Len(t, other.Conversations, 1)
 	assert.Equal(t, 3, other.Conversations[0].OldestSeq, "the @all post addresses a visitor")
@@ -84,22 +87,22 @@ func TestDashboardSeenScopesPositionsToViewerAndConversation(t *testing.T) {
 	before, err := c.rdb.HGetAll(t.Context(), stateKey).Result()
 	require.NoError(t, err)
 	assert.Empty(t, acknowledgeDashboard(t, second, swarm, viewer, channel.Position, http.StatusNoContent))
-	assert.Empty(t, acknowledgeDashboard(t, second, swarm, viewer, attn.Conversations[3].Position, http.StatusNoContent))
+	assert.Empty(t, acknowledgeDashboard(t, second, swarm, viewer, attn.Conversations[2].Position, http.StatusNoContent))
 	after, err := c.rdb.HGetAll(t.Context(), stateKey).Result()
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
 	getView(t, first, swarm, unscopedETag, 0, http.StatusNotModified)
 	scopedDashboardView(t, first, swarm, "visitor", otherETag, http.StatusNotModified)
 	remaining, refreshed := scopedDashboardView(t, first, swarm, viewer, etag, http.StatusOK)
-	require.Len(t, remaining.Conversations, 2)
-	assert.Equal(t, attn.Conversations[1:3], remaining.Conversations)
+	require.Len(t, remaining.Conversations, 1)
+	assert.Equal(t, attn.Conversations[1:2], remaining.Conversations)
 	assert.NotEqual(t, etag, refreshed)
 	same, _ := scopedDashboardView(t, second, swarm, viewer, "", http.StatusOK)
 	assert.Equal(t, remaining, same, "both replicas serve the same person's positions")
 
 	newer := lead.send("#review", "@maria the new report is ready", 0)
 	later, _ := scopedDashboardView(t, first, swarm, viewer, "", http.StatusOK)
-	require.Len(t, later.Conversations, 3)
+	require.Len(t, later.Conversations, 2)
 	assert.Equal(t, 1, later.Conversations[0].Count)
 	assert.Equal(t, newer.seq, later.Conversations[0].OldestSeq)
 	acknowledgeDashboard(t, second, swarm, viewer, later.Conversations[0].Position, http.StatusNoContent)
@@ -272,8 +275,21 @@ func TestDashboardSeenEnforcesTheLocalHumanBoundary(t *testing.T) {
 	view, _ := scopedDashboardView(t, base, swarm, "visitor", "", http.StatusOK)
 	require.Len(t, view.Conversations, 1)
 	position := view.Conversations[0].Position
+	_, publicETag := getView(t, base, swarm, "", 0, http.StatusOK)
 	for _, viewer := range []string{"ALL", "API"} {
-		scopedDashboardView(t, base, swarm, viewer, "", http.StatusConflict)
+		res := viewRequest(t, base+"/swarms/"+swarm+"/view", func(r *http.Request) {
+			r.Header.Set("Chorus-Viewer", viewer)
+		})
+		var doc genviewsrv.ViewResponseBody
+		decodeErr := json.NewDecoder(res.Body).Decode(&doc)
+		require.NoError(t, res.Body.Close())
+		assert.Equal(t, http.StatusOK, res.StatusCode)
+		require.NoError(t, decodeErr)
+		assert.Equal(t, publicETag, res.Header.Get("ETag"))
+		assert.Nil(t, doc.Attention)
+		require.Len(t, doc.Agents, 1, "the roster lets the browser resolve the person again")
+		assert.Equal(t, "api", doc.Agents[0].Handle)
+
 		ch := genviewsrv.SeenPositionResponseBody{Source: "#review", Generation: position.Generation, Through: 1, Anchor: position.Anchor}
 		assert.Equal(t, "invalid_viewer", acknowledgeDashboard(t, base, swarm, viewer, &ch, http.StatusConflict))
 	}

@@ -1103,6 +1103,33 @@ test('a successful send marks only the incoming history displayed when it was st
   assert.ok(row().querySelector('.attention-pill'), 'the older acknowledgement does not clear newer messages');
 });
 
+test('sending in a DM uses the peer spelling when the handles differ only by case', async () => {
+  const counter = unseenCounter('@sam', 1, 1, 1, 'Sam');
+  const h = createWorkspaceHarness({
+    handle: 'sam',
+    hash: '#swarm=passkey-rollout&target=dm%3ASam%E2%86%94sam',
+    initialView: {
+      swarm: 'passkey-rollout',
+      attention: { viewer: 'sam', conversations: [counter] },
+      agents: [],
+      channels: [],
+      inboxes: [{ recipient: 'sam', head_seq: 1, read_seq: 0, messages: [
+        { seq: 1, sender: 'Sam', human: true, sent_at_ms: 1000, text: 'The change is ready.' },
+      ] }],
+    },
+  });
+  await h.flush();
+  const row = h.byId.get('dm-nav').querySelector('[data-nav-key="dm:Sam↔sam"]');
+  assert.equal(row.getAttribute('aria-label'), '@Sam, 1 unseen message addressed to you');
+  const textarea = h.byId.get('send-text');
+  textarea.value = 'I will take a look.';
+  await textarea.dispatch('input');
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  await h.flush();
+  assert.equal(h.posted[0].to, '@Sam');
+  assert.deepEqual(h.acknowledged, [{ viewer: 'sam', position: counter.position }]);
+});
+
 test('read-only Plan split pane opens for pinned channels, closes on Escape, and clamps >28-line messages cleanly', async () => {
   const longLog = Array.from({ length: 35 }, (_, i) => `step ${i + 1}: verified passkey assertion`).join('\n');
   const initialView = {

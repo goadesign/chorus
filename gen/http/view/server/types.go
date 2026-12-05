@@ -78,24 +78,6 @@ type PostMessageResponseBody struct {
 	Message *MessageResponseBody `form:"message" json:"message" xml:"message"`
 }
 
-// ViewInvalidViewerResponseBody is the type of the "view" service "view"
-// endpoint HTTP response body for the "invalid_viewer" error.
-type ViewInvalidViewerResponseBody struct {
-	// Name is the name of this class of errors.
-	Name string `form:"name" json:"name" xml:"name"`
-	// ID is a unique identifier for this particular occurrence of the problem.
-	ID string `form:"id" json:"id" xml:"id"`
-	// Message is a human-readable explanation specific to this occurrence of the
-	// problem.
-	Message string `form:"message" json:"message" xml:"message"`
-	// Is the error temporary?
-	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
-	// Is the error a timeout?
-	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
-	// Is the error a server-side fault?
-	Fault bool `form:"fault" json:"fault" xml:"fault"`
-}
-
 // PostMessageInvalidTargetResponseBody is the type of the "view" service
 // "post_message" endpoint HTTP response body for the "invalid_target" error.
 type PostMessageInvalidTargetResponseBody struct {
@@ -452,20 +434,6 @@ func NewPostMessageResponseBody(res *view.PostMessageResult) *PostMessageRespons
 	}
 	if res.Message != nil {
 		body.Message = marshalViewMessageToMessageResponseBody(res.Message)
-	}
-	return body
-}
-
-// NewViewInvalidViewerResponseBody builds the HTTP response body from the
-// result of the "view" endpoint of the "view" service.
-func NewViewInvalidViewerResponseBody(res *goa.ServiceError) *ViewInvalidViewerResponseBody {
-	body := &ViewInvalidViewerResponseBody{
-		Name:      res.Name,
-		ID:        res.ID,
-		Message:   res.Message,
-		Temporary: res.Temporary,
-		Timeout:   res.Timeout,
-		Fault:     res.Fault,
 	}
 	return body
 }

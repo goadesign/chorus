@@ -44,7 +44,6 @@ func (c *Client) Swarms(ctx context.Context) (res *SwarmsResult, err error) {
 // View calls the "view" endpoint of the "view" service.
 // View may return the following errors:
 //   - "not_modified" (type *goa.ServiceError): The swarm did not change before the wait ended.
-//   - "invalid_viewer" (type *goa.ServiceError): The viewer handle is reserved or is known as an agent or local service.
 //   - error: internal error
 func (c *Client) View(ctx context.Context, p *ViewPayload) (res *SwarmView, err error) {
 	var ires any

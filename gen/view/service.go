@@ -28,8 +28,10 @@ type Service interface {
 	// window or watching, sorted by name.
 	Swarms(context.Context) (res *SwarmsResult, err error)
 	// Return one swarm's agents, channels, inboxes, and retained messages. A local
-	// viewer can request their own unseen addressed message counts. With
-	// If-None-Match and wait, block until the snapshot differs or the wait ends.
+	// viewer can request their own unseen addressed message counts. The view omits
+	// those counts if the handle is reserved or belongs to an agent or local
+	// service. With If-None-Match and wait, block until the snapshot differs or
+	// the wait ends.
 	View(context.Context, *ViewPayload) (res *SwarmView, err error)
 	// Publish as a person or local service and return the saved message. Posting
 	// to a channel creates it if needed and subscribes the sender.
@@ -322,11 +324,6 @@ func MakeNotModified(err error) *goa.ServiceError {
 	return goa.NewServiceError(err, "not_modified", false, false, false)
 }
 
-// MakeInvalidViewer builds a goa.ServiceError from an error.
-func MakeInvalidViewer(err error) *goa.ServiceError {
-	return goa.NewServiceError(err, "invalid_viewer", false, false, false)
-}
-
 // MakeInvalidTarget builds a goa.ServiceError from an error.
 func MakeInvalidTarget(err error) *goa.ServiceError {
 	return goa.NewServiceError(err, "invalid_target", false, false, false)
@@ -335,6 +332,11 @@ func MakeInvalidTarget(err error) *goa.ServiceError {
 // MakeHandleInUse builds a goa.ServiceError from an error.
 func MakeHandleInUse(err error) *goa.ServiceError {
 	return goa.NewServiceError(err, "handle_in_use", false, false, false)
+}
+
+// MakeInvalidViewer builds a goa.ServiceError from an error.
+func MakeInvalidViewer(err error) *goa.ServiceError {
+	return goa.NewServiceError(err, "invalid_viewer", false, false, false)
 }
 
 // MakeInvalidPosition builds a goa.ServiceError from an error.

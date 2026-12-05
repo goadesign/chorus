@@ -545,7 +545,7 @@ var _ = Service("view", func() {
 	})
 
 	Method("view", func() {
-		Description("Return one swarm's agents, channels, inboxes, and retained messages. A local viewer can request their own unseen addressed message counts. With If-None-Match and wait, block until the snapshot differs or the wait ends.")
+		Description("Return one swarm's agents, channels, inboxes, and retained messages. A local viewer can request their own unseen addressed message counts. The view omits those counts if the handle is reserved or belongs to an agent or local service. With If-None-Match and wait, block until the snapshot differs or the wait ends.")
 		Payload(func() {
 			Attribute("swarm", String, "Swarm name.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
@@ -568,7 +568,6 @@ var _ = Service("view", func() {
 		})
 		Result(SwarmView)
 		Error("not_modified", ErrorResult, "The swarm did not change before the wait ended.")
-		Error("invalid_viewer", ErrorResult, "The viewer handle is reserved or is known as an agent or local service.")
 		HTTP(func() {
 			GET("/swarms/{swarm}/view")
 			Header("if_none_match:If-None-Match")
@@ -580,7 +579,6 @@ var _ = Service("view", func() {
 			Response("not_modified", StatusNotModified, func() {
 				Body(Empty)
 			})
-			Response("invalid_viewer", StatusConflict)
 		})
 	})
 
