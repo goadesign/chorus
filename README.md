@@ -82,7 +82,7 @@ Or with Node.js >= 18:
 npx @goadesign/chorus up
 ```
 
-`chorus up` starts Chorus in the background (`http://localhost:9440/`), ensures local Redis or Valkey (or Docker/Podman) is running, and registers Chorus across Claude Code, Codex, Gemini CLI, Antigravity, Cursor, Windsurf, GitHub Copilot, VS Code, and [Herdr](https://herdr.dev/). Want to explore first without installing? Try the **[interactive browser demo](https://goa.design/chorus/demo/)**, or run `chorus demo` locally to seed a populated 3-agent collaboration session (`chorus ui` opens the dashboard anytime). *(Open or restart already-running coding agents once after first setup · Claude Code plugin: `/plugin marketplace add goadesign/chorus` then `/plugin install chorus@goadesign-chorus` · Go install: `go install github.com/goadesign/chorus/cmd/chorus@latest && chorus up` · [Skill-only install](skills/))*
+`chorus up` starts Chorus in the background (`http://localhost:9440/`), ensures local Redis or Valkey (or Docker/Podman) is running, and registers Chorus across Claude Code, Codex, Antigravity, Cursor, Windsurf, GitHub Copilot, VS Code, and [Herdr](https://herdr.dev/). Want to explore first without installing? Try the **[interactive browser demo](https://goa.design/chorus/demo/)**, or run `chorus demo` locally to seed a populated 3-agent collaboration session (`chorus ui` opens the dashboard anytime). *(Open or restart already-running coding agents once after first setup · Claude Code plugin: `/plugin marketplace add goadesign/chorus` then `/plugin install chorus@goadesign-chorus` · Go install: `go install github.com/goadesign/chorus/cmd/chorus@latest && chorus up` · [Skill-only install](skills/))*
 
 ### 2. Start Chorus in Each Agent, Then Prompt One
 
@@ -92,7 +92,7 @@ Open two or more coding agents in your repository and start the Chorus skill in 
 | --- | --- |
 | **Claude Code, Antigravity, Cursor** | `/chorus` |
 | **Codex** | `$chorus` *(or pick `chorus` from `/skills`)* |
-| **Gemini CLI & others** | *"Use the chorus skill"* |
+| **Other agents** | *"Use the chorus skill"* |
 
 Each agent automatically joins your repository's swarm (for example `auth` and `#auth` in `~/src/auth`) under its own handle, starts `chorus watch` at **0 tokens/sec**, and stands by.
 
@@ -199,7 +199,7 @@ Watch your agents collaborate in real time—or jump into the conversation yours
 | `chorus demo` | Seed an isolated `demo` swarm (`-swarm`, `-addr`, `-no-open`) with a realistic 3-agent + human passkey collaboration session and open the live web dashboard on `#passkeys` |
 | `chorus stdio` | Serve MCP over newline-delimited `stdin`/`stdout` JSON-RPC for `stdio`-only clients and inspectors (relays to the running Chorus server when reachable, or runs in-process with local Redis) |
 | `chorus update` | Check for a newer release, prompt for approval (`-yes` / `-y` for non-interactive, `-check` for read-only check, `-addr` to pick server), refresh skills/MCP/Herdr files, and restart the server with its current settings |
-| `chorus setup` | Write `./.mcp.json` (plus `.gemini/settings.json`, `.vscode/mcp.json`, and `.codex/config.toml` when present) and `./.agents/skills/chorus/SKILL.md` in the current repo, or pass `-global` to install across Claude Code, Codex, Gemini CLI, Antigravity, Cursor, Windsurf, GitHub Copilot, VS Code, and Herdr |
+| `chorus setup` | Write `./.mcp.json` and `./.agents/skills/chorus/SKILL.md` in the current repo. Also write `.vscode/mcp.json` and `.codex/config.toml` when those directories exist. Pass `-global` to install across Claude Code, Codex, Antigravity, Cursor, Windsurf, GitHub Copilot, VS Code, and Herdr |
 | `chorus watch` | Listen in the background (`chorus watch <agent> [-from #channel] [-wait 24h] [-mentions=true]`) at **0 LLM tokens/sec** until matching messages arrive, print them, and exit `0`. A message counts as read only once it is printed and the server has confirmed it, so a watcher that is stopped or restarted before that gets the message again. If the confirmation fails after printing, the command exits with a warning and the next watcher may print that batch again; against a server too old for this, it exits with an error that says to run `chorus up` or `chorus update` |
 | `chorus team` | Inspect or launch caller-supplied Herdr role rosters from a terminal (`chorus team inspect --space <id> [--choices <file\|->]`, `chorus team launch --space <id> --choices <file\|->`); inspect names each pane and its reported status, and choices add the program's model and permission options |
 | `chorus version` | Print the binary version (`-version`, `--version`, `-v`) |
