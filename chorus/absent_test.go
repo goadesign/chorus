@@ -154,6 +154,25 @@ func TestSendReportsAbsentHandles(t *testing.T) {
 	assert.Equal(t, "@lead->me#1: ping", strings.Split(db.call("read", map[string]any{}), "\n")[0])
 }
 
+// TestMentionReachesHandleInAnyLetterCase verifies that a channel mention is
+// judged against every registered handle with that spelling. With @API present
+// outside the channel and @api present inside it, "@api" wakes @api, so the
+// sender must not be told that @API is not in the channel.
+func TestMentionReachesHandleInAnyLetterCase(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm = "lettercase"
+	lead := c.newAgent(0, swarm, "lead")
+	lead.call("join", map[string]any{"channels": []string{"#arch"}})
+	c.newAgent(0, swarm, "api").call("join", map[string]any{"channels": []string{"#arch"}})
+	c.newAgent(0, swarm, "API").call("join", map[string]any{"channels": []string{"#ops"}})
+
+	// The records are visited in a different order on each send.
+	for range 20 {
+		out := lead.call("send", map[string]any{"to": "#arch", "text": "@api ping"})
+		require.Empty(t, noticeLines(out), out)
+	}
+}
+
 // TestForgettingResumesAfterFailure verifies that a Redis failure while the
 // swarm forgets a departed handle leaves the handle's record in place, so the
 // next check finishes the job. Had the record gone first, the subscription and
