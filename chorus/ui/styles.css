@@ -1223,6 +1223,16 @@ html, body {
   padding: 4px 4px;
 }
 
+/* One quiet line above a conversation whose history holds entries that could
+   not be shown. It lines up with the event rows and uses their muted text. */
+.stream-note {
+  inline-size: min(100%, var(--reading-max-w));
+  margin-inline: auto;
+  padding: 4px 4px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
 .plan-event-line {
   display: flex;
   align-items: baseline;

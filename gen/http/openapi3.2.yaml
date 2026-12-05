@@ -233,6 +233,7 @@ paths:
                                           mentioned: true
                                           read_seq: 12
                                       topic: Schema and API contract decisions
+                                      undecoded: 0
                                     - head_seq: 14
                                       messages:
                                         - gone: expired
@@ -279,6 +280,7 @@ paths:
                                           mentioned: true
                                           read_seq: 12
                                       topic: Schema and API contract decisions
+                                      undecoded: 0
                                     - head_seq: 14
                                       messages:
                                         - gone: expired
@@ -325,6 +327,7 @@ paths:
                                           mentioned: true
                                           read_seq: 12
                                       topic: Schema and API contract decisions
+                                      undecoded: 0
                                 departed:
                                     - gone: expired
                                       handle: qa
@@ -762,6 +765,12 @@ components:
                     type: string
                     description: Channel topic. Absent when none was set.
                     example: Schema and API contract decisions
+                undecoded:
+                    type: integer
+                    description: Number of stored entries of this channel that could not be decoded. They are missing from messages and have no sequence number; the dashboard says how many could not be shown.
+                    example: 0
+                    format: int64
+                    minimum: 0
             description: A channel and its retained messages.
             example:
                 head_seq: 14
@@ -810,11 +819,13 @@ components:
                       mentioned: true
                       read_seq: 12
                 topic: Schema and API contract decisions
+                undecoded: 0
             required:
                 - name
                 - head_seq
                 - positions
                 - messages
+                - undecoded
         CollectRequestBody:
             type: object
             properties:
@@ -1473,6 +1484,7 @@ components:
                               mentioned: true
                               read_seq: 12
                           topic: Schema and API contract decisions
+                          undecoded: 0
                         - head_seq: 14
                           messages:
                             - gone: expired
@@ -1519,6 +1531,7 @@ components:
                               mentioned: true
                               read_seq: 12
                           topic: Schema and API contract decisions
+                          undecoded: 0
                         - head_seq: 14
                           messages:
                             - gone: expired
@@ -1565,6 +1578,7 @@ components:
                               mentioned: true
                               read_seq: 12
                           topic: Schema and API contract decisions
+                          undecoded: 0
                 departed:
                     type: array
                     items:
@@ -1807,6 +1821,7 @@ components:
                           mentioned: true
                           read_seq: 12
                       topic: Schema and API contract decisions
+                      undecoded: 0
                     - head_seq: 14
                       messages:
                         - gone: expired
@@ -1853,6 +1868,7 @@ components:
                           mentioned: true
                           read_seq: 12
                       topic: Schema and API contract decisions
+                      undecoded: 0
                     - head_seq: 14
                       messages:
                         - gone: expired
@@ -1899,6 +1915,7 @@ components:
                           mentioned: true
                           read_seq: 12
                       topic: Schema and API contract decisions
+                      undecoded: 0
                 departed:
                     - gone: expired
                       handle: qa

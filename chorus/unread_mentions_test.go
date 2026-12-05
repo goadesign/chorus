@@ -14,6 +14,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"goa.design/pulse/rmap"
 	"goa.design/pulse/streaming"
 	"goa.design/pulse/streaming/options"
 )
@@ -368,20 +369,28 @@ func TestReplyToANumberWithoutAMessageAddressesNobody(t *testing.T) {
 	}
 }
 
-// TestDamagedStoredMessageIsReportedNotSkipped puts an entry that does not
-// decode into a channel where a member has an unread mention. who, the view
-// and a leave each decide something from every message of that channel, so
-// each must fail on the damaged entry, as a read does, rather than answer
-// without it.
-func TestDamagedStoredMessageIsReportedNotSkipped(t *testing.T) {
+// TestDamagedStoredMessageIsPassedOverAndReported verifies that one stored
+// entry that cannot be decoded does not stop a swarm. who still answers and
+// counts the messages it can read, and says in one closing line how many
+// entries of which channel it passed over. The dashboard still shows the
+// channel with its messages and the same number. A member can still leave,
+// and a member whose registration ran out is still announced when somebody
+// else joins, although both read the damaged channel to decide whom to wake.
+// An agent can still join the damaged channel itself: it gets the messages
+// that could be decoded and the same closing line.
+func TestDamagedStoredMessageIsPassedOverAndReported(t *testing.T) {
 	const swarm, length, ttl = "damaged-message", 8, time.Hour
 	c := newTestCluster(t, 1, []chorus.Option{
 		chorus.WithStreamMaxLen(length), chorus.WithSwarmTTL(ttl),
+		chorus.WithOnlineWindow(2 * time.Minute),
 	})
+	base := c.replicas[0].httpServer.URL
 	api := c.newAgent(0, swarm, "api")
+	db := c.newAgent(0, swarm, "db")
 	lead := c.newAgent(0, swarm, "lead")
 	work := map[string]any{"channels": []string{"#work"}}
 	api.call("join", work)
+	db.call("join", work)
 	lead.call("join", work)
 	lead.send("#work", "@api release notes ready", 0)
 	stream, err := streaming.NewStream("chorus:"+swarm+":chan:work", c.rdb,
@@ -390,10 +399,163 @@ func TestDamagedStoredMessageIsReportedNotSkipped(t *testing.T) {
 	_, err = stream.Add(context.Background(), "msg", []byte("{"))
 	require.NoError(t, err)
 
-	lead.callExpectingError("who", map[string]any{})
-	getView(t, c.replicas[0].httpServer.URL, swarm, "", 0, http.StatusInternalServerError)
-	api.callExpectingError("read", map[string]any{})
-	api.callExpectingError("leave", work)
+	who := lead.call("who", map[string]any{})
+	assert.Contains(t, who, "@api [1 unread mention, ")
+	assert.Contains(t, who, "\nnote: 1 stored message in #work could not be decoded (skipped)")
+
+	view, _ := getView(t, base, swarm, "", 0, http.StatusOK)
+	require.Len(t, view.Channels, 1)
+	assert.Equal(t, 1, view.Channels[0].Undecoded)
+	require.Len(t, view.Channels[0].Messages, 1)
+	assert.Equal(t, "@api release notes ready", view.Channels[0].Messages[0].Text)
+
+	// @api leaves, and @db stops calling until its registration runs out;
+	// @lead stays registered and @ops joins the damaged channel afterwards.
+	assert.Equal(t, "left #work", api.call("leave", work))
+	c.advanceClock(90 * time.Second)
+	lead.call("who", map[string]any{})
+	c.advanceClock(60 * time.Second)
+	ops := c.newAgent(0, swarm, "ops")
+	// The join answers before it records that @db expired, so its head is the
+	// line about @api.
+	joined := strings.Split(ops.call("join", work), "\n")
+	require.GreaterOrEqual(t, len(joined), 5, joined)
+	assert.Equal(t, "joined #work (head #2)", joined[0])
+	assert.Equal(t, []string{
+		"#work#1 @lead: @api release notes ready",
+		"#work#2 ! api left #work",
+		"note: 1 stored message in #work could not be decoded (skipped)",
+	}, joined[2:5], "the tail holds what could be decoded and ends with the note")
+
+	view, _ = getView(t, base, swarm, "", 0, http.StatusOK)
+	gone := map[string]string{}
+	for _, ch := range view.Channels {
+		if ch.Name != "#work" {
+			continue
+		}
+		assert.Equal(t, 1, ch.Undecoded)
+		for _, msg := range ch.Messages {
+			if msg.Gone != nil {
+				gone[msg.Sender] = *msg.Gone
+			}
+		}
+	}
+	assert.Equal(t, map[string]string{"api": "left", "db": "expired"}, gone)
+}
+
+// TestMembersReadAndSendPastADamagedStoredMessage verifies that a member of
+// a channel whose history holds an entry that cannot be decoded keeps working
+// there. A send first collects the sender's unread messages from every
+// channel, so before this the member could neither read nor send anywhere.
+// It now reads the messages around the entry, sends to another channel, and
+// replies to a message stored before the entry.
+func TestMembersReadAndSendPastADamagedStoredMessage(t *testing.T) {
+	const swarm, length, ttl = "damaged-read", 8, time.Hour
+	c := newTestCluster(t, 1, []chorus.Option{chorus.WithStreamMaxLen(length), chorus.WithSwarmTTL(ttl)})
+	ctx := context.Background()
+	api := c.newAgent(0, swarm, "api")
+	lead := c.newAgent(0, swarm, "lead")
+	both := map[string]any{"channels": []string{"#work", "#other"}}
+	api.call("join", both)
+	lead.call("join", both)
+	stream, err := streaming.NewStream("chorus:"+swarm+":chan:work", c.rdb,
+		options.WithStreamMaxLen(length), options.WithStreamSlidingTTL(ttl))
+	require.NoError(t, err)
+
+	lead.send("#work", "first", 0)
+	_, err = stream.Add(ctx, "msg", []byte("{"))
+	require.NoError(t, err)
+	lead.send("#work", "second", 0)
+
+	sent := api.send("#other", "hello", 0)
+	assert.Equal(t, "#other", sent.target)
+	require.Len(t, sent.unread, 2, "the send returns what the sender had not read in #work")
+	assert.Equal(t, "#work#1 @lead: first", sent.unread[0].raw)
+	assert.Equal(t, "#work#2 @lead: second", sent.unread[1].raw)
+
+	lead.call("read", map[string]any{})
+	assert.Equal(t, 3, api.send("#work", "on it", 1).seq)
+	assert.Equal(t, "#work#3↩#1 @api: on it", lead.call("read", map[string]any{"mentions_only": true}),
+		"a reply to a message stored before the entry reaches its author")
+
+	assert.Equal(t, "none", api.call("read", map[string]any{}), "nothing is delivered twice")
+}
+
+// TestUndecodableEntryCannotMoveAReadPastARecreatedChannel verifies that a
+// read position only moves to the number of a message the read decoded. A
+// read takes the channel's head (5) and then fetches the stored entries. In
+// between, the channel is removed and created again, and its new history
+// holds message 1 and an entry that cannot be decoded. Treating the entry as
+// the reason why nothing up to the old head was found would put the position
+// at 5, and the member would never be given message 2 of the new channel.
+func TestUndecodableEntryCannotMoveAReadPastARecreatedChannel(t *testing.T) {
+	const swarm = "recreated-history"
+	c := newTestCluster(t, 1, nil)
+	lead, api := c.newAgent(0, swarm, "lead"), c.newAgent(0, swarm, "api")
+	work := map[string]any{"channels": []string{"#work"}}
+	lead.call("join", work)
+	api.call("join", work)
+	for range 5 {
+		lead.send("#work", "old channel", 0)
+	}
+
+	var replaced bool
+	beforeNextRedisCommand(c, "pulse:stream:chorus:"+swarm+":chan:work:lifecycle", func() {
+		replaced = true
+		api.call("leave", work)
+		lead.call("leave", work)
+		api.call("join", work)
+		lead.call("join", work)
+		assert.Equal(t, 1, lead.send("#work", "first in the recreated channel", 0).seq)
+		stream, err := streaming.NewStream("chorus:"+swarm+":chan:work", c.rdb)
+		require.NoError(t, err)
+		_, err = stream.Add(context.Background(), "msg", []byte("{"))
+		require.NoError(t, err)
+	})
+	api.call("read", map[string]any{"from": "#work"})
+	require.True(t, replaced, "the channel must be replaced after the read took its head")
+	assert.Equal(t, 2, lead.send("#work", "second in the recreated channel", 0).seq)
+	assert.Equal(t, "#work#2 @lead: second in the recreated channel", api.call("read", map[string]any{"from": "#work"}))
+}
+
+// TestDamagedPinDoesNotStopADeparture verifies that a stored pin that cannot
+// be decoded names no author to wake and nothing more. The damaged pin here
+// is valid JSON with one field of the wrong type, so decoding fails after it
+// has read a sender: the member that leaves still leaves, the channel is
+// still told, the sender that was waiting on the member is woken, and the
+// member the damaged pin names is not.
+func TestDamagedPinDoesNotStopADeparture(t *testing.T) {
+	const swarm = "damaged-pin"
+	c := newTestCluster(t, 1, nil)
+	base := c.replicas[0].httpServer.URL
+	ctx := context.Background()
+	api := c.newAgent(0, swarm, "api")
+	lead := c.newAgent(0, swarm, "lead")
+	qa := c.newAgent(0, swarm, "qa")
+	work := map[string]any{"channels": []string{"#work"}}
+	for _, a := range []*emulatedAgent{api, lead, qa} {
+		a.call("join", work)
+	}
+	lead.call("send", map[string]any{"to": "#work", "text": "Goal: ship the migration", "pin": true})
+	lead.send("#work", "@api which port does staging use?", 0)
+	lead.call("read", map[string]any{})
+	qa.call("read", map[string]any{})
+
+	state, err := rmap.Join(ctx, "chorus:"+swarm+":state", c.rdb)
+	require.NoError(t, err)
+	t.Cleanup(state.Close)
+	_, err = state.Set(ctx, "pin:#work", `{"seq":1,"sender":"qa","text":false}`)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		view, _ := getView(t, base, swarm, "", 0, http.StatusOK)
+		return len(view.Channels) == 1 && view.Channels[0].Pin == nil
+	}, 5*time.Second, 10*time.Millisecond, "the server must have seen the damaged pin")
+
+	assert.Equal(t, "left #work", api.call("leave", work))
+	onlyAddressed := map[string]any{"mentions_only": true}
+	assert.Equal(t, "#work#3 ! api left #work", lead.call("read", onlyAddressed),
+		"the line wakes the sender of a message the member never read")
+	assert.Equal(t, "none", qa.call("read", onlyAddressed), "the damaged pin names nobody to wake")
 }
 
 // storeAsAnOlderServer makes c store messages as olderServer describes, from

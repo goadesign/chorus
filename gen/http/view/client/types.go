@@ -170,6 +170,10 @@ type ChannelResponseBody struct {
 	Positions []*PositionResponseBody `form:"positions,omitempty" json:"positions,omitempty" xml:"positions,omitempty"`
 	// Every retained message, oldest first. Older messages may have been trimmed.
 	Messages []*MessageResponseBody `form:"messages,omitempty" json:"messages,omitempty" xml:"messages,omitempty"`
+	// Number of stored entries of this channel that could not be decoded. They are
+	// missing from messages and have no sequence number; the dashboard says how
+	// many could not be shown.
+	Undecoded *int `form:"undecoded,omitempty" json:"undecoded,omitempty" xml:"undecoded,omitempty"`
 }
 
 // PinResponseBody is used to define fields on response body types.
@@ -618,6 +622,9 @@ func ValidateChannelResponseBody(body *ChannelResponseBody) (err error) {
 	if body.Messages == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("messages", "body"))
 	}
+	if body.Undecoded == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("undecoded", "body"))
+	}
 	if body.Pin != nil {
 		if err2 := validatePinResponseBody(body.Pin, "body.pin"); err2 != nil {
 			err = goa.MergeErrors(err, err2)
@@ -642,6 +649,11 @@ func ValidateChannelResponseBody(body *ChannelResponseBody) (err error) {
 			}
 		}
 	}
+	if body.Undecoded != nil {
+		if *body.Undecoded < 0 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.undecoded", *body.Undecoded, 0, true))
+		}
+	}
 	return
 }
 
@@ -659,6 +671,9 @@ func validateChannelResponseBody(body *ChannelResponseBody, path string) (err er
 	}
 	if body.Messages == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("messages", path))
+	}
+	if body.Undecoded == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("undecoded", path))
 	}
 	if body.Pin != nil {
 		if err2 := validatePinResponseBody(body.Pin, path+".pin"); err2 != nil {
@@ -682,6 +697,11 @@ func validateChannelResponseBody(body *ChannelResponseBody, path string) (err er
 			if err2 := validateMessageResponseBody(e, path+".messages[*]"); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
+		}
+	}
+	if body.Undecoded != nil {
+		if *body.Undecoded < 0 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError(path+".undecoded", *body.Undecoded, 0, true))
 		}
 	}
 	return

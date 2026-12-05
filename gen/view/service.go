@@ -94,6 +94,10 @@ type Channel struct {
 	Positions []*Position
 	// Every retained message, oldest first. Older messages may have been trimmed.
 	Messages []*Message
+	// Number of stored entries of this channel that could not be decoded. They are
+	// missing from messages and have no sequence number; the dashboard says how
+	// many could not be shown.
+	Undecoded int
 }
 
 // An agent that is not present: its registration expired, or it left the swarm.
@@ -488,6 +492,10 @@ type jsonChannelTransport struct {
 	Positions []*jsonPositionTransport `json:"positions"`
 	// Every retained message, oldest first. Older messages may have been trimmed.
 	Messages []*jsonMessageTransport `json:"messages"`
+	// Number of stored entries of this channel that could not be decoded. They are
+	// missing from messages and have no sequence number; the dashboard says how
+	// many could not be shown.
+	Undecoded *channelIntTransport `json:"undecoded"`
 }
 
 // validatejsonChannelTransport checks decoded JSON before it becomes a service value.
@@ -506,6 +514,9 @@ func validatejsonChannelTransport(value *jsonChannelTransport) (err error) {
 	}
 	if value.Messages == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("messages", "body"))
+	}
+	if value.Undecoded == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("undecoded", "body"))
 	}
 	if value.Pin != nil {
 		if err2 := validatejsonPinTransport(value.Pin); err2 != nil {
@@ -529,6 +540,11 @@ func validatejsonChannelTransport(value *jsonChannelTransport) (err error) {
 			if err2 := validatejsonMessageTransport(e); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
+		}
+	}
+	if value.Undecoded != nil {
+		if int(*value.Undecoded) < 0 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.undecoded", int(*value.Undecoded), 0, true))
 		}
 	}
 	return err
@@ -939,6 +955,9 @@ func validateChannelOriginal(value *Channel) (err error) {
 			}
 		}
 	}
+	if value.Undecoded < 0 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError("value.undecoded", value.Undecoded, 0, true))
+	}
 	return err
 }
 
@@ -1214,6 +1233,8 @@ func EncodeChannel(in *Channel) ([]byte, error) {
 		}
 		headSeq := channelIntTransport(in.HeadSeq)
 		body.HeadSeq = &headSeq
+		undecoded := channelIntTransport(in.Undecoded)
+		body.Undecoded = &undecoded
 		if in.Pin != nil {
 			body.Pin = encodePinToPinTransport(in.Pin)
 		}
@@ -1267,6 +1288,8 @@ func ValidateChannelValue(in *Channel) error {
 		}
 		headSeq := channelIntTransport(in.HeadSeq)
 		body.HeadSeq = &headSeq
+		undecoded := channelIntTransport(in.Undecoded)
+		body.Undecoded = &undecoded
 		if in.Pin != nil {
 			body.Pin = encodePinToPinTransport(in.Pin)
 		}
@@ -1319,9 +1342,10 @@ func DecodeChannel(data []byte) (out *Channel, err error) {
 	}
 	{
 		out = &Channel{
-			Name:    *body.Name,
-			Topic:   body.Topic,
-			HeadSeq: int(*body.HeadSeq),
+			Name:      *body.Name,
+			Topic:     body.Topic,
+			HeadSeq:   int(*body.HeadSeq),
+			Undecoded: int(*body.Undecoded),
 		}
 		if body.Pin != nil {
 			out.Pin = decodePinTransportToPin(body.Pin)
@@ -2195,9 +2219,10 @@ func decodeAgentTransportToAgent(v *jsonAgentTransport) *Agent {
 
 func decodeChannelTransportToChannel(v *jsonChannelTransport) *Channel {
 	res := &Channel{
-		Name:    *v.Name,
-		Topic:   v.Topic,
-		HeadSeq: int(*v.HeadSeq),
+		Name:      *v.Name,
+		Topic:     v.Topic,
+		HeadSeq:   int(*v.HeadSeq),
+		Undecoded: int(*v.Undecoded),
 	}
 	if v.Pin != nil {
 		res.Pin = decodePinTransportToPin(v.Pin)
@@ -2333,6 +2358,8 @@ func encodeChannelToChannelTransport(v *Channel) *jsonChannelTransport {
 	}
 	headSeq := channelIntTransport(v.HeadSeq)
 	res.HeadSeq = &headSeq
+	undecoded := channelIntTransport(v.Undecoded)
+	res.Undecoded = &undecoded
 	if v.Pin != nil {
 		res.Pin = encodePinToPinTransport(v.Pin)
 	}
@@ -2713,6 +2740,13 @@ func validateChannelJSONValue(path string, value any, description string) error 
 			); err != nil {
 				return err
 			}
+		case "undecoded":
+			if err := validateAgentJSONValue5(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Number of stored entries of this channel that could not be decoded. They are missing from messages and have no sequence number; the dashboard says how many could not be shown.",
+			); err != nil {
+				return err
+			}
 		default:
 			return unknownJSONFieldError(path, key, []string{
 				"head_seq",
@@ -2721,6 +2755,7 @@ func validateChannelJSONValue(path string, value any, description string) error 
 				"pin",
 				"positions",
 				"topic",
+				"undecoded",
 			})
 		}
 	}

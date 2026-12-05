@@ -172,6 +172,10 @@ type ChannelResponseBody struct {
 	Positions []*PositionResponseBody `form:"positions" json:"positions" xml:"positions"`
 	// Every retained message, oldest first. Older messages may have been trimmed.
 	Messages []*MessageResponseBody `form:"messages" json:"messages" xml:"messages"`
+	// Number of stored entries of this channel that could not be decoded. They are
+	// missing from messages and have no sequence number; the dashboard says how
+	// many could not be shown.
+	Undecoded int `form:"undecoded" json:"undecoded" xml:"undecoded"`
 }
 
 // PinResponseBody is used to define fields on response body types.

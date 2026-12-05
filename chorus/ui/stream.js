@@ -2388,9 +2388,15 @@
       .find((child) => child.classList?.contains("waiting-row")) || null;
     const nodes = [];
 
+    // A stored entry that Chorus could not decode has no number, so it has no
+    // place among the rows: one quiet line above the oldest message says how
+    // many could not be shown, also when none of the channel's entries could.
+    const undecoded = undecodedCount(state);
+
     if (entries.length === 0) {
       streamRowCaches.delete(root);
       if (targetEntries.length === 0) {
+        if (undecoded > 0) nodes.push(renderUndecodedNote(undecoded));
         nodes.push(renderColdStart(state, actions));
       } else {
         nodes.push(empty("No matching messages",
@@ -2415,6 +2421,15 @@
     const activePins = new Map();
     for (const ch of state.view?.channels || []) {
       if (ch.pin?.seq) activePins.set(ch.name, ch.pin.seq);
+    }
+
+    // The line is kept across renders like a row.
+    if (undecoded > 0) {
+      const hit = prevRows?.get(UNDECODED_NOTE_KEY);
+      const sig = String(undecoded);
+      const note = hit && hit.sig === sig ? hit.node : renderUndecodedNote(undecoded);
+      nextRows.set(UNDECODED_NOTE_KEY, { sig, node: note });
+      nodes.push(note);
     }
 
     entries.forEach((entry, idx) => {
@@ -2520,6 +2535,27 @@
     }
 
     replaceKeepingFocus(root, nodes);
+  }
+
+  // undecodedCount returns how many stored entries of the open channel could
+  // not be decoded, and 0 for any other conversation: an entry of an inbox
+  // that cannot be decoded names no sender, so no conversation can claim it.
+  function undecodedCount(state) {
+    const target = state.selectedTarget;
+    if (target?.kind !== "channel") return 0;
+    const channel = (state.view?.channels || []).find((c) => c.name === target.name);
+    return channel?.undecoded || 0;
+  }
+
+  // renderUndecodedNote builds the quiet line that says count stored messages
+  // of the conversation could not be shown. Nobody can act on it, so it has
+  // no sender, no icon and no action; its tooltip says what happened.
+  function renderUndecodedNote(count) {
+    const note = element("div", "stream-note",
+      count === 1 ? "1 message could not be shown" : `${count} messages could not be shown`);
+    note.title = `Chorus skipped ${count === 1 ? "1 stored entry" : `${count} stored entries`} it could not decode; `
+      + "the rest of the conversation is unaffected.";
+    return note;
   }
 
   // renderColdStart renders a single actionable kickoff card showing live
@@ -3943,6 +3979,11 @@
   }
 
   // coordinate formats a message entry's canonical "target:seq" identifier.
+  // UNDECODED_NOTE_KEY keys the line renderUndecodedNote builds in the row
+  // cache. Message rows are keyed "<target>:<seq>" and a target starts with
+  // "#" or "@", so this key cannot be a message's.
+  const UNDECODED_NOTE_KEY = "undecoded-note";
+
   function coordinate(entry) { return `${entry.target}:${entry.message.seq}`; }
   // senderColorClass returns the theme-adapted color class for handle.
   function senderColorClass(handle, state, isHuman = false) {

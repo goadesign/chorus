@@ -59,6 +59,9 @@ type (
 				Mentioned bool   `json:"mentioned"`
 			} `json:"positions"`
 			Messages []viewMsg `json:"messages"`
+			// Undecoded counts the stored entries that are missing from
+			// Messages because they could not be decoded.
+			Undecoded int `json:"undecoded"`
 		} `json:"channels"`
 		// Inboxes lists direct-message inboxes sorted by recipient.
 		Inboxes []struct {

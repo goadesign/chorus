@@ -439,12 +439,12 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle) (*genview.Swar
 		if err != nil {
 			return nil, err
 		}
-		msgs, err := channelMessages(events, name, snap[pinMapKey(name)])
+		msgs, undecoded, err := channelMessages(ctx, events, name, snap[pinMapKey(name)])
 		if err != nil {
 			return nil, err
 		}
 		addUnreadMentions(backlogs, msgs, parseSeq(snap[headMapKey(name)]), readers[name])
-		channels = append(channels, viewChannel(snap, subsByAgent, name, topic, msgs))
+		channels = append(channels, viewChannel(snap, subsByAgent, name, topic, msgs, undecoded))
 	}
 	slices.SortFunc(channels, func(a, b *genview.Channel) int { return strings.Compare(a.Name, b.Name) })
 	for _, a := range agents {
@@ -473,7 +473,9 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle) (*genview.Swar
 		if err != nil {
 			return nil, err
 		}
-		stored, err := storedMessages(events, target)
+		// An inbox entry that cannot be decoded names no sender, so no
+		// conversation between two members can show it; the span records it.
+		stored, _, err := storedMessages(ctx, events, target)
 		if err != nil {
 			return nil, err
 		}
@@ -509,19 +511,22 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle) (*genview.Swar
 }
 
 // viewChannel builds one channel's entry: its topic, pin, the read position
-// and mention state of each present subscribed member, and msgs, its retained
-// messages.
+// and mention state of each present subscribed member, msgs, its retained
+// messages, and undecoded, the number of stored entries that are missing
+// from msgs because they could not be decoded.
 func viewChannel(
 	snap map[string]string,
 	subsByAgent map[string][]string,
 	name, topic string,
 	msgs []storedMessage,
+	undecoded int,
 ) *genview.Channel {
 	head := parseSeq(snap[headMapKey(name)])
 	ch := &genview.Channel{
 		Name:      name,
 		HeadSeq:   head,
 		Positions: []*genview.Position{},
+		Undecoded: undecoded,
 	}
 	if topic != "" {
 		ch.Topic = &topic

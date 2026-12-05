@@ -267,9 +267,10 @@ func marshalViewDepartedToDepartedResponseBody(v *view.Departed) *DepartedRespon
 // *ChannelResponseBody from a value of type *view.Channel.
 func marshalViewChannelToChannelResponseBody(v *view.Channel) *ChannelResponseBody {
 	res := &ChannelResponseBody{
-		Name:    v.Name,
-		Topic:   v.Topic,
-		HeadSeq: v.HeadSeq,
+		Name:      v.Name,
+		Topic:     v.Topic,
+		HeadSeq:   v.HeadSeq,
+		Undecoded: v.Undecoded,
 	}
 	if v.Pin != nil {
 		res.Pin = marshalViewPinToPinResponseBody(v.Pin)

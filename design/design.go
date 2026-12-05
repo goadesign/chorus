@@ -424,7 +424,11 @@ var Channel = Type("Channel", func() {
 	})
 	Attribute("positions", ArrayOf(Position), "Read position of every subscribed member, sorted by handle.")
 	Attribute("messages", ArrayOf(MessageType), "Every retained message, oldest first. Older messages may have been trimmed.")
-	Required("name", "head_seq", "positions", "messages")
+	Attribute("undecoded", Int, "Number of stored entries of this channel that could not be decoded. They are missing from messages and have no sequence number; the dashboard says how many could not be shown.", func() {
+		Minimum(0)
+		Example(0)
+	})
+	Required("name", "head_seq", "positions", "messages", "undecoded")
 })
 
 // Inbox is one agent's direct-message inbox: the messages other agents sent

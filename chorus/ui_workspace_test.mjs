@@ -2217,3 +2217,76 @@ test('the roster shows what a member has not read in place of its role, lists ag
   assert.deepEqual(lines(teamRows()[3]), ['left · last seen 23m ago']);
   assert.equal(facts().Status, 'Not present (left) · last seen 23m ago', 'the open card follows');
 });
+
+test('a channel whose history holds stored messages that could not be decoded says so in one quiet line above the oldest message', async () => {
+  const viewWith = (undecoded, headSeq) => ({
+    swarm: 'passkey-rollout',
+    agents: [
+      { handle: 'lead', model: 'claude-sonnet-4-6', channels: ['#passkeys'], last_seen_unix: 100, watching_on_this_server: true },
+    ],
+    channels: [{
+      name: '#passkeys',
+      head_seq: headSeq,
+      positions: [],
+      undecoded,
+      messages: [
+        { seq: 1, sender: 'lead', sent_at_ms: 1000, text: 'Who owns the store?' },
+        { seq: 2, sender: 'api', sent_at_ms: 2000, text: 'I do.' },
+        { seq: 3, sender: 'lead', sent_at_ms: 3000, text: 'Thanks.' },
+      ].slice(0, headSeq),
+    }],
+    inboxes: [{
+      recipient: 'lead',
+      head_seq: 1,
+      read_seq: 0,
+      behind: 1,
+      messages: [{ seq: 1, sender: 'api', sent_at_ms: 1500, text: 'Ping.' }],
+    }],
+  });
+
+  const h = createWorkspaceHarness({ initialView: viewWith(1, 2) });
+  await h.flush();
+  const streamEl = h.byId.get('message-stream');
+
+  // The line belongs to the channel: a direct conversation does not show it.
+  h.window.ChorusUI.actions.selectTarget({ kind: 'dm', pairKey: 'api↔lead', a: 'api', b: 'lead' });
+  await h.flush();
+  assert.equal(streamEl.querySelectorAll('article.message-row').length, 1);
+  assert.equal(streamEl.querySelector('.stream-note'), null);
+  h.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#passkeys' });
+  await h.flush();
+
+  const note = streamEl.children[0];
+  assert.equal(note.className, 'stream-note');
+  assert.equal(note.textContent, '1 message could not be shown');
+  assert.equal(note.title, 'Chorus skipped 1 stored entry it could not decode; the rest of the conversation is unaffected.');
+  assert.equal(streamEl.querySelectorAll('article.message-row').length, 2, 'every message that could be decoded is still shown');
+
+  // A new message keeps the same line in place; only the number changing rebuilds it.
+  h.pushLiveView(viewWith(1, 3), '"one-more-message"');
+  await h.flush();
+  assert.equal(streamEl.children[0], note);
+  assert.equal(streamEl.querySelectorAll('article.message-row').length, 3);
+
+  h.pushLiveView(viewWith(3, 3), '"three-undecoded"');
+  await h.flush();
+  assert.equal(streamEl.children[0].textContent, '3 messages could not be shown');
+  assert.equal(streamEl.children[0].title, 'Chorus skipped 3 stored entries it could not decode; the rest of the conversation is unaffected.');
+
+  // Once the entries have aged out of the history the line is gone.
+  h.pushLiveView(viewWith(0, 3), '"none-undecoded"');
+  await h.flush();
+  assert.equal(streamEl.querySelector('.stream-note'), null);
+  assert.equal(streamEl.querySelectorAll('article.message-row').length, 3);
+
+  // A channel in which no stored entry could be decoded has no message to
+  // show: the line stands above the empty conversation and the person can
+  // still write there.
+  h.pushLiveView(viewWith(3, 0), '"nothing-decoded"');
+  await h.flush();
+  assert.equal(streamEl.querySelectorAll('article.message-row').length, 0);
+  assert.equal(streamEl.children[0].className, 'stream-note');
+  assert.equal(streamEl.children[0].textContent, '3 messages could not be shown');
+  assert.equal(h.byId.get('composer-dock').hidden, false);
+  assert.equal(h.byId.get('send-target').value, '#passkeys');
+});

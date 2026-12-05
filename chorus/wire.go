@@ -6,14 +6,17 @@
 package chorus
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	genchorus "github.com/goadesign/chorus/gen/chorus"
+	"go.opentelemetry.io/otel/trace"
 	"goa.design/pulse/streaming"
 )
 
@@ -152,8 +155,11 @@ const (
 // means registered and reachable, which the section's heading says; it does
 // not mean working. A member that has not read messages addressed to it shows
 // how many and how old the oldest is, from backlogs (keyed by handle). The
-// departed section is left out when nobody departed. formatDirectory reads
-// only its arguments and performs no I/O.
+// departed section is left out when nobody departed. undecoded holds, for each
+// channel whose messages were read for those counts, the number of stored
+// entries that could not be decoded: each such channel gets a closing note
+// line, because a count can miss a message that was passed over.
+// formatDirectory reads only its arguments and performs no I/O.
 //
 // Example output:
 //
@@ -168,11 +174,13 @@ const (
 //	channels:
 //	#arch [sub, 1 unread, head #2] - Schema and API contract decisions
 //	dm: 0 unread
+//	note: 1 stored message in #arch could not be decoded (skipped)
 func formatDirectory(
 	now time.Time,
 	caller string,
 	present, departed []handleState,
 	backlogs map[string]mentionBacklog,
+	undecoded map[string]int,
 	snap map[string]string,
 	subs []string,
 ) string {
@@ -245,7 +253,24 @@ func formatDirectory(
 	} else {
 		fmt.Fprintf(&b, "dm: %d unread", dmUnread)
 	}
+	for _, ch := range slices.Sorted(maps.Keys(undecoded)) {
+		b.WriteByte('\n')
+		b.WriteString(formatUndecodedNote(ch, undecoded[ch]))
+	}
 	return b.String()
+}
+
+// formatUndecodedNote renders the line that tells an agent that count stored
+// entries of channel could not be decoded and were passed over, as in
+// "note: 1 stored message in #arch could not be decoded (skipped)". who ends
+// with it and join shows it after the channel's tail. Nobody can act on it,
+// so it is not a "!" line.
+func formatUndecodedNote(channel string, count int) string {
+	noun := "messages"
+	if count == 1 {
+		noun = "message"
+	}
+	return fmt.Sprintf("note: %d stored %s in %s could not be decoded (skipped)", count, noun, channel)
 }
 
 // formatChannelMembers renders the compact "members: @a (Role), @b (Role)"
@@ -707,19 +732,42 @@ func semaphoreName(swarm, target string) string {
 	return fmt.Sprintf("chorus:%s:pub:%s", swarm, target)
 }
 
+// decodeStoredEntry decodes ev, one retained entry of the stream of target
+// ("#channel" or "@agent"). Chorus stores nothing but messages there, so an
+// entry that does not decode is damaged data. One damaged entry must not stop
+// a swarm: every reader of a stream decodes its entries here and passes over
+// such an entry (ok is false and msg is empty), and the span of ctx records
+// the entry with the cause. The call that passes over it succeeds, so the
+// span keeps the evidence without an error status. A read, a count or a wake
+// decided without the entry can miss that one message.
+func decodeStoredEntry(
+	ctx context.Context, ev streaming.SnapshotEvent, target string,
+) (msg messageEvent, ok bool) {
+	if err := json.Unmarshal(ev.Payload(), &msg); err != nil {
+		trace.SpanFromContext(ctx).RecordError(
+			fmt.Errorf("decode message event %s in %s: %w", ev.ID(), target, err),
+		)
+		// A failed decode can leave some fields filled; none is used.
+		return messageEvent{}, false
+	}
+	return msg, true
+}
+
 // storedMessages decodes events, the retained entries of the stream of target
-// ("#channel" or "@agent"), oldest first. Chorus stores nothing but messages
-// there, so an entry that does not decode is damaged data: it fails the call
-// with the entry and the cause, as it fails a read, because a count or a wake
-// decided without that message could be wrong. A send stores its message
-// before it advances the target's head, so the result can end with a message
-// that is not published yet.
-func storedMessages(events []streaming.SnapshotEvent, target string) ([]storedMessage, error) {
-	msgs := make([]storedMessage, 0, len(events))
+// ("#channel" or "@agent"), oldest first, with the time each was stored, and
+// counts in undecoded the entries that were passed over (see
+// decodeStoredEntry); who and the dashboard say how many. A send stores its
+// message before it advances the target's head, so the result can end with a
+// message that is not published yet.
+func storedMessages(
+	ctx context.Context, events []streaming.SnapshotEvent, target string,
+) (msgs []storedMessage, undecoded int, err error) {
+	msgs = make([]storedMessage, 0, len(events))
 	for _, ev := range events {
-		var msg messageEvent
-		if err := json.Unmarshal(ev.Payload(), &msg); err != nil {
-			return nil, fmt.Errorf("decode message event %s in %s: %w", ev.ID(), target, err)
+		msg, ok := decodeStoredEntry(ctx, ev, target)
+		if !ok {
+			undecoded++
+			continue
 		}
 		// An entry without a sequence number can never be read or listed.
 		if msg.Seq <= 0 {
@@ -727,15 +775,16 @@ func storedMessages(events []streaming.SnapshotEvent, target string) ([]storedMe
 		}
 		sent, err := sentAtMs(ev.ID())
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		msgs = append(msgs, storedMessage{messageEvent: msg, sentAtMs: sent})
 	}
-	return msgs, nil
+	return msgs, undecoded, nil
 }
 
-// channelMessages decodes the retained messages of channel, oldest first,
-// like storedMessages, and completes the replies among them that were stored
+// channelMessages decodes the retained messages of channel, oldest first, and
+// counts the entries that do not decode, like storedMessages. It completes
+// the replies among the messages that were stored
 // without ReplyToSender, which a server older than that field wrote. It looks
 // the answered message up among the retained messages and, for a pinned
 // message that was trimmed, in rawPin, the channel's stored pin, as
@@ -745,17 +794,17 @@ func storedMessages(events []streaming.SnapshotEvent, target string) ([]storedMe
 // later under that number is not what the reply answered. This lookup can be
 // deleted once no channel can still hold a reply from such a server.
 func channelMessages(
-	events []streaming.SnapshotEvent, channel, rawPin string,
-) ([]storedMessage, error) {
-	msgs, err := storedMessages(events, channel)
+	ctx context.Context, events []streaming.SnapshotEvent, channel, rawPin string,
+) (msgs []storedMessage, undecoded int, err error) {
+	msgs, undecoded, err = storedMessages(ctx, events, channel)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	incomplete := func(m storedMessage) bool {
 		return m.ReplyTo > 0 && m.ReplyTo < m.Seq && m.ReplyToSender == ""
 	}
 	if !slices.ContainsFunc(msgs, incomplete) {
-		return msgs, nil
+		return msgs, undecoded, nil
 	}
 	senders := make(map[int]string, len(msgs))
 	if rawPin != "" {
@@ -773,30 +822,34 @@ func channelMessages(
 			senders[msgs[i].Seq] = msgs[i].Sender
 		}
 	}
-	return msgs, nil
+	return msgs, undecoded, nil
 }
 
 // formatDeltaLines returns messages after the read position through the
 // published head, skipping the agent's own messages while advancing over them.
 // Departure lines about the agent share the service's account of its absence
-// and are included in the delivery.
+// and are included in the delivery. The second result is the agent's new read
+// position, or zero when it does not move.
+//
+// An entry that cannot be decoded is passed over (see decodeStoredEntry).
+// Read positions are message numbers and such an entry yields none, so the
+// same messages are delivered as without it, and the position only ever
+// moves to the number of a message that was decoded here. headSeq is not
+// such a number: it was read before events and can belong to a channel that
+// was removed and created again since. A channel whose newest entries cannot
+// be decoded can therefore count as unread until a later message is read.
 func formatDeltaLines(
+	ctx context.Context,
 	now time.Time,
-	agent string,
-	target string,
-	afterSeq int,
-	headSeq int,
-	maxMessages int,
+	agent, target string,
+	afterSeq, headSeq, maxMessages int,
 	events []streaming.SnapshotEvent,
-) ([]string, int, error) {
+) ([]string, int) {
 	var lines []string
 	var lastSeq int
 	for _, ev := range events {
-		var msg messageEvent
-		if err := json.Unmarshal(ev.Payload(), &msg); err != nil {
-			return nil, 0, fmt.Errorf("decode message event %s in %s: %w", ev.ID(), target, err)
-		}
-		if msg.Seq <= afterSeq {
+		msg, ok := decodeStoredEntry(ctx, ev, target)
+		if !ok || msg.Seq <= afterSeq {
 			continue
 		}
 		if msg.Seq > headSeq {
@@ -812,22 +865,25 @@ func formatDeltaLines(
 		lines = append(lines, formatMessageLine(now, target, msg))
 		lastSeq = msg.Seq
 	}
-	return lines, lastSeq, nil
+	return lines, lastSeq
 }
 
 // formatTailLines decodes the active pinned manifest line (if any) and up to
 // tail most recent formatted messages from events (deduplicating the pinned
 // message when it falls within the tail window) along with the current head
-// sequence number of the stream.
+// sequence number of the stream. Entries that cannot be decoded are passed
+// over (see decodeStoredEntry) and counted in undecoded, so that one of them
+// does not keep an agent from joining the channel.
 func formatTailLines(
+	ctx context.Context,
 	now time.Time,
 	target string,
 	tail int,
 	rawHead string,
 	rawPin string,
 	events []streaming.SnapshotEvent,
-) ([]string, int, error) {
-	headSeq := parseSeq(rawHead)
+) (lines []string, headSeq, undecoded int) {
+	headSeq = parseSeq(rawHead)
 
 	var pinMsg messageEvent
 	hasPin := false
@@ -842,22 +898,20 @@ func formatTailLines(
 
 	decoded := make([]messageEvent, 0, len(events))
 	for _, ev := range events {
-		var msg messageEvent
-		if err := json.Unmarshal(ev.Payload(), &msg); err != nil {
-			return nil, 0, fmt.Errorf("decode message event %s in %s: %w", ev.ID(), target, err)
+		msg, ok := decodeStoredEntry(ctx, ev, target)
+		if !ok {
+			undecoded++
+			continue
 		}
 		decoded = append(decoded, msg)
-		if msg.Seq >= headSeq {
-			headSeq = msg.Seq
-		}
+		headSeq = max(headSeq, msg.Seq)
 	}
 
-	var lines []string
 	if hasPin {
 		lines = append(lines, "pin "+formatMessageLine(now, target, pinMsg))
 	}
 	if tail <= 0 || len(decoded) == 0 {
-		return lines, headSeq, nil
+		return lines, headSeq, undecoded
 	}
 	if len(decoded) > tail {
 		decoded = decoded[len(decoded)-tail:]
@@ -868,7 +922,7 @@ func formatTailLines(
 		}
 		lines = append(lines, formatMessageLine(now, target, msg))
 	}
-	return lines, headSeq, nil
+	return lines, headSeq, undecoded
 }
 
 // sentBy reports whether handle wrote the message. Handles are compared

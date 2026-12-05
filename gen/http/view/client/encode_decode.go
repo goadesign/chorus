@@ -421,9 +421,10 @@ func unmarshalDepartedResponseBodyToViewDeparted(v *DepartedResponseBody) *view.
 // *view.Channel from a value of type *ChannelResponseBody.
 func unmarshalChannelResponseBodyToViewChannel(v *ChannelResponseBody) *view.Channel {
 	res := &view.Channel{
-		Name:    *v.Name,
-		Topic:   v.Topic,
-		HeadSeq: *v.HeadSeq,
+		Name:      *v.Name,
+		Topic:     v.Topic,
+		HeadSeq:   *v.HeadSeq,
+		Undecoded: *v.Undecoded,
 	}
 	if v.Pin != nil {
 		res.Pin = unmarshalPinResponseBodyToViewPin(v.Pin)

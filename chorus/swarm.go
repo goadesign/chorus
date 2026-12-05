@@ -96,7 +96,9 @@ type (
 		// from an earlier subscription. It is zero for a first subscription,
 		// which starts at headSeq.
 		unread int
-		// lines holds the active pinned manifest line (if any) and recent tail messages.
+		// lines holds the active pinned manifest line (if any), the recent
+		// tail messages and, when stored entries of the channel could not be
+		// decoded, the closing note that says how many.
 		lines []string
 	}
 
@@ -454,26 +456,31 @@ func (s *swarmHandle) declareProfile(ctx context.Context, agent, role, model str
 // directory returns the who answer for a registered caller; formatDirectory
 // documents its layout. It reads the retained messages of a channel only when
 // a listed agent has been addressed there after its read position, to count
-// those messages and date the oldest.
+// those messages and date the oldest. A stored entry that cannot be decoded
+// is passed over and the answer says so for its channel.
 func (s *swarmHandle) directory(ctx context.Context, caller string) (string, error) {
 	now := s.clock()
 	snap := s.state.Map()
 	present, departed := s.members(snap, now)
 	readers := s.mentionReaders(snap, slices.Concat(present, departed))
 	backlogs := make(map[string]mentionBacklog)
+	undecoded := make(map[string]int)
 	for _, channel := range slices.Sorted(maps.Keys(readers)) {
 		events, err := s.snapshotTarget(ctx, channel)
 		if err != nil {
 			return "", err
 		}
-		msgs, err := channelMessages(events, channel, snap[pinMapKey(channel)])
+		msgs, skipped, err := channelMessages(ctx, events, channel, snap[pinMapKey(channel)])
 		if err != nil {
 			return "", err
+		}
+		if skipped > 0 {
+			undecoded[channel] = skipped
 		}
 		addUnreadMentions(backlogs, msgs, parseSeq(snap[headMapKey(channel)]), readers[channel])
 	}
 	subs, _ := s.state.GetValues(subMapKey(caller))
-	return formatDirectory(now, caller, present, departed, backlogs, snap, subs), nil
+	return formatDirectory(now, caller, present, departed, backlogs, undecoded, snap, subs), nil
 }
 
 // members returns every handle snap holds a record for in two lists, each
@@ -644,11 +651,11 @@ func (s *swarmHandle) joinChannel(
 		return joinedChannel{}, err
 	}
 	snap := s.state.Map()
-	lines, headSeq, err := formatTailLines(
-		s.clock(), channel, tail, snap[headMapKey(channel)], snap[pinMapKey(channel)], events,
+	lines, headSeq, undecoded := formatTailLines(
+		ctx, s.clock(), channel, tail, snap[headMapKey(channel)], snap[pinMapKey(channel)], events,
 	)
-	if err != nil {
-		return joinedChannel{}, err
+	if undecoded > 0 {
+		lines = append(lines, formatUndecodedNote(channel, undecoded))
 	}
 	jc := joinedChannel{name: channel, headSeq: headSeq, lines: lines}
 
@@ -886,13 +893,18 @@ func (s *swarmHandle) appendDeparture(ctx context.Context, handle, channel, gone
 	rawRead, _ := s.state.Get(cursorMapKey(handle, channel))
 	read := parseSeq(rawRead)
 	rawPin, _ := s.state.Get(pinMapKey(channel))
+	// A pin or a message that cannot be decoded names nobody to wake. The
+	// departure is recorded without it, so that damaged data in one channel
+	// cannot stop join and who, which settle waiting departures.
 	var pin messageEvent
 	if rawPin != "" {
 		if err := json.Unmarshal([]byte(rawPin), &pin); err != nil {
-			return fmt.Errorf("decode pin of %s: %w", channel, err)
+			trace.SpanFromContext(ctx).RecordError(fmt.Errorf("decode pin of %s: %w", channel, err))
+			// A failed decode can leave some fields filled; none is used.
+			pin = messageEvent{}
 		}
 	}
-	msgs, err := channelMessages(events, channel, rawPin)
+	msgs, _, err := channelMessages(ctx, events, channel, rawPin)
 	if err != nil {
 		return err
 	}
@@ -1719,7 +1731,9 @@ func (s *swarmHandle) channelAbsentLine(now time.Time, channel, lower string, na
 
 // findMessageSender returns the sender handle of the message with sequence
 // number seq in target (checking the in-memory pinned manifest first, then the
-// retained stream history), or "" if not found.
+// retained stream history), or "" if not found. A retained entry that cannot
+// be decoded is passed over (see decodeStoredEntry): a reply to the number
+// it held addresses nobody.
 func (s *swarmHandle) findMessageSender(ctx context.Context, target string, seq int) (string, error) {
 	if rawPin, ok := s.state.Get(pinMapKey(target)); ok && rawPin != "" {
 		var pinMsg messageEvent
@@ -1731,11 +1745,10 @@ func (s *swarmHandle) findMessageSender(ctx context.Context, target string, seq 
 	if err != nil {
 		return "", err
 	}
-	for i := len(events) - 1; i >= 0; i-- {
-		ev := events[i]
-		var msg messageEvent
-		if err := json.Unmarshal(ev.Payload(), &msg); err != nil {
-			return "", fmt.Errorf("decode message event %s in %s: %w", ev.ID(), target, err)
+	for _, ev := range slices.Backward(events) {
+		msg, ok := decodeStoredEntry(ctx, ev, target)
+		if !ok {
+			continue
 		}
 		if msg.Seq == seq {
 			// Nobody sent a departure line, so a reply to one addresses
@@ -1936,10 +1949,7 @@ func (s *swarmHandle) collectUnread(
 		if err != nil {
 			return unreadBatch{}, err
 		}
-		targetLines, newSeq, err := formatDeltaLines(now, agent, target, curSeq, headSeq, limit, events)
-		if err != nil {
-			return unreadBatch{}, err
-		}
+		targetLines, newSeq := formatDeltaLines(ctx, now, agent, target, curSeq, headSeq, limit, events)
 		batch.lines = append(batch.lines, targetLines...)
 		if newSeq > curSeq {
 			batch.cursors = append(batch.cursors, cursorUpdate{
