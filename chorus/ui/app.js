@@ -1994,7 +1994,12 @@
     counter.classList.toggle("is-near-limit", len > MAX_MESSAGE_CHARS - 500);
   }
 
-  // sendMessage publishes the composer draft and arms the inline waiting indicator.
+  // sendMessage publishes the composer draft and arms the inline waiting
+  // indicator. The person can open another conversation, pick another message
+  // or type again while the request is under way, so what the answer changes
+  // afterwards is limited to what was on screen when they sent: the same
+  // conversation, the same highlighted message, the same reply and the same
+  // text.
   async function sendMessage() {
     const textInput = document.getElementById("send-text");
     const sendBtn = document.getElementById("btn-send");
@@ -2002,6 +2007,9 @@
     const to = composerTarget();
     const text = (textInput.value || "").trim();
     const swarm = state.activeSwarm;
+    const sentFrom = state.selectedTarget;
+    const shownAtSend = state.selectedMessage;
+    const replyAtSend = state.replyTo;
     if (!text) return;
 
     sendBtn.disabled = true;
@@ -2014,20 +2022,31 @@
       const { sender: usedHandle, sentKey, sentAtMs } = await publishHumanMessage(swarm, sendArgs);
 
       if (state.activeSwarm === swarm) {
-        textInput.value = "";
-        updateTextareaHeight(textInput);
-        updateCharCounter(textInput);
-        window.ChorusMention?.refresh();
-        state.replyTo = null;
+        // Text typed after sending is a new draft and stays.
+        if ((textInput.value || "").trim() === text) {
+          textInput.value = "";
+          updateTextareaHeight(textInput);
+          updateCharCounter(textInput);
+          window.ChorusMention?.refresh();
+        }
+        if (state.replyTo === replyAtSend) {
+          state.replyTo = null;
+        }
         // The person has answered; the message they were shown is no longer
-        // the place to look.
-        state.selectedMessage = null;
-        state.pinnedToBottom = true;
-        state.hasNewBelow = false;
-        if (to.startsWith("@") && state.selectedTarget?.kind === "dm") {
-          const peer = to.slice(1);
-          state.selectedTarget = pairForHandles(usedHandle, peer);
-          writeHashState();
+        // the place to look. A message they picked since then still is.
+        if (state.selectedMessage === shownAtSend) {
+          state.selectedMessage = null;
+        }
+        if (isSameTarget(state.selectedTarget, sentFrom)) {
+          if (!state.selectedMessage) {
+            state.pinnedToBottom = true;
+            state.hasNewBelow = false;
+          }
+          if (to.startsWith("@") && sentFrom.kind === "dm") {
+            const peer = to.slice(1);
+            state.selectedTarget = pairForHandles(usedHandle, peer);
+            writeHashState();
+          }
         }
         state.awaiting = { swarm, handle: usedHandle, sentKey, sentAtMs };
         syncComposerUI();

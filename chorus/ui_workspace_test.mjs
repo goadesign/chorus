@@ -450,11 +450,15 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   };
 
   let pendingLongPolls = [];
+  // heldPost, while set, makes the POST of a message wait until the test
+  // releases it, so a test can act while a send is still under way.
+  let heldPost = null;
   async function fetch(url, opts = {}) {
     if (url === '/swarms') {
       return { ok: true, status: 200, headers: new Map(), async json() { return { swarms }; } };
     }
     if (url.includes('/messages') && opts.method === 'POST') {
+      if (heldPost) await heldPost;
       const body = JSON.parse(opts.body);
       const blocked = Array.isArray(conflictSender) ? conflictSender.includes(body.sender) : (conflictSender && body.sender === conflictSender);
       if (blocked) {
@@ -565,6 +569,13 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     scrolledIntoView,
     storage,
     flush,
+    // holdPosts makes every message POST wait until the returned function is
+    // called.
+    holdPosts() {
+      let release;
+      heldPost = new Promise((resolve) => { release = resolve; });
+      return () => { heldPost = null; release(); };
+    },
     async dispatchDocument(type, init = {}) {
       let prevented = false;
       const ev = {
@@ -824,6 +835,78 @@ test('clicking a conversation that shows a number opens it at the oldest message
   assert.equal(h.posted.length, 1);
   assert.equal(shown(), null);
   assert.deepEqual(highlighted(), []);
+  assert.equal(textarea.value, '');
+
+  // A send that is answered late changes nothing in the conversation the
+  // person has opened since: the message shown there stays highlighted, the
+  // stream stays on it and the text they have started stays in the box.
+  await channelRow('#notes').click();
+  textarea.value = 'noted';
+  await textarea.dispatch('input');
+  const release = h.holdPosts();
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  await h.flush();
+  assert.equal(h.posted.length, 1, 'the send to #notes is still under way');
+  await channelRow('#benchmarks').click();
+  assert.equal(shown(), '#benchmarks:1');
+  // In a browser a message above the last screen holds the stream there. The
+  // test page has no height, so the test gives the stream one and sets what
+  // the page would.
+  streamEl.scrollHeight = 2000;
+  streamEl.clientHeight = 400;
+  streamEl.scrollTop = 100;
+  state.pinnedToBottom = false;
+  const reply = { target: '#benchmarks', seq: 1 };
+  state.replyTo = reply;
+  textarea.value = 'the p95 is';
+  await textarea.dispatch('input');
+  release();
+  await h.flush();
+  assert.equal(h.posted.length, 2);
+  assert.equal(h.posted[1].to, '#notes');
+  assert.equal(state.selectedTarget.name, '#benchmarks');
+  assert.equal(shown(), '#benchmarks:1');
+  assert.deepEqual(highlighted(), ['#benchmarks:1']);
+  assert.equal(state.pinnedToBottom, false);
+  assert.equal(textarea.value, 'the p95 is');
+  assert.equal(state.replyTo, reply, 'a reply started since the send is kept');
+  assert.equal(channelRow('#benchmarks').querySelector('.attention-pill').textContent, '1');
+
+  // The same holds when the conversation opened since has no highlighted
+  // message: the person scrolled up there, and the late answer leaves them
+  // where they are.
+  state.replyTo = null;
+  textarea.value = 'see the benchmark above';
+  await textarea.dispatch('input');
+  const releaseSecond = h.holdPosts();
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  await h.flush();
+  await channelRow('#notes').click();
+  assert.equal(shown(), null);
+  state.pinnedToBottom = false;
+  releaseSecond();
+  await h.flush();
+  assert.equal(h.posted.length, 3);
+  assert.equal(h.posted[2].to, '#benchmarks');
+  assert.equal(state.selectedTarget.name, '#notes');
+  assert.equal(state.pinnedToBottom, false);
+  assert.equal(textarea.value, '', 'the text that was sent is cleared wherever the person is');
+
+  // In the conversation the send came from, a message the person picked
+  // while the send was under way keeps its highlight and keeps the stream.
+  textarea.value = 'one more note';
+  await textarea.dispatch('input');
+  const releaseThird = h.holdPosts();
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  await h.flush();
+  await h.window.ChorusUI.actions.revealMessage('#notes', 101);
+  assert.equal(shown(), '#notes:101');
+  state.pinnedToBottom = false;
+  releaseThird();
+  await h.flush();
+  assert.equal(h.posted.length, 4);
+  assert.equal(shown(), '#notes:101');
+  assert.equal(state.pinnedToBottom, false);
 });
 
 test('read-only Plan split pane opens for pinned channels, closes on Escape, and clamps >28-line messages cleanly', async () => {
