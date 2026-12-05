@@ -243,20 +243,31 @@ func TestLeaveWaitsForJoinOfSameHandle(t *testing.T) {
 	assert.Contains(t, api.call("send", map[string]any{"to": "#new", "text": "still here"}), "sent #new#1")
 }
 
-// redisFault is a Redis client hook that fails one command. Tests use it to
-// stop a multi-step server operation partway, as a lost connection would.
+// redisFault is a Redis client hook that intercepts one command. Tests use it
+// to stop a multi-step server operation partway, as a lost connection would,
+// or to let another writer in just before one of its writes.
 type redisFault struct {
 	// mu guards arg.
 	mu sync.Mutex
-	// arg selects the command to fail: the first one sent with this argument.
-	// It is empty once the fault has fired.
+	// arg selects the command: the first one sent with this argument. It is
+	// empty once the hook has fired.
 	arg string
+	// before, when set, runs just before the selected command, which is then
+	// sent on unchanged. When nil the selected command fails instead.
+	before func()
 }
 
 // failNextRedisCommand makes the next Redis command that the cluster's servers
 // send with arg among its arguments fail without reaching Redis.
 func failNextRedisCommand(c *testCluster, arg string) {
 	c.rdb.AddHook(&redisFault{arg: arg})
+}
+
+// beforeNextRedisCommand runs before just ahead of the next Redis command that
+// the cluster's servers send with arg among its arguments, and then lets that
+// command through.
+func beforeNextRedisCommand(c *testCluster, arg string, before func()) {
+	c.rdb.AddHook(&redisFault{arg: arg, before: before})
 }
 
 // DialHook leaves connection setup unchanged.
@@ -269,7 +280,8 @@ func (f *redisFault) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.P
 	return next
 }
 
-// ProcessHook fails the selected command once and passes every other command on.
+// ProcessHook intercepts the selected command once and passes every other
+// command on.
 func (f *redisFault) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 	return func(ctx context.Context, cmd redis.Cmder) error {
 		f.mu.Lock()
@@ -279,6 +291,10 @@ func (f *redisFault) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 		}
 		f.mu.Unlock()
 		if !fire {
+			return next(ctx, cmd)
+		}
+		if f.before != nil {
+			f.before()
 			return next(ctx, cmd)
 		}
 		err := errors.New("injected Redis failure")

@@ -68,6 +68,12 @@ type (
 		// Gone set is the trace of a departed handle: it is never live, and
 		// the next join or who replaces it with a fresh registration.
 		Gone string `json:"gone,omitempty"`
+		// Untold is true from the write that records an agent's expiry until
+		// every channel the agent is subscribed to has been told. The expiry
+		// and this flag are one write, so a server that stops in between
+		// leaves a record that says the channels are still owed their line;
+		// the next check finishes the job and clears the flag.
+		Untold bool `json:"untold,omitempty"`
 	}
 )
 
@@ -94,6 +100,9 @@ const (
 	prefixMention = "mention:"
 	// prefixCursor prefixes per-agent read watermarks in the swarm rmap.
 	prefixCursor = "cur:"
+	// prefixLeaving prefixes the records of leaves in progress, one per
+	// handle and channel; see leavingMapKey.
+	prefixLeaving = "leaving:"
 )
 
 // formatDirectory renders the complete swarm snapshot for the calling agent in
@@ -571,6 +580,16 @@ func headMapKey(target string) string {
 // or replied to.
 func mentionMapKey(handleLower, channel string) string {
 	return prefixMention + handleLower + ":" + channel
+}
+
+// leavingMapKey returns the rmap key that records that agent is leaving
+// channel. Its value is the Unix time in seconds of the leave. leave writes it
+// before it removes the subscription and deletes it once the members that stay
+// have been told, so a leave that stops partway is visible to the next retry
+// or periodic check: with the subscription still there the leave never took
+// effect, with the subscription gone the channel is still owed its line.
+func leavingMapKey(agent, channel string) string {
+	return prefixLeaving + agent + ":" + channel
 }
 
 // cursorMapKey returns the rmap key storing agent's read watermark on target

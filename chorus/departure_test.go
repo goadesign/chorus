@@ -2,6 +2,8 @@ package chorus_test
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/goadesign/chorus/chorus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"goa.design/pulse/semaphore"
 )
 
 // TestExpiredMemberIsAnnounced verifies what a swarm learns when a member's
@@ -142,6 +145,100 @@ func TestDepartureAnnouncementResumesAfterFailure(t *testing.T) {
 	assert.Equal(t, "none", lead.call("read", map[string]any{}), "a finished expiry is not announced again")
 }
 
+// TestExpiryIsRecordedBeforeItIsAnnounced verifies the order of an expiry
+// across two servers. The member's blocking read runs on one server while the
+// other finds its registration run out. With the channel reserved by another
+// holder, so that no line can be written yet, the expiry is already recorded:
+// the member's read ends and it is no longer listed as registered. The line
+// follows once the channel is free. A line is thus never published about a
+// member that is still registered.
+func TestExpiryIsRecordedBeforeItIsAnnounced(t *testing.T) {
+	ctx := context.Background()
+	c := newTestCluster(t, 2, []chorus.Option{chorus.WithOnlineWindow(2 * time.Minute)})
+	const swarm = "two-servers"
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(1, swarm, "api")
+	lead.call("join", map[string]any{"channels": []string{"#arch"}})
+	api.call("join", map[string]any{"channels": []string{"#arch"}})
+	registered := func() bool {
+		doc, _ := getView(t, c.replicas[1].httpServer.URL, swarm, "", 0, http.StatusOK)
+		for _, a := range doc.Agents {
+			if a.Handle == "api" {
+				return true
+			}
+		}
+		return false
+	}
+	reading := make(chan string, 1)
+	go func() { reading <- api.call("read", map[string]any{"wait_sec": 30}) }()
+	require.True(t, registered())
+
+	c.advanceClock(90 * time.Second)
+	lead.call("read", map[string]any{})
+	c.advanceClock(60 * time.Second)
+	sem, err := semaphore.New(c.rdb, "chorus:"+swarm+":pub:#arch", 1)
+	require.NoError(t, err)
+	lease, err := sem.Acquire(ctx)
+	require.NoError(t, err)
+	checked := make(chan struct{})
+	go func() {
+		defer close(checked)
+		c.replicas[0].svc.CheckDepartures(ctx)
+	}()
+
+	select {
+	case out := <-reading:
+		assert.Equal(t, "none", out, "the expired member's read ends without a message")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the member's read did not end when its expiry was recorded")
+	}
+	assert.False(t, registered(), "the expiry is recorded while the channel cannot be written")
+	select {
+	case <-checked:
+		t.Fatal("the check finished while another holder reserved #arch")
+	default:
+	}
+	assert.Equal(t, "none", lead.call("read", map[string]any{}), "no line yet")
+
+	require.NoError(t, lease.Release(ctx))
+	select {
+	case <-checked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the check did not finish after #arch was released")
+	}
+	assert.Equal(t, "#arch#1 ! api expired (last seen 2m ago; not reachable)", lead.call("read", map[string]any{}))
+}
+
+// TestExpiryYieldsToARefreshedRegistration verifies that nothing is announced
+// when a registration is refreshed between the moment a server judges it run
+// out and the moment that server records the expiry, as a blocking read on
+// another server does. The refresh is written straight into Redis just ahead
+// of the conditional write.
+func TestExpiryYieldsToARefreshedRegistration(t *testing.T) {
+	ctx := context.Background()
+	c := newTestCluster(t, 1, []chorus.Option{chorus.WithOnlineWindow(2 * time.Minute)})
+	const swarm = "refreshed"
+	const stateKey = "map:chorus:" + swarm + ":state:content"
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(0, swarm, "api")
+	lead.call("join", map[string]any{"channels": []string{"#arch"}})
+	api.call("join", map[string]any{"channels": []string{"#arch"}})
+
+	c.advanceClock(90 * time.Second)
+	lead.call("read", map[string]any{})
+	c.advanceClock(60 * time.Second)
+	refreshed := fmt.Sprintf(`{"ts":%d}`, c.currentTime().Unix())
+	beforeNextRedisCommand(c, "agent:api", func() {
+		require.NoError(t, c.rdb.HSet(ctx, stateKey, "agent:api", refreshed).Err())
+	})
+	c.replicas[0].svc.CheckDepartures(ctx)
+
+	stored, err := c.rdb.HGet(ctx, stateKey, "agent:api").Result()
+	require.NoError(t, err)
+	assert.Equal(t, refreshed, stored, "the refreshed registration stands")
+	assert.Equal(t, "none", lead.call("read", map[string]any{}), "nothing is announced")
+}
+
 // TestLeaveLineFollowsTheLeave verifies the order of a leave under failure. A
 // leave that could not remove the subscription shows nothing and changes
 // nothing. A leave that removed the subscription but could not publish its
@@ -150,6 +247,7 @@ func TestDepartureAnnouncementResumesAfterFailure(t *testing.T) {
 func TestLeaveLineFollowsTheLeave(t *testing.T) {
 	c := newTestCluster(t, 1, nil)
 	const swarm = "leave-order"
+	svc := c.replicas[0].svc
 	lead := c.newAgent(0, swarm, "lead")
 	ops := c.newAgent(0, swarm, "ops")
 	api := c.newAgent(0, swarm, "api")
@@ -165,9 +263,10 @@ func TestLeaveLineFollowsTheLeave(t *testing.T) {
 	onlyAddressed := map[string]any{"mentions_only": true}
 
 	// The subscription cannot be removed: @api is still a member and nobody
-	// is told otherwise.
+	// is told otherwise, by this leave or by a later check.
 	failNextRedisCommand(c, "sub:api")
 	api.callExpectingError("leave", leave)
+	svc.CheckDepartures(context.Background())
 	assert.Equal(t, "none", lead.call("read", map[string]any{}))
 	assert.Contains(t, api.call("send", map[string]any{"to": "#arch", "text": "still here"}), "sent #arch#2")
 	assert.Equal(t, "#arch#2 @api: still here", lead.call("read", map[string]any{}))
@@ -185,6 +284,72 @@ func TestLeaveLineFollowsTheLeave(t *testing.T) {
 		"#arch#4 @ops: migration 3 of 5 applied",
 	}, strings.Split(lead.call("read", onlyAddressed), "\n"))
 	assert.Equal(t, "left #arch", api.call("leave", leave), "a leave that is already finished adds nothing")
+	svc.CheckDepartures(context.Background())
+	assert.Equal(t, "none", lead.call("read", map[string]any{}))
+}
+
+// TestPeriodicCheckFinishesAnInterruptedLeave verifies that a channel is told
+// about a leave even when the member never retries it: the leave removed the
+// subscription and then failed, and the next periodic check publishes the line.
+func TestPeriodicCheckFinishesAnInterruptedLeave(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm = "leave-resume"
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(0, swarm, "api")
+	lead.call("join", map[string]any{"channels": []string{"#arch"}})
+	api.call("join", map[string]any{"channels": []string{"#arch", "#data"}})
+	lead.call("send", map[string]any{"to": "#arch", "text": "Goal: ship the migration", "pin": true})
+
+	failNextRedisCommand(c, "mention:lead:#arch")
+	api.callExpectingError("leave", map[string]any{"channels": []string{"#arch"}})
+	require.Equal(t, "none", lead.call("read", map[string]any{}))
+
+	c.replicas[0].svc.CheckDepartures(context.Background())
+	assert.Equal(t, "#arch#2 ! api left #arch", lead.call("read", map[string]any{"mentions_only": true}))
+	c.replicas[0].svc.CheckDepartures(context.Background())
+	assert.Equal(t, "none", lead.call("read", map[string]any{}))
+}
+
+// TestRemovedChannelOwesNoLeaveLine verifies that a leave which stopped before
+// its line was published is dropped when the channel itself is removed: a
+// channel created later under the same name is not told about it.
+func TestRemovedChannelOwesNoLeaveLine(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm = "leave-removed"
+	arch := map[string]any{"channels": []string{"#arch"}}
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(0, swarm, "api")
+	lead.call("join", map[string]any{"channels": []string{"#arch", "#ops"}})
+	api.call("join", map[string]any{"channels": []string{"#arch", "#data"}})
+	lead.call("send", map[string]any{"to": "#arch", "text": "Goal: ship the migration", "pin": true})
+
+	failNextRedisCommand(c, "mention:lead:#arch")
+	api.callExpectingError("leave", arch)
+	// The last member leaves, which removes #arch, and then creates it anew.
+	assert.Equal(t, "left #arch", lead.call("leave", arch))
+	lead.call("join", arch)
+	c.replicas[0].svc.CheckDepartures(context.Background())
+	assert.Equal(t, "none", lead.call("read", map[string]any{}))
+}
+
+// TestFailedJoinIsNotALeave verifies that a join which recorded a read
+// position but could not subscribe leaves no trace that reads as a leave: the
+// handle never became a member, so neither its own leave of that channel nor a
+// periodic check tells the channel that it left.
+func TestFailedJoinIsNotALeave(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm = "failed-join"
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(0, swarm, "api")
+	lead.call("join", map[string]any{"channels": []string{"#arch"}})
+	lead.call("send", map[string]any{"to": "#arch", "text": "Goal: ship the migration", "pin": true})
+	api.call("join", map[string]any{"channels": []string{"#data"}})
+
+	failNextRedisCommand(c, "sub:api")
+	api.callExpectingError("join", map[string]any{"channels": []string{"#arch"}})
+	c.replicas[0].svc.CheckDepartures(context.Background())
+	assert.Equal(t, "left #arch", api.call("leave", map[string]any{"channels": []string{"#arch"}}))
+	c.replicas[0].svc.CheckDepartures(context.Background())
 	assert.Equal(t, "none", lead.call("read", map[string]any{}))
 }
 

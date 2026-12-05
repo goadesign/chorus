@@ -57,6 +57,16 @@ type (
 		val string
 	}
 
+	// pendingLeave names a leave in progress found in the swarm state: handle
+	// was leaving channel and the record of it (see leavingMapKey) is still
+	// there.
+	pendingLeave struct {
+		// handle is the member that was leaving.
+		handle string
+		// channel is the channel it was leaving.
+		channel string
+	}
+
 	// joinedChannel buffers per-channel tail state during a multi-channel join
 	// before the caller's subscription and presence updates are committed to rmap.
 	joinedChannel struct {
@@ -542,24 +552,30 @@ func (s *swarmHandle) channelSubscriptions(snap map[string]string, now time.Time
 // than the online window) is recorded as expired, and each channel it is
 // subscribed to is told so with a departure line; its role, model,
 // subscriptions and read positions stay, so the swarm can still say when it was
-// last seen and it can return where it stopped. A departed handle last seen
-// longer ago than the swarm TTL is forgotten entirely. join and who run sweep
-// after registering their caller, and Service.CheckDepartures does the same
-// work for every open swarm. Each handle is settled on its own; sweep returns
-// the joined errors of the handles it could not settle.
+// last seen and it can return where it stopped. A leave that stopped partway is
+// finished. A departed handle last seen longer ago than the swarm TTL is
+// forgotten entirely. join and who run sweep after registering their caller,
+// and Service.CheckDepartures does the same work for every open swarm. Each
+// handle is settled on its own; sweep returns the joined errors of the handles
+// it could not settle.
 func (s *swarmHandle) sweep(ctx context.Context, now time.Time) error {
-	expired, forgotten := s.departuresDue(now)
-	return s.settleDepartures(ctx, now, expired, forgotten)
+	expired, leaving, forgotten := s.departuresDue(now)
+	return s.settleDepartures(ctx, now, expired, leaving, forgotten)
 }
 
-// settleDepartures records the expiry of each handle in expired and forgets
-// each handle in forgotten, the two lists departuresDue returns. Every handle
-// is judged again under its registration lease, so a list that is no longer
-// current does no harm.
-func (s *swarmHandle) settleDepartures(ctx context.Context, now time.Time, expired, forgotten []string) error {
+// settleDepartures records the expiry of each handle in expired, finishes each
+// leave in leaving and forgets each handle in forgotten, the three lists
+// departuresDue returns. Every entry is judged again under the handle's
+// registration lease, so a list that is no longer current does no harm.
+func (s *swarmHandle) settleDepartures(
+	ctx context.Context, now time.Time, expired []string, leaving []pendingLeave, forgotten []string,
+) error {
 	var errs []error
 	for _, handle := range expired {
 		errs = append(errs, s.expire(ctx, handle, now))
+	}
+	for _, l := range leaving {
+		errs = append(errs, s.resumeLeave(ctx, l.handle, l.channel, now))
 	}
 	for _, handle := range forgotten {
 		errs = append(errs, s.forget(ctx, handle, now))
@@ -568,12 +584,21 @@ func (s *swarmHandle) settleDepartures(ctx context.Context, now time.Time, expir
 }
 
 // departuresDue reads this server's copy of the swarm state, without calling
-// Redis, and returns the handles sweep has to settle: expired lists the
-// registered handles that are no longer live, and forgotten the departed ones
-// last seen longer ago than the swarm TTL. Both are sorted so that a sweep
-// announces departures in the same order on every server.
-func (s *swarmHandle) departuresDue(now time.Time) (expired, forgotten []string) {
+// Redis, and returns what sweep has to settle: expired lists the registered
+// handles that are no longer live and the expired ones whose channels have not
+// all been told, leaving the leaves in progress, and forgotten the departed
+// handles last seen longer ago than the swarm TTL. Each list is sorted so that
+// a sweep announces departures in the same order on every server.
+func (s *swarmHandle) departuresDue(
+	now time.Time,
+) (expired []string, leaving []pendingLeave, forgotten []string) {
 	for _, k := range s.state.Keys() {
+		if rest, ok := strings.CutPrefix(k, prefixLeaving); ok {
+			if handle, channel, ok := strings.Cut(rest, ":"); ok {
+				leaving = append(leaving, pendingLeave{handle: handle, channel: channel})
+			}
+			continue
+		}
 		handle, ok := strings.CutPrefix(k, prefixAgent)
 		if !ok {
 			continue
@@ -588,13 +613,18 @@ func (s *swarmHandle) departuresDue(now time.Time) (expired, forgotten []string)
 			if _, live := parseLiveAgentRecord(now, s.onlineWindow, raw, s.hasActiveWatch(handle)); !live {
 				expired = append(expired, handle)
 			}
+		case rec.Untold:
+			expired = append(expired, handle)
 		case now.Sub(time.Unix(rec.LastSeenUnix, 0)) > s.swarmTTL:
 			forgotten = append(forgotten, handle)
 		}
 	}
 	slices.Sort(expired)
 	slices.Sort(forgotten)
-	return expired, forgotten
+	slices.SortFunc(leaving, func(a, b pendingLeave) int {
+		return cmp.Or(strings.Compare(a.handle, b.handle), strings.Compare(a.channel, b.channel))
+	})
+	return expired, leaving, forgotten
 }
 
 // expire records that handle's registration ran out and tells each channel the
@@ -602,11 +632,17 @@ func (s *swarmHandle) departuresDue(now time.Time) (expired, forgotten []string)
 // join and who hold while they register, so it never marks a handle that is
 // registering at the same moment.
 //
-// The channels are told first and the record is marked last. If the server
-// stops in between, the record still reads as a registration that ran out, so
-// the next sweep on any server starts again; announceDeparture then finds the
-// lines already written and adds no second one. People and local services get
-// no line: they read on the dashboard and are registered only while they post.
+// The expiry is decided first and announced second. One conditional write
+// replaces the record that was judged with one that says "expired, channels
+// not yet told". It takes effect only if the record still holds the value that
+// was judged: a registration that a blocking read refreshed through another
+// server in the meantime wins, and nothing is announced. From that write on
+// the handle is expired for every server, so a line is never published about
+// a member that is still registered. The channels are told next, and a last
+// write clears "not yet told". If the server stops before that, the next check
+// on any server resumes here; appendDeparture then finds the lines already
+// written and adds no second one. People and local services get no line: they
+// read on the dashboard and are registered only while they post.
 func (s *swarmHandle) expire(ctx context.Context, handle string, now time.Time) error {
 	ctx, release, err := acquireHandleLease(ctx, s.rdb, handle)
 	if err != nil {
@@ -619,28 +655,45 @@ func (s *swarmHandle) expire(ctx context.Context, handle string, now time.Time) 
 	key := agentMapKey(handle)
 	raw, _ := s.state.Get(key)
 	rec, valid := parseAgentRecord(raw)
-	if !valid || rec.Gone != "" {
+	switch {
+	case !valid:
+		return nil
+	case rec.Gone == "":
+		if _, live := parseLiveAgentRecord(now, s.onlineWindow, raw, s.hasActiveWatch(handle)); live {
+			return nil
+		}
+		model, _ := s.state.Get(modelMapKey(handle))
+		rec.Gone, rec.Untold = goneExpired, !isHTTPParticipant(model)
+		encoded, err := encodeAgentRecord(rec)
+		if err != nil {
+			return err
+		}
+		_, _, updated, err := s.state.TestAndSetEx(ctx, key, raw, encoded)
+		if err != nil {
+			return fmt.Errorf("record expiry of %q: %w", handle, err)
+		}
+		if !updated || !rec.Untold {
+			return nil
+		}
+		raw = encoded
+	case !rec.Untold:
 		return nil
 	}
-	if _, live := parseLiveAgentRecord(now, s.onlineWindow, raw, s.hasActiveWatch(handle)); live {
-		return nil
-	}
-	if model, _ := s.state.Get(modelMapKey(handle)); !isHTTPParticipant(model) {
-		channels, _ := s.state.GetValues(subMapKey(handle))
-		slices.Sort(channels)
-		for _, channel := range channels {
-			if err := s.announceDeparture(ctx, handle, channel, goneExpired, rec.LastSeenUnix); err != nil {
-				return err
-			}
+
+	channels, _ := s.state.GetValues(subMapKey(handle))
+	slices.Sort(channels)
+	for _, channel := range channels {
+		if err := s.announceDeparture(ctx, handle, channel, goneExpired, rec.LastSeenUnix); err != nil {
+			return err
 		}
 	}
-	rec.Gone = goneExpired
+	rec.Untold = false
 	encoded, err := encodeAgentRecord(rec)
 	if err != nil {
 		return err
 	}
 	if _, _, _, err := s.state.TestAndSetEx(ctx, key, raw, encoded); err != nil {
-		return fmt.Errorf("record expiry of %q: %w", handle, err)
+		return fmt.Errorf("record that the channels of %q were told: %w", handle, err)
 	}
 	return nil
 }
@@ -857,15 +910,16 @@ func (s *swarmHandle) leaveChannels(ctx context.Context, agent string, channels 
 // when none remains it removes the channel. It holds the channel's lease for
 // the whole decision, the same lease joinChannel holds, so a member that joins
 // at the same moment is either counted here or creates the channel anew
-// afterwards.
+// afterwards. The caller holds agent's registration lease.
 //
 // The steps are ordered so that a failure never shows a leave that did not
-// happen, and a leave that did happen is told once the caller retries: the
-// subscription goes first, the line is published second, and the read position
-// goes last. A read position without a subscription therefore means a leave
-// whose line may still be owed, and the retry publishes or finishes it. A
-// member that never read the channel has no read position yet, so one is
-// recorded before the subscription goes.
+// happen and never hides one that did. A record that the leave is in progress
+// is written first (see leavingMapKey), the subscription is removed second,
+// and finishLeave does the rest. If the leave stops after the first step the
+// record is found with the subscription still there: agent is still a member
+// and was told the leave failed, so nothing is announced. If it stops later,
+// the record is found with the subscription gone, and agent's retry or the
+// next periodic check finishes the leave.
 func (s *swarmHandle) leaveChannel(
 	ctx context.Context, agent, channel string, now time.Time,
 ) (remaining []string, err error) {
@@ -877,40 +931,102 @@ func (s *swarmHandle) leaveChannel(
 	if err := s.state.Sync(ctx); err != nil {
 		return nil, fmt.Errorf("sync swarm state before leaving %s: %w", channel, err)
 	}
-	// Decide whether the channel outlives this leave before changing anything.
+	left := now.Unix()
+	raw, leaving := s.state.Get(leavingMapKey(agent, channel))
+	if subs, _ := s.state.GetValues(subMapKey(agent)); slices.Contains(subs, channel) {
+		if _, err := s.state.Set(ctx, leavingMapKey(agent, channel), strconv.FormatInt(left, 10)); err != nil {
+			return nil, fmt.Errorf("record that %q is leaving %s: %w", agent, channel, err)
+		}
+		leaving = true
+	} else if leaving {
+		// An earlier attempt removed the subscription: keep its time.
+		left, _ = strconv.ParseInt(raw, 10, 64)
+	}
+	remaining, _, err = s.state.RemoveValues(ctx, subMapKey(agent), channel)
+	if err != nil {
+		return nil, fmt.Errorf("unsubscribe %q from %s: %w", agent, channel, err)
+	}
+	return remaining, s.finishLeave(ctx, agent, channel, leaving, left, now)
+}
+
+// resumeLeave settles a leave that stopped partway, found by its record (see
+// leavingMapKey). If handle is still subscribed, the leave never took effect:
+// the member was told it failed, so only the record is removed. Otherwise the
+// subscription is gone and the channel is still owed the rest, which
+// finishLeave does.
+func (s *swarmHandle) resumeLeave(
+	ctx context.Context, handle, channel string, now time.Time,
+) error {
+	ctx, releaseHandle, err := acquireHandleLease(ctx, s.rdb, handle)
+	if err != nil {
+		return err
+	}
+	defer releaseHandle()
+	ctx, releaseChannel, err := s.acquireTargetLease(ctx, channel)
+	if err != nil {
+		return err
+	}
+	defer releaseChannel()
+	if err := s.state.Sync(ctx); err != nil {
+		return fmt.Errorf("sync swarm state before finishing a leave of %s: %w", channel, err)
+	}
+	raw, pending := s.state.Get(leavingMapKey(handle, channel))
+	if !pending {
+		return nil
+	}
+	if subs, _ := s.state.GetValues(subMapKey(handle)); slices.Contains(subs, channel) {
+		if _, err := s.state.Delete(ctx, leavingMapKey(handle, channel)); err != nil {
+			return fmt.Errorf("delete the record of an abandoned leave of %s: %w", channel, err)
+		}
+		return nil
+	}
+	left, _ := strconv.ParseInt(raw, 10, 64)
+	return s.finishLeave(ctx, handle, channel, true, left, now)
+}
+
+// finishLeave does what follows the removal of agent's subscription to
+// channel: it tells the present members that stay, or removes the channel when
+// none stays, and then deletes agent's read position and the record of the
+// leave in progress. The read position goes after the line because the line's
+// wake depends on which messages agent had not read. Every step can be
+// repeated, so a caller that fails partway is simply run again.
+//
+// pending says whether agent was a member when the leave began, that is,
+// whether a record of the leave exists; a leave of a channel agent never
+// joined announces nothing. left is the Unix time in seconds of the leave.
+// The caller holds agent's registration lease and channel's lease, and has
+// synced the swarm state.
+func (s *swarmHandle) finishLeave(
+	ctx context.Context, agent, channel string, pending bool, left int64, now time.Time,
+) error {
 	snap := s.state.Map()
+	// This server's copy may not show the removed subscription yet, so agent
+	// is left out of the count explicitly.
 	subsByAgent := s.channelSubscriptions(snap, now)
 	subsByAgent[agent] = slices.DeleteFunc(slices.Clone(subsByAgent[agent]), func(c string) bool {
 		return c == channel
 	})
 	stays := hasChannelSubscribers(channel, subsByAgent)
-	subs, _ := s.state.GetValues(subMapKey(agent))
-	_, positioned := snap[cursorMapKey(agent, channel)]
-	if slices.Contains(subs, channel) && !positioned {
-		if _, err := s.state.Set(ctx, cursorMapKey(agent, channel), "0"); err != nil {
-			return nil, fmt.Errorf("record read position in %s: %w", channel, err)
-		}
-		positioned = true
-	}
-
-	remaining, _, err = s.state.RemoveValues(ctx, subMapKey(agent), channel)
-	if err != nil {
-		return nil, fmt.Errorf("unsubscribe %q from %s: %w", agent, channel, err)
-	}
-	// The read position is still there: it tells appendDeparture which
-	// messages addressed to agent went unread.
-	if positioned && stays {
-		if err := s.appendDeparture(ctx, agent, channel, goneLeft, now.Unix()); err != nil {
-			return nil, err
+	if stays && pending {
+		if err := s.appendDeparture(ctx, agent, channel, goneLeft, left); err != nil {
+			return err
 		}
 	}
 	if _, err := s.state.Delete(ctx, cursorMapKey(agent, channel)); err != nil {
-		return nil, fmt.Errorf("delete cursor for %s: %w", channel, err)
+		return fmt.Errorf("delete cursor for %s: %w", channel, err)
 	}
-	if stays {
-		return remaining, nil
+	if !stays {
+		if err := s.purgeChannel(ctx, channel, snap); err != nil {
+			return err
+		}
 	}
-	return remaining, s.purgeChannel(ctx, channel, snap)
+	if !pending {
+		return nil
+	}
+	if _, err := s.state.Delete(ctx, leavingMapKey(agent, channel)); err != nil {
+		return fmt.Errorf("delete the record of the leave of %s: %w", channel, err)
+	}
+	return nil
 }
 
 // purgeChannel destroys a channel's Pulse stream and deletes its metadata,
@@ -919,7 +1035,9 @@ func (s *swarmHandle) leaveChannel(
 // subscription still held for the channel, which can only belong to members
 // whose registration expired: a later channel of the same name starts its
 // sequence numbers again, and an old position would hide its first messages.
-// The caller holds the channel's lease.
+// The records of leaves in progress go too: a channel that no longer exists
+// owes nobody a departure line, and a later channel of the same name must not
+// receive one. The caller holds the channel's lease.
 func (s *swarmHandle) purgeChannel(ctx context.Context, channel string, snap map[string]string) error {
 	if stream, err := s.openStream(channel); err == nil {
 		if err := stream.Destroy(ctx); err != nil &&
@@ -937,8 +1055,8 @@ func (s *swarmHandle) purgeChannel(ctx context.Context, channel string, snap map
 	channelSuffix := ":" + channel
 	for k := range snap {
 		switch {
-		case strings.HasSuffix(k, channelSuffix) &&
-			(strings.HasPrefix(k, prefixMention) || strings.HasPrefix(k, prefixCursor)):
+		case strings.HasSuffix(k, channelSuffix) && (strings.HasPrefix(k, prefixMention) ||
+			strings.HasPrefix(k, prefixCursor) || strings.HasPrefix(k, prefixLeaving)):
 			keys = append(keys, k)
 		case strings.HasPrefix(k, prefixSub):
 			if subs, _ := s.state.GetValues(k); !slices.Contains(subs, channel) {
