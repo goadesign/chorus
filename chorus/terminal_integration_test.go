@@ -90,6 +90,39 @@ func TestTerminalClaimsFollowMCPMembership(t *testing.T) {
 	}
 }
 
+// TestRecoveredFinalLeaveReleasesTerminal interrupts the last-channel leave
+// after unsubscribing. The periodic check records it as left and removes the
+// Herdr labels even though the terminal never retries the request.
+func TestRecoveredFinalLeaveReleasesTerminal(t *testing.T) {
+	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{"t1": testAgentTerminal("t1", 11)}}
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true })
+	cluster := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+	replica := cluster.replicas[0]
+	client := replica.httpServer.Client()
+	underlying := client.Transport
+	lead := cluster.newAgent(0, "recover-terminal-leave", "lead")
+	api := cluster.newAgent(0, "recover-terminal-leave", "api")
+	channels := map[string]any{"channels": []string{"#work"}}
+	lead.call("join", channels)
+	lead.call("send", map[string]any{"to": "#work", "text": "Goal: finish the review", "pin": true})
+	client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t1"}
+	api.call("join", channels)
+
+	failNextRedisCommand(cluster, "mention:lead:#work")
+	api.callExpectingError("leave", channels)
+	before, _, err := inventory.Terminal(t.Context(), "t1")
+	require.NoError(t, err)
+	require.Equal(t, "api", before.Labels["chorus.handle"], "the final departure is not saved yet")
+
+	replica.svc.CheckDepartures(t.Context())
+	client.Transport = underlying
+	assert.Equal(t, "#work#2 ! api left #work", lead.call("read", map[string]any{"mentions_only": true}))
+	api.callExpectingError("read", map[string]any{})
+	after, _, err := inventory.Terminal(t.Context(), "t1")
+	require.NoError(t, err)
+	assert.Empty(t, after.Labels)
+}
+
 // collectForTerminal invokes the same route as the CLI through the supplied
 // client so tests can attach the claiming terminal to the collection request.
 func collectForTerminal(t *testing.T, base string, client *http.Client) (int, string) {
