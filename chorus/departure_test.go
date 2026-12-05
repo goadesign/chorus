@@ -597,3 +597,37 @@ func TestLeaveIsAnnouncedToRemainingMembers(t *testing.T) {
 	out := lead.call("send", map[string]any{"to": "#arch", "text": "noted", "reply_to": 3})
 	assert.Empty(t, noticeLines(out), "a reply to the line is addressed to nobody")
 }
+
+// TestDepartureWakesTheSenderOfAnUnreadReply covers a member that expires
+// with an unread reply to one of its messages, where the reply does not spell
+// its handle and the message it answers has since been trimmed from the
+// channel. The sender of the reply is waiting on the member, so the departure
+// line wakes it; a member that only posted to the channel is not woken.
+func TestDepartureWakesTheSenderOfAnUnreadReply(t *testing.T) {
+	c := newTestCluster(t, 1, []chorus.Option{
+		chorus.WithOnlineWindow(2 * time.Minute), chorus.WithStreamMaxLen(2),
+	})
+	const swarm = "unread-reply"
+	lead := c.newAgent(0, swarm, "lead")
+	db := c.newAgent(0, swarm, "db")
+	api := c.newAgent(0, swarm, "api")
+	for _, a := range []*emulatedAgent{lead, db, api} {
+		a.call("join", map[string]any{"channels": []string{"#arch"}})
+	}
+	api.send("#arch", "which port does staging use?", 0)
+	db.call("read", map[string]any{})
+	db.send("#arch", "8443", 1)
+	lead.send("#arch", "the staging database is back", 0)
+	lead.call("read", map[string]any{})
+	db.call("read", map[string]any{})
+
+	onlyAddressed := map[string]any{"mentions_only": true}
+	c.advanceClock(90 * time.Second)
+	lead.call("read", onlyAddressed)
+	db.call("read", onlyAddressed)
+	c.advanceClock(60 * time.Second)
+	c.replicas[0].svc.CheckDepartures(context.Background())
+
+	assert.Equal(t, "#arch#4 ! api expired (last seen 2m ago; not reachable)", db.call("read", onlyAddressed))
+	assert.Equal(t, "none", lead.call("read", onlyAddressed))
+}

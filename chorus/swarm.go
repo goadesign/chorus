@@ -223,71 +223,57 @@ func acquireLease(ctx context.Context, rdb *redis.Client, name string) (context.
 	return lease.Context(), release, nil
 }
 
-// addresses reports whether msg, a message a participant sent to a channel, is
-// addressed to the handle whose lowercase spelling is handleLower: it mentions
-// the handle or "all", or it replies to a message the handle sent. authors maps
-// the sequence number of each earlier message to its sender.
-func addresses(msg messageEvent, handleLower string, authors map[int]string) bool {
-	if msg.ReplyTo > 0 && strings.EqualFold(authors[msg.ReplyTo], handleLower) {
-		return true
-	}
-	mentions := extractMentionedHandles(msg.Text)
-	return slices.Contains(mentions, handleLower) || slices.Contains(mentions, "all")
+// addressed reports whether a message a participant sent to a channel is
+// addressed to handle. mentions are the lowercase handles the message's text
+// mentions, and replyToSender is who sent the message it replies to. A
+// message addresses the handles it mentions, everyone when it mentions "all",
+// and the sender of the message it replies to. Handles are compared without
+// regard to letter case.
+func addressed(mentions []string, replyToSender, handle string) bool {
+	return strings.EqualFold(replyToSender, handle) ||
+		slices.Contains(mentions, strings.ToLower(handle)) || slices.Contains(mentions, "all")
 }
 
 // addUnreadMentions adds to backlogs (keyed by handle) the messages of one
 // channel that each of its readers has been addressed with and has not read.
-// events are the channel's retained messages, rawPin its stored pin, head its
-// latest published sequence number, and readers the read position of each
-// handle to count for. A message counts for a reader when it was sent after
-// the reader's position and is published (no later than head), another
-// participant wrote it, and it mentions the reader or "all" or replies to a
-// message the reader sent. A line Chorus wrote about a member expiring or
-// leaving addresses nobody. A message trimmed from the channel is not counted.
+// msgs are the channel's retained messages, head its latest published
+// sequence number, and readers the read position of each handle to count for.
+// A message counts for a reader when it was sent after the reader's position
+// and is published (no later than head), another participant wrote it, and it
+// mentions the reader or "all" or replies to a message the reader sent. A read
+// of the channel returns every such message to the reader, so the count never
+// includes one the reader cannot obtain. A line Chorus wrote about a member
+// expiring or leaving addresses nobody: it names the member without "@" and
+// replies to nothing. A message trimmed from the channel is not counted.
 func addUnreadMentions(
-	backlogs map[string]mentionBacklog,
-	events []streaming.SnapshotEvent,
-	rawPin string,
-	head int,
-	readers map[string]int,
-) error {
-	// authors maps the sequence number of each message a participant sent to
-	// its sender, to tell which replies address a reader. The pin keeps its
-	// author after the pinned message itself was trimmed.
-	authors := make(map[int]string, len(events))
-	if rawPin != "" {
-		var pin messageEvent
-		if err := json.Unmarshal([]byte(rawPin), &pin); err != nil {
-			return fmt.Errorf("decode pin: %w", err)
-		}
-		authors[pin.Seq] = pin.Sender
-	}
-	for _, ev := range events {
-		var msg messageEvent
-		if err := json.Unmarshal(ev.Payload(), &msg); err != nil || msg.Seq <= 0 || msg.Gone != "" {
-			continue
-		}
+	backlogs map[string]mentionBacklog, msgs []storedMessage, head int, readers map[string]int,
+) {
+	for _, msg := range msgs {
 		if msg.Seq > head {
 			break
 		}
+		// The text is searched for mentions once, and only for a message at
+		// least one reader has not read.
+		var mentions []string
+		searched := false
 		for handle, read := range readers {
-			if msg.Seq <= read || msg.Sender == handle || !addresses(msg, strings.ToLower(handle), authors) {
+			if msg.Seq <= read || msg.sentBy(handle) {
 				continue
 			}
-			sent, err := sentAtMs(ev.ID())
-			if err != nil {
-				return err
+			if !searched {
+				mentions, searched = extractMentionedHandles(msg.Text), true
+			}
+			if !addressed(mentions, msg.ReplyToSender, handle) {
+				continue
 			}
 			backlog := backlogs[handle]
 			backlog.count++
-			if backlog.oldestMs == 0 || sent < backlog.oldestMs {
-				backlog.oldestMs = sent
+			if backlog.oldestMs == 0 || msg.sentAtMs < backlog.oldestMs {
+				backlog.oldestMs = msg.sentAtMs
 			}
 			backlogs[handle] = backlog
 		}
-		authors[msg.Seq] = msg.Sender
 	}
-	return nil
 }
 
 // swarmStateMapName returns the name of the Pulse replicated map that holds
@@ -480,10 +466,11 @@ func (s *swarmHandle) directory(ctx context.Context, caller string) (string, err
 		if err != nil {
 			return "", err
 		}
-		head := parseSeq(snap[headMapKey(channel)])
-		if err := addUnreadMentions(backlogs, events, snap[pinMapKey(channel)], head, readers[channel]); err != nil {
+		msgs, err := storedMessages(events)
+		if err != nil {
 			return "", err
 		}
+		addUnreadMentions(backlogs, msgs, parseSeq(snap[headMapKey(channel)]), readers[channel])
 	}
 	subs, _ := s.state.GetValues(subMapKey(caller))
 	return formatDirectory(now, caller, present, departed, backlogs, snap, subs), nil
@@ -895,19 +882,14 @@ func (s *swarmHandle) appendDeparture(ctx context.Context, handle, channel, gone
 	if err != nil {
 		return err
 	}
-	handleLower := strings.ToLower(handle)
 	// read is the last message of channel that handle read.
 	rawRead, _ := s.state.Get(cursorMapKey(handle, channel))
 	read := parseSeq(rawRead)
-	// authors maps the sequence number of each retained message a participant
-	// sent to its sender, to tell which replies address handle.
-	authors := make(map[int]string, len(events))
 	var pin messageEvent
 	if rawPin, _ := s.state.Get(pinMapKey(channel)); rawPin != "" {
 		if err := json.Unmarshal([]byte(rawPin), &pin); err != nil {
 			return fmt.Errorf("decode pin of %s: %w", channel, err)
 		}
-		authors[pin.Seq] = pin.Sender
 	}
 	// announced is the sequence number of handle's latest departure line, and
 	// since reports whether handle sent or was addressed by a later message.
@@ -932,13 +914,12 @@ func (s *swarmHandle) appendDeparture(ctx context.Context, handle, channel, gone
 			continue
 		case msg.Sender == handle:
 			since = true
-		case addresses(msg, handleLower, authors):
+		case addressed(extractMentionedHandles(msg.Text), msg.ReplyToSender, handle):
 			since = true
 			if sender := strings.ToLower(msg.Sender); msg.Seq > read && !slices.Contains(wake, sender) {
 				wake = append(wake, sender)
 			}
 		}
-		authors[msg.Seq] = msg.Sender
 	}
 	if pin.Sender != "" && pin.Sender != handle {
 		if author := strings.ToLower(pin.Sender); !slices.Contains(wake, author) {
@@ -1463,7 +1444,12 @@ func (s *swarmHandle) appendUnderSemaphore(
 		return nil, fmt.Errorf("%w: %q belongs to a different participant kind", errHandleInUse, sender)
 	}
 
-	var mentions []string
+	var (
+		mentions []string
+		// replyAuthor is saved with a channel reply: the message it replies
+		// to can be trimmed while the reply is still unread.
+		replyAuthor string
+	)
 	if strings.HasPrefix(target, "#") {
 		// Pinning adds no wake of its own. A pinned message wakes the same
 		// watchers as any channel message: the handles it mentions and the
@@ -1471,7 +1457,8 @@ func (s *swarmHandle) appendUnderSemaphore(
 		// itself cost every member a model turn.
 		mentions = extractMentionedHandles(text)
 		if replyTo > 0 {
-			replyAuthor, authorErr := s.findMessageSender(ctx, target, replyTo)
+			var authorErr error
+			replyAuthor, authorErr = s.findMessageSender(ctx, target, replyTo)
 			if authorErr != nil {
 				return nil, authorErr
 			}
@@ -1485,11 +1472,12 @@ func (s *swarmHandle) appendUnderSemaphore(
 	}
 
 	event := messageEvent{
-		Sender:  sender,
-		Human:   senderModel == humanModel,
-		Model:   senderModel,
-		Text:    text,
-		ReplyTo: replyTo,
+		Sender:        sender,
+		Human:         senderModel == humanModel,
+		Model:         senderModel,
+		Text:          text,
+		ReplyTo:       replyTo,
+		ReplyToSender: replyAuthor,
 	}
 	payload, entryID, err := s.storeMessage(ctx, target, &event)
 	if err != nil {

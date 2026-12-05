@@ -44,6 +44,14 @@ type (
 		// number does not identify which inbox contains its parent. Zero
 		// means not a reply.
 		ReplyTo int `json:"reply_to,omitempty"`
+		// ReplyToSender is, on a channel reply, the handle that sent the
+		// message ReplyTo names, as found when the reply was published. It is
+		// saved with the reply and never recomputed, so the reply keeps its
+		// addressee after that earlier message is trimmed from the channel.
+		// Empty when the message is not a channel reply, when it replies to a
+		// departure line or to a message that was already trimmed, and on
+		// replies published before this field was recorded.
+		ReplyToSender string `json:"reply_to_sender,omitempty"`
 		// Gone is goneExpired or goneLeft on a departure line: the message
 		// Chorus itself appends to a channel when Sender's registration ran
 		// out or Sender left the channel. It is empty on every message a
@@ -89,6 +97,14 @@ type (
 		// one; the record then only waits for the member's own departure to
 		// be finished.
 		ChannelRemoved bool `json:"channel_removed,omitempty"`
+	}
+
+	// storedMessage is one retained message of a channel or inbox stream
+	// together with the time Redis stored it.
+	storedMessage struct {
+		messageEvent
+		// sentAtMs is when the message was stored, in Unix milliseconds.
+		sentAtMs int64
 	}
 
 	// mentionBacklog is what one member has been addressed with in its
@@ -691,6 +707,26 @@ func semaphoreName(swarm, target string) string {
 	return fmt.Sprintf("chorus:%s:pub:%s", swarm, target)
 }
 
+// storedMessages decodes events, the retained entries of one channel or inbox
+// stream, oldest first. Entries whose payload is not a message are skipped. A
+// send stores its message before it advances the target's head, so the result
+// can end with a message that is not published yet.
+func storedMessages(events []streaming.SnapshotEvent) ([]storedMessage, error) {
+	msgs := make([]storedMessage, 0, len(events))
+	for _, ev := range events {
+		var msg messageEvent
+		if err := json.Unmarshal(ev.Payload(), &msg); err != nil || msg.Seq <= 0 {
+			continue
+		}
+		sent, err := sentAtMs(ev.ID())
+		if err != nil {
+			return nil, err
+		}
+		msgs = append(msgs, storedMessage{messageEvent: msg, sentAtMs: sent})
+	}
+	return msgs, nil
+}
+
 // formatDeltaLines returns messages after the read position through the
 // published head, skipping the agent's own messages while advancing over them.
 // Departure lines about the agent share the service's account of its absence
@@ -717,7 +753,7 @@ func formatDeltaLines(
 		if msg.Seq > headSeq {
 			break
 		}
-		if msg.Gone == "" && strings.EqualFold(msg.Sender, agent) {
+		if msg.sentBy(agent) {
 			lastSeq = msg.Seq
 			continue
 		}
@@ -784,4 +820,11 @@ func formatTailLines(
 		lines = append(lines, formatMessageLine(now, target, msg))
 	}
 	return lines, headSeq, nil
+}
+
+// sentBy reports whether handle wrote the message. Handles are compared
+// without regard to letter case, as they are for mentions. Chorus writes a
+// departure line about its Sender, so nobody sent it.
+func (m messageEvent) sentBy(handle string) bool {
+	return m.Gone == "" && strings.EqualFold(m.Sender, handle)
 }

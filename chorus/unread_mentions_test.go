@@ -220,3 +220,56 @@ func TestReplyToTrimmedPinIsAnUnreadMention(t *testing.T) {
 	require.Equal(t, 3, doc.Channels[0].Messages[0].Seq, "the pinned message #arch#1 must be trimmed")
 	assert.Contains(t, api.call("who", map[string]any{}), "\n@lead [1 unread mention, 0s ago]\n")
 }
+
+// TestReplyStaysAnUnreadMentionAfterTheMessageItAnswersIsTrimmed covers a
+// reply that does not spell the handle it answers. The reply is addressed to
+// the sender of the message it answers, and stays so once that earlier
+// message is trimmed from the channel: who, the view, and the member's own
+// read must still agree that it is waiting.
+func TestReplyStaysAnUnreadMentionAfterTheMessageItAnswersIsTrimmed(t *testing.T) {
+	c := newTestCluster(t, 1, []chorus.Option{chorus.WithStreamMaxLen(2)})
+	const swarm = "trimmed-question"
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(0, swarm, "api")
+	arch := map[string]any{"channels": []string{"#arch"}}
+	lead.call("join", arch)
+	api.call("join", arch)
+	api.send("#arch", "which table first?", 0)
+	lead.send("#arch", "users first", 1)
+	lead.send("#arch", "the staging database is back", 0)
+
+	doc, _ := getView(t, c.replicas[0].httpServer.URL, swarm, "", 0, http.StatusOK)
+	require.Len(t, doc.Channels, 1)
+	require.Equal(t, 2, doc.Channels[0].Messages[0].Seq, "the question #arch#1 must be trimmed")
+	assert.Contains(t, lead.call("who", map[string]any{}), "\n@api [1 unread mention, 0s ago]\n")
+	for _, a := range doc.Agents {
+		if a.Handle == "api" {
+			assert.Equal(t, 1, a.UnreadMentions)
+			require.NotNil(t, a.OldestUnreadMentionMs)
+			assert.Equal(t, doc.Channels[0].Messages[0].SentAtMs, *a.OldestUnreadMentionMs)
+		}
+	}
+	assert.Contains(t, api.call("read", map[string]any{"mentions_only": true}), "#arch#2↩#1 @lead: users first")
+}
+
+// TestUnreadMentionsNeverCountAMessageTheMemberCannotRead registers two
+// handles that differ only in letter case. Mentions and a member's own
+// messages are matched without regard to case, so a read never returns to one
+// of them what the other sent. who must not report such a message as waiting.
+func TestUnreadMentionsNeverCountAMessageTheMemberCannotRead(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm = "letter-case"
+	lead := c.newAgent(0, swarm, "lead")
+	lower := c.newAgent(0, swarm, "api")
+	upper := c.newAgent(0, swarm, "API")
+	arch := map[string]any{"channels": []string{"#arch"}}
+	lead.call("join", arch)
+	lower.call("join", arch)
+	upper.call("join", arch)
+	upper.send("#arch", "@all can you review this?", 0)
+	upper.send("#arch", "@api please look", 0)
+
+	who := lead.call("who", map[string]any{})
+	assert.Contains(t, who, "\n@API\n@api\n@lead [1 unread mention, 0s ago]\n")
+	assert.Equal(t, "none", lower.call("read", map[string]any{"mentions_only": true}))
+}
