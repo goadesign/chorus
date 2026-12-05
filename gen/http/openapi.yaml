@@ -87,12 +87,68 @@ paths:
                             timeout: false
             schemes:
                 - http
+    /swarms/{swarm}/seen:
+        post:
+            tags:
+                - view
+            summary: seen view
+            description: Save the latest position the local dashboard displayed for the named person and conversation. Repeated or superseded positions succeed without moving the saved position backward.
+            operationId: view#seen
+            parameters:
+                - name: swarm
+                  in: path
+                  description: Swarm containing the conversation.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                - name: Chorus-Viewer
+                  in: header
+                  description: Person's handle without '@'. Accepted from a loopback peer.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                - name: SeenRequestBody
+                  in: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/ViewSeenRequestBody'
+                    required:
+                        - position
+            responses:
+                "204":
+                    description: No Content response.
+                "400":
+                    description: 'invalid_position: The displayed entry must match the message number and conversation. An inbox position must name this viewer''s inbox and the other sender. A channel position does not have a sender.'
+                    schema:
+                        $ref: '#/definitions/ViewSeenInvalidPositionResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: invalid_position
+                            temporary: false
+                            timeout: false
+                "409":
+                    description: 'invalid_viewer: The viewer handle is reserved or is known as an agent or local service.'
+                    schema:
+                        $ref: '#/definitions/ViewSeenInvalidViewerResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: invalid_viewer
+                            temporary: false
+                            timeout: false
+            schemes:
+                - http
     /swarms/{swarm}/view:
         get:
             tags:
                 - view
             summary: view view
-            description: Return one swarm's agents, channels, inboxes, and retained messages. With if_none_match and wait, block until the snapshot differs or the wait ends.
+            description: Return one swarm's agents, channels, inboxes, and retained messages. A local viewer can request their own unseen addressed message counts. With If-None-Match and wait, block until the snapshot differs or the wait ends.
             operationId: view#view
             parameters:
                 - name: wait
@@ -114,6 +170,12 @@ paths:
                   description: ETag of the snapshot the caller already has.
                   required: false
                   type: string
+                - name: Chorus-Viewer
+                  in: header
+                  description: Person's handle without '@'. Accepted from a loopback peer.
+                  required: false
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
             responses:
                 "200":
                     description: OK response.
@@ -152,6 +214,18 @@ paths:
                             type: boolean
                     examples:
                         application/json: {}
+                "409":
+                    description: 'invalid_viewer: The viewer handle is reserved or is known as an agent or local service.'
+                    schema:
+                        $ref: '#/definitions/ViewViewInvalidViewerResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: invalid_viewer
+                            temporary: false
+                            timeout: false
             schemes:
                 - http
     /watch/collect:
@@ -275,7 +349,7 @@ definitions:
                 example: API Engineer
             unread_mentions:
                 type: integer
-                description: Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service, whose reading on the dashboard Chorus does not record.
+                description: Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service.
                 example: 3
                 format: int64
                 minimum: 0
@@ -428,6 +502,105 @@ definitions:
             - positions
             - messages
             - undecoded
+    ConversationAttention:
+        title: ConversationAttention
+        type: object
+        properties:
+            count:
+                type: integer
+                description: Number of retained unseen addressed messages.
+                example: 2
+                format: int64
+                minimum: 1
+            oldest_seq:
+                type: integer
+                description: Number of the oldest unseen addressed message in the source.
+                example: 12
+                format: int64
+                minimum: 1
+            position:
+                $ref: '#/definitions/SeenPosition'
+        example:
+            count: 2
+            oldest_seq: 12
+            position:
+                anchor: 1793659200000-0
+                generation: "1"
+                peer: api
+                source: '#review'
+                through: 14
+        required:
+            - position
+            - oldest_seq
+            - count
+    DashboardAttention:
+        title: DashboardAttention
+        type: object
+        properties:
+            conversations:
+                type: array
+                items:
+                    $ref: '#/definitions/ConversationAttention'
+                description: Conversations with unseen addressed messages, sorted by source and sender.
+                example:
+                    - count: 2
+                      oldest_seq: 12
+                      position:
+                        anchor: 1793659200000-0
+                        generation: "1"
+                        peer: api
+                        source: '#review'
+                        through: 14
+                    - count: 2
+                      oldest_seq: 12
+                      position:
+                        anchor: 1793659200000-0
+                        generation: "1"
+                        peer: api
+                        source: '#review'
+                        through: 14
+                    - count: 2
+                      oldest_seq: 12
+                      position:
+                        anchor: 1793659200000-0
+                        generation: "1"
+                        peer: api
+                        source: '#review'
+                        through: 14
+            viewer:
+                type: string
+                description: Handle of the person who requested these counts.
+                example: you
+        example:
+            conversations:
+                - count: 2
+                  oldest_seq: 12
+                  position:
+                    anchor: 1793659200000-0
+                    generation: "1"
+                    peer: api
+                    source: '#review'
+                    through: 14
+                - count: 2
+                  oldest_seq: 12
+                  position:
+                    anchor: 1793659200000-0
+                    generation: "1"
+                    peer: api
+                    source: '#review'
+                    through: 14
+                - count: 2
+                  oldest_seq: 12
+                  position:
+                    anchor: 1793659200000-0
+                    generation: "1"
+                    peer: api
+                    source: '#review'
+                    through: 14
+            viewer: you
+        required:
+            - viewer
+            - conversations
     Departed:
         title: Departed
         type: object
@@ -463,7 +636,7 @@ definitions:
                 example: QA Engineer
             unread_mentions:
                 type: integer
-                description: Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service, whose reading on the dashboard Chorus does not record.
+                description: Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service.
                 example: 6
                 format: int64
                 minimum: 0
@@ -742,6 +915,48 @@ definitions:
         required:
             - target
             - message
+    SeenPosition:
+        title: SeenPosition
+        type: object
+        properties:
+            anchor:
+                type: string
+                description: Exact stored entry ID of the displayed message at through. Return it unchanged.
+                example: 1793659200000-0
+                pattern: ^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$
+            generation:
+                type: string
+                description: Stream incarnation that owns these message numbers.
+                example: "1"
+                minLength: 1
+                maxLength: 128
+            peer:
+                type: string
+                description: Exact sender handle without '@'. Required for an inbox and omitted for a channel.
+                example: api
+                pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+            source:
+                type: string
+                description: Exact channel name or incoming inbox address.
+                example: '#review'
+                pattern: ^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+            through:
+                type: integer
+                description: Latest published message number shown for this conversation.
+                example: 14
+                format: int64
+                minimum: 1
+        example:
+            anchor: 1793659200000-0
+            generation: "1"
+            peer: api
+            source: '#review'
+            through: 14
+        required:
+            - source
+            - generation
+            - through
+            - anchor
     SwarmView:
         title: SwarmView
         type: object
@@ -779,6 +994,8 @@ definitions:
                       role: API Engineer
                       unread_mentions: 3
                       watching_on_this_server: true
+            attention:
+                $ref: '#/definitions/DashboardAttention'
             channels:
                 type: array
                 items:
@@ -1121,6 +1338,33 @@ definitions:
                   role: API Engineer
                   unread_mentions: 3
                   watching_on_this_server: true
+            attention:
+                conversations:
+                    - count: 2
+                      oldest_seq: 12
+                      position:
+                        anchor: 1793659200000-0
+                        generation: "1"
+                        peer: api
+                        source: '#review'
+                        through: 14
+                    - count: 2
+                      oldest_seq: 12
+                      position:
+                        anchor: 1793659200000-0
+                        generation: "1"
+                        peer: api
+                        source: '#review'
+                        through: 14
+                    - count: 2
+                      oldest_seq: 12
+                      position:
+                        anchor: 1793659200000-0
+                        generation: "1"
+                        peer: api
+                        source: '#review'
+                        through: 14
+                viewer: you
             channels:
                 - head_seq: 14
                   messages:
@@ -1563,6 +1807,107 @@ definitions:
             - kind
             - to
             - text
+    ViewSeenInvalidPositionResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: true
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: true
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewSeenInvalidViewerResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: true
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: true
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewSeenRequestBody:
+        title: ViewSeenRequestBody
+        type: object
+        properties:
+            position:
+                $ref: '#/definitions/SeenPosition'
+        example:
+            position:
+                anchor: 1793659200000-0
+                generation: "1"
+                peer: api
+                source: '#review'
+                through: 14
+        required:
+            - position
     ViewSwarmsResponseBody:
         title: ViewSwarmsResponseBody
         type: object
@@ -1580,6 +1925,49 @@ definitions:
                 - chorus
         required:
             - swarms
+    ViewViewInvalidViewerResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
     WatchCollectInvalidCallerResponseBody:
         title: 'Mediatype identifier: application/vnd.goa.error; view=default'
         type: object

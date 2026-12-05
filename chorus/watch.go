@@ -5,16 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	genwatch "github.com/goadesign/chorus/gen/watch"
 	"go.opentelemetry.io/otel/attribute"
-	"goa.design/pulse/streaming"
 )
 
 // watchService confirms reads separately from delivering text to the CLI.
@@ -155,25 +152,11 @@ func (s *swarmHandle) confirmWatchPosition(
 		return nil
 	}
 
-	stream, err := s.openStream(position.Target)
+	generation, _, err := s.replayTargetPosition(ctx, position.Target, "0-0")
 	if err != nil {
 		return err
 	}
-	// Only the generation is needed. Open a read-only replay window over at
-	// most one existing event, so confirmation still works after trimming.
-	reader, err := stream.NewReplayReader(ctx, "0-0", streaming.ReplayReaderOptions{
-		MaxEvents:     1,
-		MaxBytes:      math.MaxInt64,
-		BlockDuration: time.Millisecond,
-	})
-	if errors.Is(err, streaming.ErrReplayPositionUnavailable) || errors.Is(err, streaming.ErrStreamNotFound) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("open stream to confirm %s: %w", position.Target, err)
-	}
-	reader.Close()
-	if stream.Generation() != position.Generation {
+	if generation != position.Generation {
 		return nil
 	}
 	return s.advanceWatchCursor(ctx, key, before, exists, position)

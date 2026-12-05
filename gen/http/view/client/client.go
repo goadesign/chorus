@@ -27,6 +27,9 @@ type Client struct {
 	// post_message endpoint.
 	PostMessageDoer goahttp.Doer
 
+	// Seen Doer is the HTTP client used to make requests to the seen endpoint.
+	SeenDoer goahttp.Doer
+
 	// RestoreResponseBody controls whether the response bodies are reset after
 	// decoding so they can be read again.
 	RestoreResponseBody bool
@@ -50,6 +53,7 @@ func NewClient(
 		SwarmsDoer:          doer,
 		ViewDoer:            doer,
 		PostMessageDoer:     doer,
+		SeenDoer:            doer,
 		RestoreResponseBody: restoreBody,
 		scheme:              scheme,
 		host:                host,
@@ -120,6 +124,30 @@ func (c *Client) PostMessage() goa.Endpoint {
 		resp, err := c.PostMessageDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("view", "post_message", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// Seen returns an endpoint that makes HTTP requests to the view service seen
+// server.
+func (c *Client) Seen() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeSeenRequest(c.encoder)
+		decodeResponse = DecodeSeenResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildSeenRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.SeenDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("view", "seen", err)
 		}
 		return decodeResponse(resp)
 	}

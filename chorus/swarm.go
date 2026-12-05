@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -1567,6 +1568,7 @@ func (s *swarmHandle) storeMessage(
 	if err != nil {
 		return nil, "", fmt.Errorf("append message to %s stream: %w", target, err)
 	}
+	s.extendDashboardSeen(ctx)
 	return payload, entryID, nil
 }
 
@@ -2014,6 +2016,33 @@ func (s *swarmHandle) snapshotTarget(ctx context.Context, target string) ([]stre
 		return nil, fmt.Errorf("snapshot stream %s: %w", target, err)
 	}
 	return events, nil
+}
+
+// replayTargetPosition reads a stream's current generation and a specific
+// entry without creating a missing stream. The special ID "0-0" asks for
+// just the generation. If the position is no longer available, both results
+// are empty. Callers hold the target lease while validating acknowledgements.
+func (s *swarmHandle) replayTargetPosition(ctx context.Context, target, id string) (
+	string, streaming.SnapshotEvent, error,
+) {
+	stream, err := s.openStream(target)
+	if err != nil {
+		return "", streaming.SnapshotEvent{}, err
+	}
+	reader, err := stream.NewReplayReader(ctx, id, streaming.ReplayReaderOptions{
+		MaxEvents:     1,
+		MaxBytes:      math.MaxInt64,
+		BlockDuration: time.Millisecond,
+	})
+	if errors.Is(err, streaming.ErrReplayPositionUnavailable) || errors.Is(err, streaming.ErrStreamNotFound) {
+		return "", streaming.SnapshotEvent{}, nil
+	}
+	if err != nil {
+		return "", streaming.SnapshotEvent{}, fmt.Errorf("open stream to confirm %s: %w", target, err)
+	}
+	anchor, _ := reader.Anchor()
+	reader.Close()
+	return stream.Generation(), anchor, nil
 }
 
 // openStream constructs a local Pulse stream handle configured with the swarm's

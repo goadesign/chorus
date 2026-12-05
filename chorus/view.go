@@ -77,6 +77,9 @@ func (v *viewService) View(ctx context.Context, p *genview.ViewPayload) (*genvie
 		span.SetAttributes(attribute.Bool("chorus.view.modified", true))
 	}
 	finishSpan(span, err)
+	if errors.Is(err, errInvalidViewer) {
+		return nil, genview.MakeInvalidViewer(err)
+	}
 	return res, err
 }
 
@@ -126,13 +129,28 @@ func LocalOnly(origins ...string) func(http.Handler) http.Handler {
 	}
 }
 
-// localMessagePeer prevents remote callers from posing as local participants
-// by sending a loopback Host header to a Chorus listener on another interface.
-func localMessagePeer(next http.Handler) http.Handler {
+// localDashboardPeer checks the TCP peer so a remote caller cannot pose as a
+// local participant by sending a loopback Host header.
+func localDashboardPeer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
 		if err != nil || !net.ParseIP(host).IsLoopback() {
-			http.Error(w, "forbidden: messages must come from this machine", http.StatusForbidden)
+			http.Error(w, "forbidden: request must come from this machine", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// localDashboardView protects the viewer's private projection and prevents
+// caches from serving one viewer's response to another request.
+func localDashboardView(next http.Handler) http.Handler {
+	local := localDashboardPeer(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Chorus-Viewer")
+		if r.Header.Get("Chorus-Viewer") != "" {
+			w.Header().Set("Cache-Control", "private, no-store")
+			local.ServeHTTP(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -216,14 +234,16 @@ func viewOriginAllowed(r *http.Request, allowed map[string]struct{}) bool {
 	return ok
 }
 
-// viewETag returns a quoted strong ETag hashing every field of res except Etag.
+// viewETag hashes the swarm, present participants, message streams, and any
+// requested viewer's unseen counts into a quoted ETag.
 func viewETag(res *genview.SwarmView) (string, error) {
 	body, err := json.Marshal(struct {
-		Swarm    string
-		Agents   []*genview.Agent
-		Channels []*genview.Channel
-		Inboxes  []*genview.Inbox
-	}{res.Swarm, res.Agents, res.Channels, res.Inboxes})
+		Swarm     string
+		Agents    []*genview.Agent
+		Channels  []*genview.Channel
+		Inboxes   []*genview.Inbox
+		Attention *genview.DashboardAttention `json:",omitempty"`
+	}{res.Swarm, res.Agents, res.Channels, res.Inboxes, res.Attention})
 	if err != nil {
 		return "", fmt.Errorf("hash swarm view: %w", err)
 	}
@@ -243,13 +263,19 @@ func sentAtMs(id string) (int64, error) {
 }
 
 // emptyView returns the snapshot of a swarm that has no state.
-func emptyView(swarm string) (*genview.SwarmView, error) {
+func emptyView(swarm string, viewer *string) (*genview.SwarmView, error) {
 	res := &genview.SwarmView{
 		Swarm:    swarm,
 		Agents:   []*genview.Agent{},
 		Departed: []*genview.Departed{},
 		Channels: []*genview.Channel{},
 		Inboxes:  []*genview.Inbox{},
+	}
+	if viewer != nil {
+		if err := validateDashboardViewer(nil, *viewer); err != nil {
+			return nil, err
+		}
+		res.Attention = &genview.DashboardAttention{Viewer: *viewer, Conversations: []*genview.ConversationAttention{}}
 	}
 	etag, err := viewETag(res)
 	if err != nil {
@@ -281,14 +307,14 @@ func (v *viewService) view(ctx context.Context, p *genview.ViewPayload) (*genvie
 		res      *genview.SwarmView
 	)
 	if sw == nil {
-		res, err = emptyView(p.Swarm)
+		res, err = emptyView(p.Swarm, p.Viewer)
 	} else {
 		if known != "" && p.Wait > 0 {
 			ch := sw.state.Subscribe()
 			defer sw.state.Unsubscribe(ch)
 			notifyCh = ch
 		}
-		res, err = v.build(ctx, sw)
+		res, err = v.build(ctx, sw, p.Viewer)
 	}
 	if err != nil {
 		return nil, err
@@ -300,9 +326,9 @@ func (v *viewService) view(ctx context.Context, p *genview.ViewPayload) (*genvie
 		return nil, errNotModified
 	}
 
-	// Wait phase: rebuild on every change signal until the ETag differs. A
-	// message stored without a later head update fires no signal; the caller
-	// still sees it on its next request, after at most p.Wait seconds.
+	// Wait phase: rebuild on every change signal until the ETag differs.
+	// Dashboard acknowledgements use separate storage, so they appear on the
+	// next rebuild or request, after at most p.Wait seconds.
 	timer := time.NewTimer(time.Duration(p.Wait) * time.Second)
 	defer timer.Stop()
 	for {
@@ -315,7 +341,7 @@ func (v *viewService) view(ctx context.Context, p *genview.ViewPayload) (*genvie
 			if !ok {
 				return nil, errNotModified
 			}
-			res, err = v.build(ctx, sw)
+			res, err = v.build(ctx, sw, p.Viewer)
 			if err != nil {
 				return nil, err
 			}
@@ -378,9 +404,15 @@ func (v *viewService) openBoundSwarm(ctx context.Context, name string) (*swarmHa
 
 // build reads sw's replicated map snapshot and every channel and inbox stream,
 // and returns the complete view with its ETag.
-func (v *viewService) build(ctx context.Context, sw *swarmHandle) (*genview.SwarmView, error) {
+func (v *viewService) build(ctx context.Context, sw *swarmHandle, viewer *string) (*genview.SwarmView, error) {
 	snap := sw.state.Map()
 	now := sw.clock()
+	var attention []attentionCandidate
+	if viewer != nil {
+		if err := validateDashboardViewer(snap, *viewer); err != nil {
+			return nil, err
+		}
+	}
 
 	// Phase 1: present participants with their subscriptions, and the agents
 	// that expired or left.
@@ -443,8 +475,15 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle) (*genview.Swar
 		if err != nil {
 			return nil, err
 		}
-		addUnreadMentions(backlogs, msgs, parseSeq(snap[headMapKey(name)]), readers[name])
-		channels = append(channels, viewChannel(snap, subsByAgent, name, topic, msgs, undecoded))
+		channel := viewChannel(snap, subsByAgent, name, topic, msgs, undecoded)
+		addUnreadMentions(backlogs, msgs, channel.HeadSeq, readers[name])
+		channels = append(channels, channel)
+		if viewer != nil && len(msgs) > 0 {
+			candidate := channelAttention(*viewer, events[0].StreamGeneration(), channel, msgs)
+			if len(candidate.addressed) > 0 {
+				attention = append(attention, candidate)
+			}
+		}
 	}
 	slices.SortFunc(channels, func(a, b *genview.Channel) int { return strings.Compare(a.Name, b.Name) })
 	for _, a := range agents {
@@ -484,6 +523,9 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle) (*genview.Swar
 		}
 		msgs := viewMessages(stored)
 		head := parseSeq(snap[headMapKey(target)])
+		if viewer != nil && strings.EqualFold(r, *viewer) {
+			attention = appendInboxAttention(attention, *viewer, target, events[0].StreamGeneration(), head, stored)
+		}
 		read := parseSeq(snap[cursorMapKey(r, target)])
 		inboxes = append(inboxes, &genview.Inbox{
 			Recipient: r,
@@ -501,6 +543,13 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle) (*genview.Swar
 		Departed: departed,
 		Channels: channels,
 		Inboxes:  inboxes,
+	}
+	if viewer != nil {
+		projection, err := sw.dashboardAttention(ctx, *viewer, attention)
+		if err != nil {
+			return nil, err
+		}
+		res.Attention = projection
 	}
 	etag, err := viewETag(res)
 	if err != nil {

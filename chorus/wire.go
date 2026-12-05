@@ -103,9 +103,11 @@ type (
 	}
 
 	// storedMessage is one retained message of a channel or inbox stream
-	// together with the time Redis stored it.
+	// together with its immutable Redis entry ID and storage time.
 	storedMessage struct {
 		messageEvent
+		// entryID distinguishes messages even when a swarm expires and reuses a sequence number.
+		entryID string
 		// sentAtMs is when the message was stored, in Unix milliseconds.
 		sentAtMs int64
 	}
@@ -777,7 +779,7 @@ func storedMessages(
 		if err != nil {
 			return nil, 0, err
 		}
-		msgs = append(msgs, storedMessage{messageEvent: msg, sentAtMs: sent})
+		msgs = append(msgs, storedMessage{messageEvent: msg, entryID: ev.ID(), sentAtMs: sent})
 	}
 	return msgs, undecoded, nil
 }

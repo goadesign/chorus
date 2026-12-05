@@ -18,14 +18,16 @@ type Client struct {
 	SwarmsEndpoint      goa.Endpoint
 	ViewEndpoint        goa.Endpoint
 	PostMessageEndpoint goa.Endpoint
+	SeenEndpoint        goa.Endpoint
 }
 
 // NewClient initializes a "view" service client given the endpoints.
-func NewClient(swarms, view, postMessage goa.Endpoint) *Client {
+func NewClient(swarms, view, postMessage, seen goa.Endpoint) *Client {
 	return &Client{
 		SwarmsEndpoint:      swarms,
 		ViewEndpoint:        view,
 		PostMessageEndpoint: postMessage,
+		SeenEndpoint:        seen,
 	}
 }
 
@@ -42,6 +44,7 @@ func (c *Client) Swarms(ctx context.Context) (res *SwarmsResult, err error) {
 // View calls the "view" endpoint of the "view" service.
 // View may return the following errors:
 //   - "not_modified" (type *goa.ServiceError): The swarm did not change before the wait ended.
+//   - "invalid_viewer" (type *goa.ServiceError): The viewer handle is reserved or is known as an agent or local service.
 //   - error: internal error
 func (c *Client) View(ctx context.Context, p *ViewPayload) (res *SwarmView, err error) {
 	var ires any
@@ -64,4 +67,14 @@ func (c *Client) PostMessage(ctx context.Context, p *PostMessagePayload) (res *P
 		return
 	}
 	return ires.(*PostMessageResult), nil
+}
+
+// Seen calls the "seen" endpoint of the "view" service.
+// Seen may return the following errors:
+//   - "invalid_viewer" (type *goa.ServiceError): The viewer handle is reserved or is known as an agent or local service.
+//   - "invalid_position" (type *goa.ServiceError): The displayed entry must match the message number and conversation. An inbox position must name this viewer's inbox and the other sender. A channel position does not have a sender.
+//   - error: internal error
+func (c *Client) Seen(ctx context.Context, p *SeenPayload) (err error) {
+	_, err = c.SeenEndpoint(ctx, p)
+	return
 }

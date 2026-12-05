@@ -19,7 +19,7 @@ import (
 
 // BuildViewPayload builds the payload for the view view endpoint from CLI
 // flags.
-func BuildViewPayload(viewViewSwarm *string, viewViewWait string, viewViewIfNoneMatch *string) (*view.ViewPayload, error) {
+func BuildViewPayload(viewViewSwarm *string, viewViewWait string, viewViewIfNoneMatch *string, viewViewViewer *string) (*view.ViewPayload, error) {
 	var err error
 	var swarm string
 	{
@@ -56,10 +56,21 @@ func BuildViewPayload(viewViewSwarm *string, viewViewWait string, viewViewIfNone
 			ifNoneMatch = viewViewIfNoneMatch
 		}
 	}
+	var viewer *string
+	{
+		if viewViewViewer != nil {
+			viewer = viewViewViewer
+			err = goa.MergeErrors(err, goa.ValidatePattern("viewer", *viewViewViewer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	v := &view.ViewPayload{}
 	v.Swarm = swarm
 	v.Wait = wait
 	v.IfNoneMatch = ifNoneMatch
+	v.Viewer = viewer
 
 	return v, nil
 }
@@ -129,6 +140,63 @@ func BuildPostMessagePayload(viewPostMessageBody *string, viewPostMessageSwarm *
 		}
 	}
 	v.Swarm = swarm
+
+	return v, nil
+}
+
+// BuildSeenPayload builds the payload for the view seen endpoint from CLI
+// flags.
+func BuildSeenPayload(viewSeenBody *string, viewSeenSwarm *string, viewSeenViewer *string) (*view.SeenPayload, error) {
+	var err error
+	var body SeenRequestBody
+	{
+		if viewSeenBody == nil {
+			return nil, fmt.Errorf("missing required flag --body")
+		}
+		err = json.Unmarshal([]byte(*viewSeenBody), &body)
+		if err != nil {
+			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"position\": {\n         \"anchor\": \"1793659200000-0\",\n         \"generation\": \"1\",\n         \"peer\": \"api\",\n         \"source\": \"#review\",\n         \"through\": 14\n      }\n   }'")
+		}
+		if body.Position == nil {
+			err = goa.MergeErrors(err, goa.MissingFieldError("position", "body"))
+		}
+		if body.Position != nil {
+			if err2 := validateSeenPositionRequestBody(body.Position, "body.position"); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var swarm string
+	{
+		if viewSeenSwarm == nil {
+			return nil, fmt.Errorf("missing required flag --swarm")
+		}
+		swarm = *viewSeenSwarm
+		err = goa.MergeErrors(err, goa.ValidatePattern("swarm", swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var viewer string
+	{
+		if viewSeenViewer == nil {
+			return nil, fmt.Errorf("missing required flag --viewer")
+		}
+		viewer = *viewSeenViewer
+		err = goa.MergeErrors(err, goa.ValidatePattern("viewer", viewer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	v := &view.SeenPayload{}
+	if body.Position != nil {
+		v.Position = marshalSeenPositionRequestBodyToViewSeenPosition(body.Position)
+	}
+	v.Swarm = swarm
+	v.Viewer = viewer
 
 	return v, nil
 }

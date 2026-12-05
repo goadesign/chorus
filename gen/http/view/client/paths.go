@@ -23,3 +23,8 @@ func ViewViewPath(swarm string) string {
 func PostMessageViewPath(swarm string) string {
 	return fmt.Sprintf("/swarms/%v/messages", swarm)
 }
+
+// SeenViewPath returns the URL path to the view service seen HTTP endpoint.
+func SeenViewPath(swarm string) string {
+	return fmt.Sprintf("/swarms/%v/seen", swarm)
+}

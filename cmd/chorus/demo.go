@@ -114,7 +114,7 @@ func seedDemoSwarm(ctx context.Context, baseURL *url.URL, swarm string) error {
 
 	transport := genviewclient.NewClient(baseURL.Scheme, baseURL.Host,
 		&http.Client{Timeout: demoToolTimeout}, goahttp.RequestEncoder, goahttp.ResponseDecoder, false)
-	client := genview.NewClient(transport.Swarms(), transport.View(), transport.PostMessage())
+	client := genview.NewClient(transport.Swarms(), transport.View(), transport.PostMessage(), transport.Seen())
 	existing, err := client.View(ctx, &genview.ViewPayload{Swarm: swarm})
 	if err != nil {
 		return fmt.Errorf("read demo swarm: %w", err)
