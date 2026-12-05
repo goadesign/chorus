@@ -102,34 +102,110 @@ func TestExpiredMemberIsAnnounced(t *testing.T) {
 // short by a storage failure is finished by the next check: the line already
 // stored in the first channel is published once, with its wake, and the second
 // channel still gets its own line. The failure injected is the write that
-// would have woken the author of the pin.
+// would have woken the author of the pin. Another member writes in between,
+// which moves the channel past the unfinished line, so the next check must
+// still deliver the wake that was lost.
 func TestDepartureAnnouncementResumesAfterFailure(t *testing.T) {
 	c := newTestCluster(t, 1, []chorus.Option{chorus.WithOnlineWindow(2 * time.Minute)})
 	const swarm = "resume-departure"
 	svc := c.replicas[0].svc
 	ctx := context.Background()
 	lead := c.newAgent(0, swarm, "lead")
+	ops := c.newAgent(0, swarm, "ops")
 	api := c.newAgent(0, swarm, "api")
 	lead.call("join", map[string]any{"channels": []string{"#arch", "#ops"}})
+	ops.call("join", map[string]any{"channels": []string{"#arch"}})
 	api.call("join", map[string]any{"channels": []string{"#arch", "#ops"}})
 	lead.call("send", map[string]any{"to": "#arch", "text": "Goal: ship the migration", "pin": true})
 	lead.call("send", map[string]any{"to": "#ops", "text": "Goal: keep staging up", "pin": true})
+	onlyAddressed := map[string]any{"mentions_only": true}
 
 	c.advanceClock(90 * time.Second)
 	lead.call("read", map[string]any{})
+	ops.call("read", map[string]any{})
 	c.advanceClock(60 * time.Second)
 	failNextRedisCommand(c, "mention:lead:#arch")
 	svc.CheckDepartures(ctx)
 	require.Equal(t, "none", lead.call("read", map[string]any{}), "the interrupted line is not yet published")
 
+	ops.send("#arch", "migration 3 of 5 applied", 0)
+	require.Equal(t, "none", lead.call("read", onlyAddressed), "nothing has woken the author of the pin yet")
+
 	svc.CheckDepartures(ctx)
 	assert.Equal(t, []string{
 		"#arch#2 ! api expired (last seen 2m ago; not reachable)",
+		"#arch#3 @ops: migration 3 of 5 applied",
 		"#ops#2 ! api expired (last seen 2m ago; not reachable)",
-	}, strings.Split(lead.call("read", map[string]any{"mentions_only": true}), "\n"))
+	}, strings.Split(lead.call("read", onlyAddressed), "\n"))
 
 	svc.CheckDepartures(ctx)
 	assert.Equal(t, "none", lead.call("read", map[string]any{}), "a finished expiry is not announced again")
+}
+
+// TestLeaveLineFollowsTheLeave verifies the order of a leave under failure. A
+// leave that could not remove the subscription shows nothing and changes
+// nothing. A leave that removed the subscription but could not publish its
+// line is finished when the member retries, even after another member wrote in
+// the channel: the line appears once and still wakes the author of the pin.
+func TestLeaveLineFollowsTheLeave(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm = "leave-order"
+	lead := c.newAgent(0, swarm, "lead")
+	ops := c.newAgent(0, swarm, "ops")
+	api := c.newAgent(0, swarm, "api")
+	for _, a := range []*emulatedAgent{lead, ops} {
+		a.call("join", map[string]any{"channels": []string{"#arch"}})
+	}
+	api.call("join", map[string]any{"channels": []string{"#arch", "#data"}})
+	lead.call("send", map[string]any{"to": "#arch", "text": "Goal: ship the migration", "pin": true})
+	for _, a := range []*emulatedAgent{ops, api} {
+		a.call("read", map[string]any{})
+	}
+	leave := map[string]any{"channels": []string{"#arch"}}
+	onlyAddressed := map[string]any{"mentions_only": true}
+
+	// The subscription cannot be removed: @api is still a member and nobody
+	// is told otherwise.
+	failNextRedisCommand(c, "sub:api")
+	api.callExpectingError("leave", leave)
+	assert.Equal(t, "none", lead.call("read", map[string]any{}))
+	assert.Contains(t, api.call("send", map[string]any{"to": "#arch", "text": "still here"}), "sent #arch#2")
+	assert.Equal(t, "#arch#2 @api: still here", lead.call("read", map[string]any{}))
+
+	// The subscription is removed but the line is cut short before its wake.
+	failNextRedisCommand(c, "mention:lead:#arch")
+	api.callExpectingError("leave", leave)
+	api.callExpectingError("send", map[string]any{"to": "#arch", "text": "no longer a member"})
+	ops.send("#arch", "migration 3 of 5 applied", 0)
+	require.Equal(t, "none", lead.call("read", onlyAddressed), "nothing has woken the author of the pin yet")
+
+	assert.Equal(t, "left #arch", api.call("leave", leave))
+	assert.Equal(t, []string{
+		"#arch#3 ! api left #arch",
+		"#arch#4 @ops: migration 3 of 5 applied",
+	}, strings.Split(lead.call("read", onlyAddressed), "\n"))
+	assert.Equal(t, "left #arch", api.call("leave", leave), "a leave that is already finished adds nothing")
+	assert.Equal(t, "none", lead.call("read", map[string]any{}))
+}
+
+// TestDepartureLinesKeepHandleSpelling verifies that two members whose handles
+// differ only by letter case are told apart: each one's leave is announced.
+func TestDepartureLinesKeepHandleSpelling(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm = "spelling"
+	lead := c.newAgent(0, swarm, "lead")
+	upper := c.newAgent(0, swarm, "API")
+	lower := c.newAgent(0, swarm, "api")
+	for _, a := range []*emulatedAgent{lead, upper, lower} {
+		a.call("join", map[string]any{"channels": []string{"#arch", "#data"}})
+	}
+	leave := map[string]any{"channels": []string{"#arch"}}
+	upper.call("leave", leave)
+	lower.call("leave", leave)
+	assert.Equal(t, []string{
+		"#arch#1 ! API left #arch",
+		"#arch#2 ! api left #arch",
+	}, strings.Split(lead.call("read", map[string]any{}), "\n"))
 }
 
 // TestLeaveIsAnnouncedToRemainingMembers verifies that the members who stay in

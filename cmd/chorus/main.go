@@ -83,10 +83,12 @@ const (
 	autoStartTimeout = 15 * time.Second
 	// shutdownTimeout bounds graceful HTTP and Pulse shutdown.
 	shutdownTimeout = 10 * time.Second
-	// departureCheckInterval is how often the server looks for registrations
-	// that ran out. A channel therefore learns that a member dropped out at
-	// most this long after the member's online window ended. A check reads
-	// only this server's memory unless there is a departure to record.
+	// departureCheckInterval is how often the server starts looking for
+	// registrations that ran out, so a channel normally learns that a member
+	// dropped out within this long of the member's online window ending. It
+	// is not a bound: recording a departure waits for leases and storage like
+	// any other write. A check reads only this server's memory unless there
+	// is a departure to record.
 	departureCheckInterval = 15 * time.Second
 	// dockerContainerName is the container name prefix used when auto-starting Redis via Docker.
 	dockerContainerName = "chorus-redis"

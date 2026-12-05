@@ -369,7 +369,8 @@ func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genc
 // CheckDepartures runs one departure check in every swarm this server has
 // open. In each it records the registrations that ran out since the last
 // check, tells the channels those members are subscribed to, and forgets the
-// handles that departed longer ago than the swarm TTL (see swarmHandle.sweep).
+// handles that departed longer ago than the swarm TTL (the work of
+// swarmHandle.sweep).
 //
 // The server's composition root calls it on a timer, so a member that drops
 // out is announced even while nobody calls join or who, which run the same
@@ -381,13 +382,14 @@ func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genc
 func (s *Service) CheckDepartures(ctx context.Context) {
 	now := s.clock()
 	for _, sw := range s.openSwarms() {
-		if expired, forgotten := sw.departuresDue(now); len(expired)+len(forgotten) == 0 {
+		expired, forgotten := sw.departuresDue(now)
+		if len(expired)+len(forgotten) == 0 {
 			continue
 		}
 		spanCtx, span := s.tracer.Start(
 			ctx, "chorus.check_departures", trace.WithAttributes(attribute.String("chorus.swarm", sw.name)),
 		)
-		finishSpan(span, sw.sweep(spanCtx, now))
+		finishSpan(span, sw.settleDepartures(spanCtx, now, expired, forgotten))
 	}
 }
 

@@ -544,11 +544,19 @@ func (s *swarmHandle) channelSubscriptions(snap map[string]string, now time.Time
 // subscriptions and read positions stay, so the swarm can still say when it was
 // last seen and it can return where it stopped. A departed handle last seen
 // longer ago than the swarm TTL is forgotten entirely. join and who run sweep
-// after registering their caller, and Service.CheckDepartures runs it for
-// every open swarm. Each handle is settled on its own; sweep returns the joined
-// errors of the handles it could not settle.
+// after registering their caller, and Service.CheckDepartures does the same
+// work for every open swarm. Each handle is settled on its own; sweep returns
+// the joined errors of the handles it could not settle.
 func (s *swarmHandle) sweep(ctx context.Context, now time.Time) error {
 	expired, forgotten := s.departuresDue(now)
+	return s.settleDepartures(ctx, now, expired, forgotten)
+}
+
+// settleDepartures records the expiry of each handle in expired and forgets
+// each handle in forgotten, the two lists departuresDue returns. Every handle
+// is judged again under its registration lease, so a list that is no longer
+// current does no harm.
+func (s *swarmHandle) settleDepartures(ctx context.Context, now time.Time, expired, forgotten []string) error {
 	var errs []error
 	for _, handle := range expired {
 		errs = append(errs, s.expire(ctx, handle, now))
@@ -661,8 +669,13 @@ func (s *swarmHandle) announceDeparture(ctx context.Context, handle, channel, go
 // A channel is told once per absence that matters. No line is added while
 // handle's latest departure line is newer than everything handle sent there
 // and everything that addresses it, so a member that comes and goes without a
-// word, or a sweep repeated after a failure, adds nothing. If that latest line
-// was stored but its publication was cut short, the publication is completed.
+// word, or a departure repeated after a failure, adds no second line. The
+// repeat still finishes what the first attempt may have left undone (see
+// republishMessage).
+//
+// The line is about exactly this handle: "API" and "api" are two members and
+// each gets its own line. Mentions are matched without regard to letter case,
+// as everywhere else, so the wake records are keyed by lowercase handle.
 //
 // The caller holds handle's registration lease and channel's lease, and has
 // synced the swarm state.
@@ -698,14 +711,13 @@ func (s *swarmHandle) appendDeparture(ctx context.Context, handle, channel, gone
 		if err := json.Unmarshal(ev.Payload(), &msg); err != nil {
 			return fmt.Errorf("decode message event %s in %s: %w", ev.ID(), channel, err)
 		}
-		mine := strings.EqualFold(msg.Sender, handle)
 		switch {
 		case msg.Gone != "":
-			if mine {
+			if msg.Sender == handle {
 				announced, since = msg.Seq, false
 			}
 			continue
-		case mine:
+		case msg.Sender == handle:
 			since = true
 		case addresses(msg, handleLower, authors):
 			since = true
@@ -715,15 +727,14 @@ func (s *swarmHandle) appendDeparture(ctx context.Context, handle, channel, gone
 		}
 		authors[msg.Seq] = msg.Sender
 	}
-	if author := strings.ToLower(pin.Sender); author != "" && author != handleLower && !slices.Contains(wake, author) {
-		wake = append(wake, author)
+	if pin.Sender != "" && pin.Sender != handle {
+		if author := strings.ToLower(pin.Sender); !slices.Contains(wake, author) {
+			wake = append(wake, author)
+		}
 	}
 
 	if announced > 0 && !since {
-		if rawHead, _ := s.state.Get(headMapKey(channel)); announced > parseSeq(rawHead) {
-			return s.commitMessage(ctx, channel, announced, wake)
-		}
-		return nil
+		return s.republishMessage(ctx, channel, announced, wake)
 	}
 	model, _ := s.state.Get(modelMapKey(handle))
 	event := messageEvent{
@@ -842,11 +853,19 @@ func (s *swarmHandle) leaveChannels(ctx context.Context, agent string, channels 
 
 // leaveChannel removes agent's subscription to and read position in one
 // channel and returns the channels agent is still subscribed to. When present
-// members remain in the channel it first tells them agent left (see
-// appendDeparture); when none remains it removes the channel. It holds the
-// channel's lease for the whole decision, the same lease joinChannel holds, so
-// a member that joins at the same moment is either counted here or creates the
-// channel anew afterwards.
+// members remain in the channel it tells them agent left (see appendDeparture);
+// when none remains it removes the channel. It holds the channel's lease for
+// the whole decision, the same lease joinChannel holds, so a member that joins
+// at the same moment is either counted here or creates the channel anew
+// afterwards.
+//
+// The steps are ordered so that a failure never shows a leave that did not
+// happen, and a leave that did happen is told once the caller retries: the
+// subscription goes first, the line is published second, and the read position
+// goes last. A read position without a subscription therefore means a leave
+// whose line may still be owed, and the retry publishes or finishes it. A
+// member that never read the channel has no read position yet, so one is
+// recorded before the subscription goes.
 func (s *swarmHandle) leaveChannel(
 	ctx context.Context, agent, channel string, now time.Time,
 ) (remaining []string, err error) {
@@ -858,25 +877,32 @@ func (s *swarmHandle) leaveChannel(
 	if err := s.state.Sync(ctx); err != nil {
 		return nil, fmt.Errorf("sync swarm state before leaving %s: %w", channel, err)
 	}
-	// Decide whether the channel outlives this leave before changing anything:
-	// the members that stay are told agent left, and that line has to be
-	// written while agent's read position still says which messages addressed
-	// to it went unread.
+	// Decide whether the channel outlives this leave before changing anything.
 	snap := s.state.Map()
 	subsByAgent := s.channelSubscriptions(snap, now)
-	subscribed := slices.Contains(subsByAgent[agent], channel)
 	subsByAgent[agent] = slices.DeleteFunc(slices.Clone(subsByAgent[agent]), func(c string) bool {
 		return c == channel
 	})
 	stays := hasChannelSubscribers(channel, subsByAgent)
-	if subscribed && stays {
-		if err := s.appendDeparture(ctx, agent, channel, goneLeft, now.Unix()); err != nil {
-			return nil, err
+	subs, _ := s.state.GetValues(subMapKey(agent))
+	_, positioned := snap[cursorMapKey(agent, channel)]
+	if slices.Contains(subs, channel) && !positioned {
+		if _, err := s.state.Set(ctx, cursorMapKey(agent, channel), "0"); err != nil {
+			return nil, fmt.Errorf("record read position in %s: %w", channel, err)
 		}
+		positioned = true
 	}
+
 	remaining, _, err = s.state.RemoveValues(ctx, subMapKey(agent), channel)
 	if err != nil {
 		return nil, fmt.Errorf("unsubscribe %q from %s: %w", agent, channel, err)
+	}
+	// The read position is still there: it tells appendDeparture which
+	// messages addressed to agent went unread.
+	if positioned && stays {
+		if err := s.appendDeparture(ctx, agent, channel, goneLeft, now.Unix()); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := s.state.Delete(ctx, cursorMapKey(agent, channel)); err != nil {
 		return nil, fmt.Errorf("delete cursor for %s: %w", channel, err)
@@ -1133,6 +1159,32 @@ func (s *swarmHandle) commitMessage(ctx context.Context, target string, seq int,
 		if _, err := s.state.Set(ctx, mentionMapKey(h, target), strconv.Itoa(seq)); err != nil {
 			return fmt.Errorf("record mention of %q in %s: %w", h, target, err)
 		}
+	}
+	if _, err := s.state.SetAndWait(ctx, headMapKey(target), strconv.Itoa(seq)); err != nil {
+		return fmt.Errorf("commit head sequence for %s: %w", target, err)
+	}
+	return nil
+}
+
+// republishMessage finishes the publication of message seq of target when an
+// earlier commitMessage for it may have been cut short. It only moves forward:
+// a wake record or a head that already names seq or a later message is left as
+// it is. So a message published in the meantime is never hidden, a wake record
+// set by a later mention is never replaced by an older one, and a handle whose
+// wake record was lost is woken unless it has read past seq already. The
+// caller holds target's lease and has synced the swarm state.
+func (s *swarmHandle) republishMessage(ctx context.Context, target string, seq int, wake []string) error {
+	for _, h := range wake {
+		key := mentionMapKey(h, target)
+		if raw, _ := s.state.Get(key); parseSeq(raw) >= seq {
+			continue
+		}
+		if _, err := s.state.Set(ctx, key, strconv.Itoa(seq)); err != nil {
+			return fmt.Errorf("record mention of %q in %s: %w", h, target, err)
+		}
+	}
+	if raw, _ := s.state.Get(headMapKey(target)); parseSeq(raw) >= seq {
+		return nil
 	}
 	if _, err := s.state.SetAndWait(ctx, headMapKey(target), strconv.Itoa(seq)); err != nil {
 		return fmt.Errorf("commit head sequence for %s: %w", target, err)
