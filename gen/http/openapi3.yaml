@@ -66,7 +66,9 @@ paths:
                                 $ref: '#/components/schemas/PostMessageResult'
                             example:
                                 message:
+                                    gone: expired
                                     human: true
+                                    last_seen_unix: 1793467312
                                     model: human
                                     reply_to: 12
                                     sender: db
@@ -180,61 +182,27 @@ paths:
                                 channels:
                                     - head_seq: 14
                                       messages:
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
-                                          model: human
-                                          reply_to: 12
-                                          sender: db
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          text: migration 004 applied
-                                      name: '#arch'
-                                      pin:
-                                        human: true
-                                        model: human
-                                        sender: lead
-                                        seq: 1
-                                        text: 'Goal: single-use passkey challenges | Verify: go test -race ./...'
-                                      positions:
-                                        - behind: 2
-                                          handle: api
-                                          mentioned: true
-                                          read_seq: 12
-                                        - behind: 2
-                                          handle: api
-                                          mentioned: true
-                                          read_seq: 12
-                                      topic: Schema and API contract decisions
-                                    - head_seq: 14
-                                      messages:
-                                        - human: true
-                                          model: human
-                                          reply_to: 12
-                                          sender: db
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          text: migration 004 applied
-                                        - human: true
-                                          model: human
-                                          reply_to: 12
-                                          sender: db
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
@@ -260,21 +228,73 @@ paths:
                                       topic: Schema and API contract decisions
                                     - head_seq: 14
                                       messages:
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          reply_to: 12
+                                          sender: db
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          text: migration 004 applied
+                                      name: '#arch'
+                                      pin:
+                                        human: true
+                                        model: human
+                                        sender: lead
+                                        seq: 1
+                                        text: 'Goal: single-use passkey challenges | Verify: go test -race ./...'
+                                      positions:
+                                        - behind: 2
+                                          handle: api
+                                          mentioned: true
+                                          read_seq: 12
+                                        - behind: 2
+                                          handle: api
+                                          mentioned: true
+                                          read_seq: 12
+                                      topic: Schema and API contract decisions
+                                    - head_seq: 14
+                                      messages:
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          reply_to: 12
+                                          sender: db
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          text: migration 004 applied
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          reply_to: 12
+                                          sender: db
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          text: migration 004 applied
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
@@ -302,47 +322,27 @@ paths:
                                     - behind: 1
                                       head_seq: 3
                                       messages:
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
-                                          model: human
-                                          reply_to: 12
-                                          sender: db
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          text: migration 004 applied
-                                      read_seq: 2
-                                      recipient: api
-                                    - behind: 1
-                                      head_seq: 3
-                                      messages:
-                                        - human: true
-                                          model: human
-                                          reply_to: 12
-                                          sender: db
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          text: migration 004 applied
-                                        - human: true
-                                          model: human
-                                          reply_to: 12
-                                          sender: db
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
@@ -354,21 +354,27 @@ paths:
                                     - behind: 1
                                       head_seq: 3
                                       messages:
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
@@ -380,21 +386,59 @@ paths:
                                     - behind: 1
                                       head_seq: 3
                                       messages:
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          reply_to: 12
+                                          sender: db
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          text: migration 004 applied
+                                      read_seq: 2
+                                      recipient: api
+                                    - behind: 1
+                                      head_seq: 3
+                                      messages:
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          reply_to: 12
+                                          sender: db
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          text: migration 004 applied
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          reply_to: 12
+                                          sender: db
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          text: migration 004 applied
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
@@ -512,21 +556,27 @@ components:
                         $ref: '#/components/schemas/Message'
                     description: Every retained message, oldest first. Older messages may have been trimmed.
                     example:
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
@@ -561,21 +611,27 @@ components:
             example:
                 head_seq: 14
                 messages:
-                    - human: true
+                    - gone: expired
+                      human: true
+                      last_seen_unix: 1793467312
                       model: human
                       reply_to: 12
                       sender: db
                       sent_at_ms: 1793467612968
                       seq: 14
                       text: migration 004 applied
-                    - human: true
+                    - gone: expired
+                      human: true
+                      last_seen_unix: 1793467312
                       model: human
                       reply_to: 12
                       sender: db
                       sent_at_ms: 1793467612968
                       seq: 14
                       text: migration 004 applied
-                    - human: true
+                    - gone: expired
+                      human: true
+                      last_seen_unix: 1793467312
                       model: human
                       reply_to: 12
                       sender: db
@@ -667,21 +723,27 @@ components:
                         $ref: '#/components/schemas/Message'
                     description: Every retained message, oldest first. Older messages may have been trimmed.
                     example:
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
@@ -703,21 +765,27 @@ components:
                 behind: 1
                 head_seq: 3
                 messages:
-                    - human: true
+                    - gone: expired
+                      human: true
+                      last_seen_unix: 1793467312
                       model: human
                       reply_to: 12
                       sender: db
                       sent_at_ms: 1793467612968
                       seq: 14
                       text: migration 004 applied
-                    - human: true
+                    - gone: expired
+                      human: true
+                      last_seen_unix: 1793467312
                       model: human
                       reply_to: 12
                       sender: db
                       sent_at_ms: 1793467612968
                       seq: 14
                       text: migration 004 applied
-                    - human: true
+                    - gone: expired
+                      human: true
+                      last_seen_unix: 1793467312
                       model: human
                       reply_to: 12
                       sender: db
@@ -735,10 +803,22 @@ components:
         Message:
             type: object
             properties:
+                gone:
+                    type: string
+                    description: 'Present only on a departure line, which Chorus appends to a channel itself: ''expired'' when the sender''s registration ran out, ''left'' when the sender left the channel. The sender did not write such a line; text holds a plain sentence such as ''api expired'' for display.'
+                    example: expired
+                    enum:
+                        - expired
+                        - left
                 human:
                     type: boolean
                     description: True for posts from people and false for local service posts. Absent for agent posts, including older messages without a declared model.
                     example: true
+                last_seen_unix:
+                    type: integer
+                    description: On a departure line, the Unix time in seconds of the departed member's last call to Chorus.
+                    example: 1793467312
+                    format: int64
                 model:
                     type: string
                     description: The model the sender had declared when the message was sent, kept after the sender leaves. Absent for messages sent before Chorus recorded it.
@@ -770,7 +850,9 @@ components:
                     example: migration 004 applied
             description: A retained channel post or direct message.
             example:
+                gone: expired
                 human: true
+                last_seen_unix: 1793467312
                 model: human
                 reply_to: 12
                 sender: db
@@ -919,7 +1001,9 @@ components:
                     example: Nihil enim quo ad omnis corporis.
             example:
                 message:
+                    gone: expired
                     human: true
+                    last_seen_unix: 1793467312
                     model: human
                     reply_to: 12
                     sender: db
@@ -968,61 +1052,27 @@ components:
                     example:
                         - head_seq: 14
                           messages:
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
-                              model: human
-                              reply_to: 12
-                              sender: db
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              text: migration 004 applied
-                          name: '#arch'
-                          pin:
-                            human: true
-                            model: human
-                            sender: lead
-                            seq: 1
-                            text: 'Goal: single-use passkey challenges | Verify: go test -race ./...'
-                          positions:
-                            - behind: 2
-                              handle: api
-                              mentioned: true
-                              read_seq: 12
-                            - behind: 2
-                              handle: api
-                              mentioned: true
-                              read_seq: 12
-                          topic: Schema and API contract decisions
-                        - head_seq: 14
-                          messages:
-                            - human: true
-                              model: human
-                              reply_to: 12
-                              sender: db
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              text: migration 004 applied
-                            - human: true
-                              model: human
-                              reply_to: 12
-                              sender: db
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
@@ -1048,21 +1098,73 @@ components:
                           topic: Schema and API contract decisions
                         - head_seq: 14
                           messages:
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              reply_to: 12
+                              sender: db
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              text: migration 004 applied
+                          name: '#arch'
+                          pin:
+                            human: true
+                            model: human
+                            sender: lead
+                            seq: 1
+                            text: 'Goal: single-use passkey challenges | Verify: go test -race ./...'
+                          positions:
+                            - behind: 2
+                              handle: api
+                              mentioned: true
+                              read_seq: 12
+                            - behind: 2
+                              handle: api
+                              mentioned: true
+                              read_seq: 12
+                          topic: Schema and API contract decisions
+                        - head_seq: 14
+                          messages:
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              reply_to: 12
+                              sender: db
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              text: migration 004 applied
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              reply_to: 12
+                              sender: db
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              text: migration 004 applied
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
@@ -1095,47 +1197,27 @@ components:
                         - behind: 1
                           head_seq: 3
                           messages:
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
-                              model: human
-                              reply_to: 12
-                              sender: db
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              text: migration 004 applied
-                          read_seq: 2
-                          recipient: api
-                        - behind: 1
-                          head_seq: 3
-                          messages:
-                            - human: true
-                              model: human
-                              reply_to: 12
-                              sender: db
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              text: migration 004 applied
-                            - human: true
-                              model: human
-                              reply_to: 12
-                              sender: db
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
@@ -1147,21 +1229,27 @@ components:
                         - behind: 1
                           head_seq: 3
                           messages:
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
@@ -1173,21 +1261,59 @@ components:
                         - behind: 1
                           head_seq: 3
                           messages:
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              reply_to: 12
+                              sender: db
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              text: migration 004 applied
+                          read_seq: 2
+                          recipient: api
+                        - behind: 1
+                          head_seq: 3
+                          messages:
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              reply_to: 12
+                              sender: db
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              text: migration 004 applied
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              reply_to: 12
+                              sender: db
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              text: migration 004 applied
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
@@ -1227,61 +1353,27 @@ components:
                 channels:
                     - head_seq: 14
                       messages:
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
-                          model: human
-                          reply_to: 12
-                          sender: db
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          text: migration 004 applied
-                      name: '#arch'
-                      pin:
-                        human: true
-                        model: human
-                        sender: lead
-                        seq: 1
-                        text: 'Goal: single-use passkey challenges | Verify: go test -race ./...'
-                      positions:
-                        - behind: 2
-                          handle: api
-                          mentioned: true
-                          read_seq: 12
-                        - behind: 2
-                          handle: api
-                          mentioned: true
-                          read_seq: 12
-                      topic: Schema and API contract decisions
-                    - head_seq: 14
-                      messages:
-                        - human: true
-                          model: human
-                          reply_to: 12
-                          sender: db
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          text: migration 004 applied
-                        - human: true
-                          model: human
-                          reply_to: 12
-                          sender: db
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
@@ -1307,21 +1399,73 @@ components:
                       topic: Schema and API contract decisions
                     - head_seq: 14
                       messages:
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          reply_to: 12
+                          sender: db
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          text: migration 004 applied
+                      name: '#arch'
+                      pin:
+                        human: true
+                        model: human
+                        sender: lead
+                        seq: 1
+                        text: 'Goal: single-use passkey challenges | Verify: go test -race ./...'
+                      positions:
+                        - behind: 2
+                          handle: api
+                          mentioned: true
+                          read_seq: 12
+                        - behind: 2
+                          handle: api
+                          mentioned: true
+                          read_seq: 12
+                      topic: Schema and API contract decisions
+                    - head_seq: 14
+                      messages:
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          reply_to: 12
+                          sender: db
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          text: migration 004 applied
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          reply_to: 12
+                          sender: db
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          text: migration 004 applied
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
@@ -1349,47 +1493,27 @@ components:
                     - behind: 1
                       head_seq: 3
                       messages:
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
-                          model: human
-                          reply_to: 12
-                          sender: db
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          text: migration 004 applied
-                      read_seq: 2
-                      recipient: api
-                    - behind: 1
-                      head_seq: 3
-                      messages:
-                        - human: true
-                          model: human
-                          reply_to: 12
-                          sender: db
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          text: migration 004 applied
-                        - human: true
-                          model: human
-                          reply_to: 12
-                          sender: db
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
@@ -1401,21 +1525,27 @@ components:
                     - behind: 1
                       head_seq: 3
                       messages:
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
@@ -1427,21 +1557,59 @@ components:
                     - behind: 1
                       head_seq: 3
                       messages:
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          reply_to: 12
+                          sender: db
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          text: migration 004 applied
+                      read_seq: 2
+                      recipient: api
+                    - behind: 1
+                      head_seq: 3
+                      messages:
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          reply_to: 12
+                          sender: db
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          text: migration 004 applied
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          reply_to: 12
+                          sender: db
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          text: migration 004 applied
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db

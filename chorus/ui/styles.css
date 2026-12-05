@@ -1193,7 +1193,10 @@ html, body {
   text-decoration: underline;
 }
 
-.message-row.is-plan-event {
+/* One-line event rows: the pinned-plan caption and the line Chorus adds when
+   a member expired or left. Both reuse the .plan-event-* line parts. */
+.message-row.is-plan-event,
+.message-row.is-departure-event {
   align-items: center;
   padding: 4px 4px;
 }

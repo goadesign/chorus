@@ -366,6 +366,31 @@ func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genc
 	return textResult(out), nil
 }
 
+// CheckDepartures runs one departure check in every swarm this server has
+// open. In each it records the registrations that ran out since the last
+// check, tells the channels those members are subscribed to, and forgets the
+// handles that departed longer ago than the swarm TTL (see swarmHandle.sweep).
+//
+// The server's composition root calls it on a timer, so a member that drops
+// out is announced even while nobody calls join or who, which run the same
+// check for their own swarm. Several servers may call it at the same time: a
+// departure is settled under the departed handle's registration lease. A swarm
+// with nothing to settle costs no Redis call and produces no span. A failure
+// is recorded on the span of the swarm it happened in; the next call starts
+// again from the stored state, so there is nothing for the caller to handle.
+func (s *Service) CheckDepartures(ctx context.Context) {
+	now := s.clock()
+	for _, sw := range s.openSwarms() {
+		if expired, forgotten := sw.departuresDue(now); len(expired)+len(forgotten) == 0 {
+			continue
+		}
+		spanCtx, span := s.tracer.Start(
+			ctx, "chorus.check_departures", trace.WithAttributes(attribute.String("chorus.swarm", sw.name)),
+		)
+		finishSpan(span, sw.sweep(spanCtx, now))
+	}
+}
+
 // defaultErrorHandler writes uncaught transport-level errors as HTTP 500 responses.
 func defaultErrorHandler(_ context.Context, w http.ResponseWriter, err error) {
 	http.Error(w, err.Error(), http.StatusInternalServerError)

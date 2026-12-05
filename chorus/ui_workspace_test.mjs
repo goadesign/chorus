@@ -2012,3 +2012,54 @@ test('Timeline and Plan toggles execute in O(1) without rebuilding stream rows, 
   assert.ok(rowsAfter241[0] === rowsBefore[0], 'live append must preserve existing row #1 node');
   assert.ok(rowsAfter241[239] === rowsBefore[239], 'live append must preserve existing row #240 node');
 });
+
+test('a member that expired or left shows as one quiet line in the stream and stays out of the discussion map', async () => {
+  const lastSeenUnix = Math.floor(Date.now() / 1000) - 8 * 60;
+  const initialView = {
+    swarm: 'passkey-rollout',
+    agents: [
+      { handle: 'lead', model: 'claude-sonnet-4-6', channels: ['#passkeys'], last_seen_unix: lastSeenUnix + 480, watching_on_this_server: true },
+      { handle: 'qa', model: 'gpt-5.4', channels: ['#passkeys'], last_seen_unix: lastSeenUnix + 480, watching_on_this_server: true },
+    ],
+    channels: [{
+      name: '#passkeys',
+      head_seq: 5,
+      positions: [],
+      messages: [
+        { seq: 1, sender: 'lead', sent_at_ms: 1000, text: 'Who owns the store?' },
+        { seq: 2, sender: 'api', model: 'gpt-5.4', sent_at_ms: 2000, text: 'I do.' },
+        { seq: 3, sender: 'api', model: 'gpt-5.4', sent_at_ms: 3000, text: 'api expired', gone: 'expired', last_seen_unix: lastSeenUnix },
+        { seq: 4, sender: 'db', model: 'gpt-5.4', sent_at_ms: 4000, text: 'db left #passkeys', gone: 'left', last_seen_unix: lastSeenUnix },
+        { seq: 5, sender: 'qa', sent_at_ms: 5000, reply_to: 3, text: 'I can take the store.' },
+      ],
+    }],
+    inboxes: [],
+  };
+
+  const h = createWorkspaceHarness({ initialView });
+  await h.flush();
+
+  const rows = h.byId.get('message-stream').querySelectorAll('article.message-row');
+  assert.equal(rows.length, 5);
+  assert.ok(rows[0].querySelector('.agent-avatar'), 'an ordinary message row has an avatar');
+  assert.equal(rows[2].classList.contains('is-departure-event'), true);
+  assert.equal(rows[2].querySelector('.plan-event-author')?.textContent, '@api');
+  assert.equal(rows[2].querySelector('.plan-event-summary')?.textContent, 'expired · last seen 8m ago');
+  assert.equal(rows[3].querySelector('.plan-event-author')?.textContent, '@db');
+  assert.equal(rows[3].querySelector('.plan-event-summary')?.textContent, 'left #passkeys');
+  for (const row of [rows[2], rows[3]]) {
+    assert.equal(row.querySelector('.agent-avatar'), null, 'the member did not write the line');
+    assert.equal(row.querySelector('.message-actions'), null, 'there is nobody to reply to');
+  }
+
+  // A reply to the line quotes what happened, without repeating the handle.
+  assert.equal(rows[4].querySelector('.parent-quote-sender')?.textContent, '@api');
+  assert.equal(rows[4].querySelector('.message-parent-excerpt')?.textContent, 'expired · last seen 8m ago');
+
+  // The map draws the three messages people and agents wrote, and no lane for
+  // @db, whose only trace in the channel is the line about its leaving.
+  const mapEl = h.byId.get('discussion-map');
+  assert.equal(mapEl.querySelectorAll('.map-dot').length, 3);
+  assert.equal(mapEl.querySelector('[data-focus-key="map-dot:#passkeys:3"]'), null);
+  assert.equal(mapEl.querySelectorAll('.map-lane-actor').length, 3);
+});

@@ -83,6 +83,11 @@ const (
 	autoStartTimeout = 15 * time.Second
 	// shutdownTimeout bounds graceful HTTP and Pulse shutdown.
 	shutdownTimeout = 10 * time.Second
+	// departureCheckInterval is how often the server looks for registrations
+	// that ran out. A channel therefore learns that a member dropped out at
+	// most this long after the member's online window ended. A check reads
+	// only this server's memory unless there is a departure to record.
+	departureCheckInterval = 15 * time.Second
 	// dockerContainerName is the container name prefix used when auto-starting Redis via Docker.
 	dockerContainerName = "chorus-redis"
 	// dockerRedisImage is the fully qualified Redis image used when auto-starting Redis via Docker or Podman.
@@ -232,6 +237,7 @@ func runServe(args []string, releases releaseSource, exe string) (*restartTarget
 	defer stopServing()
 	stopDriver := startHCDriver(serveCtx, svc, cfg.onlineWindow)
 	defer stopDriver()
+	go checkDepartures(serveCtx, departureCheckInterval, svc.CheckDepartures)
 	var next atomic.Pointer[restartTarget]
 
 	updates := chorus.LocalOnly(origins...)(loopbackPeer(&updateHandler{
@@ -302,6 +308,23 @@ func runServe(args []string, releases releaseSource, exe string) (*restartTarget
 			return nil, fmt.Errorf("shutdown http server: %w", shutErr)
 		}
 		return restart, nil
+	}
+}
+
+// checkDepartures calls check once per interval until ctx ends. The server
+// passes chorus.Service.CheckDepartures, which announces the members whose
+// registration ran out; this timer is what tells a channel that a member
+// dropped out while every other agent is idle.
+func checkDepartures(ctx context.Context, interval time.Duration, check func(context.Context)) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			check(ctx)
+		}
 	}
 }
 

@@ -186,6 +186,14 @@ type MessageResponseBody struct {
 	// The model the sender had declared when the message was sent, kept after the
 	// sender leaves. Absent for messages sent before Chorus recorded it.
 	Model *string `form:"model,omitempty" json:"model,omitempty" xml:"model,omitempty"`
+	// Present only on a departure line, which Chorus appends to a channel itself:
+	// 'expired' when the sender's registration ran out, 'left' when the sender
+	// left the channel. The sender did not write such a line; text holds a plain
+	// sentence such as 'api expired' for display.
+	Gone *string `form:"gone,omitempty" json:"gone,omitempty" xml:"gone,omitempty"`
+	// On a departure line, the Unix time in seconds of the departed member's last
+	// call to Chorus.
+	LastSeenUnix *int64 `form:"last_seen_unix,omitempty" json:"last_seen_unix,omitempty" xml:"last_seen_unix,omitempty"`
 }
 
 // InboxResponseBody is used to define fields on response body types.

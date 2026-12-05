@@ -578,5 +578,9 @@ func viewMessage(m messageEvent, entryID string) (*genview.Message, error) {
 	if m.Model != "" {
 		msg.Model = &m.Model
 	}
+	if m.Gone != "" {
+		msg.Gone = &m.Gone
+		msg.LastSeenUnix = &m.LastSeenUnix
+	}
 	return msg, nil
 }

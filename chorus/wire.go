@@ -44,6 +44,15 @@ type (
 		// number does not identify which inbox contains its parent. Zero
 		// means not a reply.
 		ReplyTo int `json:"reply_to,omitempty"`
+		// Gone is goneExpired or goneLeft on a departure line: the message
+		// Chorus itself appends to a channel when Sender's registration ran
+		// out or Sender left the channel. It is empty on every message a
+		// participant sent. Text then holds the plain sentence ("api expired",
+		// "db left #arch") for readers that know nothing about this field.
+		Gone string `json:"gone,omitempty"`
+		// LastSeenUnix is, on a departure line, the Unix time in seconds of
+		// the departed handle's last call. Readers render it as an age.
+		LastSeenUnix int64 `json:"last_seen_unix,omitempty"`
 	}
 
 	// agentRecord is the presence record stored under "agent:<handle>" in a
@@ -205,8 +214,23 @@ func formatChannelMembers(
 //   - Channel reply:   "#arch#16↩#15 @api: regenerating models"
 //   - Direct message:  "@lead->me#3: check the auth test"
 //   - Direct reply:    "@lead->me#3↩#2: sounds good"
-func formatMessageLine(target string, msg messageEvent) string {
+//   - Expiry:          "#arch#17 ! api expired (last seen 8m ago; not reachable)"
+//   - Leave:           "#arch#18 ! db left #arch"
+//
+// The last two are departure lines, which Chorus appends itself. "!" in place
+// of "@sender:" marks them as a notice from Chorus rather than something the
+// departed member said, and the age of an expiry is computed from now, the
+// time of the read.
+func formatMessageLine(now time.Time, target string, msg messageEvent) string {
 	var b strings.Builder
+	if msg.Gone != "" {
+		fmt.Fprintf(&b, "%s#%d ! %s", target, msg.Seq, msg.Text)
+		if msg.Gone == goneExpired {
+			age := now.Sub(time.Unix(msg.LastSeenUnix, 0))
+			fmt.Fprintf(&b, " (last seen %s ago; not reachable)", formatAge(age))
+		}
+		return b.String()
+	}
 	if strings.HasPrefix(target, "#") {
 		b.WriteString(target)
 		b.WriteByte('#')
@@ -238,6 +262,17 @@ func formatMessageLine(target string, msg messageEvent) string {
 	b.WriteString(": ")
 	b.WriteString(msg.Text)
 	return b.String()
+}
+
+// formatDepartureText returns the plain sentence stored as the text of a
+// departure line: "api expired" when handle's registration ran out, or
+// "db left #arch" when handle left channel. The handle carries no "@" so the
+// line never counts as a mention of the member it is about.
+func formatDepartureText(handle, gone, channel string) string {
+	if gone == goneLeft {
+		return handle + " left " + channel
+	}
+	return handle + " expired"
 }
 
 // formatSendOutput formats the acknowledgement for a sent message, followed by
@@ -562,8 +597,11 @@ func semaphoreName(swarm, target string) string {
 // formatDeltaLines decodes snapshot events with Seq > afterSeq from target up
 // to maxMessages (skipping messages authored by agent while still advancing the
 // sequence watermark), returning the formatted wire lines and the highest
-// sequence number reached.
+// sequence number reached. A departure line about agent is not skipped: agent
+// did not write it, and it tells a returning member what the channel was told
+// while it was away.
 func formatDeltaLines(
+	now time.Time,
 	agent string,
 	target string,
 	afterSeq int,
@@ -580,14 +618,14 @@ func formatDeltaLines(
 		if msg.Seq <= afterSeq {
 			continue
 		}
-		if strings.EqualFold(msg.Sender, agent) {
+		if msg.Gone == "" && strings.EqualFold(msg.Sender, agent) {
 			lastSeq = msg.Seq
 			continue
 		}
 		if len(lines) >= maxMessages {
 			break
 		}
-		lines = append(lines, formatMessageLine(target, msg))
+		lines = append(lines, formatMessageLine(now, target, msg))
 		lastSeq = msg.Seq
 	}
 	return lines, lastSeq, nil
@@ -598,6 +636,7 @@ func formatDeltaLines(
 // message when it falls within the tail window) along with the current head
 // sequence number of the stream.
 func formatTailLines(
+	now time.Time,
 	target string,
 	tail int,
 	rawHead string,
@@ -631,7 +670,7 @@ func formatTailLines(
 
 	var lines []string
 	if hasPin {
-		lines = append(lines, "pin "+formatMessageLine(target, pinMsg))
+		lines = append(lines, "pin "+formatMessageLine(now, target, pinMsg))
 	}
 	if tail <= 0 || len(decoded) == 0 {
 		return lines, headSeq, nil
@@ -643,7 +682,7 @@ func formatTailLines(
 		if hasPin && msg.Seq == pinMsg.Seq {
 			continue
 		}
-		lines = append(lines, formatMessageLine(target, msg))
+		lines = append(lines, formatMessageLine(now, target, msg))
 	}
 	return lines, headSeq, nil
 }

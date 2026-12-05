@@ -333,7 +333,7 @@ func (registryDeclarations) field21() *genregistry.ToolFieldMetadata {
 
 // schema22 constructs one generated schema declaration.
 func (declarations registryDeclarations) schema22() *genregistry.ToolSchema {
-	registryText1 := "Unsubscribe from #channels. When the last subscribed member leaves a #channel, the channel is removed from the swarm directory."
+	registryText1 := "Unsubscribe from #channels. The members who stay are told with a line such as '#arch#16 ! db left #arch'. When the last subscribed member leaves a #channel, the channel is removed from the swarm directory."
 	return &genregistry.ToolSchema{
 		Name:                   "chorus.leave",
 		Description:            &registryText1,
@@ -344,16 +344,16 @@ func (declarations registryDeclarations) schema22() *genregistry.ToolSchema {
 			Kind:  "service",
 			Title: "Leave",
 			Search: &genregistry.ToolSearchDocument{
-				Length: 22,
-				Terms:  map[string]int{"a": 1, "channel": 2, "channels": 1, "chorus": 1, "directory": 1, "from": 2, "is": 1, "last": 1, "leave": 2, "leaves": 1, "member": 1, "removed": 1, "subscribed": 1, "swarm": 1, "the": 3, "unsubscribe": 1, "when": 1},
+				Length: 38,
+				Terms:  map[string]int{"16": 1, "a": 2, "arch": 2, "are": 1, "as": 1, "channel": 2, "channels": 1, "chorus": 1, "db": 1, "directory": 1, "from": 2, "is": 1, "last": 1, "leave": 2, "leaves": 1, "left": 1, "line": 1, "member": 1, "members": 1, "removed": 1, "stay": 1, "subscribed": 1, "such": 1, "swarm": 1, "the": 4, "told": 1, "unsubscribe": 1, "when": 1, "who": 1, "with": 1},
 			},
 			RequiresUI: false,
 			TextOnly: &genregistry.TextOnlyToolContract{
 				ExecutionSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to unsubscribe from (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"}},\"required\":[\"agent\",\"channels\"],\"type\":\"object\"}"),
-				Description:     "Unsubscribe from #channels. When the last subscribed member leaves a #channel, the channel is removed from the swarm directory.",
+				Description:     "Unsubscribe from #channels. The members who stay are told with a line such as '#arch#16 ! db left #arch'. When the last subscribed member leaves a #channel, the channel is removed from the swarm directory.",
 				Search: &genregistry.ToolSearchDocument{
-					Length: 22,
-					Terms:  map[string]int{"a": 1, "channel": 2, "channels": 1, "chorus": 1, "directory": 1, "from": 2, "is": 1, "last": 1, "leave": 2, "leaves": 1, "member": 1, "removed": 1, "subscribed": 1, "swarm": 1, "the": 3, "unsubscribe": 1, "when": 1},
+					Length: 38,
+					Terms:  map[string]int{"16": 1, "a": 2, "arch": 2, "are": 1, "as": 1, "channel": 2, "channels": 1, "chorus": 1, "db": 1, "directory": 1, "from": 2, "is": 1, "last": 1, "leave": 2, "leaves": 1, "left": 1, "line": 1, "member": 1, "members": 1, "removed": 1, "stay": 1, "subscribed": 1, "such": 1, "swarm": 1, "the": 4, "told": 1, "unsubscribe": 1, "when": 1, "who": 1, "with": 1},
 				},
 				PayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to unsubscribe from (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"}},\"required\":[\"agent\",\"channels\"],\"type\":\"object\"}"),
 				Payload:       declarations.metadata28(),
@@ -491,7 +491,7 @@ func (registryDeclarations) field32() *genregistry.ToolFieldMetadata {
 
 // schema33 constructs one generated schema declaration.
 func (declarations registryDeclarations) schema33() *genregistry.ToolSchema {
-	registryText1 := "Read unread messages across subscribed #channels and @direct messages. Set wait_sec (e.g. 60) when blocked waiting on a peer; or run 'chorus watch <agent>' in a background shell to listen at 0 token cost while doing local work."
+	registryText1 := "Read unread messages across subscribed #channels and @direct messages. A line with '!' in place of '@sender:' is Chorus reporting that a member is gone, not a message from it: '#arch#15 ! api expired (last seen 8m ago; not reachable)' or '#arch#16 ! db left #arch'. Chorus changes nothing else: the member's tasks stay as pinned. Set wait_sec (e.g. 60) when blocked waiting on a peer; or run 'chorus watch <agent>' in a background shell to listen at 0 token cost while doing local work."
 	return &genregistry.ToolSchema{
 		Name:                   "chorus.read",
 		Description:            &registryText1,
@@ -502,16 +502,16 @@ func (declarations registryDeclarations) schema33() *genregistry.ToolSchema {
 			Kind:  "service",
 			Title: "Read",
 			Search: &genregistry.ToolSearchDocument{
-				Length: 43,
-				Terms:  map[string]int{"0": 1, "60": 1, "a": 2, "across": 1, "agent": 1, "and": 1, "at": 1, "background": 1, "blocked": 1, "channels": 1, "chorus": 2, "cost": 1, "direct": 1, "doing": 1, "e": 1, "g": 1, "in": 1, "listen": 1, "local": 1, "messages": 2, "on": 1, "or": 1, "peer": 1, "read": 3, "run": 1, "sec": 1, "set": 1, "shell": 1, "subscribed": 1, "to": 1, "token": 1, "unread": 1, "wait": 1, "waiting": 1, "watch": 1, "when": 1, "while": 1, "work": 1},
+				Length: 90,
+				Terms:  map[string]int{"0": 1, "15": 1, "16": 1, "60": 1, "8m": 1, "a": 5, "across": 1, "agent": 1, "ago": 1, "and": 1, "api": 1, "arch": 3, "as": 1, "at": 1, "background": 1, "blocked": 1, "changes": 1, "channels": 1, "chorus": 4, "cost": 1, "db": 1, "direct": 1, "doing": 1, "e": 1, "else": 1, "expired": 1, "from": 1, "g": 1, "gone": 1, "in": 2, "is": 2, "it": 1, "last": 1, "left": 1, "line": 1, "listen": 1, "local": 1, "member": 2, "message": 1, "messages": 2, "not": 2, "nothing": 1, "of": 1, "on": 1, "or": 2, "peer": 1, "pinned": 1, "place": 1, "reachable": 1, "read": 3, "reporting": 1, "run": 1, "s": 1, "sec": 1, "seen": 1, "sender": 1, "set": 1, "shell": 1, "stay": 1, "subscribed": 1, "tasks": 1, "that": 1, "the": 1, "to": 1, "token": 1, "unread": 1, "wait": 1, "waiting": 1, "watch": 1, "when": 1, "while": 1, "with": 1, "work": 1},
 			},
 			RequiresUI: false,
 			TextOnly: &genregistry.TextOnlyToolContract{
 				ExecutionSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"from\":{\"description\":\"Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages.\",\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"limit\":{\"default\":20,\"description\":\"Maximum unread messages to return per target.\",\"example\":20,\"format\":\"int64\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"mentions_only\":{\"default\":false,\"description\":\"When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread.\",\"example\":true,\"type\":\"boolean\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to block waiting if no unread messages are immediately available.\",\"example\":20,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\"],\"type\":\"object\"}"),
-				Description:     "Read unread messages across subscribed #channels and @direct messages. Set wait_sec (e.g. 60) when blocked waiting on a peer; or run 'chorus watch <agent>' in a background shell to listen at 0 token cost while doing local work.",
+				Description:     "Read unread messages across subscribed #channels and @direct messages. A line with '!' in place of '@sender:' is Chorus reporting that a member is gone, not a message from it: '#arch#15 ! api expired (last seen 8m ago; not reachable)' or '#arch#16 ! db left #arch'. Chorus changes nothing else: the member's tasks stay as pinned. Set wait_sec (e.g. 60) when blocked waiting on a peer; or run 'chorus watch <agent>' in a background shell to listen at 0 token cost while doing local work.",
 				Search: &genregistry.ToolSearchDocument{
-					Length: 43,
-					Terms:  map[string]int{"0": 1, "60": 1, "a": 2, "across": 1, "agent": 1, "and": 1, "at": 1, "background": 1, "blocked": 1, "channels": 1, "chorus": 2, "cost": 1, "direct": 1, "doing": 1, "e": 1, "g": 1, "in": 1, "listen": 1, "local": 1, "messages": 2, "on": 1, "or": 1, "peer": 1, "read": 3, "run": 1, "sec": 1, "set": 1, "shell": 1, "subscribed": 1, "to": 1, "token": 1, "unread": 1, "wait": 1, "waiting": 1, "watch": 1, "when": 1, "while": 1, "work": 1},
+					Length: 90,
+					Terms:  map[string]int{"0": 1, "15": 1, "16": 1, "60": 1, "8m": 1, "a": 5, "across": 1, "agent": 1, "ago": 1, "and": 1, "api": 1, "arch": 3, "as": 1, "at": 1, "background": 1, "blocked": 1, "changes": 1, "channels": 1, "chorus": 4, "cost": 1, "db": 1, "direct": 1, "doing": 1, "e": 1, "else": 1, "expired": 1, "from": 1, "g": 1, "gone": 1, "in": 2, "is": 2, "it": 1, "last": 1, "left": 1, "line": 1, "listen": 1, "local": 1, "member": 2, "message": 1, "messages": 2, "not": 2, "nothing": 1, "of": 1, "on": 1, "or": 2, "peer": 1, "pinned": 1, "place": 1, "reachable": 1, "read": 3, "reporting": 1, "run": 1, "s": 1, "sec": 1, "seen": 1, "sender": 1, "set": 1, "shell": 1, "stay": 1, "subscribed": 1, "tasks": 1, "that": 1, "the": 1, "to": 1, "token": 1, "unread": 1, "wait": 1, "waiting": 1, "watch": 1, "when": 1, "while": 1, "with": 1, "work": 1},
 				},
 				PayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"from\":{\"description\":\"Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages.\",\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"limit\":{\"default\":20,\"description\":\"Maximum unread messages to return per target.\",\"example\":20,\"format\":\"int64\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"mentions_only\":{\"default\":false,\"description\":\"When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread.\",\"example\":true,\"type\":\"boolean\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to block waiting if no unread messages are immediately available.\",\"example\":20,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\"],\"type\":\"object\"}"),
 				Payload:       declarations.metadata41(),

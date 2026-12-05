@@ -96,7 +96,8 @@ type (
 		seq int
 		// replyTo is the referenced sequence number when "↩#<n>" is present, or 0.
 		replyTo int
-		// sender is the author's handle (without '@').
+		// sender is the author's handle (without '@'). It is empty for a
+		// departure line, which no participant sent.
 		sender string
 		// text is the message body.
 		text string
@@ -113,6 +114,11 @@ var (
 
 	// dmMsgRegex matches "@sender->me#3: text", "@sender->me#3↩#2: text", and "@sender (human)->me#3: text".
 	dmMsgRegex = regexp.MustCompile(`^@([a-zA-Z0-9_-]+)(?: \(human\))?->me#(\d+)(?:↩#(\d+))?: (.*)$`)
+
+	// departureMsgRegex matches the line Chorus appends when a member is gone:
+	// "#chan#15 ! api expired (last seen 8m ago; not reachable)" and
+	// "#chan#16 ! db left #chan".
+	departureMsgRegex = regexp.MustCompile(`^(#[a-zA-Z0-9_-]+)#(\d+) ! (.*)$`)
 )
 
 // TestMain boots a shared local redis-server instance for all integration tests
@@ -317,6 +323,10 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 		t.Fatalf("expected 16000-character multibyte message to round-trip intact, got len=%d", len(got))
 	}
 	observer.call("leave", map[string]any{"channels": []string{"#auth"}})
+	// The members that stay are told that @observer left.
+	if got := lead.call("read", map[string]any{}); got != "#auth#1 ! observer left #auth" {
+		t.Fatalf("expected the line announcing that @observer left, got %q", got)
+	}
 	ghost := c.newAgent(0, "", "ghost")
 	ghost.callExpectingError("read", map[string]any{})
 	ghost.callExpectingError("send", map[string]any{
@@ -690,8 +700,9 @@ func TestEmulatedLLMAgentSwarmWorkflow(t *testing.T) {
 	if got := db.call("leave", map[string]any{"channels": []string{"#arch"}}); got != "left #arch" {
 		t.Fatalf("unexpected leave response: %q", got)
 	}
+	// The line telling #arch that @db left is its message #4.
 	whoDBAfter := db.call("who", map[string]any{})
-	if !strings.Contains(whoDBAfter, "#arch [unsub, head #3]") {
+	if !strings.Contains(whoDBAfter, "#arch [unsub, head #4]") {
 		t.Fatalf("expected #arch to be marked unsub after leave, got:\n%s", whoDBAfter)
 	}
 }
@@ -879,6 +890,9 @@ func TestMultiSwarmIsolationAndLiveness(t *testing.T) {
 		t.Fatalf("expected @alpha-lead to read dm #1 before leaving, got %q", got)
 	}
 	alphaPeer.call("leave", map[string]any{"channels": []string{"#arch"}})
+	if got := alphaLead.call("read", map[string]any{}); got != "#arch#2 ! alpha-peer left #arch" {
+		t.Fatalf("expected the line announcing that @alpha-peer left, got %q", got)
+	}
 
 	watchDone := make(chan string, 1)
 	go func() {
@@ -929,7 +943,8 @@ func TestMultiSwarmIsolationAndLiveness(t *testing.T) {
 	})
 	alphaObserver := c.newAgent(0, "swarm-alpha", "observer")
 	whoAlpha := alphaObserver.call("who", map[string]any{"role": "Observer"})
-	if strings.Contains(whoAlpha, "@alpha-lead") || !strings.Contains(whoAlpha, "#arch [unsub, head #1] - Alpha Topic") {
+	// #arch#2 is the line telling the channel that @alpha-lead expired.
+	if strings.Contains(whoAlpha, "@alpha-lead") || !strings.Contains(whoAlpha, "#arch [unsub, head #2] - Alpha Topic") {
 		t.Fatalf("expected expired registration removed and channel retained, got:\n%s", whoAlpha)
 	}
 	if !strings.Contains(whoAlpha, "@observer (Observer)\n") {
@@ -947,7 +962,9 @@ func TestMultiSwarmIsolationAndLiveness(t *testing.T) {
 		"channels": []string{"#arch"},
 		"role":     "Alpha Lead",
 	})
-	if got := alphaLead.call("read", map[string]any{}); got != "@observer->me#2: dm 2 while expired" {
+	// The channel line tells the returning member what #arch was told about it.
+	wantReturn := "@observer->me#2: dm 2 while expired\n#arch#2 ! alpha-lead expired (last seen 3m ago; not reachable)"
+	if got := alphaLead.call("read", map[string]any{}); got != wantReturn {
 		t.Fatalf("expected re-joined @alpha-lead to receive only new dm #2 (not already-read dm #1), got %q", got)
 	}
 
@@ -1458,6 +1475,11 @@ func parseWireMessages(t *testing.T, raw string) []parsedMessage {
 				sender:  m[4],
 				text:    m[5],
 			})
+			continue
+		}
+		if m := departureMsgRegex.FindStringSubmatch(line); m != nil {
+			seq, _ := strconv.Atoi(m[2])
+			out = append(out, parsedMessage{raw: line, target: m[1], seq: seq, text: m[3]})
 			continue
 		}
 		if m := dmMsgRegex.FindStringSubmatch(line); m != nil {

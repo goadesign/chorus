@@ -1420,7 +1420,9 @@
     const channel = state.selectedTarget?.kind === "channel"
       ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
       : null;
-    const msgs = channel ? (channel.messages || []) : [];
+    // A departure line (message.gone) is Chorus reporting that a member is
+    // gone, not a turn in the discussion, so it gets no dot, lane or arc.
+    const msgs = channel ? (channel.messages || []).filter((m) => !m.gone) : [];
     const existing = mapResizeState.get(mapEl);
     if (!channel || msgs.length < 2) {
       if (existing) {
@@ -2449,6 +2451,9 @@
         expandedLongMessages.has(clampKey) ? "E1" : "E0",
         String(message.sent_at_ms || 0),
         rawText,
+        // An expiry row shows how long ago the member was last seen, so it
+        // is rebuilt when that age moves to another minute.
+        message.gone === "expired" ? `gone:${message.last_seen_unix}:${Math.floor(Date.now() / 60000)}` : (message.gone || ""),
       ].join("\u0001");
 
       const hit = prevRows?.get(key);
@@ -2594,6 +2599,19 @@
       return planArticle;
     }
 
+    // A departure line gets the same quiet single line as the plan caption:
+    // the member did not write it, so it has no avatar and no reply action.
+    if (message.gone) {
+      const departure = element("article", `message-row is-departure-event${isSelected ? " is-selected" : ""}`);
+      departure.dataset.messageKey = key;
+      departure.append(
+        element("div", "plan-event-line",
+          element("span", `plan-event-author ${senderColorClass(message.sender, state, false)}`.trim(), `@${message.sender}`),
+          element("span", "plan-event-summary", departureSummary(entry)))
+      );
+      return departure;
+    }
+
     const classes = ["message-row"];
     if (fromHuman) classes.push("is-human-message");
     if (needsReply) classes.push("is-unanswered");
@@ -2737,7 +2755,8 @@
         const btn = element("button", "message-parent-quote",
           element("span", "parent-quote-arrow", "↳"),
           element("span", "parent-quote-sender", `@${parent.message.sender}`),
-          element("span", "message-parent-excerpt", formattedPreview(parent.message.text, 0)));
+          element("span", "message-parent-excerpt",
+            parent.message.gone ? departureSummary(parent) : formattedPreview(parent.message.text, 0)));
         btn.type = "button";
         btn.dataset.focusKey = `parent:${keyPrefix}`;
         btn.addEventListener("click", () => actions.revealMessage?.(entry.target, parent.message.seq));
@@ -2755,7 +2774,8 @@
     const seenChannels = new Set(reg?.channels || []);
     for (const entry of entries) {
       if (entry.message.sender === handle) {
-        latest = entry;
+        // A departure line is about the member, not its latest message.
+        if (!entry.message.gone) latest = entry;
         if (!reg?.model && entry.message.model) latestModel = entry.message.model;
         if (entry.target.startsWith("#")) seenChannels.add(entry.target);
       }
@@ -3915,11 +3935,20 @@
   function clock(milliseconds) {
     return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(milliseconds);
   }
-  // age formats elapsed time since milliseconds as compact s/m/h units.
+  // age formats elapsed time since milliseconds as compact s/m/h/d units, the
+  // same units agents are shown.
   function age(milliseconds) {
     const seconds = Math.max(0, Math.floor((Date.now() - milliseconds) / 1000));
     if (seconds < 60) return `${seconds}s`;
-    return seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h`;
+    if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+    return seconds < 86400 ? `${Math.floor(seconds / 3600)}h` : `${Math.floor(seconds / 86400)}d`;
+  }
+  // departureSummary words a departure line (a message with gone set) after the
+  // member's handle: that it left the channel, or that its registration ran out
+  // and how long ago Chorus last heard from it.
+  function departureSummary(entry) {
+    if (entry.message.gone === "left") return `left ${entry.target}`;
+    return `expired · last seen ${age(entry.message.last_seen_unix * 1000)} ago`;
   }
   // svgIcon delegates SVG icon creation to ChorusUI when present.
   function svgIcon(name, className = "icon") {

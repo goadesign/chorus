@@ -79,6 +79,11 @@ type (
 		Human *bool `json:"human"`
 		// Model is the model the sender had declared when the message was sent.
 		Model *string `json:"model"`
+		// Gone is "expired" or "left" on a line Chorus appended to announce
+		// that Sender is gone, and nil on a message a participant sent.
+		Gone *string `json:"gone"`
+		// LastSeenUnix is, on such a line, when Sender last called Chorus.
+		LastSeenUnix *int64 `json:"last_seen_unix"`
 	}
 )
 
@@ -522,9 +527,13 @@ func TestMessagesKeepSenderModelAfterSenderLeaves(t *testing.T) {
 	doc, _ := getView(t, base, "model-swarm", "", 0, http.StatusOK)
 	require.Len(t, doc.Channels, 1)
 	ch := doc.Channels[0]
-	require.Len(t, ch.Messages, 1)
+	// The second message is the line telling #m that the sender left.
+	require.Len(t, ch.Messages, 2)
 	require.NotNil(t, ch.Messages[0].Model)
 	assert.Equal(t, "sol-6.1", *ch.Messages[0].Model)
+	assert.Equal(t, "leaver left #m", ch.Messages[1].Text)
+	require.NotNil(t, ch.Messages[1].Gone)
+	assert.Equal(t, "left", *ch.Messages[1].Gone)
 	require.NotNil(t, ch.Pin)
 	require.NotNil(t, ch.Pin.Model)
 	assert.Equal(t, "sol-6.1", *ch.Pin.Model)

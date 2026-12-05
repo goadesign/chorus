@@ -28,6 +28,37 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestCheckDeparturesRepeatsUntilStopped verifies the server's timer for
+// announcing members that dropped out: it calls the check again and again, and
+// returns once its context ends.
+func TestCheckDeparturesRepeatsUntilStopped(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	calls := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		checkDepartures(ctx, time.Millisecond, func(ctx context.Context) {
+			select {
+			case calls <- struct{}{}:
+			case <-ctx.Done():
+			}
+		})
+	}()
+	for range 2 {
+		select {
+		case <-calls:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the check was not called again")
+		}
+	}
+	stop()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the timer kept running after its context ended")
+	}
+}
+
 // TestLoopbackPort verifies detection of loopback host:port addresses.
 func TestLoopbackPort(t *testing.T) {
 	cases := []struct {

@@ -123,6 +123,14 @@ type Message struct {
 	// The model the sender had declared when the message was sent, kept after the
 	// sender leaves. Absent for messages sent before Chorus recorded it.
 	Model *string
+	// Present only on a departure line, which Chorus appends to a channel itself:
+	// 'expired' when the sender's registration ran out, 'left' when the sender
+	// left the channel. The sender did not write such a line; text holds a plain
+	// sentence such as 'api expired' for display.
+	Gone *string
+	// On a departure line, the Unix time in seconds of the departed member's last
+	// call to Chorus.
+	LastSeenUnix *int64
 }
 
 // The channel's active pinned message.
@@ -491,6 +499,14 @@ type jsonMessageTransport struct {
 	// The model the sender had declared when the message was sent, kept after the
 	// sender leaves. Absent for messages sent before Chorus recorded it.
 	Model *string `json:"model,omitempty"`
+	// Present only on a departure line, which Chorus appends to a channel itself:
+	// 'expired' when the sender's registration ran out, 'left' when the sender
+	// left the channel. The sender did not write such a line; text holds a plain
+	// sentence such as 'api expired' for display.
+	Gone *string `json:"gone,omitempty"`
+	// On a departure line, the Unix time in seconds of the departed member's last
+	// call to Chorus.
+	LastSeenUnix *channelInt64Transport `json:"last_seen_unix,omitempty"`
 }
 
 // validatejsonMessageTransport checks decoded JSON before it becomes a service value.
@@ -518,6 +534,11 @@ func validatejsonMessageTransport(value *jsonMessageTransport) (err error) {
 	if value.ReplyTo != nil {
 		if int(*value.ReplyTo) < 1 {
 			err = goa.MergeErrors(err, goa.InvalidRangeError("body.reply_to", int(*value.ReplyTo), 1, true))
+		}
+	}
+	if value.Gone != nil {
+		if !(*value.Gone == "expired" || *value.Gone == "left") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.gone", *value.Gone, []any{"expired", "left"}))
 		}
 	}
 	return err
@@ -759,6 +780,11 @@ func validateMessageOriginal(value *Message) (err error) {
 	if value.ReplyTo != nil {
 		if *value.ReplyTo < 1 {
 			err = goa.MergeErrors(err, goa.InvalidRangeError("value.reply_to", *value.ReplyTo, 1, true))
+		}
+	}
+	if value.Gone != nil {
+		if !(*value.Gone == "expired" || *value.Gone == "left") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.gone", *value.Gone, []any{"expired", "left"}))
 		}
 	}
 	return err
@@ -1230,6 +1256,7 @@ func EncodeMessage(in *Message) ([]byte, error) {
 			Text:   &in.Text,
 			Human:  in.Human,
 			Model:  in.Model,
+			Gone:   in.Gone,
 		}
 		seq := channelIntTransport(in.Seq)
 		body.Seq = &seq
@@ -1239,6 +1266,10 @@ func EncodeMessage(in *Message) ([]byte, error) {
 		}
 		sentAtMs := channelInt64Transport(in.SentAtMs)
 		body.SentAtMs = &sentAtMs
+		if in.LastSeenUnix != nil {
+			lastSeenUnix := channelInt64Transport(*in.LastSeenUnix)
+			body.LastSeenUnix = &lastSeenUnix
+		}
 	}
 	if err := validatejsonMessageTransport(body); err != nil {
 		return nil, fmt.Errorf("validate Message JSON: %w", err)
@@ -1272,6 +1303,7 @@ func ValidateMessageValue(in *Message) error {
 			Text:   &in.Text,
 			Human:  in.Human,
 			Model:  in.Model,
+			Gone:   in.Gone,
 		}
 		seq := channelIntTransport(in.Seq)
 		body.Seq = &seq
@@ -1281,6 +1313,10 @@ func ValidateMessageValue(in *Message) error {
 		}
 		sentAtMs := channelInt64Transport(in.SentAtMs)
 		body.SentAtMs = &sentAtMs
+		if in.LastSeenUnix != nil {
+			lastSeenUnix := channelInt64Transport(*in.LastSeenUnix)
+			body.LastSeenUnix = &lastSeenUnix
+		}
 	}
 	if err := validatejsonMessageTransport(body); err != nil {
 		return fmt.Errorf("validate Message value: %w", err)
@@ -1320,10 +1356,15 @@ func DecodeMessage(data []byte) (out *Message, err error) {
 			SentAtMs: int64(*body.SentAtMs),
 			Human:    body.Human,
 			Model:    body.Model,
+			Gone:     body.Gone,
 		}
 		if body.ReplyTo != nil {
 			replyTo := int(*body.ReplyTo)
 			out.ReplyTo = &replyTo
+		}
+		if body.LastSeenUnix != nil {
+			lastSeenUnix := int64(*body.LastSeenUnix)
+			out.LastSeenUnix = &lastSeenUnix
 		}
 	}
 	return out, nil
@@ -1838,10 +1879,15 @@ func decodeMessageTransportToMessage(v *jsonMessageTransport) *Message {
 		SentAtMs: int64(*v.SentAtMs),
 		Human:    v.Human,
 		Model:    v.Model,
+		Gone:     v.Gone,
 	}
 	if v.ReplyTo != nil {
 		replyTo := int(*v.ReplyTo)
 		res.ReplyTo = &replyTo
+	}
+	if v.LastSeenUnix != nil {
+		lastSeenUnix := int64(*v.LastSeenUnix)
+		res.LastSeenUnix = &lastSeenUnix
 	}
 
 	return res
@@ -1945,6 +1991,7 @@ func encodeMessageToMessageTransport(v *Message) *jsonMessageTransport {
 		Text:   &v.Text,
 		Human:  v.Human,
 		Model:  v.Model,
+		Gone:   v.Gone,
 	}
 	seq := channelIntTransport(v.Seq)
 	res.Seq = &seq
@@ -1954,6 +2001,10 @@ func encodeMessageToMessageTransport(v *Message) *jsonMessageTransport {
 	}
 	sentAtMs := channelInt64Transport(v.SentAtMs)
 	res.SentAtMs = &sentAtMs
+	if v.LastSeenUnix != nil {
+		lastSeenUnix := channelInt64Transport(*v.LastSeenUnix)
+		res.LastSeenUnix = &lastSeenUnix
+	}
 
 	return res
 }
@@ -1964,6 +2015,7 @@ func encodeMessageToMessageTransport2(v *Message) *jsonMessageTransport {
 		Text:   &v.Text,
 		Human:  v.Human,
 		Model:  v.Model,
+		Gone:   v.Gone,
 	}
 	seq := channelIntTransport(v.Seq)
 	res.Seq = &seq
@@ -1973,6 +2025,10 @@ func encodeMessageToMessageTransport2(v *Message) *jsonMessageTransport {
 	}
 	sentAtMs := channelInt64Transport(v.SentAtMs)
 	res.SentAtMs = &sentAtMs
+	if v.LastSeenUnix != nil {
+		lastSeenUnix := channelInt64Transport(*v.LastSeenUnix)
+		res.LastSeenUnix = &lastSeenUnix
+	}
 
 	return res
 }
@@ -2290,10 +2346,24 @@ func validateChannelJSONValue4(path string, value any, description string) error
 	sort.Strings(keys)
 	for _, key := range keys {
 		switch key {
+		case "gone":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Present only on a departure line, which Chorus appends to a channel itself: 'expired' when the sender's registration ran out, 'left' when the sender left the channel. The sender did not write such a line; text holds a plain sentence such as 'api expired' for display.",
+			); err != nil {
+				return err
+			}
 		case "human":
 			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "True for posts from people and false for local service posts. Absent for agent posts, including older messages without a declared model.",
+			); err != nil {
+				return err
+			}
+		case "last_seen_unix":
+			if err := validateAgentJSONValue4(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "On a departure line, the Unix time in seconds of the departed member's last call to Chorus.",
 			); err != nil {
 				return err
 			}
@@ -2341,7 +2411,9 @@ func validateChannelJSONValue4(path string, value any, description string) error
 			}
 		default:
 			return unknownJSONFieldError(path, key, []string{
+				"gone",
 				"human",
+				"last_seen_unix",
 				"model",
 				"reply_to",
 				"sender",
@@ -3117,6 +3189,11 @@ func checkChannelMessageValue(in *Message, field string, active map[any]bool) er
 		if in.Model != nil {
 			if !utf8.ValidString(string(*in.Model)) {
 				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "model", false))
+			}
+		}
+		if in.Gone != nil {
+			if !utf8.ValidString(string(*in.Gone)) {
+				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "gone", false))
 			}
 		}
 	}

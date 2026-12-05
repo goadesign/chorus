@@ -131,26 +131,28 @@ func TestSendReportsAbsentHandles(t *testing.T) {
 	assert.Equal(t, []string{apiExpired}, noticeLines(out), out)
 
 	// @api returns with join and @qa with who. Each kept its read position,
-	// so each reads every message sent while it was away.
+	// so each reads every message sent while it was away, including the lines
+	// that announced departures: its own and the other members'.
 	rejoined := api.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
-	assert.Contains(t, rejoined, "joined #arch (head #6, 4 unread)")
-	missed := parseWireMessages(t, api.call("read", map[string]any{}))
-	var seqs []string
-	for _, m := range missed {
-		head, _, _ := strings.Cut(m.raw, ":")
-		seqs = append(seqs, head)
-	}
+	assert.Contains(t, rejoined, "joined #arch (head #9, 7 unread)")
 	assert.Equal(t, []string{
-		"@lead->me#1", "#arch#3 @lead", "#arch#4↩#2 @lead", "#arch#5 @lead", "#arch#6 @lead",
-	}, seqs)
+		"@lead->me#1: ping",
+		"#arch#3 ! db left #arch",
+		"#arch#4 @lead: @ops @infra @ghost @db @API @sam @all @lead status? mail user@api.com",
+		"#arch#5↩#2 @lead: any update on the draft?",
+		"#arch#6 @lead: merging at noon",
+		"#arch#7 ! api expired (last seen 4m ago; not reachable)",
+		"#arch#8 ! qa expired (last seen 4m ago; not reachable)",
+		"#arch#9 @lead: @api still there?",
+	}, strings.Split(api.call("read", map[string]any{}), "\n"))
 
-	assert.Contains(t, qa.call("who", map[string]any{}), "#arch [sub, 6 unread, head #6]")
-	assert.Len(t, parseWireMessages(t, qa.call("read", map[string]any{})), 6)
+	assert.Contains(t, qa.call("who", map[string]any{}), "#arch [sub, 9 unread, head #9]")
+	assert.Len(t, parseWireMessages(t, qa.call("read", map[string]any{})), 9)
 
 	// @db left, so it starts again at the channel head and is shown only the
 	// direct message kept for it.
 	returned := db.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
-	assert.Contains(t, returned, "joined #arch (head #6)")
+	assert.Contains(t, returned, "joined #arch (head #9)")
 	assert.Equal(t, "@lead->me#1: ping", strings.Split(db.call("read", map[string]any{}), "\n")[0])
 }
 
@@ -200,7 +202,7 @@ func TestForgettingResumesAfterFailure(t *testing.T) {
 	out := lead.call("send", map[string]any{"to": "#arch", "text": "@api ping"})
 	assert.Equal(t, []string{"! unknown handle: @api (no record in this swarm)"}, noticeLines(out))
 	joined := api.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
-	assert.Contains(t, joined, "joined #arch (head #2)")
+	assert.Contains(t, joined, "joined #arch (head #3)")
 }
 
 // TestLeaveWaitsForJoinOfSameHandle verifies that a handle's leave of its last
@@ -400,7 +402,7 @@ func TestDepartedHandleForgottenAfterSwarmTTL(t *testing.T) {
 	out = lead.call("send", map[string]any{"to": "#arch", "text": "@api ping again"})
 	assert.Equal(t, []string{"! unknown handle: @api (no record in this swarm)"}, noticeLines(out))
 	joined := api.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
-	assert.Contains(t, joined, "joined #arch (head #3)")
+	assert.Contains(t, joined, "joined #arch (head #4)")
 }
 
 // TestHandleReusedByAnotherKindStartsClean verifies that an agent registering

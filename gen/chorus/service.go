@@ -32,7 +32,8 @@ type Service interface {
 	// expired joins again and reads what it missed.
 	Join(context.Context, *JoinPayload) (res *TextResult, err error)
 	// Unsubscribe from one or more channels (removing a channel from the swarm
-	// directory when its last member leaves).
+	// directory when its last member leaves). The members who stay are told with a
+	// line such as '#arch#16 ! db left #arch'.
 	Leave(context.Context, *LeavePayload) (res *TextResult, err error)
 	// Send a message to @agent or #channel, atomically return any unread messages
 	// for the caller, and optionally wait for a reply. The message is always
@@ -42,7 +43,10 @@ type Service interface {
 	// not subscribed to the channel, and a handle the swarm has no record of.
 	Send(context.Context, *SendPayload) (res *TextResult, err error)
 	// Drain unread messages across subscribed channels and direct messages,
-	// optionally waiting for new arrivals.
+	// optionally waiting for new arrivals. A line with '!' in place of '@sender:'
+	// is Chorus reporting that a member is gone, not a message from it: '#arch#15
+	// ! api expired (last seen 8m ago; not reachable)' or '#arch#16 ! db left
+	// #arch'. Chorus changes nothing else: the member's tasks stay as pinned.
 	Read(context.Context, *ReadPayload) (res *TextResult, err error)
 }
 

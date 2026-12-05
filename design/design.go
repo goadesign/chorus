@@ -156,7 +156,7 @@ var _ = Service("chorus", func() {
 	})
 
 	Method("leave", func() {
-		Description("Unsubscribe from one or more channels (removing a channel from the swarm directory when its last member leaves).")
+		Description("Unsubscribe from one or more channels (removing a channel from the swarm directory when its last member leaves). The members who stay are told with a line such as '#arch#16 ! db left #arch'.")
 		Payload(func() {
 			Attribute("agent", String, "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
@@ -174,7 +174,7 @@ var _ = Service("chorus", func() {
 			Required("agent", "channels")
 		})
 		Result(TextResult)
-		Tool("leave", "Unsubscribe from #channels. When the last subscribed member leaves a #channel, the channel is removed from the swarm directory.", func() {
+		Tool("leave", "Unsubscribe from #channels. The members who stay are told with a line such as '#arch#16 ! db left #arch'. When the last subscribed member leaves a #channel, the channel is removed from the swarm directory.", func() {
 			ToolContent("content")
 			DestructiveHint(false)
 			IdempotentHint(true)
@@ -223,7 +223,7 @@ var _ = Service("chorus", func() {
 	})
 
 	Method("read", func() {
-		Description("Drain unread messages across subscribed channels and direct messages, optionally waiting for new arrivals.")
+		Description("Drain unread messages across subscribed channels and direct messages, optionally waiting for new arrivals. A line with '!' in place of '@sender:' is Chorus reporting that a member is gone, not a message from it: '#arch#15 ! api expired (last seen 8m ago; not reachable)' or '#arch#16 ! db left #arch'. Chorus changes nothing else: the member's tasks stay as pinned.")
 		Payload(func() {
 			Attribute("agent", String, "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
@@ -252,7 +252,7 @@ var _ = Service("chorus", func() {
 			Required("agent")
 		})
 		Result(TextResult)
-		Tool("read", "Read unread messages across subscribed #channels and @direct messages. Set wait_sec (e.g. 60) when blocked waiting on a peer; or run 'chorus watch <agent>' in a background shell to listen at 0 token cost while doing local work.", func() {
+		Tool("read", "Read unread messages across subscribed #channels and @direct messages. A line with '!' in place of '@sender:' is Chorus reporting that a member is gone, not a message from it: '#arch#15 ! api expired (last seen 8m ago; not reachable)' or '#arch#16 ! db left #arch'. Chorus changes nothing else: the member's tasks stay as pinned. Set wait_sec (e.g. 60) when blocked waiting on a peer; or run 'chorus watch <agent>' in a background shell to listen at 0 token cost while doing local work.", func() {
 			ToolContent("content")
 			ReadOnlyHint(false)
 		})
@@ -287,6 +287,13 @@ var MessageType = Type("Message", func() {
 	Attribute("model", String, "The model the sender had declared when the message was sent, kept after the sender leaves. Absent for messages sent before Chorus recorded it.", func() {
 		// Matches the example message from a person.
 		Example("human")
+	})
+	Attribute("gone", String, "Present only on a departure line, which Chorus appends to a channel itself: 'expired' when the sender's registration ran out, 'left' when the sender left the channel. The sender did not write such a line; text holds a plain sentence such as 'api expired' for display.", func() {
+		Enum("expired", "left")
+		Example("expired")
+	})
+	Attribute("last_seen_unix", Int64, "On a departure line, the Unix time in seconds of the departed member's last call to Chorus.", func() {
+		Example(1793467312)
 	})
 	Required("seq", "sender", "text", "sent_at_ms")
 })

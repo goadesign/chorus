@@ -315,13 +315,15 @@ func marshalViewPositionToPositionResponseBody(v *view.Position) *PositionRespon
 // *MessageResponseBody from a value of type *view.Message.
 func marshalViewMessageToMessageResponseBody(v *view.Message) *MessageResponseBody {
 	res := &MessageResponseBody{
-		Seq:      v.Seq,
-		Sender:   v.Sender,
-		Text:     v.Text,
-		ReplyTo:  v.ReplyTo,
-		SentAtMs: v.SentAtMs,
-		Human:    v.Human,
-		Model:    v.Model,
+		Seq:          v.Seq,
+		Sender:       v.Sender,
+		Text:         v.Text,
+		ReplyTo:      v.ReplyTo,
+		SentAtMs:     v.SentAtMs,
+		Human:        v.Human,
+		Model:        v.Model,
+		Gone:         v.Gone,
+		LastSeenUnix: v.LastSeenUnix,
 	}
 
 	return res
