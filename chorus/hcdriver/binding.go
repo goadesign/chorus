@@ -1,0 +1,205 @@
+// This file assigns and removes Chorus labels on local Herdr terminals.
+package hcdriver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+type (
+	// LabelClient reads Herdr's terminal records and atomically sets the given
+	// labels. An empty label value removes that label.
+	LabelClient interface {
+		Terminal(ctx context.Context, address string) (Terminal, bool, error)
+		Terminals(ctx context.Context, includeFinished bool) ([]Terminal, error)
+		SetLabels(ctx context.Context, address string, labels map[string]string) error
+	}
+
+	// Bindings serializes Chorus label changes. Herdr holds the only records of
+	// which terminal and process are assigned to a participant.
+	Bindings struct {
+		// hc owns the terminal inventory and label writes.
+		hc LabelClient
+		// shell identifies the interactive shell to which a terminal returns.
+		shell string
+		// processAlive checks local process IDs reported by Herdr.
+		processAlive func(int) bool
+		// changing serializes decisions so claims and cleanup cannot interleave.
+		changing chan struct{}
+	}
+)
+
+const (
+	swarmLabel  = "chorus.swarm"
+	handleLabel = "chorus.handle"
+	boundLabel  = "chorus.bound"
+)
+
+// ErrHandleBound means another live terminal already owns this participant.
+var ErrHandleBound = errors.New("handle in use")
+
+// NewBindings creates the label owner for one running Chorus daemon. The
+// process check refers to PIDs on the Herdr core's local machine.
+func NewBindings(hc LabelClient, shell string, processAlive func(int) bool) *Bindings {
+	return &Bindings{
+		hc:           hc,
+		shell:        shellName(shell),
+		processAlive: processAlive,
+		changing:     make(chan struct{}, 1),
+	}
+}
+
+// Bind assigns a participant to a terminal with a live foreground program.
+// Launcher labels are left under the launcher's ownership. A different live
+// terminal with the same participant causes an ErrHandleBound error.
+func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) error {
+	if strings.Contains(address, "/") {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, activityTimeout)
+	defer cancel()
+	release, err := b.beginChange(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	term, found, err := b.hc.Terminal(ctx, address)
+	if err != nil || !found {
+		return err
+	}
+	if labelsMatch(term, swarm, handle) && b.running(term) {
+		return nil
+	}
+	if !b.canBind(term) {
+		return nil
+	}
+	terminals, err := b.hc.Terminals(ctx, false)
+	if err != nil {
+		return err
+	}
+	for _, peer := range terminals {
+		if peer.Address != address && labelsMatch(peer, swarm, handle) && b.running(peer) {
+			return fmt.Errorf(
+				"%w: @%s is already bound to terminal %s in swarm %q; choose a distinct handle (do not call leave on @%s)",
+				ErrHandleBound, handle, peer.Address, swarm, handle,
+			)
+		}
+	}
+	if term.Labels[boundLabel] == "" && (term.Labels[swarmLabel] != "" || term.Labels[handleLabel] != "") {
+		return nil
+	}
+	return b.hc.SetLabels(ctx, address, map[string]string{
+		swarmLabel:  swarm,
+		handleLabel: handle,
+		boundLabel:  strconv.Itoa(term.Foreground.PID),
+	})
+}
+
+// Release removes labels Chorus owns for the participant. An address, when
+// provided by the caller, restricts removal to its own terminal.
+func (b *Bindings) Release(ctx context.Context, address, swarm, handle string) error {
+	if strings.Contains(address, "/") {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, activityTimeout)
+	defer cancel()
+	release, err := b.beginChange(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if address != "" {
+		term, found, err := b.hc.Terminal(ctx, address)
+		if err != nil || !found {
+			return err
+		}
+		if term.Labels[boundLabel] != "" && labelsMatch(term, swarm, handle) && !strings.Contains(term.Address, "/") {
+			return b.clear(ctx, term.Address)
+		}
+		return nil
+	}
+	terminals, err := b.hc.Terminals(ctx, true)
+	if err != nil {
+		return err
+	}
+	for _, term := range terminals {
+		if term.Labels[boundLabel] == "" || !labelsMatch(term, swarm, handle) || strings.Contains(term.Address, "/") {
+			continue
+		}
+		if err := b.clear(ctx, term.Address); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// prune removes labels for a process that ended. It checks Herdr again after
+// acquiring the label guard because an observation may predate a fresh bind.
+func (b *Bindings) prune(ctx context.Context, observed Terminal) error {
+	if strings.Contains(observed.Address, "/") || observed.Labels[boundLabel] == "" || b.running(observed) {
+		return nil
+	}
+	release, err := b.beginChange(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	term, found, err := b.hc.Terminal(ctx, observed.Address)
+	if err != nil || !found {
+		return err
+	}
+	if term.Labels[boundLabel] == observed.Labels[boundLabel] &&
+		labelsMatch(term, observed.Labels[swarmLabel], observed.Labels[handleLabel]) && !b.running(term) {
+		return b.clear(ctx, term.Address)
+	}
+	return nil
+}
+
+// running checks both the terminal and the process that Chorus bound. An
+// editor or another child can take the foreground while that process lives.
+func (b *Bindings) running(term Terminal) bool {
+	if strings.Contains(term.Address, "/") || term.PID == nil || !roleRunning(term, b.shell) {
+		return false
+	}
+	bound := term.Labels[boundLabel]
+	if bound == "" {
+		return true
+	}
+	pid, err := strconv.Atoi(bound)
+	return err == nil && pid > 0 && b.processAlive(pid)
+}
+
+// canBind refuses an idle terminal and a manually invoked Chorus watcher.
+func (b *Bindings) canBind(term Terminal) bool {
+	return !strings.Contains(term.Address, "/") && term.PID != nil && roleRunning(term, b.shell) &&
+		term.Foreground != nil && term.Foreground.PID > 0 && len(term.Foreground.Argv) > 0 &&
+		shellName(term.Foreground.Argv[0]) != "chorus" && b.processAlive(term.Foreground.PID)
+}
+
+// beginChange serializes read-and-write decisions and respects a caller that
+// cancels while another label change is in progress.
+func (b *Bindings) beginChange(ctx context.Context) (func(), error) {
+	select {
+	case b.changing <- struct{}{}:
+		return func() { <-b.changing }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// clear removes only the labels managed by this service.
+func (b *Bindings) clear(ctx context.Context, address string) error {
+	return b.hc.SetLabels(ctx, address, map[string]string{
+		swarmLabel:  "",
+		handleLabel: "",
+		boundLabel:  "",
+	})
+}
+
+// labelsMatch checks that a terminal's claims refer to this participant.
+func labelsMatch(term Terminal, swarm, handle string) bool {
+	return term.Labels[swarmLabel] == swarm && term.Labels[handleLabel] == handle
+}

@@ -34,7 +34,7 @@ func (w *watchService) Collect(
 		err = watchCallerError(err)
 	}()
 
-	sw, err := w.svc.resolveMCPAgentSwarm(ctx, p.Agent)
+	sw, err := w.svc.resolveTerminalAgent(ctx, p.Agent)
 	if err != nil {
 		return nil, err
 	}

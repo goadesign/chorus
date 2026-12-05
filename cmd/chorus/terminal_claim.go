@@ -1,0 +1,24 @@
+// This file supplies the terminal identity on local Chorus requests.
+package main
+
+import (
+	"net/http"
+	"os"
+
+	"github.com/goadesign/chorus/chorus"
+)
+
+// terminalClaimTransport adds a terminal claim only to the request that
+// actually reaches a loopback server. The client never copies the claim to a
+// redirect because the original request's headers remain unmodified.
+type terminalClaimTransport struct{}
+
+// RoundTrip forwards the request with this program's Herdr terminal address
+// when the server is local and the program runs in a Herdr terminal.
+func (terminalClaimTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if address := os.Getenv("HC_TERMINAL_ID"); address != "" && chorus.IsLoopbackHost(req.URL.Host) {
+		req = req.Clone(req.Context())
+		req.Header.Set(chorus.TerminalHeader, address)
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}

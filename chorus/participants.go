@@ -131,6 +131,9 @@ func (s *Service) claimParticipant(
 	if live && participantKind(current) != participantKind(model) {
 		return nil, fmt.Errorf("%w: %q belongs to a different participant kind in swarm %q", errHandleInUse, handle, swarm)
 	}
+	if err := s.bindTerminal(ctx, sw.name, handle); err != nil {
+		return nil, err
+	}
 	now := s.clock()
 	// A repeat post from the same local sender only refreshes presence.
 	if live && isHTTPParticipant(model) && current == model && role == nil {

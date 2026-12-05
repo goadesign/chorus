@@ -207,11 +207,13 @@ func runServe(args []string, releases releaseSource, exe string) (*restartTarget
 		return nil, err
 	}
 
+	hc, bindings := localHCDriver()
 	svc, err := chorus.New(
 		rdb,
 		chorus.WithSwarmTTL(cfg.swarmTTL),
 		chorus.WithStreamMaxLen(cfg.streamMaxLen),
 		chorus.WithOnlineWindow(cfg.onlineWindow),
+		chorus.WithTerminalBindings(bindings),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create chorus service: %w", err)
@@ -237,7 +239,7 @@ func runServe(args []string, releases releaseSource, exe string) (*restartTarget
 	// POST /update, which first records the binary to restart on in next.
 	serveCtx, stopServing := context.WithCancel(sigCtx)
 	defer stopServing()
-	stopDriver := startHCDriver(serveCtx, svc, cfg.onlineWindow)
+	stopDriver := startHCDriver(serveCtx, hc, bindings, svc, cfg.onlineWindow)
 	defer stopDriver()
 	go checkDepartures(serveCtx, departureCheckInterval, svc.CheckDepartures)
 	var next atomic.Pointer[restartTarget]

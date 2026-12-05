@@ -47,7 +47,10 @@ func collectWatch(
 	client := genwatchclient.NewClient(
 		baseURL.Scheme,
 		baseURL.Host,
-		watchCollectClient{&http.Client{Timeout: time.Duration(waitSec)*time.Second + watchRequestGrace}},
+		watchCollectClient{&http.Client{
+			Timeout:   time.Duration(waitSec)*time.Second + watchRequestGrace,
+			Transport: terminalClaimTransport{},
+		}},
 		goahttp.RequestEncoder,
 		goahttp.ResponseDecoder,
 		false,

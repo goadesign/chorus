@@ -43,11 +43,24 @@ func TestHCWake(t *testing.T) {
 	received := filepath.Join(root, "received")
 	const script = `stty -echo; printf '\033]7501;state=idle\033\\'; IFS= read -r message; printf '%s' "$message" > "$1"; printf '\033]7501;state=working\033\\'`
 	output, err = exec.CommandContext(ctx, program, "run", "--bg", "--name", terminal,
-		"--label", "chorus.swarm=demo", "--label", "chorus.handle=worker", "--no-parent",
+		"--no-parent",
 		"--", "sh", "-c", script, "sh", received).CombinedOutput()
 	require.NoError(t, err, "%s", output)
 
 	hc := hcConnect{binary: program}
+	var running hcdriver.Terminal
+	require.Eventually(t, func() bool {
+		terminals, err := hc.Terminals(ctx, false)
+		if err != nil || len(terminals) != 1 || terminals[0].Foreground == nil {
+			return false
+		}
+		running = terminals[0]
+		return true
+	}, 3*time.Second, 20*time.Millisecond, "Herdr must identify the foreground program")
+	require.Empty(t, running.Labels)
+	bindings := hcdriver.NewBindings(hc, "sh", processAlive)
+	require.NoError(t, bindings.Bind(ctx, running.Address, "demo", "worker"))
+
 	updates := make(chan hcdriver.Update)
 	done := make(chan error, 1)
 	go func() {

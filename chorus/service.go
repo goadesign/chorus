@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/goadesign/chorus/chorus/hcdriver"
 	genchorus "github.com/goadesign/chorus/gen/chorus"
 	genviewsrv "github.com/goadesign/chorus/gen/http/view/server"
 	genwatchsrv "github.com/goadesign/chorus/gen/http/watch/server"
@@ -48,6 +49,8 @@ type (
 		clock func() time.Time
 		// tracer records OpenTelemetry spans for Chorus tool invocations.
 		tracer trace.Tracer
+		// terminalBindings is present only when the running daemon owns Herdr labels.
+		terminalBindings *hcdriver.Bindings
 		// mu guards swarms and closed.
 		mu sync.Mutex
 		// swarms holds active per-swarm replicated map handles keyed by swarm name.
@@ -172,6 +175,7 @@ func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 		defaultErrorHandler,
 		origins...,
 	)
+	srv.Use(terminalRequest)
 	genmcpchorussrv.Mount(mux, srv)
 	watchSrv := genwatchsrv.New(
 		genwatch.NewEndpoints(&watchService{svc: svc}),
@@ -181,6 +185,7 @@ func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 		defaultErrorHandler,
 		nil,
 	)
+	watchSrv.Collect = terminalRequest(watchSrv.Collect)
 	watchSrv.Use(watchOriginPolicy(origins))
 	genwatchsrv.Mount(mux, watchSrv)
 	viewSrv := genviewsrv.New(
@@ -311,6 +316,9 @@ func (s *Service) Leave(ctx context.Context, p *genchorus.LeavePayload) (res *ge
 		return nil, err
 	}
 	span.SetAttributes(attribute.String("chorus.swarm", sw.name))
+	if err := s.releaseTerminalOnLeave(ctx, sw, p.Agent, p.Channels); err != nil {
+		return nil, err
+	}
 	out, err := sw.leaveChannels(ctx, p.Agent, p.Channels)
 	if err != nil {
 		return nil, err
@@ -333,7 +341,7 @@ func (s *Service) Send(ctx context.Context, p *genchorus.SendPayload) (res *genc
 		return nil, errPinRequiresChannel
 	}
 
-	sw, err := s.resolveMCPAgentSwarm(ctx, p.Agent)
+	sw, err := s.resolveTerminalAgent(ctx, p.Agent)
 	if err != nil {
 		return nil, err
 	}
@@ -358,7 +366,7 @@ func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genc
 		finishSpan(span, err)
 	}()
 
-	sw, err := s.resolveMCPAgentSwarm(ctx, p.Agent)
+	sw, err := s.resolveTerminalAgent(ctx, p.Agent)
 	if err != nil {
 		return nil, err
 	}
