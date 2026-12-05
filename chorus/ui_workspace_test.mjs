@@ -912,6 +912,24 @@ test('clicking a conversation that shows a number opens it at the oldest message
   await textarea.dispatch('input');
   await channelRow('#notes').click();
 
+  // The mention picker completes a name without an edit event. What it put
+  // in the box since the send stays too.
+  textarea.value = '@cod';
+  await textarea.dispatch('input');
+  const releasePicked = h.holdPosts();
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  await h.flush();
+  await channelRow('#benchmarks').click();
+  textarea.value = '@codex ';
+  releasePicked();
+  await h.flush();
+  assert.equal(h.posted.length, 5);
+  assert.equal(h.posted[4].text, '@cod');
+  assert.equal(textarea.value, '@codex ');
+  textarea.value = '';
+  await textarea.dispatch('input');
+  await channelRow('#notes').click();
+
   // In the conversation the send came from, a message the person picked
   // while the send was under way keeps its highlight and keeps the stream.
   textarea.value = 'one more note';
@@ -924,7 +942,7 @@ test('clicking a conversation that shows a number opens it at the oldest message
   state.pinnedToBottom = false;
   releaseThird();
   await h.flush();
-  assert.equal(h.posted.length, 5);
+  assert.equal(h.posted.length, 6);
   assert.equal(shown(), '#notes:101');
   assert.equal(state.pinnedToBottom, false);
 });

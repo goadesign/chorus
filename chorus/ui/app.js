@@ -36,9 +36,9 @@
   // the reader actually scrolls upward, never when layout grows or the viewport
   // shrinks beneath an unchanged scrollTop (Timeline expand, Plan slide, rewrap).
   let lastStreamScrollTop = 0;
-  // composerEdits counts the person's edits of the message box. A send that
-  // is answered late compares it with the count at send time, so it never
-  // clears text typed since, even text equal to what was sent.
+  // composerEdits counts the person's typed edits of the message box. A send
+  // that is answered late compares it with the count at send time, so it
+  // never clears text typed since, even text equal to what was sent.
   let composerEdits = 0;
 
   // state holds all mutable UI and long-poll state for the active browser tab.
@@ -2015,6 +2015,7 @@
     const shownAtSend = state.selectedMessage;
     const replyAtSend = state.replyTo;
     const editsAtSend = composerEdits;
+    const boxAtSend = textInput.value;
     if (!text) return;
 
     sendBtn.disabled = true;
@@ -2027,8 +2028,10 @@
       const { sender: usedHandle, sentKey, sentAtMs } = await publishHumanMessage(swarm, sendArgs);
 
       if (state.activeSwarm === swarm) {
-        // Text typed after sending is a new draft and stays.
-        if (composerEdits === editsAtSend) {
+        // Text typed after sending is a new draft and stays, even when it
+        // equals what was sent. So does text the mention picker put in the
+        // box since: the picker changes the box without an edit event.
+        if (composerEdits === editsAtSend && textInput.value === boxAtSend) {
           textInput.value = "";
           updateTextareaHeight(textInput);
           updateCharCounter(textInput);
