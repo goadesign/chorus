@@ -13,6 +13,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,22 +22,25 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/goadesign/chorus/chorus"
+	"github.com/goadesign/chorus/skills"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
-
-	"github.com/goadesign/chorus/skills"
 )
 
 type (
 	// codexURLEdit says where mergeCodexConfigFile writes mcp_servers.chorus.url
-	// in a Codex config.toml document. At most one field is set; neither set means
-	// the document has no Chorus entry and a new table is appended.
+	// in a Codex config.toml document and whether it carries a header from setup.
 	codexURLEdit struct {
 		// value is the byte range of the existing url string, quotes included.
 		value unstable.Range
 		// afterHeader is the byte offset just past the [mcp_servers.chorus]
 		// header line, used when that table has no url yet.
 		afterHeader int
+		// hasEnvHTTPHeaders is true for any existing declaration, including a custom table.
+		hasEnvHTTPHeaders bool
+		// terminalHeader is the source range of the one-entry table added by setup.
+		terminalHeader unstable.Range
 	}
 
 	// herdrShortcutBinding describes an existing assignment of the launcher's first
@@ -68,6 +72,11 @@ const (
 	herdrLauncherShortcut = "cmd-alt-shift-c"
 	// herdrLauncherAction is Herdr's documented command shorthand for this mod.
 	herdrLauncherAction = "mod.open:chorus-launcher"
+
+	// codexTerminalHeaderTable is the table line setup owns in a Codex config.
+	codexTerminalHeaderTable = "[mcp_servers.chorus.env_http_headers]"
+	// codexTerminalHeaderSetting forwards the terminal address when it is present.
+	codexTerminalHeaderSetting = chorus.TerminalHeader + ` = "` + terminalIDEnv + `"`
 )
 
 // runSetup registers the Chorus MCP server URL in project and/or global MCP
@@ -228,10 +237,14 @@ func setupMCPConfigs(cwd, homeDir, mcpURL string, global bool) ([]string, error)
 			claudeConfig = filepath.Join(dir, ".claude.json")
 		}
 		if claudeInstalled(homeDir, claudeDir, claudeConfig) {
+			entry := httpEntry()
+			if localMCPDestination(mcpURL) {
+				entry["headers"] = map[string]string{chorus.TerminalHeader: "${" + terminalIDEnv + ":-}"}
+			}
 			jsonTargets = append(jsonTargets, jsonMCPTarget{
 				path:       claudeConfig,
 				serversKey: "mcpServers",
-				entry:      httpEntry(),
+				entry:      entry,
 			})
 			skillTargets = append(skillTargets, filepath.Join(claudeDir, "skills", "chorus", "SKILL.md"))
 		}
@@ -290,6 +303,13 @@ func setupMCPConfigs(cwd, homeDir, mcpURL string, global bool) ([]string, error)
 		updated = append(updated, target)
 	}
 	return updated, nil
+}
+
+// localMCPDestination restricts terminal headers to the loopback addresses
+// that the Chorus daemon accepts for terminal claims.
+func localMCPDestination(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	return err == nil && chorus.IsLoopbackHost(u.Host)
 }
 
 // setupHerdrLauncher installs the bundled mod into Herdr's existing home
@@ -644,8 +664,10 @@ func mergeJSONMCPConfigFile(target jsonMCPTarget) error {
 }
 
 // mergeCodexConfigFile sets mcp_servers.chorus.url to mcpURL in an OpenAI
-// Codex TOML configuration file and leaves every other byte unchanged, so
-// comments, formatting, and other servers survive. It parses the file with a
+// Codex TOML configuration file. A loopback entry gets the terminal header if
+// it has no environment headers. Moving to another host drops the one-entry
+// header table created by setup. Comments, settings and other servers survive.
+// It parses the file with a
 // full TOML parser to find where the setting lives:
 //   - an existing url (under [mcp_servers.chorus] in any key spelling, or as a
 //     dotted key such as chorus.url under [mcp_servers]) has only its string
@@ -674,9 +696,18 @@ func mergeCodexConfigFile(path, mcpURL string) error {
 	}
 
 	urlValue := strconv.Quote(mcpURL)
+	local := localMCPDestination(mcpURL)
 	edit, err := locateCodexChorusURL(content)
 	if err != nil {
-		return fmt.Errorf("%s: %w; set mcp_servers.chorus.url = %s by hand", path, err, urlValue)
+		return fmt.Errorf("%s: %w. After fixing the config, set mcp_servers.chorus.url = %s by hand", path, err, urlValue)
+	}
+	if !local && edit.terminalHeader.Length != 0 {
+		start, end := edit.terminalHeader.Offset, edit.terminalHeader.Offset+edit.terminalHeader.Length
+		content = slices.Delete(content, int(start), int(end))
+		edit, err = locateCodexChorusURL(content)
+		if err != nil {
+			return fmt.Errorf("%s: %w. After fixing the config, set mcp_servers.chorus.url = %s by hand", path, err, urlValue)
+		}
 	}
 
 	var out []byte
@@ -700,6 +731,12 @@ func mergeCodexConfigFile(path, mcpURL string) error {
 		}
 		out = append(out, "[mcp_servers.chorus]\nurl = "+urlValue+"\n"...)
 	}
+	if local && !edit.hasEnvHTTPHeaders {
+		if len(out) > 0 && out[len(out)-1] != '\n' {
+			out = append(out, '\n')
+		}
+		out = append(out, "\n"+codexTerminalHeaderTable+"\n"+codexTerminalHeaderSetting+"\n"...)
+	}
 	if err := os.WriteFile(path, out, perm); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
@@ -714,14 +751,19 @@ func locateCodexChorusURL(doc []byte) (codexURLEdit, error) {
 	// The position-aware parser checks syntax only, so decode the whole
 	// document first: Codex rejects duplicate keys, redefined tables, and
 	// type conflicts, and editing such a file would report a registration
-	// Codex never loads. The decoded value is discarded.
-	var discard map[string]any
-	if err := toml.Unmarshal(doc, &discard); err != nil {
+	// Codex never loads. Check the decoded entry for user-supplied headers.
+	var parsed map[string]any
+	if err := toml.Unmarshal(doc, &parsed); err != nil {
 		return codexURLEdit{}, fmt.Errorf("not valid TOML: %w", err)
 	}
+	servers, _ := parsed["mcp_servers"].(map[string]any)
+	entry, _ := servers["chorus"].(map[string]any)
+	value, hasEnvHeaders := entry["env_http_headers"]
+	headers, _ := value.(map[string]any)
+	generated := len(headers) == 1 && headers[chorus.TerminalHeader] == terminalIDEnv
 
 	var (
-		edit    codexURLEdit
+		edit    = codexURLEdit{hasEnvHTTPHeaders: hasEnvHeaders}
 		dotted  bool
 		table   []string
 		parser  unstable.Parser
@@ -735,11 +777,15 @@ func locateCodexChorusURL(doc []byte) (codexURLEdit, error) {
 		case unstable.Table, unstable.ArrayTable:
 			var last *unstable.Node
 			table, last = tomlKeyPath(nil, expr.Key())
-			if !slices.Equal(table, chorus) {
-				continue // other tables, including ones nested under the entry
+			isChorus := slices.Equal(table, chorus)
+			if expr.Kind == unstable.ArrayTable && (isChorus || slices.Equal(table, chorus[:1])) {
+				return edit, fmt.Errorf("Codex needs %s to be a table, but it is defined as an array of tables", strings.Join(table, "."))
 			}
-			if expr.Kind == unstable.ArrayTable {
-				return edit, errors.New("mcp_servers.chorus is defined as an array of tables")
+			if generated && slices.Equal(table, []string{"mcp_servers", "chorus", "env_http_headers"}) {
+				edit.terminalHeader = codexTerminalHeaderRange(doc, int(last.Raw.Offset))
+			}
+			if !isChorus {
+				continue // other tables, including ones nested under the entry
 			}
 			end := int(last.Raw.Offset + last.Raw.Length)
 			if nl := bytes.IndexByte(doc[end:], '\n'); nl >= 0 {
@@ -770,6 +816,30 @@ func locateCodexChorusURL(doc []byte) (codexURLEdit, error) {
 		return edit, errors.New("mcp_servers.chorus is defined with dotted keys and no url")
 	}
 	return edit, nil
+}
+
+// codexTerminalHeaderRange uses the parsed table's key offset to find the two
+// lines written by setup. It includes their line endings and any empty line
+// immediately above. A different spelling belongs to the user's config.
+func codexTerminalHeaderRange(doc []byte, keyOffset int) unstable.Range {
+	start := bytes.LastIndexByte(doc[:keyOffset], '\n') + 1
+	table, rest, hasNewline := bytes.Cut(doc[start:], []byte("\n"))
+	if !hasNewline || string(bytes.TrimSuffix(table, []byte("\r"))) != codexTerminalHeaderTable {
+		return unstable.Range{}
+	}
+	setting, after, _ := bytes.Cut(rest, []byte("\n"))
+	if string(bytes.TrimSuffix(setting, []byte("\r"))) != codexTerminalHeaderSetting {
+		return unstable.Range{}
+	}
+	end := len(doc) - len(after)
+	if start > 0 {
+		previousEnd := start - 1
+		previousStart := bytes.LastIndexByte(doc[:previousEnd], '\n') + 1
+		if len(bytes.TrimSuffix(doc[previousStart:previousEnd], []byte("\r"))) == 0 {
+			start = previousStart
+		}
+	}
+	return unstable.Range{Offset: uint32(start), Length: uint32(end - start)}
 }
 
 // tomlKeyPath appends the decoded segments of a TOML key (bare, quoted, or

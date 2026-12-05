@@ -533,7 +533,8 @@
       let chUnanswered = 0;
       let newestUnansweredMs = 0;
       for (const m of ch.messages || []) {
-        if (isMine(m)) continue;
+        // A departure line (m.gone) is addressed to nobody.
+        if (isMine(m) || m.gone) continue;
         if (ch.pin && ch.pin.seq === m.seq) continue;
         const addressed = ownSeqs.has(m.reply_to) || ALL_MENTION.test(m.text)
           || mentionsHandle(m, me);
@@ -1212,55 +1213,22 @@
       mobileDot.hidden = attention.unansweredTotal === 0;
     }
 
-    // 2. Team Roster (quiet status dot + 1-line role without redundant online count or badge text)
+    // 2. Team roster: a quiet status dot and one line per participant, with
+    // no online count or badge. Present participants come first, then the
+    // agents that expired or left, most recently seen first.
     const teamList = document.getElementById("team-list");
     const meLower = handle.toLowerCase();
     const rosterAgents = agents.filter((a) => !(a.model === "human" && a.handle.toLowerCase() === meLower));
+    const departed = [...(state.view?.departed || [])].sort((a, b) => b.last_seen_unix - a.last_seen_unix);
     if (teamList) {
-      if (rosterAgents.length === 0) {
+      if (rosterAgents.length === 0 && departed.length === 0) {
         teamList.replaceChildren(
           el("li", { className: "team-empty" }, "No agents connected yet")
         );
       } else {
-        teamList.replaceChildren(...rosterAgents.map((ag) => {
-          const isHuman = ag.model === "human";
-          const identity = resolveIdentity(ag.handle, ag.model || "", isHuman);
-          const listening = Boolean(ag.watching_on_this_server);
-          const statusTitle = isHuman
-            ? "Human participant"
-            : listening
-              ? "Listening for messages"
-              : "Connected";
-          const statusClass = isHuman ? "is-human" : (listening ? "is-online" : "is-idle");
-          const subtitle = ag.role || (ag.model && ag.model !== "human" ? ag.model : "");
-
-          const avatar = el("span", { className: `team-avatar ${agentColorClass(ag.handle, ag.model)}`, "aria-hidden": "true" });
-          if (identity.iconUrl && !isHuman) {
-            const img = document.createElement("img");
-            img.className = `agent-brand-logo provider-${identity.provider}`.trim();
-            img.src = identity.iconUrl;
-            img.alt = "";
-            img.addEventListener("error", () => { avatar.textContent = ag.handle.slice(0, 2); });
-            avatar.appendChild(img);
-          } else {
-            avatar.textContent = ag.handle.slice(0, 2);
-          }
-
-          return el("li", { className: "team-item" },
-            el("button", {
-              type: "button",
-              className: "team-row-btn",
-              dataset: { focusKey: `team:${ag.handle}` },
-              onClick: (ev) => actions.inspectAgent(ag.handle, ev.currentTarget),
-            },
-            avatar,
-            el("span", { className: "team-row-main" },
-              el("span", { className: "team-row-top" },
-                el("span", { className: "team-handle" }, `@${ag.handle}`),
-                el("span", { className: `team-status ${statusClass}`, title: statusTitle },
-                  el("span", { className: "team-status-dot", "aria-hidden": "true" }))),
-              subtitle ? el("span", { className: "team-role", title: subtitle }, subtitle) : null)));
-        }));
+        teamList.replaceChildren(
+          ...rosterAgents.map((member) => teamRow(member, false)),
+          ...departed.map((member) => teamRow(member, true)));
       }
     }
 
@@ -1298,6 +1266,61 @@
         }));
       }
     }
+  }
+
+  // teamRow builds one roster row. A present member shows its role, or its
+  // model when it gave none. A member that has not read messages addressed to
+  // it shows how many and how old the oldest is instead, so a mention nobody
+  // is reading stands out without a badge. A departed agent is dimmed and
+  // says how it went and when Chorus last heard from it. Present means
+  // registered and reachable, which the dot's title says; the roster never
+  // claims that a member is working.
+  function teamRow(member, departed) {
+    const isHuman = member.model === "human";
+    const identity = resolveIdentity(member.handle, member.model || "", isHuman);
+    const listening = Boolean(member.watching_on_this_server);
+    const unread = window.ChorusStream?.unreadMentionsSummary?.(member, true) || "";
+    const unreadTitle = window.ChorusStream?.unreadMentionsSummary?.(member) || "";
+    const about = member.role || (member.model && !isHuman ? member.model : "");
+    const gone = departed ? window.ChorusStream?.goneSummary?.(member) || member.gone : "";
+    const statusTitle = departed
+      ? `Not present (${member.gone})`
+      : isHuman
+        ? "Human participant"
+        : listening
+          ? "Present · listening for messages"
+          : "Present · registered and reachable";
+    const statusClass = departed ? "is-gone" : isHuman ? "is-human" : (listening ? "is-online" : "is-idle");
+
+    const avatar = el("span", { className: `team-avatar ${agentColorClass(member.handle, member.model)}`, "aria-hidden": "true" });
+    if (identity.iconUrl && !isHuman) {
+      const img = document.createElement("img");
+      img.className = `agent-brand-logo provider-${identity.provider}`.trim();
+      img.src = identity.iconUrl;
+      img.alt = "";
+      img.addEventListener("error", () => { avatar.textContent = member.handle.slice(0, 2); });
+      avatar.appendChild(img);
+    } else {
+      avatar.textContent = member.handle.slice(0, 2);
+    }
+
+    return el("li", { className: `team-item${departed ? " is-departed" : ""}` },
+      el("button", {
+        type: "button",
+        className: "team-row-btn",
+        dataset: { focusKey: `team:${member.handle}` },
+        onClick: (ev) => actions.inspectAgent(member.handle, ev.currentTarget),
+      },
+      avatar,
+      el("span", { className: "team-row-main" },
+        el("span", { className: "team-row-top" },
+          el("span", { className: "team-handle" }, `@${member.handle}`),
+          el("span", { className: `team-status ${statusClass}`, title: statusTitle },
+            el("span", { className: "team-status-dot", "aria-hidden": "true" }))),
+        gone ? el("span", { className: "team-role", title: gone }, gone) : null,
+        unread
+          ? el("span", { className: "team-role is-unread", title: unreadTitle }, unread)
+          : about && !departed ? el("span", { className: "team-role", title: about }, about) : null)));
   }
 
   // activeConversationTailKey returns the canonical coordinate ("#channel:seq"
@@ -1517,7 +1540,9 @@
     const meLower = state.awaiting.handle.toLowerCase();
     if (target.startsWith("#")) {
       const ch = (state.view.channels || []).find((c) => c.name === target);
-      if (ch && (ch.messages || []).some((m) => m.seq > sentSeq && m.sender.toLowerCase() !== meLower)) {
+      // A departure line (m.gone) is Chorus reporting that a member is gone,
+      // not an answer, so it does not end the wait.
+      if (ch && (ch.messages || []).some((m) => m.seq > sentSeq && !m.gone && m.sender.toLowerCase() !== meLower)) {
         state.awaiting = null;
       }
     } else if (target.startsWith("@")) {
@@ -1763,7 +1788,10 @@
           state.connectionState = "live";
           state.retryCountdownSec = 0;
           retryDelaySec = 1;
-          renderLiveStatus();
+          // Nothing changed on the server, but time passed. Redraw, so that
+          // every "last seen" and "ago" on the page stays true in a quiet
+          // swarm, which is where a member that stopped answering shows.
+          renderAll();
           const prevSwarms = state.swarms.join(",");
           try {
             const next = await fetchSwarms(abortCtrl.signal);

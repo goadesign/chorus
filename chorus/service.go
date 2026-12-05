@@ -16,11 +16,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/goadesign/chorus/chorus/hcdriver"
 	genchorus "github.com/goadesign/chorus/gen/chorus"
 	genviewsrv "github.com/goadesign/chorus/gen/http/view/server"
+	genwatchsrv "github.com/goadesign/chorus/gen/http/watch/server"
 	genmcpchorussrv "github.com/goadesign/chorus/gen/jsonrpc/mcp_chorus/server"
 	genmcpchorus "github.com/goadesign/chorus/gen/mcp_chorus"
 	genview "github.com/goadesign/chorus/gen/view"
+	genwatch "github.com/goadesign/chorus/gen/watch"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -46,6 +49,8 @@ type (
 		clock func() time.Time
 		// tracer records OpenTelemetry spans for Chorus tool invocations.
 		tracer trace.Tracer
+		// terminalBindings is present only when the running daemon owns Herdr labels.
+		terminalBindings *hcdriver.Bindings
 		// mu guards swarms and closed.
 		mu sync.Mutex
 		// swarms holds active per-swarm replicated map handles keyed by swarm name.
@@ -152,10 +157,11 @@ func WithClock(clock func() time.Time) Option {
 }
 
 // NewHTTPHandler mounts the generated Goa-AI MCP 2026-07-28 JSON-RPC server for
-// svc at POST /mcp, the embedded dashboard and its local message API, and the
-// GET /healthz probe. Callers serving the dashboard must include its own
-// origin (for example http://localhost:9440) in origins. The dashboard API
-// requires a loopback Host, and posting messages also requires a loopback peer.
+// svc at POST /mcp, the command-line watch service, the embedded dashboard and
+// its local message API, and the GET /healthz probe. Callers serving the
+// dashboard must include its own origin (for example http://localhost:9440) in
+// origins. The dashboard API requires a loopback Host, and posting messages
+// also requires a loopback peer.
 func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 	chorusEndpoints := genchorus.NewEndpoints(svc)
 	mcpAdapter := genmcpchorus.NewMCPAdapter(chorusEndpoints, nil)
@@ -169,7 +175,19 @@ func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 		defaultErrorHandler,
 		origins...,
 	)
+	srv.Use(terminalRequest)
 	genmcpchorussrv.Mount(mux, srv)
+	watchSrv := genwatchsrv.New(
+		genwatch.NewEndpoints(&watchService{svc: svc}),
+		mux,
+		goahttp.RequestDecoder,
+		goahttp.ResponseEncoder,
+		defaultErrorHandler,
+		nil,
+	)
+	watchSrv.Collect = terminalRequest(watchSrv.Collect)
+	watchSrv.Use(watchOriginPolicy(origins))
+	genwatchsrv.Mount(mux, watchSrv)
 	viewSrv := genviewsrv.New(
 		genview.NewEndpoints(&viewService{svc: svc}),
 		mux,
@@ -244,11 +262,15 @@ func (s *Service) Who(ctx context.Context, p *genchorus.WhoPayload) (res *gencho
 		finishSpan(span, err)
 	}()
 
-	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role)
+	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, nil)
 	if err != nil {
 		return nil, err
 	}
-	return textResult(sw.directory(p.Agent)), nil
+	directory, err := sw.directory(ctx, p.Agent)
+	if err != nil {
+		return nil, err
+	}
+	return textResult(directory), nil
 }
 
 // Join creates or subscribes the calling agent to one or more channels,
@@ -259,16 +281,18 @@ func (s *Service) Join(ctx context.Context, p *genchorus.JoinPayload) (res *genc
 		finishSpan(span, err)
 	}()
 
-	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role)
-	if err != nil {
-		return nil, err
-	}
 	topic := ""
 	if p.Topic != nil {
 		topic = *p.Topic
 	}
-	out, err := sw.joinChannels(ctx, p.Agent, p.Channels, topic, p.Tail)
-	if err != nil {
+	// The subscriptions are written under the same registration lease as the
+	// registration itself; see registerParticipant.
+	var out string
+	subscribe := func(ctx context.Context, sw *swarmHandle) (err error) {
+		out, err = sw.joinChannels(ctx, p.Agent, p.Channels, topic, p.Tail)
+		return err
+	}
+	if _, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, subscribe); err != nil {
 		return nil, err
 	}
 	return textResult(out), nil
@@ -282,19 +306,26 @@ func (s *Service) Leave(ctx context.Context, p *genchorus.LeavePayload) (res *ge
 		finishSpan(span, err)
 	}()
 
+	// Leave holds the handle's registration lease from the first check to the
+	// last write, as a join of the same handle does. Without it a join could
+	// register and subscribe between leaving the last channel and recording
+	// the departure, and would then be recorded as left and lose its binding.
+	ctx, release, err := acquireHandleLease(ctx, s.rdb, p.Agent)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	sw, err := s.resolveMCPAgentSwarm(ctx, p.Agent)
 	if err != nil {
 		return nil, err
 	}
 	span.SetAttributes(attribute.String("chorus.swarm", sw.name))
+	if err := s.checkTerminalLeave(ctx, sw.name, p.Agent); err != nil {
+		return nil, err
+	}
 	out, err := sw.leaveChannels(ctx, p.Agent, p.Channels)
 	if err != nil {
 		return nil, err
-	}
-	if !sw.isLiveAgent(p.Agent) {
-		if err := unbindParticipant(ctx, s.rdb, p.Agent, sw.name); err != nil {
-			return nil, err
-		}
 	}
 	return textResult(out), nil
 }
@@ -314,7 +345,7 @@ func (s *Service) Send(ctx context.Context, p *genchorus.SendPayload) (res *genc
 		return nil, errPinRequiresChannel
 	}
 
-	sw, err := s.resolveMCPAgentSwarm(ctx, p.Agent)
+	sw, err := s.resolveTerminalAgent(ctx, p.Agent)
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +370,7 @@ func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genc
 		finishSpan(span, err)
 	}()
 
-	sw, err := s.resolveMCPAgentSwarm(ctx, p.Agent)
+	sw, err := s.resolveTerminalAgent(ctx, p.Agent)
 	if err != nil {
 		return nil, err
 	}
@@ -353,6 +384,34 @@ func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genc
 		return nil, err
 	}
 	return textResult(out), nil
+}
+
+// CheckDepartures runs one departure check in every swarm this server has
+// open. In each it records the registrations that ran out since the last
+// check, tells the channels those members are subscribed to, finishes
+// announcements and leaves that an earlier failure left unfinished, and
+// forgets the handles that departed longer ago than the swarm TTL (the work of
+// swarmHandle.sweep).
+//
+// The server's composition root calls it on a timer, so a member that drops
+// out is announced even while nobody calls join or who, which run the same
+// check for their own swarm. Several servers may call it at the same time: a
+// departure is settled under the departed handle's registration lease. A swarm
+// with nothing to settle costs no Redis call and produces no span. A failure
+// is recorded on the span of the swarm it happened in; the next call starts
+// again from the stored state, so there is nothing for the caller to handle.
+func (s *Service) CheckDepartures(ctx context.Context) {
+	now := s.clock()
+	for _, sw := range s.openSwarms() {
+		expired, leaving, forgotten := sw.departuresDue(now)
+		if len(expired)+len(leaving)+len(forgotten) == 0 {
+			continue
+		}
+		spanCtx, span := s.tracer.Start(
+			ctx, "chorus.check_departures", trace.WithAttributes(attribute.String("chorus.swarm", sw.name)),
+		)
+		finishSpan(span, sw.settleDepartures(spanCtx, now, expired, leaving, forgotten))
+	}
 }
 
 // defaultErrorHandler writes uncaught transport-level errors as HTTP 500 responses.
@@ -407,7 +466,9 @@ func (s *Service) swarm(ctx context.Context, name string) (*swarmHandle, error) 
 	}
 	s.mu.Unlock()
 
-	created, err := openSwarm(ctx, s.rdb, name, s.swarmTTL, s.streamMaxLen, s.onlineWindow, s.clock)
+	created, err := openSwarm(
+		ctx, s.rdb, name, s.swarmTTL, s.streamMaxLen, s.onlineWindow, s.clock, s.releaseTerminal,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("open swarm %q: %w", name, err)
 	}

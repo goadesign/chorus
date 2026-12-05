@@ -20,10 +20,13 @@ func TestActiveWatchPreservesMembership(t *testing.T) {
 	peer := c.newAgent(0, "watching", "peer")
 	watcher.call("join", map[string]any{"channels": []string{"#work"}})
 	peer.call("join", map[string]any{"channels": []string{"#work"}})
-	watcher.call("send", map[string]any{"to": "#work", "text": "keep this plan", "pin": true})
+	// The peer pins the plan and the watcher listens only for messages
+	// addressed to it, so the line that later announces the peer's leave wakes
+	// nobody and the watch stays open.
+	peer.call("send", map[string]any{"to": "#work", "text": "keep this plan", "pin": true})
 	done := make(chan string, 1)
 	go func() {
-		done <- watcher.call("read", map[string]any{"wait_sec": 30})
+		done <- watcher.call("read", map[string]any{"wait_sec": 30, "mentions_only": true})
 	}()
 	t.Cleanup(func() {
 		watcher.call("leave", map[string]any{"channels": []string{"#work"}})

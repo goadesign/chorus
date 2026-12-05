@@ -55,6 +55,8 @@ type (
 
 	// Foreground describes the current foreground program's arguments.
 	Foreground struct {
+		// PID identifies the program currently using the terminal.
+		PID  int      `json:"pid"`
 		Argv []string `json:"argv"`
 	}
 
@@ -77,6 +79,8 @@ type (
 	driver struct {
 		hc  HCClient
 		bus Chorus
+		// bindings removes labels that the daemon assigned to exited programs.
+		bindings *Bindings
 		// shell is the login executable used in the idle foreground check.
 		shell string
 		// wakes survives reconnection so lost replies cannot cause duplicates.
@@ -155,8 +159,8 @@ var (
 // Run reconnects to hc after a lost connection and continues observing until
 // the owning Chorus server cancels ctx. The caller waits for Run to return
 // before closing bus.
-func Run(ctx context.Context, hc HCClient, bus Chorus, shell string, onlineWindow time.Duration) {
-	d := &driver{hc: hc, bus: bus, shell: shellName(shell), wakes: make(map[string]delivery)}
+func Run(ctx context.Context, hc HCClient, bus Chorus, bindings *Bindings, onlineWindow time.Duration) {
+	d := &driver{hc: hc, bus: bus, bindings: bindings, wakes: make(map[string]delivery)}
 	ticker := time.NewTicker(min(presenceInterval, max(time.Second, onlineWindow/2)))
 	defer ticker.Stop()
 	for ctx.Err() == nil {
@@ -231,9 +235,20 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 		case <-retrySignal:
 			retrySignal = nil
 		case <-presence:
-			for _, term := range terminals {
+			for address, term := range terminals {
+				if !d.tracked(term) {
+					d.prune(ctx, term)
+					delete(terminals, address)
+					delete(d.wakes, address)
+					if attempt := inFlight[address]; attempt != nil {
+						attempt.retired = true
+						attempt.cancel()
+					}
+					continue
+				}
 				d.touch(ctx, term)
 			}
+			d.watchSwarms(ctx, &workers, terminals, swarms, changed)
 		case <-changed:
 		}
 		for address, term := range terminals {
@@ -273,6 +288,7 @@ func (d *driver) applyUpdate(ctx context.Context, terminals map[string]Terminal,
 	}
 	for _, term := range update.Terminals {
 		if !d.tracked(term) {
+			d.prune(ctx, term)
 			delete(terminals, term.Address)
 			delete(d.wakes, term.Address)
 			continue
@@ -441,11 +457,23 @@ func hasNewWake(previous, current map[string]int) bool {
 
 // tracked accepts only local terminals whose labels name Chorus participants.
 func (d *driver) tracked(term Terminal) bool {
-	return !strings.Contains(term.Address, "/") &&
-		term.PID != nil &&
-		swarmName.MatchString(term.Labels["chorus.swarm"]) &&
-		handleName.MatchString(term.Labels["chorus.handle"]) &&
-		roleRunning(term, d.shell)
+	if !swarmName.MatchString(term.Labels[swarmLabel]) || !handleName.MatchString(term.Labels[handleLabel]) {
+		return false
+	}
+	if d.bindings != nil {
+		return d.bindings.running(term)
+	}
+	return !strings.Contains(term.Address, "/") && term.PID != nil && roleRunning(term, d.shell)
+}
+
+// prune checks managed labels that no longer point to a running program.
+func (d *driver) prune(ctx context.Context, term Terminal) {
+	if d.bindings == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, activityTimeout)
+	defer cancel()
+	recordFailure(ctx, "release_binding", d.bindings.prune(ctx, term))
 }
 
 // roleRunning treats a live terminal with unreported foreground as running.

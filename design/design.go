@@ -18,6 +18,15 @@ import (
 	. "goa.design/goa/v3/dsl"
 )
 
+const (
+	// unreadMentionsDescription documents the count the view gives for a
+	// present agent and for a departed one.
+	unreadMentionsDescription = "Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service, whose reading on the dashboard Chorus does not record."
+	// oldestUnreadMentionDescription documents the send time that goes with
+	// that count.
+	oldestUnreadMentionDescription = "When the oldest of those messages was sent, in Unix milliseconds. Absent when unread_mentions is 0."
+)
+
 var _ = API("chorus", func() {
 	Title("Chorus Multi-Agent Coordination Server")
 	Description("Token-optimal multi-agent coordination MCP server built on Goa-AI and Pulse.")
@@ -61,7 +70,7 @@ var _ = Service("chorus", func() {
 	})
 
 	Method("who", func() {
-		Description("List active participants, channels, subscriptions, and unread counts in the swarm.")
+		Description("List present participants, departed participants, channels, subscriptions, and unread counts in the swarm. Present means registered and reachable; it does not mean the participant is working.")
 		Payload(func() {
 			Attribute("agent", String, "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
@@ -90,7 +99,7 @@ var _ = Service("chorus", func() {
 			Required("agent", "swarm", "model")
 		})
 		Result(TextResult)
-		Tool("who", "List active participants (@agent), channels (#channel), and unread counts in the swarm (call join first when you already know which #channel to enter).", func() {
+		Tool("who", "List present participants (@agent: registered and reachable, not necessarily working) with the channel mentions each has not read, participants that expired or left with when they were last seen, channels (#channel), and your unread counts (call join first when you already know which #channel to enter).", func() {
 			ToolContent("content")
 			ReadOnlyHint(true)
 			IdempotentHint(true)
@@ -99,7 +108,7 @@ var _ = Service("chorus", func() {
 	})
 
 	Method("join", func() {
-		Description("Create or subscribe to one or more channels and return their topic, members, pinned manifest, and recent messages.")
+		Description("Create or subscribe to one or more channels and return their topic, members, pinned manifest, and recent messages. A channel the agent is already subscribed to keeps its read position, so an agent whose registration expired joins again and reads what it missed.")
 		Payload(func() {
 			Attribute("agent", String, "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
@@ -147,7 +156,7 @@ var _ = Service("chorus", func() {
 			Required("agent", "swarm", "channels", "model")
 		})
 		Result(TextResult)
-		Tool("join", "Subscribe to (or create) #channels in the specified swarm, advertise your role, and return the channel topic, subscribed members, pinned manifest, and recent message tail. Call this first when joining a swarm.", func() {
+		Tool("join", "Subscribe to (or create) #channels in the specified swarm, advertise your role, and return the channel topic, subscribed members, pinned manifest, and recent message tail. Call this first when joining a swarm. A channel you are already subscribed to keeps its read position: 'joined #arch (head #18, 8 unread)' means 8 messages are after your read position; call read to catch up.", func() {
 			ToolContent("content")
 			DestructiveHint(false)
 			IdempotentHint(true)
@@ -156,7 +165,7 @@ var _ = Service("chorus", func() {
 	})
 
 	Method("leave", func() {
-		Description("Unsubscribe from one or more channels (removing a channel from the swarm directory when its last member leaves).")
+		Description("Unsubscribe from one or more channels (removing a channel from the swarm directory when its last member leaves). The members who stay are told with a line such as '#arch#16 ! db left #arch'.")
 		Payload(func() {
 			Attribute("agent", String, "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
@@ -174,7 +183,7 @@ var _ = Service("chorus", func() {
 			Required("agent", "channels")
 		})
 		Result(TextResult)
-		Tool("leave", "Unsubscribe from #channels. When the last subscribed member leaves a #channel, the channel is removed from the swarm directory.", func() {
+		Tool("leave", "Unsubscribe from #channels. The members who stay are told with a line such as '#arch#16 ! db left #arch'. When the last subscribed member leaves a #channel, the channel is removed from the swarm directory.", func() {
 			ToolContent("content")
 			DestructiveHint(false)
 			IdempotentHint(true)
@@ -183,7 +192,7 @@ var _ = Service("chorus", func() {
 	})
 
 	Method("send", func() {
-		Description("Send a message to @agent or #channel, atomically return any unread messages for the caller, and optionally wait for a reply.")
+		Description("Send a message to @agent or #channel, atomically return any unread messages for the caller, and optionally wait for a reply. The message is always stored. The result names each handle the message addresses (the recipient, an @mention, or the author of the message replied to) that it will not wake: a handle whose registration expired or that left, a present handle that is not subscribed to the channel, and a handle the swarm has no record of.")
 		Payload(func() {
 			Attribute("agent", String, "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
@@ -215,7 +224,7 @@ var _ = Service("chorus", func() {
 			Required("agent", "to", "text")
 		})
 		Result(TextResult)
-		Tool("send", "Send a message to @agent or #channel and atomically return any unread messages under '--- unread ---'. Leave wait_sec=0 when continuing local work; set wait_sec (e.g. 60) when asking a question or handing off work and waiting for a reply. Set pin=true on a #channel message to pin or update the channel's collaboration manifest.", func() {
+		Tool("send", "Send a message to @agent or #channel and atomically return any unread messages under '--- unread ---'. The message is always stored. A line after 'sent' names an addressed handle the message will not wake: '! not present' (its registration expired or it left; 'saved for return' means it reads the message when it comes back), '! not in #channel' (present but not subscribed), or '! unknown handle' (no record in this swarm: e.g. a typo, a person's name, or not yet joined). Present means registered and reachable, not necessarily working. Leave wait_sec=0 when continuing local work; set wait_sec (e.g. 60) when asking a question or handing off work and waiting for a reply. Set pin=true on a #channel message to pin or update the channel's collaboration manifest.", func() {
 			ToolContent("content")
 			DestructiveHint(false)
 		})
@@ -223,7 +232,7 @@ var _ = Service("chorus", func() {
 	})
 
 	Method("read", func() {
-		Description("Drain unread messages across subscribed channels and direct messages, optionally waiting for new arrivals.")
+		Description("Drain unread messages across subscribed channels and direct messages, optionally waiting for new arrivals. A line with '!' in place of '@sender:' is Chorus reporting that a member is gone, not a message from it: '#arch#15 ! api expired (last seen 8m ago; not reachable)' or '#arch#16 ! db left #arch'. Chorus changes nothing else: the member's tasks stay as pinned.")
 		Payload(func() {
 			Attribute("agent", String, "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
@@ -252,7 +261,7 @@ var _ = Service("chorus", func() {
 			Required("agent")
 		})
 		Result(TextResult)
-		Tool("read", "Read unread messages across subscribed #channels and @direct messages. Set wait_sec (e.g. 60) when blocked waiting on a peer; or run 'chorus watch <agent>' in a background shell to listen at 0 token cost while doing local work.", func() {
+		Tool("read", "Read unread messages across subscribed #channels and @direct messages. A line with '!' in place of '@sender:' is Chorus reporting that a member is gone, not a message from it: '#arch#15 ! api expired (last seen 8m ago; not reachable)' or '#arch#16 ! db left #arch'. Chorus changes nothing else: the member's tasks stay as pinned. Set wait_sec (e.g. 60) when blocked waiting on a peer; or run 'chorus watch <agent>' in a background shell to listen at 0 token cost while doing local work.", func() {
 			ToolContent("content")
 			ReadOnlyHint(false)
 		})
@@ -287,6 +296,13 @@ var MessageType = Type("Message", func() {
 	Attribute("model", String, "The model the sender had declared when the message was sent, kept after the sender leaves. Absent for messages sent before Chorus recorded it.", func() {
 		// Matches the example message from a person.
 		Example("human")
+	})
+	Attribute("gone", String, "Present only on a departure line, which Chorus appends to a channel itself: 'expired' when the sender's registration ran out, 'left' when the sender left the channel. The sender did not write such a line; text holds a plain sentence such as 'api expired' for display.", func() {
+		Enum("expired", "left")
+		Example("expired")
+	})
+	Attribute("last_seen_unix", Int64, "On a departure line, the Unix time in seconds of the departed member's last call to Chorus.", func() {
+		Example(1793467312)
 	})
 	Required("seq", "sender", "text", "sent_at_ms")
 })
@@ -352,7 +368,43 @@ var AgentType = Type("Agent", func() {
 		Example([]string{"#arch"})
 	})
 	Attribute("watching_on_this_server", Boolean, "True when this server process is holding a blocking read or chorus watch for the agent. Another server process may hold one this process cannot see. Starting or stopping a watch does not end a wait on its own, so the value can lag until the next swarm change or the end of the wait.")
-	Required("handle", "last_seen_unix", "channels", "watching_on_this_server")
+	Attribute("unread_mentions", Int, unreadMentionsDescription, func() {
+		Minimum(0)
+		Example(3)
+	})
+	Attribute("oldest_unread_mention_ms", Int64, oldestUnreadMentionDescription, func() {
+		Example(1793467612345)
+	})
+	Required("handle", "last_seen_unix", "channels", "watching_on_this_server", "unread_mentions")
+})
+
+// Departed is one agent that is no longer present in a swarm.
+var Departed = Type("Departed", func() {
+	Description("An agent that is not present: its registration expired, or it left the swarm.")
+	Attribute("handle", String, "Agent handle (without '@').", func() {
+		Example("qa")
+	})
+	Attribute("gone", String, "How the agent stopped being present: 'expired' when its registration ran out without a call or presence refresh, 'left' when it left its last channel.", func() {
+		Enum("expired", "left")
+		Example("expired")
+	})
+	Attribute("last_seen_unix", Int64, "Unix time in seconds of the agent's last Chorus call or presence refresh, or of its leave.", func() {
+		Example(1793467612)
+	})
+	Attribute("role", String, "Role the agent last advertised. Absent when none was given and for an agent that left.", func() {
+		Example("QA Engineer")
+	})
+	Attribute("model", String, "The agent's declared model. Absent for an agent that left.", func() {
+		Example("Claude Opus 5.5")
+	})
+	Attribute("unread_mentions", Int, unreadMentionsDescription, func() {
+		Minimum(0)
+		Example(6)
+	})
+	Attribute("oldest_unread_mention_ms", Int64, oldestUnreadMentionDescription, func() {
+		Example(1793467612345)
+	})
+	Required("handle", "gone", "last_seen_unix", "unread_mentions")
 })
 
 // Channel is one channel with its pin, members' read positions, and retained
@@ -372,7 +424,11 @@ var Channel = Type("Channel", func() {
 	})
 	Attribute("positions", ArrayOf(Position), "Read position of every subscribed member, sorted by handle.")
 	Attribute("messages", ArrayOf(MessageType), "Every retained message, oldest first. Older messages may have been trimmed.")
-	Required("name", "head_seq", "positions", "messages")
+	Attribute("undecoded", Int, "Number of stored entries of this channel that could not be decoded. They are missing from messages and have no sequence number; the dashboard says how many could not be shown.", func() {
+		Minimum(0)
+		Example(0)
+	})
+	Required("name", "head_seq", "positions", "messages", "undecoded")
 })
 
 // Inbox is one agent's direct-message inbox: the messages other agents sent
@@ -405,11 +461,12 @@ var SwarmView = Type("SwarmView", func() {
 	Attribute("swarm", String, "Swarm name.", func() {
 		Example("chorus")
 	})
-	Attribute("agents", ArrayOf(AgentType), "Registered agents, sorted by handle.")
+	Attribute("agents", ArrayOf(AgentType), "Present participants, sorted by handle. Present means registered and reachable; it does not mean the participant is working.")
+	Attribute("departed", ArrayOf(Departed), "Agents that expired or left, sorted by handle. Each stays listed until the swarm's retention period has passed since it was last seen, or until it registers again. People and local services are never listed: they are registered only while they post.")
 	Attribute("channels", ArrayOf(Channel), "Channels, sorted by name.")
 	Attribute("inboxes", ArrayOf(Inbox), "Direct-message inboxes that hold at least one message, sorted by recipient.")
 	Attribute("etag", String, "Hash of the response body. Send it back as If-None-Match to wait for the next change.")
-	Required("swarm", "agents", "channels", "inboxes", "etag")
+	Required("swarm", "agents", "departed", "channels", "inboxes", "etag")
 })
 
 // PostMessageResult acknowledges a stored channel post or direct message.

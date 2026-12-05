@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"syscall"
 	"time"
 
 	"github.com/goadesign/chorus/chorus"
@@ -136,21 +137,98 @@ func (hc hcConnect) Send(ctx context.Context, address, status, message string) e
 	return err
 }
 
-// startHCDriver runs while the Chorus HTTP listener is serving, if hc is
-// installed. The returned function waits for shutdown after canceling ctx.
-func startHCDriver(ctx context.Context, svc *chorus.Service, onlineWindow time.Duration) func() {
+// Terminal reads one record by address. A removed terminal is an expected
+// absence and cannot receive a label change.
+func (hc hcConnect) Terminal(ctx context.Context, address string) (result hcdriver.Terminal, found bool, err error) {
+	params := struct {
+		Terminal string `json:"terminal"`
+	}{Terminal: address}
+	_, err = hc.exchange(ctx, "terminal.get", params, func(reply hcPacket, _ *json.Decoder) error {
+		if reply.Error != nil {
+			if reply.Error.Data.Kind == "not_found" {
+				return nil
+			}
+			return fmt.Errorf("hc terminal.get: %s", reply.Error.Message)
+		}
+		if err := json.Unmarshal(reply.Result, &result); err != nil {
+			return fmt.Errorf("decode hc terminal: %w", err)
+		}
+		found = true
+		return nil
+	})
+	return result, found, err
+}
+
+// Terminals returns the terminal records used to decide and verify a label
+// change. It does not retain a separate inventory in Chorus.
+func (hc hcConnect) Terminals(ctx context.Context, all bool) ([]hcdriver.Terminal, error) {
+	params := struct {
+		All bool `json:"all"`
+	}{All: all}
+	var result struct {
+		Terminals []hcdriver.Terminal `json:"terminals"`
+	}
+	_, err := hc.exchange(ctx, "terminal.list", params, func(reply hcPacket, _ *json.Decoder) error {
+		if reply.Error != nil {
+			return fmt.Errorf("hc terminal.list: %s", reply.Error.Message)
+		}
+		if err := json.Unmarshal(reply.Result, &result); err != nil {
+			return fmt.Errorf("decode hc terminal list: %w", err)
+		}
+		return nil
+	})
+	return result.Terminals, err
+}
+
+// SetLabels applies the supplied labels in one Herdr request, preserving all
+// other terminal labels.
+func (hc hcConnect) SetLabels(ctx context.Context, address string, labels map[string]string) error {
+	params := struct {
+		Terminal string            `json:"terminal"`
+		Labels   map[string]string `json:"labels"`
+	}{Terminal: address, Labels: labels}
+	_, err := hc.exchange(ctx, "terminal.label", params, func(reply hcPacket, _ *json.Decoder) error {
+		if reply.Error != nil {
+			return fmt.Errorf("hc terminal.label: %s", reply.Error.Message)
+		}
+		return nil
+	})
+	return err
+}
+
+// localHCDriver opens no connection. It builds the shared label owner for the
+// service and the background driver when a local Herdr client is installed.
+func localHCDriver() (hcConnect, *hcdriver.Bindings) {
 	program, err := exec.LookPath("hc")
 	if err != nil {
 		program, err = exec.LookPath("herdr-core")
 		if err != nil {
-			return func() {}
+			return hcConnect{}, nil
 		}
+	}
+	hc := hcConnect{binary: program}
+	return hc, hcdriver.NewBindings(hc, os.Getenv("SHELL"), processAlive)
+}
+
+// processAlive checks a PID from the local Herdr core without signaling it.
+func processAlive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// startHCDriver runs while the Chorus HTTP listener is serving, if hc is
+// installed. The returned function waits for shutdown after canceling ctx.
+func startHCDriver(
+	ctx context.Context, hc hcConnect, bindings *hcdriver.Bindings, svc *chorus.Service, onlineWindow time.Duration,
+) func() {
+	if bindings == nil {
+		return func() {}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		hcdriver.Run(ctx, hcConnect{binary: program}, svc, os.Getenv("SHELL"), onlineWindow)
+		hcdriver.Run(ctx, hc, svc, bindings, onlineWindow)
 	}()
 	return func() {
 		cancel()
@@ -212,9 +290,12 @@ func applyHCEvent(
 			term = *data.Record
 		}
 		term.Labels = data.Labels
-	case "lost", "finished", "removed":
-		// A kept but lost terminal can receive labels before a restart. A
-		// terminal with only its address cannot be touched or woken.
+	case "lost", "finished":
+		// Preserve label ownership so a lost or ended program can be unbound.
+		term.State = event.Type
+		term.PID = nil
+		term.Foreground = nil
+	case "removed":
 		term = hcdriver.Terminal{Address: event.Terminal}
 	default:
 		return nil
@@ -255,12 +336,22 @@ func (hc hcConnect) exchange(
 	// Stop and reap the helper even when it continues waiting after a reply.
 	defer cmd.Wait()
 	defer cancel(nil)
+	// The decoder runs before Wait. Close our pipe ends on cancellation so a
+	// descendant cannot keep I/O blocked. Stop the callback before normal cleanup.
+	stopClosing := context.AfterFunc(ctx, func() {
+		stdin.Close()
+		stdout.Close()
+	})
+	defer stopClosing()
 	var handshake *time.Timer
 	if method == "events.subscribe" {
 		handshake = time.AfterFunc(15*time.Second, func() { cancel(context.DeadlineExceeded) })
 		defer handshake.Stop()
 	}
 	if err := json.NewEncoder(stdin).Encode(hcRequest{"2.0", 1, method, params}); err != nil {
+		if ctx.Err() != nil {
+			return false, context.Cause(ctx)
+		}
 		return false, fmt.Errorf("write hc %s: %w", method, err)
 	}
 	decoder := json.NewDecoder(stdout)

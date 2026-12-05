@@ -164,7 +164,7 @@ func openStdioDispatcher(
 ) (stdioDispatcher, func(), error) {
 	if ok, _ := probeServer(baseURL); ok {
 		endpoint := strings.TrimRight(baseURL, "/") + "/mcp"
-		client := &http.Client{Timeout: stdioRequestTimeout}
+		client := &http.Client{Timeout: stdioRequestTimeout, Transport: terminalClaimTransport{http.DefaultTransport}}
 		dispatch := func(reqCtx context.Context, payload []byte, raw *jsonrpc.RawRequest) ([]byte, error) {
 			req, err := newStdioMCPRequest(reqCtx, endpoint, payload, raw)
 			if err != nil {

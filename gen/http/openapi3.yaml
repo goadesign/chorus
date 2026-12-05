@@ -66,7 +66,9 @@ paths:
                                 $ref: '#/components/schemas/PostMessageResult'
                             example:
                                 message:
+                                    gone: expired
                                     human: true
+                                    last_seen_unix: 1793467312
                                     model: human
                                     reply_to: 12
                                     sender: db
@@ -161,40 +163,52 @@ paths:
                                       handle: api
                                       last_seen_unix: 1793467612
                                       model: Claude Opus 5.5
+                                      oldest_unread_mention_ms: 1793467612345
                                       role: API Engineer
+                                      unread_mentions: 3
                                       watching_on_this_server: true
                                     - channels:
                                         - '#arch'
                                       handle: api
                                       last_seen_unix: 1793467612
                                       model: Claude Opus 5.5
+                                      oldest_unread_mention_ms: 1793467612345
                                       role: API Engineer
+                                      unread_mentions: 3
                                       watching_on_this_server: true
                                     - channels:
                                         - '#arch'
                                       handle: api
                                       last_seen_unix: 1793467612
                                       model: Claude Opus 5.5
+                                      oldest_unread_mention_ms: 1793467612345
                                       role: API Engineer
+                                      unread_mentions: 3
                                       watching_on_this_server: true
                                 channels:
                                     - head_seq: 14
                                       messages:
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
@@ -218,23 +232,30 @@ paths:
                                           mentioned: true
                                           read_seq: 12
                                       topic: Schema and API contract decisions
+                                      undecoded: 0
                                     - head_seq: 14
                                       messages:
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
@@ -258,23 +279,30 @@ paths:
                                           mentioned: true
                                           read_seq: 12
                                       topic: Schema and API contract decisions
+                                      undecoded: 0
                                     - head_seq: 14
                                       messages:
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
@@ -298,51 +326,54 @@ paths:
                                           mentioned: true
                                           read_seq: 12
                                       topic: Schema and API contract decisions
+                                      undecoded: 0
+                                departed:
+                                    - gone: expired
+                                      handle: qa
+                                      last_seen_unix: 1793467612
+                                      model: Claude Opus 5.5
+                                      oldest_unread_mention_ms: 1793467612345
+                                      role: QA Engineer
+                                      unread_mentions: 6
+                                    - gone: expired
+                                      handle: qa
+                                      last_seen_unix: 1793467612
+                                      model: Claude Opus 5.5
+                                      oldest_unread_mention_ms: 1793467612345
+                                      role: QA Engineer
+                                      unread_mentions: 6
+                                    - gone: expired
+                                      handle: qa
+                                      last_seen_unix: 1793467612
+                                      model: Claude Opus 5.5
+                                      oldest_unread_mention_ms: 1793467612345
+                                      role: QA Engineer
+                                      unread_mentions: 6
                                 inboxes:
                                     - behind: 1
                                       head_seq: 3
                                       messages:
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
-                                          model: human
-                                          reply_to: 12
-                                          sender: db
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          text: migration 004 applied
-                                      read_seq: 2
-                                      recipient: api
-                                    - behind: 1
-                                      head_seq: 3
-                                      messages:
-                                        - human: true
-                                          model: human
-                                          reply_to: 12
-                                          sender: db
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          text: migration 004 applied
-                                        - human: true
-                                          model: human
-                                          reply_to: 12
-                                          sender: db
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
@@ -354,21 +385,27 @@ paths:
                                     - behind: 1
                                       head_seq: 3
                                       messages:
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
@@ -380,21 +417,59 @@ paths:
                                     - behind: 1
                                       head_seq: 3
                                       messages:
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           text: migration 004 applied
-                                        - human: true
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          reply_to: 12
+                                          sender: db
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          text: migration 004 applied
+                                      read_seq: 2
+                                      recipient: api
+                                    - behind: 1
+                                      head_seq: 3
+                                      messages:
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          reply_to: 12
+                                          sender: db
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          text: migration 004 applied
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          reply_to: 12
+                                          sender: db
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          text: migration 004 applied
+                                        - gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
                                           model: human
                                           reply_to: 12
                                           sender: db
@@ -449,6 +524,118 @@ paths:
                                 description: Is the error a timeout?
                                 example: true
                             example: true
+    /watch/collect:
+        post:
+            tags:
+                - watch
+            summary: collect watch
+            description: Wait for matching messages and return the text to print and the positions to confirm. Collection leaves the delivery unread.
+            operationId: watch#collect
+            requestBody:
+                description: Request body for collect.
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CollectRequestBody'
+                        example:
+                            agent: sO4l
+                            from: '#TJ'
+                            limit: 30
+                            mentions_only: true
+                            wait_sec: 233
+            responses:
+                "200":
+                    description: OK response.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/CollectResponseBody'
+                            example:
+                                outcome:
+                                    type: delivery
+                                    value:
+                                        confirmation:
+                                            positions:
+                                                - after: 8234577859918466988
+                                                  generation: r
+                                                  target: '@Z'
+                                                  through: 1164175955786157119
+                                                - after: 8234577859918466988
+                                                  generation: r
+                                                  target: '@Z'
+                                                  through: 1164175955786157119
+                                            swarm: "0"
+                                        text: sr
+                "400":
+                    description: 'invalid_pattern: The agent handle or channel filter is malformed.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: invalid_pattern
+                                temporary: false
+                                timeout: false
+                "409":
+                    description: 'invalid_caller: The agent is not registered, is not subscribed to the channel, or already has a blocking watch.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: invalid_caller
+                                temporary: false
+                                timeout: false
+    /watch/confirm:
+        post:
+            tags:
+                - watch
+            summary: confirm watch
+            description: Advance the agent’s read positions for messages it printed. Repeating a confirmation does not move a position backward.
+            operationId: watch#confirm
+            requestBody:
+                description: Request body for confirm.
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/ConfirmRequestBody'
+                        example:
+                            agent: z
+                            confirmation:
+                                positions:
+                                    - after: 8234577859918466988
+                                      generation: r
+                                      target: '@Z'
+                                      through: 1164175955786157119
+                                    - after: 8234577859918466988
+                                      generation: r
+                                      target: '@Z'
+                                      through: 1164175955786157119
+                                swarm: "0"
+            responses:
+                "204":
+                    description: No Content response.
+                "409":
+                    description: 'invalid_caller: The agent cannot confirm deliveries in its original swarm.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: invalid_caller
+                                temporary: false
+                                timeout: false
 components:
     schemas:
         Agent:
@@ -475,10 +662,21 @@ components:
                     type: string
                     description: The agent's declared model, or 'human' or 'service' for local senders. Absent for registrations made before a model was required.
                     example: Claude Opus 5.5
+                oldest_unread_mention_ms:
+                    type: integer
+                    description: When the oldest of those messages was sent, in Unix milliseconds. Absent when unread_mentions is 0.
+                    example: 1793467612345
+                    format: int64
                 role:
                     type: string
                     description: Role the participant advertised. Absent when none was given.
                     example: API Engineer
+                unread_mentions:
+                    type: integer
+                    description: Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service, whose reading on the dashboard Chorus does not record.
+                    example: 3
+                    format: int64
+                    minimum: 0
                 watching_on_this_server:
                     type: boolean
                     description: True when this server process is holding a blocking read or chorus watch for the agent. Another server process may hold one this process cannot see. Starting or stopping a watch does not end a wait on its own, so the value can lag until the next swarm change or the end of the wait.
@@ -490,13 +688,16 @@ components:
                 handle: api
                 last_seen_unix: 1793467612
                 model: Claude Opus 5.5
+                oldest_unread_mention_ms: 1793467612345
                 role: API Engineer
+                unread_mentions: 3
                 watching_on_this_server: true
             required:
                 - handle
                 - last_seen_unix
                 - channels
                 - watching_on_this_server
+                - unread_mentions
         Channel:
             type: object
             properties:
@@ -512,21 +713,27 @@ components:
                         $ref: '#/components/schemas/Message'
                     description: Every retained message, oldest first. Older messages may have been trimmed.
                     example:
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
@@ -557,25 +764,37 @@ components:
                     type: string
                     description: Channel topic. Absent when none was set.
                     example: Schema and API contract decisions
+                undecoded:
+                    type: integer
+                    description: Number of stored entries of this channel that could not be decoded. They are missing from messages and have no sequence number; the dashboard says how many could not be shown.
+                    example: 0
+                    format: int64
+                    minimum: 0
             description: A channel and its retained messages.
             example:
                 head_seq: 14
                 messages:
-                    - human: true
+                    - gone: expired
+                      human: true
+                      last_seen_unix: 1793467312
                       model: human
                       reply_to: 12
                       sender: db
                       sent_at_ms: 1793467612968
                       seq: 14
                       text: migration 004 applied
-                    - human: true
+                    - gone: expired
+                      human: true
+                      last_seen_unix: 1793467312
                       model: human
                       reply_to: 12
                       sender: db
                       sent_at_ms: 1793467612968
                       seq: 14
                       text: migration 004 applied
-                    - human: true
+                    - gone: expired
+                      human: true
+                      last_seen_unix: 1793467312
                       model: human
                       reply_to: 12
                       sender: db
@@ -599,11 +818,201 @@ components:
                       mentioned: true
                       read_seq: 12
                 topic: Schema and API contract decisions
+                undecoded: 0
             required:
                 - name
                 - head_seq
                 - positions
                 - messages
+                - undecoded
+        CollectRequestBody:
+            type: object
+            properties:
+                agent:
+                    type: string
+                    description: Registered agent to watch for.
+                    example: sO4l
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                from:
+                    type: string
+                    description: Limit the watch to this subscribed channel.
+                    example: '#TJ'
+                    pattern: ^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                limit:
+                    type: integer
+                    description: Maximum unread messages per target.
+                    example: 30
+                    format: int64
+                    minimum: 1
+                    maximum: 50
+                mentions_only:
+                    type: boolean
+                    description: Wait for a direct message, mention, or reply.
+                    example: true
+                wait_sec:
+                    type: integer
+                    description: Seconds to wait for unread messages.
+                    example: 233
+                    format: int64
+                    minimum: 0
+                    maximum: 600
+            description: Request body for collect.
+            example:
+                agent: sO4l
+                from: '#TJ'
+                limit: 30
+                mentions_only: true
+                wait_sec: 233
+            required:
+                - agent
+                - wait_sec
+                - limit
+                - mentions_only
+        CollectResponseBody:
+            type: object
+            properties:
+                outcome:
+                    type: object
+                    description: A delivery to print, or an empty watch.
+                    example:
+                        type: delivery
+                        value:
+                            confirmation:
+                                positions:
+                                    - after: 8234577859918466988
+                                      generation: r
+                                      target: '@Z'
+                                      through: 1164175955786157119
+                                    - after: 8234577859918466988
+                                      generation: r
+                                      target: '@Z'
+                                      through: 1164175955786157119
+                                swarm: "0"
+                            text: sr
+                    anyOf:
+                        - type: object
+                          properties:
+                            type:
+                                type: string
+                                enum:
+                                    - delivery
+                            value:
+                                $ref: '#/components/schemas/OutcomeDelivery'
+                          required:
+                            - type
+                            - value
+                        - type: object
+                          properties:
+                            type:
+                                type: string
+                                enum:
+                                    - no_messages
+                            value:
+                                type: string
+                                description: No matching messages arrived.
+                                example: none
+                                enum:
+                                    - none
+                          required:
+                            - type
+                            - value
+            example:
+                outcome:
+                    type: delivery
+                    value:
+                        confirmation:
+                            positions:
+                                - after: 8234577859918466988
+                                  generation: r
+                                  target: '@Z'
+                                  through: 1164175955786157119
+                                - after: 8234577859918466988
+                                  generation: r
+                                  target: '@Z'
+                                  through: 1164175955786157119
+                            swarm: "0"
+                        text: sr
+            required:
+                - outcome
+        ConfirmRequestBody:
+            type: object
+            properties:
+                agent:
+                    type: string
+                    description: Registered agent that printed the delivery.
+                    example: z
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                confirmation:
+                    $ref: '#/components/schemas/WatchConfirmation'
+            description: Request body for confirm.
+            example:
+                agent: z
+                confirmation:
+                    positions:
+                        - after: 8234577859918466988
+                          generation: r
+                          target: '@Z'
+                          through: 1164175955786157119
+                        - after: 8234577859918466988
+                          generation: r
+                          target: '@Z'
+                          through: 1164175955786157119
+                    swarm: "0"
+            required:
+                - agent
+                - confirmation
+        Departed:
+            type: object
+            properties:
+                gone:
+                    type: string
+                    description: 'How the agent stopped being present: ''expired'' when its registration ran out without a call or presence refresh, ''left'' when it left its last channel.'
+                    example: expired
+                    enum:
+                        - expired
+                        - left
+                handle:
+                    type: string
+                    description: Agent handle (without '@').
+                    example: qa
+                last_seen_unix:
+                    type: integer
+                    description: Unix time in seconds of the agent's last Chorus call or presence refresh, or of its leave.
+                    example: 1793467612
+                    format: int64
+                model:
+                    type: string
+                    description: The agent's declared model. Absent for an agent that left.
+                    example: Claude Opus 5.5
+                oldest_unread_mention_ms:
+                    type: integer
+                    description: When the oldest of those messages was sent, in Unix milliseconds. Absent when unread_mentions is 0.
+                    example: 1793467612345
+                    format: int64
+                role:
+                    type: string
+                    description: Role the agent last advertised. Absent when none was given and for an agent that left.
+                    example: QA Engineer
+                unread_mentions:
+                    type: integer
+                    description: Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service, whose reading on the dashboard Chorus does not record.
+                    example: 6
+                    format: int64
+                    minimum: 0
+            description: 'An agent that is not present: its registration expired, or it left the swarm.'
+            example:
+                gone: expired
+                handle: qa
+                last_seen_unix: 1793467612
+                model: Claude Opus 5.5
+                oldest_unread_mention_ms: 1793467612345
+                role: QA Engineer
+                unread_mentions: 6
+            required:
+                - handle
+                - gone
+                - last_seen_unix
+                - unread_mentions
         Error:
             type: object
             properties:
@@ -667,21 +1076,27 @@ components:
                         $ref: '#/components/schemas/Message'
                     description: Every retained message, oldest first. Older messages may have been trimmed.
                     example:
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
@@ -703,21 +1118,27 @@ components:
                 behind: 1
                 head_seq: 3
                 messages:
-                    - human: true
+                    - gone: expired
+                      human: true
+                      last_seen_unix: 1793467312
                       model: human
                       reply_to: 12
                       sender: db
                       sent_at_ms: 1793467612968
                       seq: 14
                       text: migration 004 applied
-                    - human: true
+                    - gone: expired
+                      human: true
+                      last_seen_unix: 1793467312
                       model: human
                       reply_to: 12
                       sender: db
                       sent_at_ms: 1793467612968
                       seq: 14
                       text: migration 004 applied
-                    - human: true
+                    - gone: expired
+                      human: true
+                      last_seen_unix: 1793467312
                       model: human
                       reply_to: 12
                       sender: db
@@ -735,10 +1156,22 @@ components:
         Message:
             type: object
             properties:
+                gone:
+                    type: string
+                    description: 'Present only on a departure line, which Chorus appends to a channel itself: ''expired'' when the sender''s registration ran out, ''left'' when the sender left the channel. The sender did not write such a line; text holds a plain sentence such as ''api expired'' for display.'
+                    example: expired
+                    enum:
+                        - expired
+                        - left
                 human:
                     type: boolean
                     description: True for posts from people and false for local service posts. Absent for agent posts, including older messages without a declared model.
                     example: true
+                last_seen_unix:
+                    type: integer
+                    description: On a departure line, the Unix time in seconds of the departed member's last call to Chorus.
+                    example: 1793467312
+                    format: int64
                 model:
                     type: string
                     description: The model the sender had declared when the message was sent, kept after the sender leaves. Absent for messages sent before Chorus recorded it.
@@ -770,7 +1203,9 @@ components:
                     example: migration 004 applied
             description: A retained channel post or direct message.
             example:
+                gone: expired
                 human: true
+                last_seen_unix: 1793467312
                 model: human
                 reply_to: 12
                 sender: db
@@ -782,6 +1217,32 @@ components:
                 - sender
                 - text
                 - sent_at_ms
+        OutcomeDelivery:
+            type: object
+            properties:
+                confirmation:
+                    $ref: '#/components/schemas/WatchConfirmation'
+                text:
+                    type: string
+                    description: Unread message lines to print.
+                    example: sr
+                    minLength: 1
+            example:
+                confirmation:
+                    positions:
+                        - after: 8234577859918466988
+                          generation: r
+                          target: '@Z'
+                          through: 1164175955786157119
+                        - after: 8234577859918466988
+                          generation: r
+                          target: '@Z'
+                          through: 1164175955786157119
+                    swarm: "0"
+                text: sr
+            required:
+                - text
+                - confirmation
         Pin:
             type: object
             properties:
@@ -919,7 +1380,9 @@ components:
                     example: Nihil enim quo ad omnis corporis.
             example:
                 message:
+                    gone: expired
                     human: true
+                    last_seen_unix: 1793467312
                     model: human
                     reply_to: 12
                     sender: db
@@ -937,28 +1400,34 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/Agent'
-                    description: Registered agents, sorted by handle.
+                    description: Present participants, sorted by handle. Present means registered and reachable; it does not mean the participant is working.
                     example:
                         - channels:
                             - '#arch'
                           handle: api
                           last_seen_unix: 1793467612
                           model: Claude Opus 5.5
+                          oldest_unread_mention_ms: 1793467612345
                           role: API Engineer
+                          unread_mentions: 3
                           watching_on_this_server: true
                         - channels:
                             - '#arch'
                           handle: api
                           last_seen_unix: 1793467612
                           model: Claude Opus 5.5
+                          oldest_unread_mention_ms: 1793467612345
                           role: API Engineer
+                          unread_mentions: 3
                           watching_on_this_server: true
                         - channels:
                             - '#arch'
                           handle: api
                           last_seen_unix: 1793467612
                           model: Claude Opus 5.5
+                          oldest_unread_mention_ms: 1793467612345
                           role: API Engineer
+                          unread_mentions: 3
                           watching_on_this_server: true
                 channels:
                     type: array
@@ -968,21 +1437,27 @@ components:
                     example:
                         - head_seq: 14
                           messages:
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
@@ -1006,23 +1481,30 @@ components:
                               mentioned: true
                               read_seq: 12
                           topic: Schema and API contract decisions
+                          undecoded: 0
                         - head_seq: 14
                           messages:
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
@@ -1046,23 +1528,30 @@ components:
                               mentioned: true
                               read_seq: 12
                           topic: Schema and API contract decisions
+                          undecoded: 0
                         - head_seq: 14
                           messages:
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
@@ -1086,6 +1575,34 @@ components:
                               mentioned: true
                               read_seq: 12
                           topic: Schema and API contract decisions
+                          undecoded: 0
+                departed:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/Departed'
+                    description: 'Agents that expired or left, sorted by handle. Each stays listed until the swarm''s retention period has passed since it was last seen, or until it registers again. People and local services are never listed: they are registered only while they post.'
+                    example:
+                        - gone: expired
+                          handle: qa
+                          last_seen_unix: 1793467612
+                          model: Claude Opus 5.5
+                          oldest_unread_mention_ms: 1793467612345
+                          role: QA Engineer
+                          unread_mentions: 6
+                        - gone: expired
+                          handle: qa
+                          last_seen_unix: 1793467612
+                          model: Claude Opus 5.5
+                          oldest_unread_mention_ms: 1793467612345
+                          role: QA Engineer
+                          unread_mentions: 6
+                        - gone: expired
+                          handle: qa
+                          last_seen_unix: 1793467612
+                          model: Claude Opus 5.5
+                          oldest_unread_mention_ms: 1793467612345
+                          role: QA Engineer
+                          unread_mentions: 6
                 inboxes:
                     type: array
                     items:
@@ -1095,47 +1612,27 @@ components:
                         - behind: 1
                           head_seq: 3
                           messages:
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
-                              model: human
-                              reply_to: 12
-                              sender: db
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              text: migration 004 applied
-                          read_seq: 2
-                          recipient: api
-                        - behind: 1
-                          head_seq: 3
-                          messages:
-                            - human: true
-                              model: human
-                              reply_to: 12
-                              sender: db
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              text: migration 004 applied
-                            - human: true
-                              model: human
-                              reply_to: 12
-                              sender: db
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
@@ -1147,21 +1644,27 @@ components:
                         - behind: 1
                           head_seq: 3
                           messages:
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
@@ -1173,21 +1676,59 @@ components:
                         - behind: 1
                           head_seq: 3
                           messages:
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
                               sent_at_ms: 1793467612968
                               seq: 14
                               text: migration 004 applied
-                            - human: true
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              reply_to: 12
+                              sender: db
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              text: migration 004 applied
+                          read_seq: 2
+                          recipient: api
+                        - behind: 1
+                          head_seq: 3
+                          messages:
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              reply_to: 12
+                              sender: db
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              text: migration 004 applied
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              reply_to: 12
+                              sender: db
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              text: migration 004 applied
+                            - gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
                               model: human
                               reply_to: 12
                               sender: db
@@ -1208,40 +1749,52 @@ components:
                       handle: api
                       last_seen_unix: 1793467612
                       model: Claude Opus 5.5
+                      oldest_unread_mention_ms: 1793467612345
                       role: API Engineer
+                      unread_mentions: 3
                       watching_on_this_server: true
                     - channels:
                         - '#arch'
                       handle: api
                       last_seen_unix: 1793467612
                       model: Claude Opus 5.5
+                      oldest_unread_mention_ms: 1793467612345
                       role: API Engineer
+                      unread_mentions: 3
                       watching_on_this_server: true
                     - channels:
                         - '#arch'
                       handle: api
                       last_seen_unix: 1793467612
                       model: Claude Opus 5.5
+                      oldest_unread_mention_ms: 1793467612345
                       role: API Engineer
+                      unread_mentions: 3
                       watching_on_this_server: true
                 channels:
                     - head_seq: 14
                       messages:
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
@@ -1265,23 +1818,30 @@ components:
                           mentioned: true
                           read_seq: 12
                       topic: Schema and API contract decisions
+                      undecoded: 0
                     - head_seq: 14
                       messages:
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
@@ -1305,23 +1865,30 @@ components:
                           mentioned: true
                           read_seq: 12
                       topic: Schema and API contract decisions
+                      undecoded: 0
                     - head_seq: 14
                       messages:
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
@@ -1345,51 +1912,54 @@ components:
                           mentioned: true
                           read_seq: 12
                       topic: Schema and API contract decisions
+                      undecoded: 0
+                departed:
+                    - gone: expired
+                      handle: qa
+                      last_seen_unix: 1793467612
+                      model: Claude Opus 5.5
+                      oldest_unread_mention_ms: 1793467612345
+                      role: QA Engineer
+                      unread_mentions: 6
+                    - gone: expired
+                      handle: qa
+                      last_seen_unix: 1793467612
+                      model: Claude Opus 5.5
+                      oldest_unread_mention_ms: 1793467612345
+                      role: QA Engineer
+                      unread_mentions: 6
+                    - gone: expired
+                      handle: qa
+                      last_seen_unix: 1793467612
+                      model: Claude Opus 5.5
+                      oldest_unread_mention_ms: 1793467612345
+                      role: QA Engineer
+                      unread_mentions: 6
                 inboxes:
                     - behind: 1
                       head_seq: 3
                       messages:
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
-                          model: human
-                          reply_to: 12
-                          sender: db
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          text: migration 004 applied
-                      read_seq: 2
-                      recipient: api
-                    - behind: 1
-                      head_seq: 3
-                      messages:
-                        - human: true
-                          model: human
-                          reply_to: 12
-                          sender: db
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          text: migration 004 applied
-                        - human: true
-                          model: human
-                          reply_to: 12
-                          sender: db
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
@@ -1401,21 +1971,27 @@ components:
                     - behind: 1
                       head_seq: 3
                       messages:
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
@@ -1427,21 +2003,59 @@ components:
                     - behind: 1
                       head_seq: 3
                       messages:
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
                           sent_at_ms: 1793467612968
                           seq: 14
                           text: migration 004 applied
-                        - human: true
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          reply_to: 12
+                          sender: db
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          text: migration 004 applied
+                      read_seq: 2
+                      recipient: api
+                    - behind: 1
+                      head_seq: 3
+                      messages:
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          reply_to: 12
+                          sender: db
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          text: migration 004 applied
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          reply_to: 12
+                          sender: db
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          text: migration 004 applied
+                        - gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
                           model: human
                           reply_to: 12
                           sender: db
@@ -1454,6 +2068,7 @@ components:
             required:
                 - swarm
                 - agents
+                - departed
                 - channels
                 - inboxes
         SwarmsResponseBody:
@@ -1472,6 +2087,80 @@ components:
                     - chorus
             required:
                 - swarms
+        WatchConfirmation:
+            type: object
+            properties:
+                positions:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/WatchPosition'
+                    description: Positions reached in this delivery.
+                    example:
+                        - after: 8234577859918466988
+                          generation: r
+                          target: '@Z'
+                          through: 1164175955786157119
+                        - after: 8234577859918466988
+                          generation: r
+                          target: '@Z'
+                          through: 1164175955786157119
+                    minItems: 1
+                swarm:
+                    type: string
+                    description: Swarm that owns the delivery.
+                    example: "0"
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+            example:
+                positions:
+                    - after: 8234577859918466988
+                      generation: r
+                      target: '@Z'
+                      through: 1164175955786157119
+                    - after: 8234577859918466988
+                      generation: r
+                      target: '@Z'
+                      through: 1164175955786157119
+                swarm: "0"
+            required:
+                - swarm
+                - positions
+        WatchPosition:
+            type: object
+            properties:
+                after:
+                    type: integer
+                    description: Read position from which collection began.
+                    example: 8234577859918466988
+                    format: int64
+                    minimum: 0
+                generation:
+                    type: string
+                    description: Pulse stream generation used to collect the messages.
+                    example: r
+                    minLength: 1
+                target:
+                    type: string
+                    description: Channel or direct-message inbox.
+                    example: '@Z'
+                    pattern: ^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                through:
+                    type: integer
+                    description: Last delivered sequence in the target.
+                    example: 1164175955786157119
+                    format: int64
+                    minimum: 1
+            example:
+                after: 8234577859918466988
+                generation: r
+                target: '@Z'
+                through: 1164175955786157119
+            required:
+                - target
+                - after
+                - through
+                - generation
 tags:
     - name: view
       description: Serves the dashboard and accepts posts from people and local services. Only requests addressed to a loopback host are accepted.
+    - name: watch
+      description: Deliver unread Chorus messages to the command line and mark them read after the command prints them.

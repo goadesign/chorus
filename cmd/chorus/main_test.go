@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,16 +18,54 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/goadesign/chorus/chorus"
+	"github.com/goadesign/chorus/chorus/hcdriver"
 	genchorus "github.com/goadesign/chorus/gen/chorus"
 	"github.com/goadesign/chorus/skills"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// stalledTerminalLabels accepts a label request and waits without answering.
+type stalledTerminalLabels struct {
+	hcdriver.LabelClient
+}
+
+// TestCheckDeparturesRepeatsUntilStopped verifies the server's timer for
+// announcing members that dropped out: it calls the check again and again, and
+// returns once its context ends.
+func TestCheckDeparturesRepeatsUntilStopped(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	calls := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		checkDepartures(ctx, time.Millisecond, func(ctx context.Context) {
+			select {
+			case calls <- struct{}{}:
+			case <-ctx.Done():
+			}
+		})
+	}()
+	for range 2 {
+		select {
+		case <-calls:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the check was not called again")
+		}
+	}
+	stop()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the timer kept running after its context ended")
+	}
+}
 
 // TestLoopbackPort verifies detection of loopback host:port addresses.
 func TestLoopbackPort(t *testing.T) {
@@ -414,6 +453,7 @@ func TestBuildServeArgs(t *testing.T) {
 func TestRunWatch(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("HC_TERMINAL_ID", "")
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("allocate free port: %v", err)
@@ -431,7 +471,8 @@ func TestRunWatch(t *testing.T) {
 		t.Fatalf("connectOrStartRedis: %v", err)
 	}
 
-	svc, err := chorus.New(rdb)
+	bindings := hcdriver.NewBindings(stalledTerminalLabels{}, "zsh", func(int) bool { return true })
+	svc, err := chorus.New(rdb, chorus.WithTerminalBindings(bindings))
 	if err != nil {
 		t.Fatalf("chorus.New: %v", err)
 	}
@@ -470,6 +511,30 @@ func TestRunWatch(t *testing.T) {
 	}, &typoOut)
 	if typoErr == nil || !strings.Contains(typoErr.Error(), `unknown agent "api-typo"`) || !strings.Contains(typoErr.Error(), "@api") {
 		t.Fatalf("expected unregistered agent error listing @api, got: %v", typoErr)
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "invalid filter", args: []string{"api", "-from", "auth"}, want: "from"},
+		{name: "invalid handle", args: []string{"bad.handle"}, want: "agent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var collectCalls atomic.Int32
+			handler := chorus.NewHTTPHandler(svc)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				collectCalls.Add(1)
+				handler.ServeHTTP(w, req)
+			}))
+			defer server.Close()
+			base, err := url.Parse(server.URL)
+			require.NoError(t, err)
+			err = runWatch(append(tc.args, "-addr", base.Host, "-wait", "450ms"), io.Discard)
+			require.ErrorContains(t, err, tc.want)
+			assert.NotContains(t, err.Error(), "invalid response code")
+			assert.EqualValues(t, 1, collectCalls.Load(), "a refused request is not retried")
+		})
 	}
 
 	// 1. Instant hook check (-wait 0s) with no unread messages must write 0 bytes.
@@ -546,6 +611,138 @@ func TestRunWatch(t *testing.T) {
 		t.Fatalf("formatWatchRearmCommand(defaultWatchWait) = %q, want %q", rearm, "chorus watch api")
 	}
 
+	t.Run("failed stdout preserves unread messages", func(t *testing.T) {
+		_, err := svc.Send(ctx, &genchorus.SendPayload{
+			Agent: "db",
+			To:    "#auth",
+			Text:  "@api the review is ready",
+		})
+		require.NoError(t, err)
+
+		readOnly, err := os.Open(os.DevNull)
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, readOnly.Close()) })
+
+		args := []string{"api", "-addr", parsedURL.Host, "-wait", "0s"}
+		require.ErrorContains(t, runWatch(args, readOnly), "write watch output")
+
+		var retryOut bytes.Buffer
+		require.NoError(t, runWatch(args, &retryOut))
+		assert.Equal(t, "#auth#3 @db: @api the review is ready\n", retryOut.String())
+
+		var caughtUp bytes.Buffer
+		require.NoError(t, runWatch(args, &caughtUp))
+		assert.Empty(t, caughtUp.String())
+	})
+
+	t.Run("interrupted_response_preserves_unread_messages", func(t *testing.T) {
+		const channel = "#retry"
+		for _, agent := range []string{"api", "db"} {
+			_, err := svc.Join(ctx, &genchorus.JoinPayload{
+				Agent: agent, Swarm: "default", Channels: []string{channel}, Model: "test-model",
+			})
+			require.NoError(t, err)
+		}
+		_, err := svc.Send(ctx, &genchorus.SendPayload{
+			Agent: "db",
+			To:    channel,
+			Text:  "@api the review is ready",
+		})
+		require.NoError(t, err)
+
+		handler := chorus.NewHTTPHandler(svc)
+		reply := make(chan string, 1)
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, req)
+			reply <- response.Body.String()
+			panic(http.ErrAbortHandler)
+		}))
+		defer proxy.Close()
+		proxyURL, err := url.Parse(proxy.URL)
+		require.NoError(t, err)
+		args := []string{"api", "-from", channel, "-wait", "0s"}
+
+		var interrupted bytes.Buffer
+		require.Error(t, runWatch(append(args, "-addr", proxyURL.Host), &interrupted))
+		assert.Empty(t, interrupted.String())
+		select {
+		case response := <-reply:
+			require.Contains(t, response, "@api the review is ready")
+		default:
+			t.Fatal("watch request did not reach the server")
+		}
+
+		var retryOut bytes.Buffer
+		retryArgs := append(args, "-addr", parsedURL.Host)
+		require.NoError(t, runWatch(retryArgs, &retryOut))
+		assert.Equal(t, "#retry#1 @db: @api the review is ready\n", retryOut.String())
+
+		var caughtUp bytes.Buffer
+		require.NoError(t, runWatch(retryArgs, &caughtUp))
+		assert.Empty(t, caughtUp.String())
+	})
+
+	t.Run("lost_confirmation_response_retries_without_reprinting", func(t *testing.T) {
+		const channel = "#confirm"
+		for _, agent := range []string{"api", "db"} {
+			_, err := svc.Join(ctx, &genchorus.JoinPayload{
+				Agent: agent, Swarm: "default", Channels: []string{channel}, Model: "test-model",
+			})
+			require.NoError(t, err)
+		}
+		_, err := svc.Send(ctx, &genchorus.SendPayload{
+			Agent: "db", To: channel, Text: "@api the check passed",
+		})
+		require.NoError(t, err)
+
+		handler := chorus.NewHTTPHandler(svc)
+		var calls atomic.Int32
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path == "/watch/confirm" && calls.Add(1) == 1 {
+				handler.ServeHTTP(httptest.NewRecorder(), req)
+				panic(http.ErrAbortHandler)
+			}
+			handler.ServeHTTP(w, req)
+		}))
+		defer proxy.Close()
+		proxyURL, err := url.Parse(proxy.URL)
+		require.NoError(t, err)
+
+		var output bytes.Buffer
+		args := []string{"api", "-addr", proxyURL.Host, "-from", channel, "-wait", "0s"}
+		require.NoError(t, runWatch(args, &output))
+		assert.Equal(t, "#confirm#1 @db: @api the check passed\n", output.String())
+		assert.EqualValues(t, 2, calls.Load())
+	})
+
+	t.Run("old_daemon_returns_upgrade_error", func(t *testing.T) {
+		oldDaemon := httptest.NewServer(http.NotFoundHandler())
+		defer oldDaemon.Close()
+		oldURL, err := url.Parse(oldDaemon.URL)
+		require.NoError(t, err)
+		var output bytes.Buffer
+		err = runWatch([]string{"api", "-addr", oldURL.Host, "-wait", "0s"}, &output)
+		require.ErrorIs(t, err, errWatchUnsupported)
+		assert.ErrorContains(t, err, "requires a matching Chorus server version")
+		assert.Empty(t, output.String())
+	})
+	t.Run("a stuck terminal service does not block watch", func(t *testing.T) {
+		const channel = "#stalled-terminal"
+		for _, agent := range []string{"api", "db"} {
+			_, err := svc.Join(ctx, &genchorus.JoinPayload{
+				Agent: agent, Swarm: "default", Channels: []string{channel}, Model: "test-model",
+			})
+			require.NoError(t, err)
+		}
+		_, err := svc.Send(ctx, &genchorus.SendPayload{Agent: "db", To: channel, Text: "@api review complete"})
+		require.NoError(t, err)
+		t.Setenv("HC_TERMINAL_ID", "t9")
+		var out bytes.Buffer
+		require.NoError(t, runWatch([]string{"api", "-addr", parsedURL.Host, "-from", channel, "-wait", "0s"}, &out))
+		assert.Equal(t, "#stalled-terminal#1 @db: @api review complete\n", out.String())
+	})
+
 	// 3. When the server is unreachable and stays down, runWatch must fail
 	// bounded by watchReconnectWindow (or -wait when shorter) rather than hanging.
 	lnDead, err := net.Listen("tcp", "127.0.0.1:0")
@@ -567,6 +764,12 @@ func TestRunWatch(t *testing.T) {
 	if elapsed := time.Since(deadStart); elapsed < 200*time.Millisecond || elapsed > 2*time.Second {
 		t.Fatalf("expected unreachable runWatch to retry briefly and fail within 450ms..2s, took %v", elapsed)
 	}
+}
+
+// Terminal accepts the request but never answers before the caller gives up.
+func (stalledTerminalLabels) Terminal(ctx context.Context, _ string) (hcdriver.Terminal, bool, error) {
+	<-ctx.Done()
+	return hcdriver.Terminal{}, false, ctx.Err()
 }
 
 // TestRedisHandover verifies the fixed handover behavior:
@@ -640,7 +843,9 @@ func TestRedisHandover(t *testing.T) {
 	longPollDone := make(chan error, 1)
 	go func() {
 		close(longPollStarted)
-		_, readErr := callWatchRead(context.Background(), baseA, "lead", "", 10, 10, false)
+		_, readErr := callMCPTool(context.Background(), baseA, "read", map[string]any{
+			"agent": "lead", "wait_sec": 10, "limit": 10,
+		}, 20*time.Second)
 		longPollDone <- readErr
 	}()
 
@@ -744,7 +949,9 @@ func TestRedisHandover(t *testing.T) {
 		t.Fatalf("expected Server B directory to contain @lead, got: %q", whoBranch.Text)
 	}
 
-	if _, err := callWatchRead(context.Background(), baseB, "lead", "", 0, 10, false); err != nil {
+	if _, err := callMCPTool(context.Background(), baseB, "read", map[string]any{
+		"agent": "lead", "limit": 10,
+	}, 10*time.Second); err != nil {
 		t.Fatalf("Server B read tool call failed: %v", err)
 	}
 

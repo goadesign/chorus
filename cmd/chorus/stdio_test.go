@@ -73,10 +73,17 @@ func TestRunStdioRelaysHTTPAndEmbedded(t *testing.T) {
 
 	// 1. Relay mode against a running Chorus HTTP server.
 	t.Run("relay to running server", func(t *testing.T) {
+		t.Setenv("HC_TERMINAL_ID", "t17b")
 		svc, err := chorus.New(rdb)
 		require.NoError(t, err)
 		defer func() { _ = svc.Close() }()
-		srv := httptest.NewServer(chorus.NewHTTPHandler(svc))
+		handler := chorus.NewHTTPHandler(svc)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path == "/mcp" {
+				assert.Equal(t, "t17b", req.Header.Get(chorus.TerminalHeader))
+			}
+			handler.ServeHTTP(w, req)
+		}))
 		defer srv.Close()
 
 		input := strings.Join([]string{

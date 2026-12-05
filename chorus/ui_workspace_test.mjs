@@ -99,7 +99,7 @@ function nodeText(node) {
 
 // createWorkspaceHarness boots marked.umd.js, stream.js, and app.js inside an
 // isolated vm context with deterministic fetch/long-poll control.
-function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], handle = '', hash = '', conflictSender = '', reducedMotion = false, initialStorage = [] } = {}) {
+function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], handle = '', hash = '', conflictSender = '', reducedMotion = false, initialStorage = [], now = null } = {}) {
   let currentView = initialView;
   let currentEtag = '"v1"';
   const posted = [];
@@ -539,6 +539,13 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     clearTimeout,
   };
   context.globalThis = context;
+  // A test that moves time forward passes now: the dashboard's Date.now()
+  // then follows it. Without it the scripts read the real clock.
+  if (now) {
+    context.Date = class extends Date {
+      static now() { return now(); }
+    };
+  }
   vm.runInNewContext(markedSource, context);
   vm.runInNewContext(streamSource, context);
   vm.runInNewContext(appSource, context);
@@ -572,6 +579,13 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
         await cb(ev);
       }
       return ev;
+    },
+    // answerUnchanged ends every pending long-poll the way the server does
+    // when its wait runs out with nothing new: 304 and no body.
+    answerUnchanged() {
+      for (const resolve of pendingLongPolls.splice(0)) {
+        resolve({ ok: false, status: 304, headers: { get: () => null } });
+      }
     },
     pushLiveView(nextView, nextEtag = `"v-${Date.now()}"`) {
       currentView = nextView;
@@ -2011,4 +2025,268 @@ test('Timeline and Plan toggles execute in O(1) without rebuilding stream rows, 
   assert.equal(rowsAfter241.length, 241);
   assert.ok(rowsAfter241[0] === rowsBefore[0], 'live append must preserve existing row #1 node');
   assert.ok(rowsAfter241[239] === rowsBefore[239], 'live append must preserve existing row #240 node');
+});
+
+test('a member that expired or left shows as one quiet line in the stream and stays out of the discussion map', async () => {
+  const lastSeenUnix = Math.floor(Date.now() / 1000) - 8 * 60;
+  const initialView = {
+    swarm: 'passkey-rollout',
+    agents: [
+      { handle: 'lead', model: 'claude-sonnet-4-6', channels: ['#passkeys'], last_seen_unix: lastSeenUnix + 480, watching_on_this_server: true },
+      { handle: 'qa', model: 'gpt-5.4', channels: ['#passkeys'], last_seen_unix: lastSeenUnix + 480, watching_on_this_server: true },
+    ],
+    channels: [{
+      name: '#passkeys',
+      head_seq: 5,
+      positions: [],
+      messages: [
+        { seq: 1, sender: 'lead', sent_at_ms: 1000, text: 'Who owns the store?' },
+        { seq: 2, sender: 'api', model: 'gpt-5.4', sent_at_ms: 2000, text: 'I do.' },
+        { seq: 3, sender: 'api', model: 'gpt-5.4', sent_at_ms: 3000, text: 'api expired', gone: 'expired', last_seen_unix: lastSeenUnix },
+        { seq: 4, sender: 'db', model: 'gpt-5.4', sent_at_ms: 4000, text: 'db left #passkeys', gone: 'left', last_seen_unix: lastSeenUnix },
+        { seq: 5, sender: 'qa', sent_at_ms: 5000, reply_to: 3, text: 'I can take the store.' },
+      ],
+    }],
+    inboxes: [],
+  };
+
+  const h = createWorkspaceHarness({ initialView });
+  await h.flush();
+
+  const rows = h.byId.get('message-stream').querySelectorAll('article.message-row');
+  assert.equal(rows.length, 5);
+  assert.ok(rows[0].querySelector('.agent-avatar'), 'an ordinary message row has an avatar');
+  assert.equal(rows[2].classList.contains('is-departure-event'), true);
+  assert.equal(rows[2].querySelector('.plan-event-author')?.textContent, '@api');
+  assert.equal(rows[2].querySelector('.plan-event-summary')?.textContent, 'expired · last seen 8m ago');
+  assert.equal(rows[3].querySelector('.plan-event-author')?.textContent, '@db');
+  assert.equal(rows[3].querySelector('.plan-event-summary')?.textContent, 'left #passkeys');
+  for (const row of [rows[2], rows[3]]) {
+    assert.equal(row.querySelector('.agent-avatar'), null, 'the member did not write the line');
+    assert.equal(row.querySelector('.message-actions'), null, 'there is nobody to reply to');
+  }
+
+  // A reply to the line quotes what happened, without repeating the handle.
+  assert.equal(rows[4].querySelector('.parent-quote-sender')?.textContent, '@api');
+  assert.equal(rows[4].querySelector('.message-parent-excerpt')?.textContent, 'expired · last seen 8m ago');
+
+  // The map draws the three messages people and agents wrote, and no lane for
+  // @db, whose only trace in the channel is the line about its leaving.
+  const mapEl = h.byId.get('discussion-map');
+  assert.equal(mapEl.querySelectorAll('.map-dot').length, 3);
+  assert.equal(mapEl.querySelector('[data-focus-key="map-dot:#passkeys:3"]'), null);
+  assert.equal(mapEl.querySelectorAll('.map-lane-actor').length, 3);
+});
+
+test('waiting for an answer continues past the line about another member leaving and ends on a real reply', async () => {
+  const initialView = {
+    swarm: 'passkey-rollout',
+    agents: [
+      { handle: 'codex', model: 'gpt-5.4', channels: ['#passkeys'], last_seen_unix: 100, watching_on_this_server: true },
+      { handle: 'ops', model: 'gpt-5.4', channels: ['#passkeys'], last_seen_unix: 100, watching_on_this_server: true },
+    ],
+    channels: [{
+      name: '#passkeys',
+      head_seq: 1,
+      positions: [
+        { handle: 'codex', read_seq: 1, behind: 0, mentioned: false },
+        { handle: 'ops', read_seq: 1, behind: 0, mentioned: false },
+      ],
+      pin: null,
+      messages: [{ seq: 1, sender: 'codex', sent_at_ms: 1000, text: '@you Ready for instructions?' }],
+    }],
+    inboxes: [],
+  };
+
+  const h = createWorkspaceHarness({ initialView });
+  await h.flush();
+  const textarea = h.byId.get('send-text');
+  textarea.value = '@codex keep the existing session cookie.';
+  await textarea.dispatch('input');
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  await h.flush();
+  const streamEl = h.byId.get('message-stream');
+  assert.match(streamEl.querySelector('.waiting-row')?.textContent || '', /Waiting for @codex/);
+
+  // @ops leaves the channel before @codex answers: the person is still waiting.
+  const leftView = structuredClone(initialView);
+  const sentSeq = leftView.channels[0].messages.at(-1).seq;
+  leftView.channels[0].messages.push({
+    seq: sentSeq + 1, sender: 'ops', model: 'gpt-5.4', sent_at_ms: Date.now(),
+    text: 'ops left #passkeys', gone: 'left', last_seen_unix: Math.floor(Date.now() / 1000),
+  });
+  h.pushLiveView(leftView, '"v-left"');
+  await h.flush();
+  assert.equal(streamEl.querySelector('.is-departure-event .plan-event-summary')?.textContent, 'left #passkeys');
+  assert.match(streamEl.querySelector('.waiting-row')?.textContent || '', /Waiting for @codex/);
+
+  const repliedView = structuredClone(leftView);
+  repliedView.channels[0].messages.push({ seq: sentSeq + 2, sender: 'codex', sent_at_ms: Date.now(), text: 'Keeping it.' });
+  h.pushLiveView(repliedView, '"v-replied"');
+  await h.flush();
+  assert.equal(streamEl.querySelector('.waiting-row'), null);
+});
+
+test('the roster shows what a member has not read in place of its role, lists agents that expired or left after the present ones, and the card says what present means', async () => {
+  const now = Date.now();
+  const nowUnix = Math.floor(now / 1000);
+  const initialView = {
+    swarm: 'passkey-rollout',
+    agents: [
+      {
+        handle: 'api', role: 'API Engineer', model: 'gpt-5.4', channels: ['#passkeys'], last_seen_unix: nowUnix - 180,
+        watching_on_this_server: false, unread_mentions: 1, oldest_unread_mention_ms: now - 14 * 60000,
+      },
+      {
+        handle: 'db', role: 'Database Specialist', model: 'gpt-5.4', channels: ['#passkeys'], last_seen_unix: nowUnix,
+        watching_on_this_server: true, unread_mentions: 3, oldest_unread_mention_ms: now - 2 * 3600000,
+      },
+      {
+        handle: 'lead', role: 'Tech Lead', model: 'claude-sonnet-4-6', channels: ['#passkeys'], last_seen_unix: nowUnix,
+        watching_on_this_server: true, unread_mentions: 0,
+      },
+    ],
+    // The server sorts by handle; the roster puts the most recent departure first.
+    departed: [
+      {
+        handle: 'aux', gone: 'expired', last_seen_unix: nowUnix - 8 * 3600, role: 'QA Engineer', model: 'gpt-5.4',
+        unread_mentions: 6, oldest_unread_mention_ms: now - 7 * 3600000,
+      },
+      { handle: 'ops', gone: 'left', last_seen_unix: nowUnix - 22 * 60, unread_mentions: 0 },
+    ],
+    channels: [{
+      name: '#passkeys',
+      head_seq: 1,
+      positions: [],
+      messages: [{ seq: 1, sender: 'lead', sent_at_ms: 1000, text: 'Who owns the store?' }],
+    }],
+    inboxes: [],
+  };
+
+  let elapsed = 0;
+  const h = createWorkspaceHarness({ initialView, now: () => now + elapsed });
+  await h.flush();
+
+  const teamRows = () => [...h.byId.get('team-list').querySelectorAll('.team-item')];
+  const rows = teamRows();
+  const lines = (row) => [...row.querySelectorAll('.team-role')].map((node) => node.textContent);
+  const status = (row) => row.querySelector('.team-status').getAttribute('title');
+  assert.deepEqual(rows.map((row) => row.querySelector('.team-handle').textContent), ['@api', '@db', '@lead', '@ops', '@aux']);
+  assert.deepEqual(rows.map((row) => row.classList.contains('is-departed')), [false, false, false, true, true]);
+  // A row has one short line; its title and the card give the full sentence.
+  assert.deepEqual(lines(rows[0]), ['1 unread mention · 14m']);
+  assert.deepEqual(lines(rows[1]), ['3 unread mentions · 2h']);
+  assert.equal(rows[1].querySelector('.team-role').getAttribute('title'), '3 unread mentions · oldest 2h ago');
+  assert.deepEqual(lines(rows[2]), ['Tech Lead']);
+  assert.deepEqual(lines(rows[3]), ['left · last seen 22m ago']);
+  assert.deepEqual(lines(rows[4]), ['expired · last seen 8h ago', '6 unread mentions · 7h']);
+  assert.equal(status(rows[0]), 'Present · registered and reachable');
+  assert.equal(status(rows[1]), 'Present · listening for messages');
+  assert.equal(status(rows[3]), 'Not present (left)');
+
+  // The card of a present agent that is not listening says what present
+  // means, and what the agent has not read.
+  const details = h.byId.get('agent-details');
+  const facts = () => {
+    const terms = [...details.querySelectorAll('dt')].map((node) => node.textContent);
+    const values = [...details.querySelectorAll('dd')].map((node) => node.textContent);
+    return Object.fromEntries(terms.map((term, i) => [term, values[i]]));
+  };
+  await h.byId.get('team-list').querySelector('[data-focus-key="team:api"]').click();
+  assert.equal(facts().Status, 'Present · registered and reachable · last seen 3m ago');
+  assert.equal(facts()['Not read'], '1 unread mention · 14m ago');
+  await h.byId.get('team-list').querySelector('[data-focus-key="team:lead"]').click();
+  assert.equal(facts().Status, 'Present · listening for messages');
+  assert.equal('Not read' in facts(), false);
+
+  // The card of a departed agent keeps its role and model.
+  await h.byId.get('team-list').querySelector('[data-focus-key="team:aux"]').click();
+  assert.equal(facts().Status, 'Not present (expired) · last seen 8h ago');
+  assert.equal(facts()['Not read'], '6 unread mentions · oldest 7h ago');
+  assert.equal(facts().Model, 'gpt-5.4');
+  assert.equal(details.querySelector('.agent-role')?.textContent, 'QA Engineer');
+  await h.byId.get('team-list').querySelector('[data-focus-key="team:ops"]').click();
+  assert.equal(facts().Status, 'Not present (left) · last seen 22m ago');
+
+  // A quiet swarm sends nothing new, and the ages still move on: each poll
+  // that ends unchanged redraws them.
+  elapsed = 60000;
+  h.answerUnchanged();
+  await h.flush();
+  assert.deepEqual(lines(teamRows()[0]), ['1 unread mention · 15m']);
+  assert.deepEqual(lines(teamRows()[3]), ['left · last seen 23m ago']);
+  assert.equal(facts().Status, 'Not present (left) · last seen 23m ago', 'the open card follows');
+});
+
+test('a channel whose history holds stored messages that could not be decoded says so in one quiet line above the oldest message', async () => {
+  const viewWith = (undecoded, headSeq) => ({
+    swarm: 'passkey-rollout',
+    agents: [
+      { handle: 'lead', model: 'claude-sonnet-4-6', channels: ['#passkeys'], last_seen_unix: 100, watching_on_this_server: true },
+    ],
+    channels: [{
+      name: '#passkeys',
+      head_seq: headSeq,
+      positions: [],
+      undecoded,
+      messages: [
+        { seq: 1, sender: 'lead', sent_at_ms: 1000, text: 'Who owns the store?' },
+        { seq: 2, sender: 'api', sent_at_ms: 2000, text: 'I do.' },
+        { seq: 3, sender: 'lead', sent_at_ms: 3000, text: 'Thanks.' },
+      ].slice(0, headSeq),
+    }],
+    inboxes: [{
+      recipient: 'lead',
+      head_seq: 1,
+      read_seq: 0,
+      behind: 1,
+      messages: [{ seq: 1, sender: 'api', sent_at_ms: 1500, text: 'Ping.' }],
+    }],
+  });
+
+  const h = createWorkspaceHarness({ initialView: viewWith(1, 2) });
+  await h.flush();
+  const streamEl = h.byId.get('message-stream');
+
+  // The line belongs to the channel: a direct conversation does not show it.
+  h.window.ChorusUI.actions.selectTarget({ kind: 'dm', pairKey: 'api↔lead', a: 'api', b: 'lead' });
+  await h.flush();
+  assert.equal(streamEl.querySelectorAll('article.message-row').length, 1);
+  assert.equal(streamEl.querySelector('.stream-note'), null);
+  h.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#passkeys' });
+  await h.flush();
+
+  const note = streamEl.children[0];
+  assert.equal(note.className, 'stream-note');
+  assert.equal(note.textContent, '1 message could not be shown');
+  assert.equal(note.title, 'Chorus skipped 1 stored entry it could not decode; the rest of the conversation is unaffected.');
+  assert.equal(streamEl.querySelectorAll('article.message-row').length, 2, 'every message that could be decoded is still shown');
+
+  // A new message keeps the same line in place; only the number changing rebuilds it.
+  h.pushLiveView(viewWith(1, 3), '"one-more-message"');
+  await h.flush();
+  assert.equal(streamEl.children[0], note);
+  assert.equal(streamEl.querySelectorAll('article.message-row').length, 3);
+
+  h.pushLiveView(viewWith(3, 3), '"three-undecoded"');
+  await h.flush();
+  assert.equal(streamEl.children[0].textContent, '3 messages could not be shown');
+  assert.equal(streamEl.children[0].title, 'Chorus skipped 3 stored entries it could not decode; the rest of the conversation is unaffected.');
+
+  // Once the entries have aged out of the history the line is gone.
+  h.pushLiveView(viewWith(0, 3), '"none-undecoded"');
+  await h.flush();
+  assert.equal(streamEl.querySelector('.stream-note'), null);
+  assert.equal(streamEl.querySelectorAll('article.message-row').length, 3);
+
+  // A channel in which no stored entry could be decoded has no message to
+  // show: the line stands above the empty conversation and the person can
+  // still write there.
+  h.pushLiveView(viewWith(3, 0), '"nothing-decoded"');
+  await h.flush();
+  assert.equal(streamEl.querySelectorAll('article.message-row').length, 0);
+  assert.equal(streamEl.children[0].className, 'stream-note');
+  assert.equal(streamEl.children[0].textContent, '3 messages could not be shown');
+  assert.equal(h.byId.get('composer-dock').hidden, false);
+  assert.equal(h.byId.get('send-target').value, '#passkeys');
 });

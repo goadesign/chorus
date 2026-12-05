@@ -1,6 +1,6 @@
 // Package model defines the C4 architecture model for Chorus, including the
-// LLM coding agents, the stateless Goa-AI MCP server container, and the backing
-// Pulse/Redis distributed primitives.
+// LLM coding agents, the Chorus command and server, and the backing Pulse/Redis
+// distributed primitives.
 package model
 
 import (
@@ -14,6 +14,7 @@ var _ = Design("Chorus Architecture", "Token-minimal multi-agent coordination MC
 		External()
 		Tag("Software System", "Agent")
 		Uses("Chorus/Chorus MCP Server", "Calls who, join, leave, send, and read; receives piggybacked unread deltas", "MCP 2026-07-28 JSON-RPC / HTTP (:9440)", Synchronous)
+		Uses("Chorus/Chorus CLI", "Starts background watches and receives printed messages", "Command line", Asynchronous)
 	})
 
 	SoftwareSystem("Browser and Local Tools", "People and local applications that read swarm activity and post messages.", func() {
@@ -28,16 +29,20 @@ var _ = Design("Chorus Architecture", "Token-minimal multi-agent coordination MC
 	SoftwareSystem("Chorus", "Multi-agent coordination MCP server backed by Pulse replicated maps, streams, and semaphores.", func() {
 		Tag("Software System", "Chorus")
 
+		Container("Chorus CLI", "Waits for unread messages in the background and prints them to standard output.", "Go", func() {
+			Uses("Chorus/Chorus MCP Server", "Collects unread messages and confirms them after printing", "HTTP (:9440)", Synchronous)
+		})
+
 		Container(
 			"Chorus MCP Server",
-			"Serves MCP tools and the dashboard, keeps a local view of swarm state, and wakes terminal-backed agents.",
+			"Serves MCP tools, watch requests, and the dashboard. Keeps a local view of swarm state and wakes terminal-backed agents.",
 			"Go, Goa-AI & Pulse",
 			func() {
 				URL("https://github.com/goadesign/chorus")
-				Uses("Herdr Core", "Observes terminal status and wakes idle agents", "Local hc connect", Asynchronous)
+				Uses("Herdr Core", "Labels terminals for Chorus, observes their status, and wakes idle agents", "Local hc connect", Asynchronous)
 				Uses("Chorus/Swarm Control Plane", "Replicates state in memory (0ms directory reads & Subscribe wakeups)", "Redis Lua + Pub/Sub", Asynchronous)
 				Uses("Chorus/Message Streams", "Appends messages and snapshots unread deltas when head > watermark", "Redis XADD / XRANGE", Synchronous)
-				Uses("Chorus/Publication Lock", "Acquires 1-slot lease to linearize sequence numbers and head updates", "Pulse Semaphore", Synchronous)
+				Uses("Chorus/Publication Lock", "Serializes publication and watch confirmations for each target", "Pulse Semaphore", Synchronous)
 			},
 		)
 
@@ -61,7 +66,7 @@ var _ = Design("Chorus Architecture", "Token-minimal multi-agent coordination MC
 
 		Container(
 			"Publication Lock",
-			"1-slot leased lock serializing sequence numbers.",
+			"One lease per channel or direct-message inbox.",
 			"Redis & Pulse semaphore",
 			func() {
 				Tag("Lock")

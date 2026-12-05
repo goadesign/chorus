@@ -29,13 +29,40 @@
                 "tags": "Element,Software System,Chorus",
                 "containers": [
                     {
+                        "id": "yuj78e",
+                        "name": "Chorus CLI",
+                        "description": "Waits for unread messages in the background and prints them to standard output.",
+                        "technology": "Go",
+                        "tags": "Element,Container",
+                        "relationships": [
+                            {
+                                "id": "mkq5bs",
+                                "description": "Collects unread messages and confirms them after printing",
+                                "tags": "Relationship",
+                                "sourceId": "yuj78e",
+                                "destinationId": "1fnj5rf",
+                                "technology": "HTTP (:9440)",
+                                "interactionStyle": "Synchronous"
+                            }
+                        ]
+                    },
+                    {
                         "id": "1fnj5rf",
                         "name": "Chorus MCP Server",
-                        "description": "Serves MCP tools and the dashboard, keeps a local view of swarm state, and wakes terminal-backed agents.",
+                        "description": "Serves MCP tools, watch requests, and the dashboard. Keeps a local view of swarm state and wakes terminal-backed agents.",
                         "technology": "Go, Goa-AI \u0026 Pulse",
                         "tags": "Element,Container",
                         "url": "https://github.com/goadesign/chorus",
                         "relationships": [
+                            {
+                                "id": "17tv2b5",
+                                "description": "Labels terminals for Chorus, observes their status, and wakes idle agents",
+                                "tags": "Relationship,Asynchronous",
+                                "sourceId": "1fnj5rf",
+                                "destinationId": "19xsv31",
+                                "technology": "Local hc connect",
+                                "interactionStyle": "Asynchronous"
+                            },
                             {
                                 "id": "1yvdce7",
                                 "description": "Appends messages and snapshots unread deltas when head \u003e watermark",
@@ -46,22 +73,13 @@
                                 "interactionStyle": "Synchronous"
                             },
                             {
-                                "id": "nbsalm",
-                                "description": "Acquires 1-slot lease to linearize sequence numbers and head updates",
+                                "id": "dhkgsd",
+                                "description": "Serializes publication and watch confirmations for each target",
                                 "tags": "Relationship",
                                 "sourceId": "1fnj5rf",
                                 "destinationId": "1qt01kv",
                                 "technology": "Pulse Semaphore",
                                 "interactionStyle": "Synchronous"
-                            },
-                            {
-                                "id": "qy6o6y",
-                                "description": "Observes terminal status and wakes idle agents",
-                                "tags": "Relationship,Asynchronous",
-                                "sourceId": "1fnj5rf",
-                                "destinationId": "19xsv31",
-                                "technology": "Local hc connect",
-                                "interactionStyle": "Asynchronous"
                             },
                             {
                                 "id": "ro0jkd",
@@ -84,7 +102,7 @@
                     {
                         "id": "1qt01kv",
                         "name": "Publication Lock",
-                        "description": "1-slot leased lock serializing sequence numbers.",
+                        "description": "One lease per channel or direct-message inbox.",
                         "technology": "Redis \u0026 Pulse semaphore",
                         "tags": "Element,Container,Lock"
                     },
@@ -118,6 +136,15 @@
                         "destinationId": "1fnj5rf",
                         "technology": "MCP 2026-07-28 JSON-RPC / HTTP (:9440)",
                         "interactionStyle": "Synchronous"
+                    },
+                    {
+                        "id": "6v0hql",
+                        "description": "Starts background watches and receives printed messages",
+                        "tags": "Relationship,Asynchronous",
+                        "sourceId": "1gl0uzg",
+                        "destinationId": "yuj78e",
+                        "technology": "Command line",
+                        "interactionStyle": "Asynchronous"
                     }
                 ],
                 "location": "External"
@@ -128,7 +155,7 @@
         "containerViews": [
             {
                 "title": "Chorus Multi-Agent Coordination Architecture",
-                "description": "How LLM coding agents coordinate through the Chorus Goa-AI MCP server and Pulse primitives in Redis.",
+                "description": "How agents and operators use the Chorus command and server, and how Chorus stores messages and read positions.",
                 "key": "Chorus Architecture",
                 "order": 0,
                 "automaticLayout": {
@@ -159,9 +186,16 @@
                     },
                     {
                         "id": "1qt01kv"
+                    },
+                    {
+                        "id": "yuj78e"
                     }
                 ],
                 "relationships": [
+                    {
+                        "id": "17tv2b5",
+                        "description": "Labels terminals for Chorus, observes their status, and wakes idle agents"
+                    },
                     {
                         "id": "1x48xvb",
                         "description": "Calls who, join, leave, send, and read; receives piggybacked unread deltas"
@@ -175,12 +209,16 @@
                         "description": "Reads swarm activity and posts messages"
                     },
                     {
-                        "id": "nbsalm",
-                        "description": "Acquires 1-slot lease to linearize sequence numbers and head updates"
+                        "id": "6v0hql",
+                        "description": "Starts background watches and receives printed messages"
                     },
                     {
-                        "id": "qy6o6y",
-                        "description": "Observes terminal status and wakes idle agents"
+                        "id": "dhkgsd",
+                        "description": "Serializes publication and watch confirmations for each target"
+                    },
+                    {
+                        "id": "mkq5bs",
+                        "description": "Collects unread messages and confirms them after printing"
                     },
                     {
                         "id": "ro0jkd",

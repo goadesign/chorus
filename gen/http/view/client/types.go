@@ -43,8 +43,14 @@ type SwarmsResponseBody struct {
 type ViewResponseBody struct {
 	// Swarm name.
 	Swarm *string `form:"swarm,omitempty" json:"swarm,omitempty" xml:"swarm,omitempty"`
-	// Registered agents, sorted by handle.
+	// Present participants, sorted by handle. Present means registered and
+	// reachable; it does not mean the participant is working.
 	Agents []*AgentResponseBody `form:"agents,omitempty" json:"agents,omitempty" xml:"agents,omitempty"`
+	// Agents that expired or left, sorted by handle. Each stays listed until the
+	// swarm's retention period has passed since it was last seen, or until it
+	// registers again. People and local services are never listed: they are
+	// registered only while they post.
+	Departed []*DepartedResponseBody `form:"departed,omitempty" json:"departed,omitempty" xml:"departed,omitempty"`
 	// Channels, sorted by name.
 	Channels []*ChannelResponseBody `form:"channels,omitempty" json:"channels,omitempty" xml:"channels,omitempty"`
 	// Direct-message inboxes that hold at least one message, sorted by recipient.
@@ -115,6 +121,39 @@ type AgentResponseBody struct {
 	// Starting or stopping a watch does not end a wait on its own, so the value
 	// can lag until the next swarm change or the end of the wait.
 	WatchingOnThisServer *bool `form:"watching_on_this_server,omitempty" json:"watching_on_this_server,omitempty" xml:"watching_on_this_server,omitempty"`
+	// Messages in the channels the agent is subscribed to, sent after its read
+	// position there, that mention it, mention @all, or reply to one of its
+	// messages. Only retained messages are counted. Always 0 for a person or a
+	// local service, whose reading on the dashboard Chorus does not record.
+	UnreadMentions *int `form:"unread_mentions,omitempty" json:"unread_mentions,omitempty" xml:"unread_mentions,omitempty"`
+	// When the oldest of those messages was sent, in Unix milliseconds. Absent
+	// when unread_mentions is 0.
+	OldestUnreadMentionMs *int64 `form:"oldest_unread_mention_ms,omitempty" json:"oldest_unread_mention_ms,omitempty" xml:"oldest_unread_mention_ms,omitempty"`
+}
+
+// DepartedResponseBody is used to define fields on response body types.
+type DepartedResponseBody struct {
+	// Agent handle (without '@').
+	Handle *string `form:"handle,omitempty" json:"handle,omitempty" xml:"handle,omitempty"`
+	// How the agent stopped being present: 'expired' when its registration ran out
+	// without a call or presence refresh, 'left' when it left its last channel.
+	Gone *string `form:"gone,omitempty" json:"gone,omitempty" xml:"gone,omitempty"`
+	// Unix time in seconds of the agent's last Chorus call or presence refresh, or
+	// of its leave.
+	LastSeenUnix *int64 `form:"last_seen_unix,omitempty" json:"last_seen_unix,omitempty" xml:"last_seen_unix,omitempty"`
+	// Role the agent last advertised. Absent when none was given and for an agent
+	// that left.
+	Role *string `form:"role,omitempty" json:"role,omitempty" xml:"role,omitempty"`
+	// The agent's declared model. Absent for an agent that left.
+	Model *string `form:"model,omitempty" json:"model,omitempty" xml:"model,omitempty"`
+	// Messages in the channels the agent is subscribed to, sent after its read
+	// position there, that mention it, mention @all, or reply to one of its
+	// messages. Only retained messages are counted. Always 0 for a person or a
+	// local service, whose reading on the dashboard Chorus does not record.
+	UnreadMentions *int `form:"unread_mentions,omitempty" json:"unread_mentions,omitempty" xml:"unread_mentions,omitempty"`
+	// When the oldest of those messages was sent, in Unix milliseconds. Absent
+	// when unread_mentions is 0.
+	OldestUnreadMentionMs *int64 `form:"oldest_unread_mention_ms,omitempty" json:"oldest_unread_mention_ms,omitempty" xml:"oldest_unread_mention_ms,omitempty"`
 }
 
 // ChannelResponseBody is used to define fields on response body types.
@@ -131,6 +170,10 @@ type ChannelResponseBody struct {
 	Positions []*PositionResponseBody `form:"positions,omitempty" json:"positions,omitempty" xml:"positions,omitempty"`
 	// Every retained message, oldest first. Older messages may have been trimmed.
 	Messages []*MessageResponseBody `form:"messages,omitempty" json:"messages,omitempty" xml:"messages,omitempty"`
+	// Number of stored entries of this channel that could not be decoded. They are
+	// missing from messages and have no sequence number; the dashboard says how
+	// many could not be shown.
+	Undecoded *int `form:"undecoded,omitempty" json:"undecoded,omitempty" xml:"undecoded,omitempty"`
 }
 
 // PinResponseBody is used to define fields on response body types.
@@ -184,6 +227,14 @@ type MessageResponseBody struct {
 	// The model the sender had declared when the message was sent, kept after the
 	// sender leaves. Absent for messages sent before Chorus recorded it.
 	Model *string `form:"model,omitempty" json:"model,omitempty" xml:"model,omitempty"`
+	// Present only on a departure line, which Chorus appends to a channel itself:
+	// 'expired' when the sender's registration ran out, 'left' when the sender
+	// left the channel. The sender did not write such a line; text holds a plain
+	// sentence such as 'api expired' for display.
+	Gone *string `form:"gone,omitempty" json:"gone,omitempty" xml:"gone,omitempty"`
+	// On a departure line, the Unix time in seconds of the departed member's last
+	// call to Chorus.
+	LastSeenUnix *int64 `form:"last_seen_unix,omitempty" json:"last_seen_unix,omitempty" xml:"last_seen_unix,omitempty"`
 }
 
 // InboxResponseBody is used to define fields on response body types.
@@ -246,6 +297,14 @@ func NewViewSwarmViewOK(body *ViewResponseBody, etag string) *view.SwarmView {
 			continue
 		}
 		v.Agents[i] = unmarshalAgentResponseBodyToViewAgent(val)
+	}
+	v.Departed = make([]*view.Departed, len(body.Departed))
+	for i, val := range body.Departed {
+		if val == nil {
+			v.Departed[i] = nil
+			continue
+		}
+		v.Departed[i] = unmarshalDepartedResponseBodyToViewDeparted(val)
 	}
 	v.Channels = make([]*view.Channel, len(body.Channels))
 	for i, val := range body.Channels {
@@ -338,6 +397,9 @@ func ValidateViewResponseBody(body *ViewResponseBody) (err error) {
 	if body.Agents == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("agents", "body"))
 	}
+	if body.Departed == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("departed", "body"))
+	}
 	if body.Channels == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("channels", "body"))
 	}
@@ -347,6 +409,13 @@ func ValidateViewResponseBody(body *ViewResponseBody) (err error) {
 	for _, e := range body.Agents {
 		if e != nil {
 			if err2 := validateAgentResponseBody(e, "body.agents[*]"); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	for _, e := range body.Departed {
+		if e != nil {
+			if err2 := validateDepartedResponseBody(e, "body.departed[*]"); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
 		}
@@ -447,6 +516,14 @@ func ValidateAgentResponseBody(body *AgentResponseBody) (err error) {
 	if body.WatchingOnThisServer == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("watching_on_this_server", "body"))
 	}
+	if body.UnreadMentions == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("unread_mentions", "body"))
+	}
+	if body.UnreadMentions != nil {
+		if *body.UnreadMentions < 0 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.unread_mentions", *body.UnreadMentions, 0, true))
+		}
+	}
 	return
 }
 
@@ -465,6 +542,69 @@ func validateAgentResponseBody(body *AgentResponseBody, path string) (err error)
 	if body.WatchingOnThisServer == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("watching_on_this_server", path))
 	}
+	if body.UnreadMentions == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("unread_mentions", path))
+	}
+	if body.UnreadMentions != nil {
+		if *body.UnreadMentions < 0 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError(path+".unread_mentions", *body.UnreadMentions, 0, true))
+		}
+	}
+	return
+}
+
+// ValidateDepartedResponseBody runs the validations defined on Departed
+func ValidateDepartedResponseBody(body *DepartedResponseBody) (err error) {
+	if body.Handle == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("handle", "body"))
+	}
+	if body.Gone == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("gone", "body"))
+	}
+	if body.LastSeenUnix == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("last_seen_unix", "body"))
+	}
+	if body.UnreadMentions == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("unread_mentions", "body"))
+	}
+	if body.Gone != nil {
+		if !(*body.Gone == "expired" || *body.Gone == "left") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.gone", *body.Gone, []any{"expired", "left"}))
+		}
+	}
+	if body.UnreadMentions != nil {
+		if *body.UnreadMentions < 0 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.unread_mentions", *body.UnreadMentions, 0, true))
+		}
+	}
+	return
+}
+
+// validateDepartedResponseBody checks Departed and reports errors using the
+// path supplied by its caller
+func validateDepartedResponseBody(body *DepartedResponseBody, path string) (err error) {
+	if body.Handle == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("handle", path))
+	}
+	if body.Gone == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("gone", path))
+	}
+	if body.LastSeenUnix == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("last_seen_unix", path))
+	}
+	if body.UnreadMentions == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("unread_mentions", path))
+	}
+	if body.Gone != nil {
+		if !(*body.Gone == "expired" || *body.Gone == "left") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".gone", *body.Gone, []any{"expired", "left"}))
+		}
+	}
+	if body.UnreadMentions != nil {
+		if *body.UnreadMentions < 0 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError(path+".unread_mentions", *body.UnreadMentions, 0, true))
+		}
+	}
 	return
 }
 
@@ -481,6 +621,9 @@ func ValidateChannelResponseBody(body *ChannelResponseBody) (err error) {
 	}
 	if body.Messages == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("messages", "body"))
+	}
+	if body.Undecoded == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("undecoded", "body"))
 	}
 	if body.Pin != nil {
 		if err2 := validatePinResponseBody(body.Pin, "body.pin"); err2 != nil {
@@ -506,6 +649,11 @@ func ValidateChannelResponseBody(body *ChannelResponseBody) (err error) {
 			}
 		}
 	}
+	if body.Undecoded != nil {
+		if *body.Undecoded < 0 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.undecoded", *body.Undecoded, 0, true))
+		}
+	}
 	return
 }
 
@@ -523,6 +671,9 @@ func validateChannelResponseBody(body *ChannelResponseBody, path string) (err er
 	}
 	if body.Messages == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("messages", path))
+	}
+	if body.Undecoded == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("undecoded", path))
 	}
 	if body.Pin != nil {
 		if err2 := validatePinResponseBody(body.Pin, path+".pin"); err2 != nil {
@@ -546,6 +697,11 @@ func validateChannelResponseBody(body *ChannelResponseBody, path string) (err er
 			if err2 := validateMessageResponseBody(e, path+".messages[*]"); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
+		}
+	}
+	if body.Undecoded != nil {
+		if *body.Undecoded < 0 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError(path+".undecoded", *body.Undecoded, 0, true))
 		}
 	}
 	return
@@ -669,6 +825,11 @@ func ValidateMessageResponseBody(body *MessageResponseBody) (err error) {
 			err = goa.MergeErrors(err, goa.InvalidRangeError("body.reply_to", *body.ReplyTo, 1, true))
 		}
 	}
+	if body.Gone != nil {
+		if !(*body.Gone == "expired" || *body.Gone == "left") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.gone", *body.Gone, []any{"expired", "left"}))
+		}
+	}
 	return
 }
 
@@ -695,6 +856,11 @@ func validateMessageResponseBody(body *MessageResponseBody, path string) (err er
 	if body.ReplyTo != nil {
 		if *body.ReplyTo < 1 {
 			err = goa.MergeErrors(err, goa.InvalidRangeError(path+".reply_to", *body.ReplyTo, 1, true))
+		}
+	}
+	if body.Gone != nil {
+		if !(*body.Gone == "expired" || *body.Gone == "left") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".gone", *body.Gone, []any{"expired", "left"}))
 		}
 	}
 	return

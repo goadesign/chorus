@@ -1,0 +1,122 @@
+// This file applies local Herdr claims to the participant they accompany.
+package chorus
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"regexp"
+
+	"github.com/goadesign/chorus/chorus/hcdriver"
+	"go.opentelemetry.io/otel/trace"
+)
+
+// terminalContextKey stores the terminal address accepted by the HTTP server.
+type terminalContextKey struct{}
+
+// TerminalHeader identifies the claiming terminal on a loopback HTTP request.
+const TerminalHeader = "Chorus-Terminal"
+
+// localTerminalAddress matches the IDs Herdr puts in HC_TERMINAL_ID. Its
+// address encoder maps a positive uint32 to t, a digit from 1 to 9, and up
+// to six digits from its 30-symbol alphabet.
+var localTerminalAddress = regexp.MustCompile(`^t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}$`)
+
+// WithTerminalBindings enables Herdr label management on the running daemon.
+// Services without a driver leave terminal labels under their current owner.
+func WithTerminalBindings(bindings *hcdriver.Bindings) Option {
+	return func(s *Service) {
+		s.terminalBindings = bindings
+	}
+}
+
+// terminalRequest passes through all callers and accepts a terminal claim
+// only from the local machine.
+func terminalRequest(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		values := req.Header.Values(TerminalHeader)
+		if len(values) == 1 && localTerminalAddress.MatchString(values[0]) {
+			peer, _, err := net.SplitHostPort(req.RemoteAddr)
+			if err == nil && net.ParseIP(peer).IsLoopback() {
+				req = req.WithContext(context.WithValue(req.Context(), terminalContextKey{}, values[0]))
+			}
+		}
+		next.ServeHTTP(w, req)
+	})
+}
+
+// requestTerminal reads the accepted claim. An absent address needs no bind.
+func requestTerminal(ctx context.Context) string {
+	address, _ := ctx.Value(terminalContextKey{}).(string)
+	return address
+}
+
+// bindTerminal delegates an accepted claim to the daemon's Herdr driver. A
+// confirmed conflicting claim refuses the call. A failed attempt to talk to
+// Herdr is recorded separately so Chorus can still serve the caller. The
+// caller holds the handle lease while it changes or uses the registration.
+func (s *Service) bindTerminal(ctx context.Context, swarm, handle string) error {
+	address := requestTerminal(ctx)
+	if s.terminalBindings == nil || address == "" {
+		return nil
+	}
+	ctx, span := s.tracer.Start(ctx, "chorus.hc.bind")
+	return finishTerminalClaim(span, s.terminalBindings.Bind(ctx, address, swarm, handle))
+}
+
+// checkTerminalLeave protects the live terminal's subscription from another
+// terminal using the same handle. The caller holds the handle lease.
+func (s *Service) checkTerminalLeave(ctx context.Context, swarm, handle string) error {
+	address := requestTerminal(ctx)
+	if s.terminalBindings == nil || address == "" {
+		return nil
+	}
+	ctx, span := s.tracer.Start(ctx, "chorus.hc.check_leave")
+	return finishTerminalClaim(span, s.terminalBindings.CheckLeave(ctx, address, swarm, handle))
+}
+
+// resolveTerminalAgent uses the ordinary lookup for unclaimed requests. A
+// terminal claim holds the handle lease through validation and binding, so a
+// reader cannot put labels back after the participant has left.
+func (s *Service) resolveTerminalAgent(ctx context.Context, handle string) (*swarmHandle, error) {
+	if s.terminalBindings == nil || requestTerminal(ctx) == "" {
+		return s.resolveMCPAgentSwarm(ctx, handle)
+	}
+	ctx, release, err := acquireHandleLease(ctx, s.rdb, handle)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	sw, err := s.resolveMCPAgentSwarm(ctx, handle)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.bindTerminal(ctx, sw.name, handle); err != nil {
+		return nil, err
+	}
+	return sw, nil
+}
+
+// releaseTerminal cleans up daemon-made bindings after a final departure is
+// saved. The caller still holds the handle lease, so a rejoin has to wait for
+// the cleanup attempt. A Herdr failure cannot undo the departure.
+func (s *Service) releaseTerminal(ctx context.Context, swarm, handle string) {
+	if s.terminalBindings == nil {
+		return
+	}
+	ctx, span := s.tracer.Start(ctx, "chorus.hc.release_binding")
+	finishSpan(span, s.terminalBindings.Release(ctx, swarm, handle))
+}
+
+// finishTerminalClaim records Herdr failures on the operation span. Only a
+// confirmed claim by another terminal prevents the Chorus operation.
+func finishTerminalClaim(span trace.Span, err error) error {
+	if errors.Is(err, hcdriver.ErrHandleBound) {
+		span.End()
+		return fmt.Errorf("%w: %w", errInvalidCallerState, err)
+	}
+	finishSpan(span, err)
+	return nil
+}

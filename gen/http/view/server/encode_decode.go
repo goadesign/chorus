@@ -227,11 +227,13 @@ func EncodePostMessageError(encoder func(context.Context, http.ResponseWriter) g
 // *AgentResponseBody from a value of type *view.Agent.
 func marshalViewAgentToAgentResponseBody(v *view.Agent) *AgentResponseBody {
 	res := &AgentResponseBody{
-		Handle:               v.Handle,
-		Role:                 v.Role,
-		Model:                v.Model,
-		LastSeenUnix:         v.LastSeenUnix,
-		WatchingOnThisServer: v.WatchingOnThisServer,
+		Handle:                v.Handle,
+		Role:                  v.Role,
+		Model:                 v.Model,
+		LastSeenUnix:          v.LastSeenUnix,
+		WatchingOnThisServer:  v.WatchingOnThisServer,
+		UnreadMentions:        v.UnreadMentions,
+		OldestUnreadMentionMs: v.OldestUnreadMentionMs,
 	}
 	if v.Channels != nil {
 		res.Channels = make([]string, len(v.Channels))
@@ -245,13 +247,30 @@ func marshalViewAgentToAgentResponseBody(v *view.Agent) *AgentResponseBody {
 	return res
 }
 
+// marshalViewDepartedToDepartedResponseBody builds a value of type
+// *DepartedResponseBody from a value of type *view.Departed.
+func marshalViewDepartedToDepartedResponseBody(v *view.Departed) *DepartedResponseBody {
+	res := &DepartedResponseBody{
+		Handle:                v.Handle,
+		Gone:                  v.Gone,
+		LastSeenUnix:          v.LastSeenUnix,
+		Role:                  v.Role,
+		Model:                 v.Model,
+		UnreadMentions:        v.UnreadMentions,
+		OldestUnreadMentionMs: v.OldestUnreadMentionMs,
+	}
+
+	return res
+}
+
 // marshalViewChannelToChannelResponseBody builds a value of type
 // *ChannelResponseBody from a value of type *view.Channel.
 func marshalViewChannelToChannelResponseBody(v *view.Channel) *ChannelResponseBody {
 	res := &ChannelResponseBody{
-		Name:    v.Name,
-		Topic:   v.Topic,
-		HeadSeq: v.HeadSeq,
+		Name:      v.Name,
+		Topic:     v.Topic,
+		HeadSeq:   v.HeadSeq,
+		Undecoded: v.Undecoded,
 	}
 	if v.Pin != nil {
 		res.Pin = marshalViewPinToPinResponseBody(v.Pin)
@@ -315,13 +334,15 @@ func marshalViewPositionToPositionResponseBody(v *view.Position) *PositionRespon
 // *MessageResponseBody from a value of type *view.Message.
 func marshalViewMessageToMessageResponseBody(v *view.Message) *MessageResponseBody {
 	res := &MessageResponseBody{
-		Seq:      v.Seq,
-		Sender:   v.Sender,
-		Text:     v.Text,
-		ReplyTo:  v.ReplyTo,
-		SentAtMs: v.SentAtMs,
-		Human:    v.Human,
-		Model:    v.Model,
+		Seq:          v.Seq,
+		Sender:       v.Sender,
+		Text:         v.Text,
+		ReplyTo:      v.ReplyTo,
+		SentAtMs:     v.SentAtMs,
+		Human:        v.Human,
+		Model:        v.Model,
+		Gone:         v.Gone,
+		LastSeenUnix: v.LastSeenUnix,
 	}
 
 	return res

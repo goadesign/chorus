@@ -4,12 +4,10 @@ package chorus
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/redis/go-redis/v9"
-	"goa.design/pulse/semaphore"
 )
 
 // serviceModel identifies a local service in profiles and saved messages.
@@ -34,6 +32,16 @@ func unbindParticipant(ctx context.Context, rdb *redis.Client, handle, swarm str
 	return nil
 }
 
+// acquireHandleLease gives a caller exclusive use of handle's registration
+// across server replicas while it registers the handle, records that its
+// registration ran out, or forgets it. Use the returned context for the work
+// and defer release as soon as acquisition succeeds (see acquireLease). A
+// caller may take a channel or inbox lease while holding this one, never the
+// other way round, and never a second handle lease.
+func acquireHandleLease(ctx context.Context, rdb *redis.Client, handle string) (context.Context, func(), error) {
+	return acquireLease(ctx, rdb, "chorus:participant:"+handle)
+}
+
 // participantKind groups opaque MCP model identifiers into the agent kind.
 func participantKind(model string) string {
 	model = strings.TrimSpace(model)
@@ -53,43 +61,64 @@ func isHTTPParticipant(model string) bool {
 }
 
 // registerMCPAgent prevents the two HTTP participant kinds from being declared
-// by MCP callers, whose model identifiers are otherwise opaque.
+// through MCP and then registers agent; see registerParticipant for enter.
 func (s *Service) registerMCPAgent(
-	ctx context.Context, agent, swarm, model string, role *string,
+	ctx context.Context, agent, swarm, model string, role *string, enter func(context.Context, *swarmHandle) error,
 ) (*swarmHandle, error) {
 	if isHTTPParticipant(model) {
 		return nil, fmt.Errorf("%w: model %q is reserved for HTTP message senders", errInvalidCallerState, model)
 	}
-	return s.registerParticipant(ctx, agent, swarm, model, role)
+	return s.registerParticipant(ctx, agent, swarm, model, role, enter)
 }
 
-// registerParticipant serializes claims for a handle across server replicas.
-// An active handle retains its swarm and participant kind; a returning agent
-// may still update its model and role. The stored model also owns provenance for
-// messages later sent by the participant.
+// registerParticipant registers handle in swarm and then brings the swarm's
+// records in line with who is still registered (see swarmHandle.sweep).
+//
+// The registration runs under the handle's registration lease, which
+// serializes claims for one handle across server replicas. enter, when not
+// nil, runs right after the registration and under the same lease; join passes
+// its channel subscriptions here. A leave of the same handle holds that lease
+// too, so it runs entirely before or entirely after: it can never record as
+// left a handle that has just registered and is about to subscribe. For the
+// same reason the registration finishes, still under the lease, any earlier
+// leave of the handle that stopped partway (see swarmHandle.supersedeLeaves):
+// otherwise a later periodic check would finish that leave and record the
+// newly registered handle as left. The sweep runs after the lease is released,
+// because it takes the lease of each other handle it settles and no caller may
+// hold two.
 func (s *Service) registerParticipant(
-	ctx context.Context, handle, swarm, model string, role *string,
-) (_ *swarmHandle, err error) {
-	guard, err := semaphore.New(
-		s.rdb, "chorus:participant:"+handle, 1,
-		semaphore.WithLeaseTTL(publishLeaseTTL),
-		semaphore.WithHeartbeatInterval(publishHeartbeatInterval),
-	)
+	ctx context.Context, handle, swarm, model string, role *string, enter func(context.Context, *swarmHandle) error,
+) (*swarmHandle, error) {
+	leaseCtx, release, err := acquireHandleLease(ctx, s.rdb, handle)
 	if err != nil {
-		return nil, fmt.Errorf("create registration semaphore: %w", err)
+		return nil, err
 	}
-	lease, err := guard.Acquire(ctx)
+	sw, err := s.claimParticipant(leaseCtx, handle, swarm, model, role)
+	if err == nil && enter != nil {
+		err = enter(leaseCtx, sw)
+	}
+	if err == nil {
+		err = sw.supersedeLeaves(leaseCtx, handle, s.clock())
+	}
+	release()
 	if err != nil {
-		return nil, fmt.Errorf("acquire registration lease: %w", err)
+		return nil, err
 	}
-	defer func() {
-		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishHeartbeatInterval)
-		defer cancel()
-		if releaseErr := lease.Release(releaseCtx); releaseErr != nil {
-			err = errors.Join(err, fmt.Errorf("release registration lease: %w", releaseErr))
-		}
-	}()
+	if err := sw.sweep(ctx, s.clock()); err != nil {
+		return nil, err
+	}
+	return sw, nil
+}
 
+// claimParticipant gives handle a live registration in swarm. An active handle
+// retains its swarm and participant kind; a returning agent may still update
+// its model and role. The stored model also owns provenance for messages later
+// sent by the participant. A handle that expired or left gets a fresh
+// registration; the subscriptions and read positions the swarm kept for an
+// expired handle apply again. The caller holds the handle's registration lease.
+func (s *Service) claimParticipant(
+	ctx context.Context, handle, swarm, model string, role *string,
+) (*swarmHandle, error) {
 	sw, err := s.checkAgentSwarmAvailable(ctx, handle, swarm)
 	if err != nil {
 		return nil, err
@@ -102,20 +131,27 @@ func (s *Service) registerParticipant(
 	if live && participantKind(current) != participantKind(model) {
 		return nil, fmt.Errorf("%w: %q belongs to a different participant kind in swarm %q", errHandleInUse, handle, swarm)
 	}
+	// Check the terminal's claim before changing the participant's profile.
+	if err := s.bindTerminal(ctx, sw.name, handle); err != nil {
+		return nil, err
+	}
 	now := s.clock()
 	// A repeat post from the same local sender only refreshes presence.
 	if live && isHTTPParticipant(model) && current == model && role == nil {
 		return sw, sw.touchAgent(ctx, handle, now, false)
 	}
-	if err := sw.reapExpiredAgents(ctx, now); err != nil {
-		return nil, err
+	// A handle that returns as a different kind of participant (an agent
+	// taking a name a person last posted under, or the reverse) starts with
+	// none of the subscriptions and read positions kept for the earlier one.
+	if !live && current != "" && participantKind(current) != participantKind(model) {
+		if err := sw.dropMembership(ctx, handle); err != nil {
+			return nil, err
+		}
 	}
 	var roleText string
 	if role != nil {
 		roleText = *role
 	}
-	// Bind before making the profile live so a failed bind cannot leave an
-	// active registration that is invisible to another replica.
 	if err := s.recordAgentSwarm(ctx, handle, swarm); err != nil {
 		return nil, err
 	}

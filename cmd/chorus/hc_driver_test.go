@@ -6,6 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -13,6 +16,29 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// serveBindingProbe answers the daemon's Herdr requests for one live local
+// terminal and records what the running server asks Herdr to label.
+const serveBindingProbe = `#!/bin/sh
+IFS= read -r request || exit 1
+case "$request" in
+  *events.subscribe*)
+    printf '{"jsonrpc":"2.0","id":1,"result":{"seq":0,"terminals":[]}}\n'
+    IFS= read -r unused
+    ;;
+  *terminal.get*)
+    printf '{"jsonrpc":"2.0","id":1,"result":{"address":"t1","state":"live","pid":%s,"foreground":{"pid":%s,"argv":["agent"]}}}\n' "$CHORUS_TEST_HERDR_PID" "$CHORUS_TEST_HERDR_PID"
+    ;;
+  *terminal.list*)
+    printf '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}\n'
+    ;;
+  *terminal.label*)
+    printf '%s\n' "$request" >> "$CHORUS_TEST_HERDR_LABELS"
+    printf '{"jsonrpc":"2.0","id":1,"result":{}}\n'
+    ;;
+  *) exit 1 ;;
+esac
+`
 
 // TestHCWake exercises the installed hc's real event stream
 // and PTY input path. Its state, config, socket and terminal are disposable.
@@ -43,11 +69,24 @@ func TestHCWake(t *testing.T) {
 	received := filepath.Join(root, "received")
 	const script = `stty -echo; printf '\033]7501;state=idle\033\\'; IFS= read -r message; printf '%s' "$message" > "$1"; printf '\033]7501;state=working\033\\'`
 	output, err = exec.CommandContext(ctx, program, "run", "--bg", "--name", terminal,
-		"--label", "chorus.swarm=demo", "--label", "chorus.handle=worker", "--no-parent",
+		"--no-parent",
 		"--", "sh", "-c", script, "sh", received).CombinedOutput()
 	require.NoError(t, err, "%s", output)
 
 	hc := hcConnect{binary: program}
+	var running hcdriver.Terminal
+	require.Eventually(t, func() bool {
+		terminals, err := hc.Terminals(ctx, false)
+		if err != nil || len(terminals) != 1 || terminals[0].Foreground == nil {
+			return false
+		}
+		running = terminals[0]
+		return true
+	}, 3*time.Second, 20*time.Millisecond, "Herdr must identify the foreground program")
+	require.Empty(t, running.Labels)
+	bindings := hcdriver.NewBindings(hc, "sh", processAlive)
+	require.NoError(t, bindings.Bind(ctx, running.Address, "demo", "worker"))
+
 	updates := make(chan hcdriver.Update)
 	done := make(chan error, 1)
 	go func() {
@@ -85,6 +124,91 @@ func TestHCSendDistinguishesLostReply(t *testing.T) {
 	assert.NotErrorIs(t, err, hcdriver.ErrWakeNotSubmitted)
 }
 
+// TestHCCancellationClosesInheritedOutput runs a real child process because
+// an inherited pipe stays open even after the direct child is killed.
+func TestHCCancellationClosesInheritedOutput(t *testing.T) {
+	root := t.TempDir()
+	program, pidFile := filepath.Join(root, "hc"), filepath.Join(root, "child-pid")
+	const script = `#!/bin/sh
+IFS= read -r request || exit 1
+/bin/sleep 3 &
+printf '%s\n' "$!" > "$CHORUS_TEST_HC_CHILD_PID"
+wait
+`
+	t.Setenv("CHORUS_TEST_HC_CHILD_PID", pidFile)
+	require.NoError(t, os.WriteFile(program, []byte(script), 0o755))
+	ctx, cancel := context.WithCancel(t.Context())
+	var callErr error
+	done := make(chan struct{})
+	go func() {
+		_, _, callErr = (hcConnect{binary: program}).Terminal(ctx, "t1")
+		close(done)
+	}()
+	var pid int
+	t.Cleanup(func() {
+		cancel()
+		if pid > 0 {
+			if err := syscall.Kill(pid, syscall.SIGKILL); err != syscall.ESRCH {
+				assert.NoError(t, err)
+			}
+		}
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Error("the cancelled Herdr request did not stop")
+		}
+	})
+	require.Eventually(t, func() bool {
+		raw, err := os.ReadFile(pidFile)
+		if err != nil {
+			return false
+		}
+		pid, err = strconv.Atoi(strings.TrimSpace(string(raw)))
+		return err == nil && pid > 0
+	}, time.Second, 5*time.Millisecond, "the subprocess must inherit stdout before cancellation")
+	cancel()
+	select {
+	case <-done:
+		assert.ErrorIs(t, callErr, context.Canceled)
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("cancellation waited for the inherited pipe's holder")
+	}
+}
+
+// TestHCCancelledWriteReturnsContextError fills the helper's input pipe while
+// its process is still starting and checks what the caller can classify.
+func TestHCCancelledWriteReturnsContextError(t *testing.T) {
+	root := t.TempDir()
+	program, started := filepath.Join(root, "hc"), filepath.Join(root, "started")
+	const script = `#!/bin/sh
+: > "$CHORUS_TEST_HC_STARTED"
+exec /bin/sleep 3
+`
+	t.Setenv("CHORUS_TEST_HC_STARTED", started)
+	require.NoError(t, os.WriteFile(program, []byte(script), 0o755))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var submitted bool
+	var writeErr error
+	done := make(chan struct{})
+	go func() {
+		submitted, writeErr = (hcConnect{binary: program}).exchange(ctx, "terminal.list", strings.Repeat("x", 1<<20), nil)
+		close(done)
+	}()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	}, time.Second, 5*time.Millisecond, "the helper must start without reading its input")
+	cancel()
+	select {
+	case <-done:
+		assert.False(t, submitted)
+		assert.ErrorIs(t, writeErr, context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("the cancelled write did not return")
+	}
+}
+
 // TestHCMissedEventsReplaceTerminalFacts checks the delta owning code without
 // launching a process just to deliver JSON packets.
 func TestHCMissedEventsReplaceTerminalFacts(t *testing.T) {
@@ -102,6 +226,30 @@ func TestHCMissedEventsReplaceTerminalFacts(t *testing.T) {
 	assert.Equal(t, "done", update.Terminals[0].Status.State)
 	require.NoError(t, applyHCEvent(terminals, hcEvent{Terminal: "t9", Type: "removed"}, emit))
 	assert.Empty(t, terminals)
+}
+
+// TestHCExitEventsKeepBindingsForCleanup verifies the driver receives the
+// terminal's labels with a lost or finished event so it can release them.
+func TestHCExitEventsKeepBindingsForCleanup(t *testing.T) {
+	for _, kind := range []string{"lost", "finished"} {
+		t.Run(kind, func(t *testing.T) {
+			pid := 100
+			original := hcdriver.Terminal{
+				Address: "t1", PID: &pid, State: "live",
+				Labels: map[string]string{"chorus.swarm": "demo", "chorus.handle": "worker", "chorus.bound": "100"},
+			}
+			terminals := map[string]hcdriver.Terminal{"t1": original}
+			var update hcdriver.Update
+			require.NoError(t, applyHCEvent(terminals, hcEvent{Terminal: "t1", Type: kind}, func(u hcdriver.Update) {
+				update = u
+			}))
+			require.Len(t, update.Terminals, 1)
+			changed := update.Terminals[0]
+			assert.Nil(t, changed.PID)
+			assert.Equal(t, kind, changed.State)
+			assert.Equal(t, original.Labels, changed.Labels)
+		})
+	}
 }
 
 // waitHCTerminal reads the snapshot or the live notification for the idle PTY.

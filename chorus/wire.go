@@ -6,14 +6,17 @@
 package chorus
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	genchorus "github.com/goadesign/chorus/gen/chorus"
+	"go.opentelemetry.io/otel/trace"
 	"goa.design/pulse/streaming"
 )
 
@@ -44,6 +47,23 @@ type (
 		// number does not identify which inbox contains its parent. Zero
 		// means not a reply.
 		ReplyTo int `json:"reply_to,omitempty"`
+		// ReplyToSender is, on a channel reply, the handle that sent the
+		// message ReplyTo names, as found when the reply was published. It is
+		// saved with the reply and never recomputed, so the reply keeps its
+		// addressee after that earlier message is trimmed from the channel.
+		// Empty when the message is not a channel reply, when it replies to a
+		// departure line or to a message that was already trimmed, and on
+		// replies published before this field was recorded.
+		ReplyToSender string `json:"reply_to_sender,omitempty"`
+		// Gone is goneExpired or goneLeft on a departure line: the message
+		// Chorus itself appends to a channel when Sender's registration ran
+		// out or Sender left the channel. It is empty on every message a
+		// participant sent. Text then holds the plain sentence ("api expired",
+		// "db left #arch") for readers that know nothing about this field.
+		Gone string `json:"gone,omitempty"`
+		// LastSeenUnix is, on a departure line, the Unix time in seconds of
+		// the departed handle's last call. Readers render it as an age.
+		LastSeenUnix int64 `json:"last_seen_unix,omitempty"`
 	}
 
 	// agentRecord is the presence record stored under "agent:<handle>" in a
@@ -53,6 +73,51 @@ type (
 		// LastSeenUnix is the Unix timestamp in seconds when the agent last
 		// invoked a Chorus operation.
 		LastSeenUnix int64 `json:"ts"`
+		// Gone is empty while the handle is registered. Chorus sets it to
+		// goneExpired once it has recorded that the registration ran out, and
+		// to goneLeft when the agent leaves its last channel. A record with
+		// Gone set is the trace of a departed handle: it is never live, and
+		// the next join or who replaces it with a fresh registration.
+		Gone string `json:"gone,omitempty"`
+		// Untold is true from the write that records an agent's expiry until
+		// every channel the agent is subscribed to has been told. The expiry
+		// and this flag are one write, so a server that stops in between
+		// leaves a record that says the channels are still owed their line;
+		// the next check finishes the job and clears the flag.
+		Untold bool `json:"untold,omitempty"`
+	}
+
+	// leaveRecord is the value stored under leavingMapKey while a member's
+	// leave of one channel is in progress.
+	leaveRecord struct {
+		// LeftUnix is the Unix time in seconds of the leave. The departure
+		// line carries it, which is how a repeated attempt recognizes the
+		// line it already wrote.
+		LeftUnix int64 `json:"ts"`
+		// ChannelRemoved is set once the channel itself was removed, by this
+		// leave or by the leave of its last other member. A removed channel
+		// is owed no line, and a later channel of the same name must not get
+		// one; the record then only waits for the member's own departure to
+		// be finished.
+		ChannelRemoved bool `json:"channel_removed,omitempty"`
+	}
+
+	// storedMessage is one retained message of a channel or inbox stream
+	// together with the time Redis stored it.
+	storedMessage struct {
+		messageEvent
+		// sentAtMs is when the message was stored, in Unix milliseconds.
+		sentAtMs int64
+	}
+
+	// mentionBacklog is what one member has been addressed with in its
+	// channels and has not read; see addUnreadMentions for what counts.
+	mentionBacklog struct {
+		// count is the number of those messages.
+		count int
+		// oldestMs is when the oldest of them was sent, in Unix
+		// milliseconds. It is zero when count is zero.
+		oldestMs int64
 	}
 )
 
@@ -79,25 +144,43 @@ const (
 	prefixMention = "mention:"
 	// prefixCursor prefixes per-agent read watermarks in the swarm rmap.
 	prefixCursor = "cur:"
+	// prefixLeaving prefixes the records of leaves in progress, one per
+	// handle and channel; see leavingMapKey.
+	prefixLeaving = "leaving:"
 )
 
-// formatDirectory renders the complete swarm snapshot for the calling agent in
-// Chorus's compact line-oriented wire format. It reads only the provided
-// in-memory replicated map snapshot, live agent handles, and subscription list,
-// performing no I/O.
+// formatDirectory renders the who answer for caller in Chorus's compact
+// line-oriented wire format: the participants that are present, the agents
+// that expired or left, every channel, and caller's own unread counts. Present
+// means registered and reachable, which the section's heading says; it does
+// not mean working. A member that has not read messages addressed to it shows
+// how many and how old the oldest is, from backlogs (keyed by handle). The
+// departed section is left out when nobody departed. undecoded holds, for each
+// channel whose messages were read for those counts, the number of stored
+// entries that could not be decoded: each such channel gets a closing note
+// line, because a count can miss a message that was passed over.
+// formatDirectory reads only its arguments and performs no I/O.
 //
 // Example output:
 //
-//	me: @api (API Engineer)
-//	agents:
-//	@api (API Engineer)
-//	@db (Database Specialist)
+//	me: @lead (Tech Lead)
+//	present (registered, reachable):
+//	@api (API Engineer) [1 unread mention, 14m ago]
+//	@db (Database Specialist) [3 unread mentions, oldest 2h ago]
+//	@lead (Tech Lead)
+//	departed:
+//	@ops [left, last seen 22m ago]
+//	@qa [expired, last seen 8h ago, 6 unread mentions, oldest 7h ago]
 //	channels:
 //	#arch [sub, 1 unread, head #2] - Schema and API contract decisions
 //	dm: 0 unread
+//	note: 1 stored message in #arch could not be decoded (skipped)
 func formatDirectory(
+	now time.Time,
 	caller string,
-	agents []string,
+	present, departed []handleState,
+	backlogs map[string]mentionBacklog,
+	undecoded map[string]int,
 	snap map[string]string,
 	subs []string,
 ) string {
@@ -113,17 +196,29 @@ func formatDirectory(
 			channels = append(channels, strings.TrimPrefix(k, prefixChannel))
 		}
 	}
-	slices.Sort(agents)
 	slices.Sort(channels)
 
-	b.WriteString("agents:\n")
-	if len(agents) == 0 {
-		b.WriteString("(none)\n")
-	} else {
-		for _, handle := range agents {
-			writeHandle(&b, handle, snap)
-			b.WriteByte('\n')
+	// The caller is registered by the call itself, so this list is never
+	// empty.
+	b.WriteString("present (registered, reachable):\n")
+	for _, member := range present {
+		writeHandle(&b, member.handle, snap)
+		if backlog := backlogs[member.handle]; backlog.count > 0 {
+			fmt.Fprintf(&b, " [%s]", formatBacklog(now, backlog))
 		}
+		b.WriteByte('\n')
+	}
+
+	if len(departed) > 0 {
+		b.WriteString("departed:\n")
+	}
+	for _, member := range departed {
+		fmt.Fprintf(&b, "@%s [%s, last seen %s ago", member.handle, member.gone, formatAge(now.Sub(member.lastSeen)))
+		if backlog := backlogs[member.handle]; backlog.count > 0 {
+			b.WriteString(", ")
+			b.WriteString(formatBacklog(now, backlog))
+		}
+		b.WriteString("]\n")
 	}
 
 	b.WriteString("channels:\n")
@@ -158,7 +253,24 @@ func formatDirectory(
 	} else {
 		fmt.Fprintf(&b, "dm: %d unread", dmUnread)
 	}
+	for _, ch := range slices.Sorted(maps.Keys(undecoded)) {
+		b.WriteByte('\n')
+		b.WriteString(formatUndecodedNote(ch, undecoded[ch]))
+	}
 	return b.String()
+}
+
+// formatUndecodedNote renders the line that tells an agent that count stored
+// entries of channel could not be decoded and were passed over, as in
+// "note: 1 stored message in #arch could not be decoded (skipped)". who ends
+// with it and join shows it after the channel's tail. Nobody can act on it,
+// so it is not a "!" line.
+func formatUndecodedNote(channel string, count int) string {
+	noun := "messages"
+	if count == 1 {
+		noun = "message"
+	}
+	return fmt.Sprintf("note: %d stored %s in %s could not be decoded (skipped)", count, noun, channel)
 }
 
 // formatChannelMembers renders the compact "members: @a (Role), @b (Role)"
@@ -199,8 +311,23 @@ func formatChannelMembers(
 //   - Channel reply:   "#arch#16↩#15 @api: regenerating models"
 //   - Direct message:  "@lead->me#3: check the auth test"
 //   - Direct reply:    "@lead->me#3↩#2: sounds good"
-func formatMessageLine(target string, msg messageEvent) string {
+//   - Expiry:          "#arch#17 ! api expired (last seen 8m ago; not reachable)"
+//   - Leave:           "#arch#18 ! db left #arch"
+//
+// The last two are departure lines, which Chorus appends itself. "!" in place
+// of "@sender:" marks them as a notice from Chorus rather than something the
+// departed member said, and the age of an expiry is computed from now, the
+// time of the read.
+func formatMessageLine(now time.Time, target string, msg messageEvent) string {
 	var b strings.Builder
+	if msg.Gone != "" {
+		fmt.Fprintf(&b, "%s#%d ! %s", target, msg.Seq, msg.Text)
+		if msg.Gone == goneExpired {
+			age := now.Sub(time.Unix(msg.LastSeenUnix, 0))
+			fmt.Fprintf(&b, " (last seen %s ago; not reachable)", formatAge(age))
+		}
+		return b.String()
+	}
 	if strings.HasPrefix(target, "#") {
 		b.WriteString(target)
 		b.WriteByte('#')
@@ -234,14 +361,100 @@ func formatMessageLine(target string, msg messageEvent) string {
 	return b.String()
 }
 
-// formatSendOutput formats the acknowledgement for a sent message alongside any
-// unread messages drained during the same call.
-func formatSendOutput(target string, seq int, unread []string) string {
-	ack := fmt.Sprintf("sent %s#%d", target, seq)
-	if len(unread) == 0 {
-		return ack
+// formatDepartureText returns the plain sentence stored as the text of a
+// departure line: "api expired" when handle's registration ran out, or
+// "db left #arch" when handle left channel. The handle carries no "@" so the
+// line never counts as a mention of the member it is about.
+func formatDepartureText(handle, gone, channel string) string {
+	if gone == goneLeft {
+		return handle + " left " + channel
 	}
-	return ack + "\n--- unread ---\n" + strings.Join(unread, "\n")
+	return handle + " expired"
+}
+
+// formatSendOutput formats the acknowledgement for a sent message, followed by
+// one line per addressed handle the message will not wake and by any unread
+// messages drained during the same call:
+//
+//	sent #arch#14
+//	! not present: @api (expired, last seen 12m ago; saved for return)
+//	! unknown handle: @alice (no record in this swarm)
+//	--- unread ---
+//	#arch#13 @qa: tests pass
+func formatSendOutput(target string, seq int, absent, unread []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "sent %s#%d", target, seq)
+	for _, line := range absent {
+		b.WriteByte('\n')
+		b.WriteString(line)
+	}
+	if len(unread) > 0 {
+		b.WriteString("\n--- unread ---\n")
+		b.WriteString(strings.Join(unread, "\n"))
+	}
+	return b.String()
+}
+
+// formatNotPresentLine tells a sender that handle, which its message
+// addresses, is no longer registered in the swarm: gone is goneExpired or
+// goneLeft and age is the time since the handle's last call. saved reports
+// whether the handle kept a read position on the target, so the message is
+// delivered if it returns.
+func formatNotPresentLine(handle, gone string, age time.Duration, saved bool) string {
+	line := fmt.Sprintf("! not present: @%s (%s, last seen %s ago", handle, gone, formatAge(age))
+	if saved {
+		line += "; saved for return"
+	}
+	return line + ")"
+}
+
+// formatNotInChannelLine tells a sender that handle is present in the swarm
+// but not subscribed to channel, so it never receives the channel's messages.
+func formatNotInChannelLine(handle, channel string) string {
+	return fmt.Sprintf("! not in %s: @%s (present in swarm, not subscribed)", channel, handle)
+}
+
+// formatUnknownHandleLine tells a sender that the swarm holds no record of
+// handle: a typo, a person's name, a handle that has not joined yet, or one
+// that departed so long ago that the swarm forgot it.
+func formatUnknownHandleLine(handle string) string {
+	return fmt.Sprintf("! unknown handle: @%s (no record in this swarm)", handle)
+}
+
+// formatBacklog renders how many messages addressed to a member it has not
+// read and how long ago the oldest was sent: "1 unread mention, 14m ago" or
+// "3 unread mentions, oldest 2h ago".
+func formatBacklog(now time.Time, backlog mentionBacklog) string {
+	age := formatAge(now.Sub(time.UnixMilli(backlog.oldestMs)))
+	if backlog.count == 1 {
+		return fmt.Sprintf("1 unread mention, %s ago", age)
+	}
+	return fmt.Sprintf("%d unread mentions, oldest %s ago", backlog.count, age)
+}
+
+// formatAge renders an elapsed time in the single compact unit the dashboard
+// uses: "42s" below a minute, "12m" below an hour, "8h" below a day, then "3d".
+func formatAge(d time.Duration) string {
+	switch d = max(d, 0); {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%dd", int(d.Hours()/24))
+	}
+}
+
+// formatJoinHeader renders the first line of a channel's join summary:
+// "joined #arch (head #18)", or "joined #arch (head #18, 8 unread)" when the
+// agent kept a read position that is behind the head.
+func formatJoinHeader(channel string, headSeq, unread int) string {
+	if unread > 0 {
+		return fmt.Sprintf("joined %s (head #%d, %d unread)", channel, headSeq, unread)
+	}
+	return fmt.Sprintf("joined %s (head #%d)", channel, headSeq)
 }
 
 // textResult wraps a plain-text wire string in the generated Goa TextResult
@@ -285,6 +498,26 @@ func writeHandle(b *strings.Builder, handle string, snap map[string]string) {
 	}
 }
 
+// encodeLeaveRecord serializes a leaveRecord to JSON for storage in rmap.
+func encodeLeaveRecord(rec leaveRecord) (string, error) {
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return "", fmt.Errorf("encode leave record: %w", err)
+	}
+	return string(b), nil
+}
+
+// parseLeaveRecord decodes a leaveRecord from its rmap JSON string. Only
+// Chorus writes these records, so an undecodable value does not occur; it
+// reads as a leave at time zero.
+func parseLeaveRecord(raw string) leaveRecord {
+	var rec leaveRecord
+	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+		return leaveRecord{}
+	}
+	return rec
+}
+
 // parseAgentRecord decodes an agentRecord from its rmap JSON string.
 func parseAgentRecord(raw string) (agentRecord, bool) {
 	if raw == "" {
@@ -298,12 +531,13 @@ func parseAgentRecord(raw string) (agentRecord, bool) {
 }
 
 // parseLiveAgentRecord decodes raw as an agentRecord and reports whether the
-// agent is watching or has been active within onlineWindow of now.
+// agent is registered and reachable: its record is not marked gone, and it is
+// watching or has been active within onlineWindow of now.
 func parseLiveAgentRecord(
 	now time.Time, onlineWindow time.Duration, raw string, watching bool,
 ) (agentRecord, bool) {
 	rec, valid := parseAgentRecord(raw)
-	if !valid {
+	if !valid || rec.Gone != "" {
 		return agentRecord{}, false
 	}
 	if !watching && rec.LastSeenUnix > 0 && now.Sub(time.Unix(rec.LastSeenUnix, 0)) > onlineWindow {
@@ -467,6 +701,16 @@ func mentionMapKey(handleLower, channel string) string {
 	return prefixMention + handleLower + ":" + channel
 }
 
+// leavingMapKey returns the rmap key that records that agent is leaving
+// channel; its value is a leaveRecord. leave writes it before it removes the
+// subscription and deletes it as its very last step, so a leave that stops
+// partway is visible to the member's retry and to the periodic check: with the
+// subscription still there the leave never took effect, with the subscription
+// gone the rest of the leave is still owed.
+func leavingMapKey(agent, channel string) string {
+	return prefixLeaving + agent + ":" + channel
+}
+
 // cursorMapKey returns the rmap key storing agent's read watermark on target
 // ("#channel" or "@agent").
 func cursorMapKey(agent, target string) string {
@@ -488,52 +732,158 @@ func semaphoreName(swarm, target string) string {
 	return fmt.Sprintf("chorus:%s:pub:%s", swarm, target)
 }
 
-// formatDeltaLines decodes snapshot events with Seq > afterSeq from target up
-// to maxMessages (skipping messages authored by agent while still advancing the
-// sequence watermark), returning the formatted wire lines and the highest
-// sequence number reached.
+// decodeStoredEntry decodes ev, one retained entry of the stream of target
+// ("#channel" or "@agent"). Chorus stores nothing but messages there, so an
+// entry that does not decode is damaged data. One damaged entry must not stop
+// a swarm: every reader of a stream decodes its entries here and passes over
+// such an entry (ok is false and msg is empty), and the span of ctx records
+// the entry with the cause. The call that passes over it succeeds, so the
+// span keeps the evidence without an error status. A read, a count or a wake
+// decided without the entry can miss that one message.
+func decodeStoredEntry(
+	ctx context.Context, ev streaming.SnapshotEvent, target string,
+) (msg messageEvent, ok bool) {
+	if err := json.Unmarshal(ev.Payload(), &msg); err != nil {
+		trace.SpanFromContext(ctx).RecordError(
+			fmt.Errorf("decode message event %s in %s: %w", ev.ID(), target, err),
+		)
+		// A failed decode can leave some fields filled; none is used.
+		return messageEvent{}, false
+	}
+	return msg, true
+}
+
+// storedMessages decodes events, the retained entries of the stream of target
+// ("#channel" or "@agent"), oldest first, with the time each was stored, and
+// counts in undecoded the entries that were passed over (see
+// decodeStoredEntry); who and the dashboard say how many. A send stores its
+// message before it advances the target's head, so the result can end with a
+// message that is not published yet.
+func storedMessages(
+	ctx context.Context, events []streaming.SnapshotEvent, target string,
+) (msgs []storedMessage, undecoded int, err error) {
+	msgs = make([]storedMessage, 0, len(events))
+	for _, ev := range events {
+		msg, ok := decodeStoredEntry(ctx, ev, target)
+		if !ok {
+			undecoded++
+			continue
+		}
+		// An entry without a sequence number can never be read or listed.
+		if msg.Seq <= 0 {
+			continue
+		}
+		sent, err := sentAtMs(ev.ID())
+		if err != nil {
+			return nil, 0, err
+		}
+		msgs = append(msgs, storedMessage{messageEvent: msg, sentAtMs: sent})
+	}
+	return msgs, undecoded, nil
+}
+
+// channelMessages decodes the retained messages of channel, oldest first, and
+// counts the entries that do not decode, like storedMessages. It completes
+// the replies among the messages that were stored
+// without ReplyToSender, which a server older than that field wrote. It looks
+// the answered message up among the retained messages and, for a pinned
+// message that was trimmed, in rawPin, the channel's stored pin, as
+// publication does now. A reply to a departure line, or to a message that is
+// neither retained nor pinned, stays addressed to nobody. So does a reply that
+// names a number no message had yet when it was sent: the message stored
+// later under that number is not what the reply answered. This lookup can be
+// deleted once no channel can still hold a reply from such a server.
+func channelMessages(
+	ctx context.Context, events []streaming.SnapshotEvent, channel, rawPin string,
+) (msgs []storedMessage, undecoded int, err error) {
+	msgs, undecoded, err = storedMessages(ctx, events, channel)
+	if err != nil {
+		return nil, 0, err
+	}
+	incomplete := func(m storedMessage) bool {
+		return m.ReplyTo > 0 && m.ReplyTo < m.Seq && m.ReplyToSender == ""
+	}
+	if !slices.ContainsFunc(msgs, incomplete) {
+		return msgs, undecoded, nil
+	}
+	senders := make(map[int]string, len(msgs))
+	if rawPin != "" {
+		var pin messageEvent
+		// An unreadable pin names no author, as for join and the dashboard.
+		if err := json.Unmarshal([]byte(rawPin), &pin); err == nil {
+			senders[pin.Seq] = pin.Sender
+		}
+	}
+	for i := range msgs {
+		if incomplete(msgs[i]) {
+			msgs[i].ReplyToSender = senders[msgs[i].ReplyTo]
+		}
+		if msgs[i].Gone == "" {
+			senders[msgs[i].Seq] = msgs[i].Sender
+		}
+	}
+	return msgs, undecoded, nil
+}
+
+// formatDeltaLines returns messages after the read position through the
+// published head, skipping the agent's own messages while advancing over them.
+// Departure lines about the agent share the service's account of its absence
+// and are included in the delivery. The second result is the agent's new read
+// position, or zero when it does not move.
+//
+// An entry that cannot be decoded is passed over (see decodeStoredEntry).
+// Read positions are message numbers and such an entry yields none, so the
+// same messages are delivered as without it, and the position only ever
+// moves to the number of a message that was decoded here. headSeq is not
+// such a number: it was read before events and can belong to a channel that
+// was removed and created again since. A channel whose newest entries cannot
+// be decoded can therefore count as unread until a later message is read.
 func formatDeltaLines(
-	agent string,
-	target string,
-	afterSeq int,
-	maxMessages int,
+	ctx context.Context,
+	now time.Time,
+	agent, target string,
+	afterSeq, headSeq, maxMessages int,
 	events []streaming.SnapshotEvent,
-) ([]string, int, error) {
+) ([]string, int) {
 	var lines []string
 	var lastSeq int
 	for _, ev := range events {
-		var msg messageEvent
-		if err := json.Unmarshal(ev.Payload(), &msg); err != nil {
-			return nil, 0, fmt.Errorf("decode message event %s in %s: %w", ev.ID(), target, err)
-		}
-		if msg.Seq <= afterSeq {
+		msg, ok := decodeStoredEntry(ctx, ev, target)
+		if !ok || msg.Seq <= afterSeq {
 			continue
 		}
-		if strings.EqualFold(msg.Sender, agent) {
+		if msg.Seq > headSeq {
+			break
+		}
+		if msg.sentBy(agent) {
 			lastSeq = msg.Seq
 			continue
 		}
 		if len(lines) >= maxMessages {
 			break
 		}
-		lines = append(lines, formatMessageLine(target, msg))
+		lines = append(lines, formatMessageLine(now, target, msg))
 		lastSeq = msg.Seq
 	}
-	return lines, lastSeq, nil
+	return lines, lastSeq
 }
 
 // formatTailLines decodes the active pinned manifest line (if any) and up to
 // tail most recent formatted messages from events (deduplicating the pinned
 // message when it falls within the tail window) along with the current head
-// sequence number of the stream.
+// sequence number of the stream. Entries that cannot be decoded are passed
+// over (see decodeStoredEntry) and counted in undecoded, so that one of them
+// does not keep an agent from joining the channel.
 func formatTailLines(
+	ctx context.Context,
+	now time.Time,
 	target string,
 	tail int,
 	rawHead string,
 	rawPin string,
 	events []streaming.SnapshotEvent,
-) ([]string, int, error) {
-	headSeq := parseSeq(rawHead)
+) (lines []string, headSeq, undecoded int) {
+	headSeq = parseSeq(rawHead)
 
 	var pinMsg messageEvent
 	hasPin := false
@@ -548,22 +898,20 @@ func formatTailLines(
 
 	decoded := make([]messageEvent, 0, len(events))
 	for _, ev := range events {
-		var msg messageEvent
-		if err := json.Unmarshal(ev.Payload(), &msg); err != nil {
-			return nil, 0, fmt.Errorf("decode message event %s in %s: %w", ev.ID(), target, err)
+		msg, ok := decodeStoredEntry(ctx, ev, target)
+		if !ok {
+			undecoded++
+			continue
 		}
 		decoded = append(decoded, msg)
-		if msg.Seq >= headSeq {
-			headSeq = msg.Seq
-		}
+		headSeq = max(headSeq, msg.Seq)
 	}
 
-	var lines []string
 	if hasPin {
-		lines = append(lines, "pin "+formatMessageLine(target, pinMsg))
+		lines = append(lines, "pin "+formatMessageLine(now, target, pinMsg))
 	}
 	if tail <= 0 || len(decoded) == 0 {
-		return lines, headSeq, nil
+		return lines, headSeq, undecoded
 	}
 	if len(decoded) > tail {
 		decoded = decoded[len(decoded)-tail:]
@@ -572,7 +920,14 @@ func formatTailLines(
 		if hasPin && msg.Seq == pinMsg.Seq {
 			continue
 		}
-		lines = append(lines, formatMessageLine(target, msg))
+		lines = append(lines, formatMessageLine(now, target, msg))
 	}
-	return lines, headSeq, nil
+	return lines, headSeq, undecoded
+}
+
+// sentBy reports whether handle wrote the message. Handles are compared
+// without regard to letter case, as they are for mentions. Chorus writes a
+// departure line about its Sender, so nobody sent it.
+func (m messageEvent) sentBy(handle string) bool {
+	return m.Gone == "" && strings.EqualFold(m.Sender, handle)
 }

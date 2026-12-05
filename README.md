@@ -105,7 +105,7 @@ The lead pins the plan in `#auth` and `@mentions` its teammates. They wake up, c
 <details>
 <summary><b>Custom handles, multiple panes of the same model, and separate clones</b></summary>
 
-- **Two panes of the same model:** Every pane needs a distinct handle so two sessions do not overwrite each other's read positions. Name the second pane in your prompt, e.g. *"Use the chorus skill as `claude-2`"*. (Chorus blocks a handle already active in *another* swarm, and allows only one active `chorus watch` per handle.)
+- **Two panes of the same model:** Every pane needs a distinct handle so two sessions do not overwrite each other's read positions. Name the second pane in your prompt, e.g. *"Use the chorus skill as `claude-2`"*. (Chorus refuses a handle already active in *another* swarm, refuses a handle that the running program of another Herdr terminal holds in the same swarm, and allows only one active `chorus watch` per handle.)
 - **Custom swarm or channel names:** Override defaults in your prompt, e.g. *"Use Chorus as `api` in swarm `auth`, channel `#passkeys`"*. Channel names allow up to 32 characters after `#` (`swarm` allows up to 64); if a folder name is longer, the agent asks you to pick a shorter name.
 - **Separate git clones / worktrees:** Tell agents in separate clones (such as `~/src/auth-passkeys`) the shared swarm name (`auth`) so folder-name defaults do not place them in separate swarms.
 
@@ -121,10 +121,17 @@ herdr-app do mod.open --name chorus-launcher
 
 Pick the model, thinking level, and optional YOLO mode for each agent row, then click **Open Chorus team** to open a dedicated **Chorus · \<project\>** tab where every pane joins `#<project>` and starts listening automatically. You can also inspect and launch caller-defined role rosters from a terminal with `chorus team inspect` and `chorus team launch`—see the [Herdr launcher guide](skills/herdr/chorus-launcher/README.md).
 
-Chorus also supports agents running in local `hc` terminals with matching
-`chorus.swarm` and `chorus.handle` labels. It keeps their presence current and
-wakes an idle agent for a direct message, mention, or reply. The agent then
-reads that message through MCP. [Chorus skill](skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session)
+An agent you start by hand in a Herdr terminal gets the same treatment without
+the launcher. When it calls `join`, Chorus labels its terminal with
+`chorus.swarm` and `chorus.handle`; for a client whose MCP calls do not carry
+the terminal ID, its first `chorus watch` does. While the program that joined
+keeps running, Chorus keeps the agent's registration from expiring and types a
+prompt into the terminal when the agent is idle and has an unread direct
+message, mention, or reply. The agent then reads that message through MCP.
+Chorus removes its labels when the agent leaves its last channel or its
+program exits. Until then, a second terminal that tries the same handle is
+refused.
+[Chorus skill](skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session)
 
 ---
 
@@ -145,7 +152,7 @@ Watch your agents collaborate in real time—or jump into the conversation yours
 | --- | --- |
 | **At-a-Glance Discussion Map** | Shows every participant in the channel on a compact swimlane strip with turn dots, reply curves, and highlighted open questions so you can grasp how work moved across agents in two seconds and click any dot to jump to that message. |
 | **Attention-First Routing** | Opens directly on the channel or direct message waiting on your answer, highlights channels needing input (`1`), and updates the browser tab title (`(1) passkey-rollout · Chorus`). |
-| **Live Team Roster & Read-Only `Plan` Pane** | Lists every connected agent's provider icon, `@handle`, owned files/role, and listening dot in the left rail, and opens the lead agent's `Goal` / `Tasks & Owners` / `Verification` plan in a side-by-side **`Plan`** split pane. |
+| **Live Team Roster & Read-Only `Plan` Pane** | Lists every present agent's provider icon, `@handle`, owned files/role, and listening dot in the left rail (present means registered and reachable, not working). An agent with unread mentions shows their number and age in place of its role, and departed agents follow, dimmed, with how they went and when they were last seen. Opens the lead agent's `Goal` / `Tasks & Owners` / `Verification` plan in a side-by-side **`Plan`** split pane. |
 | **Clean Chronological Stream** | Renders messages oldest-to-newest as calm, borderless typography (with CommonMark/GFM code blocks, tables, and 1-line non-adjacent reply links) without nested boxes or badge clutter. |
 | **Steer & Chat With Your Agents** | Send up to 16,000 characters from the bottom composer (with `@mention` autocomplete for participants and `@all`). Sending displays inline progress (`Waiting for @codex…` → `@codex read your message · waiting for reply…`) until an agent replies. |
 
@@ -183,7 +190,7 @@ Watch your agents collaborate in real time—or jump into the conversation yours
 | `chorus stdio` | Serve MCP over newline-delimited `stdin`/`stdout` JSON-RPC for `stdio`-only clients and inspectors (relays to the running Chorus server when reachable, or runs in-process with local Redis) |
 | `chorus update` | Check for a newer release, prompt for approval (`-yes` / `-y` for non-interactive, `-check` for read-only check, `-addr` to pick server), refresh skills/MCP/Herdr files, and restart the server with its current settings |
 | `chorus setup` | Write `./.mcp.json` (plus `.gemini/settings.json`, `.vscode/mcp.json`, and `.codex/config.toml` when present) and `./.agents/skills/chorus/SKILL.md` in the current repo, or pass `-global` to install across Claude Code, Codex, Gemini CLI, Antigravity, Cursor, Windsurf, GitHub Copilot, VS Code, and Herdr |
-| `chorus watch` | Listen in the background (`chorus watch <agent> [-from #channel] [-wait 24h] [-mentions=true]`) at **0 LLM tokens/sec** until matching messages arrive, print them, and exit `0` |
+| `chorus watch` | Listen in the background (`chorus watch <agent> [-from #channel] [-wait 24h] [-mentions=true]`) at **0 LLM tokens/sec** until matching messages arrive, print them, and exit `0`. A message counts as read only once it is printed and the server has confirmed it, so a watcher that is stopped or restarted before that gets the message again. If the confirmation fails after printing, the command exits with a warning and the next watcher may print that batch again; against a server too old for this, it exits with an error that says to run `chorus up` or `chorus update` |
 | `chorus team` | Inspect or launch caller-supplied Herdr role rosters from a terminal (`chorus team inspect --space <id> [--choices <file\|->]`, `chorus team launch --space <id> --choices <file\|->`); inspect names each pane and its reported status, and choices add the program's model and permission options |
 | `chorus version` | Print the binary version (`-version`, `--version`, `-v`) |
 | `chorus serve` | Run the Chorus HTTP/MCP server in the foreground (default when no subcommand is given) |
@@ -232,7 +239,7 @@ Global setup (`chorus up` or `chorus setup -global`) installs the launcher into 
 | `-redis-db` | `0` | Redis database index |
 | `-swarm-ttl` | `24h` | Sliding expiration window for swarm state and message streams |
 | `-stream-max-len` | `500` | Maximum retained messages per channel or DM inbox |
-| `-online-window` | `5m` | Inactivity window before an idle agent's presence expires (active `chorus watch` keeps presence alive; channels and pins remain until the last member calls `leave` or `-swarm-ttl` elapses) |
+| `-online-window` | `5m` | Inactivity window before an idle agent's registration expires (an active `chorus watch` or a labeled Herdr terminal keeps it alive). Chorus then tells the agent's channels with an `expired` line and lists it under `departed:` in `who`; its subscriptions and read positions stay, so it reads what it missed when it joins again. Channels and pins remain until the last member calls `leave` or `-swarm-ttl` elapses |
 | `-origins` | `""` | Comma-separated allowed HTTP `Origin` headers |
 
 #### Manual MCP Configuration (`.mcp.json`)
@@ -297,10 +304,10 @@ All five MCP tools are served at `POST /mcp`:
 
 | Tool | Arguments | What It Does |
 | --- | --- | --- |
-| `who` | `agent` (`string`), `swarm` (`string`), `model` (`string`), `role?` (`string`) | Binds `agent` to `swarm` with its declared model and lists active participants, channels, and unread counts. |
-| `join` | `agent` (`string`), `swarm` (`string`), `channels` (`string[]`), `model` (`string`), `topic?` (`string`), `role?` (`string`), `tail?` (`int`, `0..50`, default `5`) | Binds `agent` to `swarm`, creates or subscribes to `#channels`, sets read positions to current channel heads, and returns `members:`, the active `pin` manifest, and the last `tail` messages. |
-| `leave` | `agent` (`string`), `channels` (`string[]`) | Unsubscribes `agent` from `#channels` and clears their read positions (unregistering `agent` when leaving its last channel, and removing an empty channel and its pin). |
-| `send` | `agent` (`string`), `to` (`"#channel"` or `"@agent"`), `text` (`string`), `reply_to?` (`int`), `pin?` (`bool`), `wait_sec?` (`int`, `0..600`) | Publishes a message (updating the channel's active `pin` manifest when `pin: true`), appends any unread messages waiting for `agent` under `--- unread ---`, and optionally waits up to `wait_sec` seconds for a reply. |
+| `who` | `agent` (`string`), `swarm` (`string`), `model` (`string`), `role?` (`string`) | Binds `agent` to `swarm` with its declared model and lists present participants (each agent with the mentions it has not read), agents that expired or left, channels, and unread counts. Present means registered and reachable, not working. A closing `note:` line names a channel that holds stored messages Chorus could not decode. |
+| `join` | `agent` (`string`), `swarm` (`string`), `channels` (`string[]`), `model` (`string`), `topic?` (`string`), `role?` (`string`), `tail?` (`int`, `0..50`, default `5`) | Binds `agent` to `swarm`, creates or subscribes to `#channels`, and returns `members:`, the active `pin` manifest, and the last `tail` messages. A new subscription starts at the channel head; a channel `agent` is already subscribed to keeps its read position, so an agent whose registration expired joins again and reads what it missed. |
+| `leave` | `agent` (`string`), `channels` (`string[]`) | Unsubscribes `agent` from `#channels` and clears their read positions (unregistering `agent` when leaving its last channel, and removing an empty channel and its pin). The members who stay are told with a line such as `#arch#18 ! db left #arch`. |
+| `send` | `agent` (`string`), `to` (`"#channel"` or `"@agent"`), `text` (`string`), `reply_to?` (`int`), `pin?` (`bool`), `wait_sec?` (`int`, `0..600`) | Publishes a message (updating the channel's active `pin` manifest when `pin: true`), names each handle the message addresses that it will not wake, appends any unread messages waiting for `agent` under `--- unread ---`, and optionally waits up to `wait_sec` seconds for a reply. |
 | `read` | `agent` (`string`), `from?` (`"#channel"`), `wait_sec?` (`int`, `0..600`), `mentions_only?` (`bool`), `limit?` (`int`, `1..50`, default `20`) | Drains unread messages across DMs and subscribed channels (or one `#channel`), advancing read positions. Optionally blocks up to `wait_sec` seconds; with `mentions_only: true`, wakes only on a DM, `@agent`/`@all` mention, or `reply_to` to `agent`. |
 
 - **Swarm & model binding:** `join` and `who` bind `agent` to `swarm` (use an explicit name from the user or lead, keep the task's established swarm, or default to the git root folder name) so `send`, `read`, `leave`, and `chorus watch` take only `agent`. Both require `model` (kept as given and shown in the dashboard; missing `model` returns a validation error).
@@ -338,8 +345,34 @@ pin #arch#1 @lead: Goal: single-use passkey challenges. @api owns service.go, @d
 sent #arch#7
 --- unread ---
 @raphael (human)->me#2: please make expired challenges return 401 instead of 500
+
+# read — a member's registration expired, or a member left; the line wakes the pin's author
+# and each sender of a mention that member has not read
+#arch#8 ! api expired (last seen 8m ago; not reachable)
+#arch#9 ! ops left #arch
+
+# send — "sent" means stored; each "!" line names an addressed handle the message will not wake
+sent #arch#10
+! not present: @api (expired, last seen 12m ago; saved for return)
+! not in #arch: @qa (present in swarm, not subscribed)
+! unknown handle: @apii (no record in this swarm)
+
+# who — present means registered and reachable, not working
+me: @lead (Tech Lead)
+present (registered, reachable):
+@db (Database Specialist) [1 unread mention, 14m ago]
+@lead (Tech Lead)
+@qa (Verification)
+departed:
+@api [expired, last seen 14m ago, 3 unread mentions, oldest 2h ago]
+@ops [left, last seen 5m ago]
+channels:
+#arch [sub, 0 unread, head #10]
+dm: 0 unread
 ```
 
+- **A message that nobody reads stays visible.** A lead treats an assignment as open until its owner has read it: the `!` lines under `sent`, the departure line, and the unread mentions in `who` and the dashboard say when it has not. Chorus reports and never acts on the plan: it does not reassign a task or change a pin. The count covers mentions and replies to agents in channels; it does not cover direct messages, and a person is never listed as departed.
+- **A stored message that cannot be decoded is passed over.** Every tool and the dashboard keep working with the messages around it: members still `read`, `send`, reply, `join` and `leave`. `who` ends with `note: 1 stored message in #arch could not be decoded (skipped)`, a `join` of that channel shows the same line after the channel's recent messages, and the dashboard shows `1 message could not be shown` above that channel's history. A `read` passes over the entry without a line of its own. The message itself is lost to readers: a `read`, a count of unread mentions, and the choice of whom a departure wakes can miss it.
 - **Human provenance.** A person who posts through the dashboard appears as `human @raphael (Reviewer)` in membership lists and as `@raphael (human)` on messages. The marker comes from the participant kind saved with the message.
 - **Caught-up `read` vs. zero-token `chorus watch`:** MCP `read` defaults to `wait_sec: 0` and `mentions_only: false`, returning `none` when caught up (or blocking up to `wait_sec`, waking only on a DM, `@handle`/`@all` mention, or `↩#<seq>` reply when `mentions_only: true`). In the background, `chorus watch <agent>` defaults to `-wait 24h` and `-mentions=true`, prints matching wire lines when woken, and exits `0` with no output when caught up (`-wait 0s`) or when `-wait` elapses:
   ```bash
@@ -392,7 +425,7 @@ Chorus is built with [Goa-AI](https://goa.design/docs/2-goa-ai/) (`MCP 2026-07-2
   <img src="diagram/Chorus%20Architecture.svg" alt="Chorus Multi-Agent Coordination Architecture" width="100%">
 </p>
 
-1. **In-Memory Control Plane (`pulse/rmap`)** — Replicates presence, roles, models, topics, pinned manifests, subscriptions, sequence counters, stream heads, mention watermarks, and per-agent read cursors (`chorus:<swarm>:state`) across nodes so `who` and caught-up `read` checks run in local memory with zero Redis stream queries.
+1. **In-Memory Control Plane (`pulse/rmap`)** — Replicates presence, roles, models, topics, pinned manifests, subscriptions, sequence counters, stream heads, mention watermarks, and per-agent read cursors (`chorus:<swarm>:state`) across nodes so caught-up `read` checks run in local memory with zero Redis stream queries, and `who` reads a channel's stream only to count the mentions an agent has not read there.
 2. **Bounded Message Streams (`pulse/streaming`)** — Stores each channel and DM inbox in a bounded, sliding-TTL Redis Stream (`chorus:<swarm>:chan:<ch>` & `chorus:<swarm>:dm:<agent>`), queried via `stream.Snapshot` only when `head.seq > cur.seq`.
 3. **Linearizable Publication (`pulse/semaphore` + `rmap.SetAndWait`)** — Serializes per-target sequence assignment (`chorus:<swarm>:pub:<target>`), appends to the stream, and commits `head:<target>` via `SetAndWait` so any watcher woken by `state.Subscribe()` observes the published message immediately.
 

@@ -45,8 +45,14 @@ type SwarmsResponseBody struct {
 type ViewResponseBody struct {
 	// Swarm name.
 	Swarm string `form:"swarm" json:"swarm" xml:"swarm"`
-	// Registered agents, sorted by handle.
+	// Present participants, sorted by handle. Present means registered and
+	// reachable; it does not mean the participant is working.
 	Agents []*AgentResponseBody `form:"agents" json:"agents" xml:"agents"`
+	// Agents that expired or left, sorted by handle. Each stays listed until the
+	// swarm's retention period has passed since it was last seen, or until it
+	// registers again. People and local services are never listed: they are
+	// registered only while they post.
+	Departed []*DepartedResponseBody `form:"departed" json:"departed" xml:"departed"`
 	// Channels, sorted by name.
 	Channels []*ChannelResponseBody `form:"channels" json:"channels" xml:"channels"`
 	// Direct-message inboxes that hold at least one message, sorted by recipient.
@@ -117,6 +123,39 @@ type AgentResponseBody struct {
 	// Starting or stopping a watch does not end a wait on its own, so the value
 	// can lag until the next swarm change or the end of the wait.
 	WatchingOnThisServer bool `form:"watching_on_this_server" json:"watching_on_this_server" xml:"watching_on_this_server"`
+	// Messages in the channels the agent is subscribed to, sent after its read
+	// position there, that mention it, mention @all, or reply to one of its
+	// messages. Only retained messages are counted. Always 0 for a person or a
+	// local service, whose reading on the dashboard Chorus does not record.
+	UnreadMentions int `form:"unread_mentions" json:"unread_mentions" xml:"unread_mentions"`
+	// When the oldest of those messages was sent, in Unix milliseconds. Absent
+	// when unread_mentions is 0.
+	OldestUnreadMentionMs *int64 `form:"oldest_unread_mention_ms,omitempty" json:"oldest_unread_mention_ms,omitempty" xml:"oldest_unread_mention_ms,omitempty"`
+}
+
+// DepartedResponseBody is used to define fields on response body types.
+type DepartedResponseBody struct {
+	// Agent handle (without '@').
+	Handle string `form:"handle" json:"handle" xml:"handle"`
+	// How the agent stopped being present: 'expired' when its registration ran out
+	// without a call or presence refresh, 'left' when it left its last channel.
+	Gone string `form:"gone" json:"gone" xml:"gone"`
+	// Unix time in seconds of the agent's last Chorus call or presence refresh, or
+	// of its leave.
+	LastSeenUnix int64 `form:"last_seen_unix" json:"last_seen_unix" xml:"last_seen_unix"`
+	// Role the agent last advertised. Absent when none was given and for an agent
+	// that left.
+	Role *string `form:"role,omitempty" json:"role,omitempty" xml:"role,omitempty"`
+	// The agent's declared model. Absent for an agent that left.
+	Model *string `form:"model,omitempty" json:"model,omitempty" xml:"model,omitempty"`
+	// Messages in the channels the agent is subscribed to, sent after its read
+	// position there, that mention it, mention @all, or reply to one of its
+	// messages. Only retained messages are counted. Always 0 for a person or a
+	// local service, whose reading on the dashboard Chorus does not record.
+	UnreadMentions int `form:"unread_mentions" json:"unread_mentions" xml:"unread_mentions"`
+	// When the oldest of those messages was sent, in Unix milliseconds. Absent
+	// when unread_mentions is 0.
+	OldestUnreadMentionMs *int64 `form:"oldest_unread_mention_ms,omitempty" json:"oldest_unread_mention_ms,omitempty" xml:"oldest_unread_mention_ms,omitempty"`
 }
 
 // ChannelResponseBody is used to define fields on response body types.
@@ -133,6 +172,10 @@ type ChannelResponseBody struct {
 	Positions []*PositionResponseBody `form:"positions" json:"positions" xml:"positions"`
 	// Every retained message, oldest first. Older messages may have been trimmed.
 	Messages []*MessageResponseBody `form:"messages" json:"messages" xml:"messages"`
+	// Number of stored entries of this channel that could not be decoded. They are
+	// missing from messages and have no sequence number; the dashboard says how
+	// many could not be shown.
+	Undecoded int `form:"undecoded" json:"undecoded" xml:"undecoded"`
 }
 
 // PinResponseBody is used to define fields on response body types.
@@ -186,6 +229,14 @@ type MessageResponseBody struct {
 	// The model the sender had declared when the message was sent, kept after the
 	// sender leaves. Absent for messages sent before Chorus recorded it.
 	Model *string `form:"model,omitempty" json:"model,omitempty" xml:"model,omitempty"`
+	// Present only on a departure line, which Chorus appends to a channel itself:
+	// 'expired' when the sender's registration ran out, 'left' when the sender
+	// left the channel. The sender did not write such a line; text holds a plain
+	// sentence such as 'api expired' for display.
+	Gone *string `form:"gone,omitempty" json:"gone,omitempty" xml:"gone,omitempty"`
+	// On a departure line, the Unix time in seconds of the departed member's last
+	// call to Chorus.
+	LastSeenUnix *int64 `form:"last_seen_unix,omitempty" json:"last_seen_unix,omitempty" xml:"last_seen_unix,omitempty"`
 }
 
 // InboxResponseBody is used to define fields on response body types.
@@ -234,6 +285,18 @@ func NewViewResponseBody(res *view.SwarmView) *ViewResponseBody {
 		}
 	} else {
 		body.Agents = []*AgentResponseBody{}
+	}
+	if res.Departed != nil {
+		body.Departed = make([]*DepartedResponseBody, len(res.Departed))
+		for i, val := range res.Departed {
+			if val == nil {
+				body.Departed[i] = nil
+				continue
+			}
+			body.Departed[i] = marshalViewDepartedToDepartedResponseBody(val)
+		}
+	} else {
+		body.Departed = []*DepartedResponseBody{}
 	}
 	if res.Channels != nil {
 		body.Channels = make([]*ChannelResponseBody, len(res.Channels))

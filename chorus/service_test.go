@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/goadesign/chorus/chorus"
+	"github.com/goadesign/chorus/chorus/hcdriver"
 	genmcpchorusclient "github.com/goadesign/chorus/gen/jsonrpc/mcp_chorus/client"
 	genmcpchorus "github.com/goadesign/chorus/gen/mcp_chorus"
 	"github.com/redis/go-redis/v9"
@@ -96,14 +98,29 @@ type (
 		seq int
 		// replyTo is the referenced sequence number when "↩#<n>" is present, or 0.
 		replyTo int
-		// sender is the author's handle (without '@').
+		// sender is the author's handle (without '@'). It is empty for a
+		// departure line, which no participant sent.
 		sender string
 		// text is the message body.
 		text string
 	}
+
+	// claimedTerminalTransport forwards the request as a local client claiming
+	// the Herdr terminal it runs inside.
+	claimedTerminalTransport struct {
+		http.RoundTripper
+		// address is the terminal reported by the simulated client.
+		address string
+	}
+
+	// unavailableTerminalLabels supplies errors at the daemon's Herdr boundary.
+	unavailableTerminalLabels struct{}
 )
 
 var (
+	// errTerminalUnavailable represents an outage before Herdr applies a label change.
+	errTerminalUnavailable = errors.New("Herdr is unavailable")
+
 	// sharedRedisAddr holds the address of the Redis server started by TestMain.
 	sharedRedisAddr string
 
@@ -113,6 +130,11 @@ var (
 
 	// dmMsgRegex matches "@sender->me#3: text", "@sender->me#3↩#2: text", and "@sender (human)->me#3: text".
 	dmMsgRegex = regexp.MustCompile(`^@([a-zA-Z0-9_-]+)(?: \(human\))?->me#(\d+)(?:↩#(\d+))?: (.*)$`)
+
+	// departureMsgRegex matches the line Chorus appends when a member is gone:
+	// "#chan#15 ! api expired (last seen 8m ago; not reachable)" and
+	// "#chan#16 ! db left #chan".
+	departureMsgRegex = regexp.MustCompile(`^(#[a-zA-Z0-9_-]+)#(\d+) ! (.*)$`)
 )
 
 // TestMain boots a shared local redis-server instance for all integration tests
@@ -317,6 +339,10 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 		t.Fatalf("expected 16000-character multibyte message to round-trip intact, got len=%d", len(got))
 	}
 	observer.call("leave", map[string]any{"channels": []string{"#auth"}})
+	// The members that stay are told that @observer left.
+	if got := lead.call("read", map[string]any{}); got != "#auth#1 ! observer left #auth" {
+		t.Fatalf("expected the line announcing that @observer left, got %q", got)
+	}
 	ghost := c.newAgent(0, "", "ghost")
 	ghost.callExpectingError("read", map[string]any{})
 	ghost.callExpectingError("send", map[string]any{
@@ -690,8 +716,9 @@ func TestEmulatedLLMAgentSwarmWorkflow(t *testing.T) {
 	if got := db.call("leave", map[string]any{"channels": []string{"#arch"}}); got != "left #arch" {
 		t.Fatalf("unexpected leave response: %q", got)
 	}
+	// The line telling #arch that @db left is its message #4.
 	whoDBAfter := db.call("who", map[string]any{})
-	if !strings.Contains(whoDBAfter, "#arch [unsub, head #3]") {
+	if !strings.Contains(whoDBAfter, "#arch [unsub, head #4]") {
 		t.Fatalf("expected #arch to be marked unsub after leave, got:\n%s", whoDBAfter)
 	}
 }
@@ -879,6 +906,9 @@ func TestMultiSwarmIsolationAndLiveness(t *testing.T) {
 		t.Fatalf("expected @alpha-lead to read dm #1 before leaving, got %q", got)
 	}
 	alphaPeer.call("leave", map[string]any{"channels": []string{"#arch"}})
+	if got := alphaLead.call("read", map[string]any{}); got != "#arch#2 ! alpha-peer left #arch" {
+		t.Fatalf("expected the line announcing that @alpha-peer left, got %q", got)
+	}
 
 	watchDone := make(chan string, 1)
 	go func() {
@@ -918,10 +948,10 @@ func TestMultiSwarmIsolationAndLiveness(t *testing.T) {
 		t.Fatalf("swarm-beta observed state from swarm-alpha:\n%s", whoBeta)
 	}
 
-	// Advance synthetic clock past onlineWindow (2m) and verify @alpha-lead's stale
-	// registration is reaped while its channel survives both when
-	// observed by a peer (swarm-alpha) and when the expired agent itself calls
-	// who (swarm-beta).
+	// Advance synthetic clock past onlineWindow (2m) and verify @alpha-lead is
+	// no longer listed as present, and is listed as departed, while its
+	// channel survives both when observed by a peer (swarm-alpha) and when the
+	// expired agent itself calls who (swarm-beta).
 	c.advanceClock(3 * time.Minute)
 	alphaLead.callExpectingError("send", map[string]any{
 		"to":   "#arch",
@@ -929,11 +959,18 @@ func TestMultiSwarmIsolationAndLiveness(t *testing.T) {
 	})
 	alphaObserver := c.newAgent(0, "swarm-alpha", "observer")
 	whoAlpha := alphaObserver.call("who", map[string]any{"role": "Observer"})
-	if strings.Contains(whoAlpha, "@alpha-lead") || !strings.Contains(whoAlpha, "#arch [unsub, head #1] - Alpha Topic") {
-		t.Fatalf("expected expired registration removed and channel retained, got:\n%s", whoAlpha)
-	}
-	if !strings.Contains(whoAlpha, "@observer (Observer)\n") {
-		t.Fatalf("expected @observer in directory, got:\n%s", whoAlpha)
+	// #arch#2 is the line telling the channel that @alpha-lead expired.
+	wantAlpha := "me: @observer (Observer)\n" +
+		"present (registered, reachable):\n" +
+		"@observer (Observer)\n" +
+		"departed:\n" +
+		"@alpha-lead [expired, last seen 3m ago]\n" +
+		"@alpha-peer [left, last seen 3m ago]\n" +
+		"channels:\n" +
+		"#arch [unsub, head #2] - Alpha Topic\n" +
+		"dm: 0 unread"
+	if whoAlpha != wantAlpha {
+		t.Fatalf("expected the expired registration listed as departed and its channel retained, got:\n%s", whoAlpha)
 	}
 
 	// If a peer sends a new DM while @alpha-lead is expired, re-joining delivers
@@ -947,13 +984,18 @@ func TestMultiSwarmIsolationAndLiveness(t *testing.T) {
 		"channels": []string{"#arch"},
 		"role":     "Alpha Lead",
 	})
-	if got := alphaLead.call("read", map[string]any{}); got != "@observer->me#2: dm 2 while expired" {
+	// The channel line tells the returning member what #arch was told about it.
+	wantReturn := "@observer->me#2: dm 2 while expired\n#arch#2 ! alpha-lead expired (last seen 3m ago; not reachable)"
+	if got := alphaLead.call("read", map[string]any{}); got != wantReturn {
 		t.Fatalf("expected re-joined @alpha-lead to receive only new dm #2 (not already-read dm #1), got %q", got)
 	}
 
+	// A member whose registration expired keeps its subscriptions and read
+	// positions, so calling who registers @beta-lead again as a member of the
+	// channel it never left.
 	whoBetaExpiredSelf := betaLead.call("who", map[string]any{"role": "Beta Lead"})
-	if !strings.Contains(whoBetaExpiredSelf, "#arch [unsub, head #0] - Beta Topic") {
-		t.Fatalf("expected stale subscription removed and channel retained, got:\n%s", whoBetaExpiredSelf)
+	if !strings.Contains(whoBetaExpiredSelf, "#arch [sub, 0 unread, head #0] - Beta Topic") {
+		t.Fatalf("expected the returning member to keep its subscription, got:\n%s", whoBetaExpiredSelf)
 	}
 }
 
@@ -1232,16 +1274,17 @@ func TestPinnedManifestAndChannelMembersOnJoin(t *testing.T) {
 
 	// 6. When all subscribed members leave #auth, the channel, its pin, and its
 	// stream history are removed so who no longer lists #auth and re-creating
-	// #auth starts cleanly at head #0.
+	// #auth starts cleanly at head #0. The members that left their last
+	// channel are no longer present; who lists them as departed.
 	for _, ag := range []*emulatedAgent{arch, api, db, qa} {
 		ag.call("leave", map[string]any{"channels": []string{"#auth"}})
 	}
 	whoAfterAllLeft := arch.call("who", map[string]any{})
+	present, departed, _ := strings.Cut(whoAfterAllLeft, "departed:\n")
 	if strings.Contains(whoAfterAllLeft, "#auth") ||
-		strings.Contains(whoAfterAllLeft, "@api") ||
-		strings.Contains(whoAfterAllLeft, "@db") ||
-		strings.Contains(whoAfterAllLeft, "@qa") {
-		t.Fatalf("expected #auth and departed agents (@api, @db, @qa) to be removed from who after leaving their last channel, got:\n%s", whoAfterAllLeft)
+		strings.Contains(present, "@api") || strings.Contains(present, "@db") || strings.Contains(present, "@qa") ||
+		!strings.HasPrefix(departed, "@api [left, last seen 0s ago]\n@db [left, last seen 0s ago]\n@qa [left, last seen 0s ago]\n") {
+		t.Fatalf("expected #auth removed and @api, @db, @qa listed as departed after leaving their last channel, got:\n%s", whoAfterAllLeft)
 	}
 	recreatedJoin := arch.call("join", map[string]any{
 		"channels": []string{"#auth"},
@@ -1371,6 +1414,38 @@ func TestSendUsesLatestDeclaration(t *testing.T) {
 	assert.Equal(t, "updated", *view.Channels[0].Messages[0].Model)
 }
 
+// TestTerminalOutageDoesNotStopChorus verifies that a local agent can still
+// join, exchange messages and leave when Herdr cannot read its terminal.
+func TestTerminalOutageDoesNotStopChorus(t *testing.T) {
+	bindings := hcdriver.NewBindings(unavailableTerminalLabels{}, "zsh", func(int) bool { return true })
+	c := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+	client := c.replicas[0].httpServer.Client()
+	client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: "t9"}
+	const swarm = "unavailable-terminal"
+	worker := c.newAgent(0, swarm, "worker")
+	guide := c.newAgent(0, swarm, "guide")
+	channels := map[string]any{"channels": []string{"#work"}}
+	assert.Contains(t, worker.call("join", channels), "joined #work")
+	assert.Contains(t, worker.call("who", map[string]any{}), "me: @worker")
+	assert.Contains(t, worker.call("send", map[string]any{"to": "#work", "text": "ready"}), "sent #work#1")
+	assert.Equal(t, "none", worker.call("read", map[string]any{}))
+	guide.call("join", channels)
+	guide.call("send", map[string]any{"to": "#work", "text": "@worker message while Herdr is down"})
+
+	watch, err := client.Post(
+		c.replicas[0].httpServer.URL+"/watch/collect", "application/json",
+		strings.NewReader(`{"agent":"worker","wait_sec":0,"limit":20,"mentions_only":true}`),
+	)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, watch.Body.Close()) }()
+	data, err := io.ReadAll(watch.Body)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, watch.StatusCode, string(data))
+	assert.Contains(t, string(data), "@worker message while Herdr is down")
+	assert.Equal(t, "left #work", worker.call("leave", channels))
+	worker.callExpectingError("read", map[string]any{})
+}
+
 // newTestCluster flushes the shared Redis database and starts numReplicas
 // Chorus HTTP server replicas sharing Redis and a synthetic clock.
 func newTestCluster(t *testing.T, numReplicas int, opts []chorus.Option, origins ...string) *testCluster {
@@ -1455,6 +1530,11 @@ func parseWireMessages(t *testing.T, raw string) []parsedMessage {
 				sender:  m[4],
 				text:    m[5],
 			})
+			continue
+		}
+		if m := departureMsgRegex.FindStringSubmatch(line); m != nil {
+			seq, _ := strconv.Atoi(m[2])
+			out = append(out, parsedMessage{raw: line, target: m[1], seq: seq, text: m[3]})
 			continue
 		}
 		if m := dmMsgRegex.FindStringSubmatch(line); m != nil {
@@ -1778,4 +1858,26 @@ func (a *emulatedAgent) send(to, text string, replyTo int) parsedSendResult {
 		seq:    seq,
 		unread: unread,
 	}
+}
+
+// RoundTrip adds a local terminal claim without mutating the caller's request.
+func (t claimedTerminalTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	claimed := req.Clone(req.Context())
+	claimed.Header.Set(chorus.TerminalHeader, t.address)
+	return t.RoundTripper.RoundTrip(claimed)
+}
+
+// Terminal fails to load the requesting terminal's record.
+func (unavailableTerminalLabels) Terminal(context.Context, string) (hcdriver.Terminal, bool, error) {
+	return hcdriver.Terminal{}, false, errTerminalUnavailable
+}
+
+// Terminals fails to load Herdr's terminal list.
+func (unavailableTerminalLabels) Terminals(context.Context, bool) ([]hcdriver.Terminal, error) {
+	return nil, errTerminalUnavailable
+}
+
+// SetLabels fails to write labels while Herdr is unavailable.
+func (unavailableTerminalLabels) SetLabels(context.Context, string, map[string]string) error {
+	return errTerminalUnavailable
 }

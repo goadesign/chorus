@@ -385,11 +385,13 @@ func DecodePostMessageResponse(decoder func(*http.Response) goahttp.Decoder, res
 // from a value of type *AgentResponseBody.
 func unmarshalAgentResponseBodyToViewAgent(v *AgentResponseBody) *view.Agent {
 	res := &view.Agent{
-		Handle:               *v.Handle,
-		Role:                 v.Role,
-		Model:                v.Model,
-		LastSeenUnix:         *v.LastSeenUnix,
-		WatchingOnThisServer: *v.WatchingOnThisServer,
+		Handle:                *v.Handle,
+		Role:                  v.Role,
+		Model:                 v.Model,
+		LastSeenUnix:          *v.LastSeenUnix,
+		WatchingOnThisServer:  *v.WatchingOnThisServer,
+		UnreadMentions:        *v.UnreadMentions,
+		OldestUnreadMentionMs: v.OldestUnreadMentionMs,
 	}
 	res.Channels = make([]string, len(v.Channels))
 	for i, val := range v.Channels {
@@ -399,13 +401,30 @@ func unmarshalAgentResponseBodyToViewAgent(v *AgentResponseBody) *view.Agent {
 	return res
 }
 
+// unmarshalDepartedResponseBodyToViewDeparted builds a value of type
+// *view.Departed from a value of type *DepartedResponseBody.
+func unmarshalDepartedResponseBodyToViewDeparted(v *DepartedResponseBody) *view.Departed {
+	res := &view.Departed{
+		Handle:                *v.Handle,
+		Gone:                  *v.Gone,
+		LastSeenUnix:          *v.LastSeenUnix,
+		Role:                  v.Role,
+		Model:                 v.Model,
+		UnreadMentions:        *v.UnreadMentions,
+		OldestUnreadMentionMs: v.OldestUnreadMentionMs,
+	}
+
+	return res
+}
+
 // unmarshalChannelResponseBodyToViewChannel builds a value of type
 // *view.Channel from a value of type *ChannelResponseBody.
 func unmarshalChannelResponseBodyToViewChannel(v *ChannelResponseBody) *view.Channel {
 	res := &view.Channel{
-		Name:    *v.Name,
-		Topic:   v.Topic,
-		HeadSeq: *v.HeadSeq,
+		Name:      *v.Name,
+		Topic:     v.Topic,
+		HeadSeq:   *v.HeadSeq,
+		Undecoded: *v.Undecoded,
 	}
 	if v.Pin != nil {
 		res.Pin = unmarshalPinResponseBodyToViewPin(v.Pin)
@@ -461,13 +480,15 @@ func unmarshalPositionResponseBodyToViewPosition(v *PositionResponseBody) *view.
 // *view.Message from a value of type *MessageResponseBody.
 func unmarshalMessageResponseBodyToViewMessage(v *MessageResponseBody) *view.Message {
 	res := &view.Message{
-		Seq:      *v.Seq,
-		Sender:   *v.Sender,
-		Text:     *v.Text,
-		ReplyTo:  v.ReplyTo,
-		SentAtMs: *v.SentAtMs,
-		Human:    v.Human,
-		Model:    v.Model,
+		Seq:          *v.Seq,
+		Sender:       *v.Sender,
+		Text:         *v.Text,
+		ReplyTo:      v.ReplyTo,
+		SentAtMs:     *v.SentAtMs,
+		Human:        v.Human,
+		Model:        v.Model,
+		Gone:         v.Gone,
+		LastSeenUnix: v.LastSeenUnix,
 	}
 
 	return res

@@ -26,7 +26,7 @@ type (
 	viewDoc struct {
 		// Swarm is the swarm name echoed by the server.
 		Swarm string `json:"swarm"`
-		// Agents lists live agents sorted by handle.
+		// Agents lists present participants sorted by handle.
 		Agents []struct {
 			Handle   string   `json:"handle"`
 			Role     *string  `json:"role"`
@@ -34,7 +34,14 @@ type (
 			Channels []string `json:"channels"`
 			Watching bool     `json:"watching_on_this_server"`
 			LastSeen int64    `json:"last_seen_unix"`
+			// UnreadMentions counts the channel messages addressed to the
+			// agent that it has not read; OldestUnreadMentionMs is when the
+			// oldest was sent, and nil when there is none.
+			UnreadMentions        int    `json:"unread_mentions"`
+			OldestUnreadMentionMs *int64 `json:"oldest_unread_mention_ms"`
 		} `json:"agents"`
+		// Departed lists the agents that expired or left, sorted by handle.
+		Departed []viewDeparted `json:"departed"`
 		// Channels lists channels sorted by name.
 		Channels []struct {
 			Name    string `json:"name"`
@@ -52,6 +59,9 @@ type (
 				Mentioned bool   `json:"mentioned"`
 			} `json:"positions"`
 			Messages []viewMsg `json:"messages"`
+			// Undecoded counts the stored entries that are missing from
+			// Messages because they could not be decoded.
+			Undecoded int `json:"undecoded"`
 		} `json:"channels"`
 		// Inboxes lists direct-message inboxes sorted by recipient.
 		Inboxes []struct {
@@ -61,6 +71,22 @@ type (
 			Behind    int       `json:"behind"`
 			Messages  []viewMsg `json:"messages"`
 		} `json:"inboxes"`
+	}
+
+	// viewDeparted mirrors one agent that is no longer present.
+	viewDeparted struct {
+		// Handle is the agent's handle.
+		Handle string `json:"handle"`
+		// Gone is "expired" or "left".
+		Gone string `json:"gone"`
+		// LastSeen is when the agent last called Chorus, in Unix seconds.
+		LastSeen int64 `json:"last_seen_unix"`
+		// Role and Model are what the agent last declared; nil once it left.
+		Role  *string `json:"role"`
+		Model *string `json:"model"`
+		// UnreadMentions and OldestUnreadMentionMs are as on a present agent.
+		UnreadMentions        int    `json:"unread_mentions"`
+		OldestUnreadMentionMs *int64 `json:"oldest_unread_mention_ms"`
 	}
 
 	// viewMsg mirrors one retained message in the view body.
@@ -79,6 +105,11 @@ type (
 		Human *bool `json:"human"`
 		// Model is the model the sender had declared when the message was sent.
 		Model *string `json:"model"`
+		// Gone is "expired" or "left" on a line Chorus appended to announce
+		// that Sender is gone, and nil on a message a participant sent.
+		Gone *string `json:"gone"`
+		// LastSeenUnix is, on such a line, when Sender last called Chorus.
+		LastSeenUnix *int64 `json:"last_seen_unix"`
 	}
 )
 
@@ -522,9 +553,13 @@ func TestMessagesKeepSenderModelAfterSenderLeaves(t *testing.T) {
 	doc, _ := getView(t, base, "model-swarm", "", 0, http.StatusOK)
 	require.Len(t, doc.Channels, 1)
 	ch := doc.Channels[0]
-	require.Len(t, ch.Messages, 1)
+	// The second message is the line telling #m that the sender left.
+	require.Len(t, ch.Messages, 2)
 	require.NotNil(t, ch.Messages[0].Model)
 	assert.Equal(t, "sol-6.1", *ch.Messages[0].Model)
+	assert.Equal(t, "leaver left #m", ch.Messages[1].Text)
+	require.NotNil(t, ch.Messages[1].Gone)
+	assert.Equal(t, "left", *ch.Messages[1].Gone)
 	require.NotNil(t, ch.Pin)
 	require.NotNil(t, ch.Pin.Model)
 	assert.Equal(t, "sol-6.1", *ch.Pin.Model)

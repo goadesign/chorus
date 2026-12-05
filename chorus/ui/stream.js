@@ -12,6 +12,8 @@
     syncAgentPopover,
     inspectAgent,
     closeAgentDrawer,
+    unreadMentionsSummary,
+    goneSummary,
     renderMessageText,
     formattedPreview,
     cleanPinHeadline,
@@ -981,7 +983,8 @@
         }
       }
       for (const m of ch.messages || []) {
-        if (isMine(m) || (ch.pin && ch.pin.seq === m.seq)) continue;
+        // A departure line (m.gone) is addressed to nobody.
+        if (isMine(m) || m.gone || (ch.pin && ch.pin.seq === m.seq)) continue;
         const mentionsMe = window.ChorusUI?.mentionsHandle
           ? window.ChorusUI.mentionsHandle(m, me)
           : [...String(m.text || "").matchAll(/(^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])/g)]
@@ -1420,7 +1423,9 @@
     const channel = state.selectedTarget?.kind === "channel"
       ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
       : null;
-    const msgs = channel ? (channel.messages || []) : [];
+    // A departure line (message.gone) is Chorus reporting that a member is
+    // gone, not a turn in the discussion, so it gets no dot, lane or arc.
+    const msgs = channel ? (channel.messages || []).filter((m) => !m.gone) : [];
     const existing = mapResizeState.get(mapEl);
     if (!channel || msgs.length < 2) {
       if (existing) {
@@ -2383,9 +2388,15 @@
       .find((child) => child.classList?.contains("waiting-row")) || null;
     const nodes = [];
 
+    // A stored entry that Chorus could not decode has no number, so it has no
+    // place among the rows: one quiet line above the oldest message says how
+    // many could not be shown, also when none of the channel's entries could.
+    const undecoded = undecodedCount(state);
+
     if (entries.length === 0) {
       streamRowCaches.delete(root);
       if (targetEntries.length === 0) {
+        if (undecoded > 0) nodes.push(renderUndecodedNote(undecoded));
         nodes.push(renderColdStart(state, actions));
       } else {
         nodes.push(empty("No matching messages",
@@ -2410,6 +2421,15 @@
     const activePins = new Map();
     for (const ch of state.view?.channels || []) {
       if (ch.pin?.seq) activePins.set(ch.name, ch.pin.seq);
+    }
+
+    // The line is kept across renders like a row.
+    if (undecoded > 0) {
+      const hit = prevRows?.get(UNDECODED_NOTE_KEY);
+      const sig = String(undecoded);
+      const note = hit && hit.sig === sig ? hit.node : renderUndecodedNote(undecoded);
+      nextRows.set(UNDECODED_NOTE_KEY, { sig, node: note });
+      nodes.push(note);
     }
 
     entries.forEach((entry, idx) => {
@@ -2449,6 +2469,9 @@
         expandedLongMessages.has(clampKey) ? "E1" : "E0",
         String(message.sent_at_ms || 0),
         rawText,
+        // An expiry row shows how long ago the member was last seen, so it
+        // is rebuilt when that age moves to another minute.
+        message.gone === "expired" ? `gone:${message.last_seen_unix}:${Math.floor(Date.now() / 60000)}` : (message.gone || ""),
       ].join("\u0001");
 
       const hit = prevRows?.get(key);
@@ -2512,6 +2535,27 @@
     }
 
     replaceKeepingFocus(root, nodes);
+  }
+
+  // undecodedCount returns how many stored entries of the open channel could
+  // not be decoded, and 0 for any other conversation: an entry of an inbox
+  // that cannot be decoded names no sender, so no conversation can claim it.
+  function undecodedCount(state) {
+    const target = state.selectedTarget;
+    if (target?.kind !== "channel") return 0;
+    const channel = (state.view?.channels || []).find((c) => c.name === target.name);
+    return channel?.undecoded || 0;
+  }
+
+  // renderUndecodedNote builds the quiet line that says count stored messages
+  // of the conversation could not be shown. Nobody can act on it, so it has
+  // no sender, no icon and no action; its tooltip says what happened.
+  function renderUndecodedNote(count) {
+    const note = element("div", "stream-note",
+      count === 1 ? "1 message could not be shown" : `${count} messages could not be shown`);
+    note.title = `Chorus skipped ${count === 1 ? "1 stored entry" : `${count} stored entries`} it could not decode; `
+      + "the rest of the conversation is unaffected.";
+    return note;
   }
 
   // renderColdStart renders a single actionable kickoff card showing live
@@ -2592,6 +2636,23 @@
           openBtn)
       );
       return planArticle;
+    }
+
+    // A departure line gets the same quiet single line as the plan caption:
+    // the member did not write it, so it has no avatar and no reply action.
+    if (message.gone) {
+      const departure = element("article", `message-row is-departure-event${isSelected ? " is-selected" : ""}`);
+      departure.dataset.messageKey = key;
+      const happenedAt = element("time", "message-time", clock(message.sent_at_ms));
+      happenedAt.dateTime = new Date(message.sent_at_ms).toISOString();
+      happenedAt.title = new Date(message.sent_at_ms).toLocaleString();
+      departure.append(
+        element("div", "plan-event-line",
+          element("span", `plan-event-author ${senderColorClass(message.sender, state, false)}`.trim(), `@${message.sender}`),
+          element("span", "plan-event-summary", departureSummary(entry)),
+          happenedAt)
+      );
+      return departure;
     }
 
     const classes = ["message-row"];
@@ -2679,7 +2740,9 @@
   function renderWaitingRow(state, visibleEntries, me, existingRow = null) {
     const awaiting = state.awaiting;
     if (!awaiting || awaiting.swarm !== state.activeSwarm || !me) return null;
-    const newest = visibleEntries.at(-1);
+    // The wait is judged against the newest message somebody wrote: a line
+    // about a member expiring or leaving after it is not an answer.
+    const newest = visibleEntries.findLast((entry) => !entry.message.gone);
     if (!newest || coordinate(newest) !== awaiting.sentKey) return null;
     if (newest.message.sender.toLowerCase() !== me.toLowerCase()) return null;
 
@@ -2737,7 +2800,8 @@
         const btn = element("button", "message-parent-quote",
           element("span", "parent-quote-arrow", "↳"),
           element("span", "parent-quote-sender", `@${parent.message.sender}`),
-          element("span", "message-parent-excerpt", formattedPreview(parent.message.text, 0)));
+          element("span", "message-parent-excerpt",
+            parent.message.gone ? departureSummary(parent) : formattedPreview(parent.message.text, 0)));
         btn.type = "button";
         btn.dataset.focusKey = `parent:${keyPrefix}`;
         btn.addEventListener("click", () => actions.revealMessage?.(entry.target, parent.message.seq));
@@ -2747,15 +2811,19 @@
     return null;
   }
 
-  // findParticipant builds the live or historical participant record for handle.
+  // findParticipant builds the record of handle for its card: a present
+  // participant, an agent that expired or left, or a handle known only from
+  // the messages it sent or was sent.
   function findParticipant(handle, state, entries) {
     const reg = (state.view?.agents || []).find((a) => a.handle === handle);
+    const gone = (state.view?.departed || []).find((d) => d.handle === handle);
     let latest = null;
     let latestModel = reg?.model || "";
     const seenChannels = new Set(reg?.channels || []);
     for (const entry of entries) {
       if (entry.message.sender === handle) {
-        latest = entry;
+        // A departure line is about the member, not its latest message.
+        if (!entry.message.gone) latest = entry;
         if (!reg?.model && entry.message.model) latestModel = entry.message.model;
         if (entry.target.startsWith("#")) seenChannels.add(entry.target);
       }
@@ -2766,15 +2834,18 @@
         latest,
       };
     }
-    if (!latest && !(state.view?.inboxes || []).some((ib) => ib.recipient === handle)) {
+    if (!gone && !latest && !(state.view?.inboxes || []).some((ib) => ib.recipient === handle)) {
       return null;
     }
     return {
       agent: {
         handle,
-        role: "",
-        model: latestModel,
-        last_seen_unix: 0,
+        role: gone?.role || "",
+        model: gone?.model || latestModel,
+        gone: gone?.gone || "",
+        unread_mentions: gone?.unread_mentions || 0,
+        oldest_unread_mention_ms: gone?.oldest_unread_mention_ms,
+        last_seen_unix: gone?.last_seen_unix || 0,
         last_message_ms: latest ? latest.message.sent_at_ms : 0,
         channels: [...seenChannels],
         watching_on_this_server: false,
@@ -2948,12 +3019,15 @@
       if (isHuman) {
         statusText = `Connected · last active ${age(agent.last_seen_unix * 1000)} ago`;
       } else if (agent.watching_on_this_server) {
-        statusText = "Listening for messages";
+        statusText = "Present · listening for messages";
       } else {
-        statusText = `Connected · last seen ${age(agent.last_seen_unix * 1000)} ago`;
+        // Present says that Chorus can reach the agent, not that it is working.
+        statusText = `Present · registered and reachable · last seen ${age(agent.last_seen_unix * 1000)} ago`;
       }
+    } else if (agent.gone) {
+      statusText = `Not present (${agent.gone}) · last seen ${age(agent.last_seen_unix * 1000)} ago`;
     } else if (latest) {
-      statusText = `Left workspace · last post ${age(latest.message.sent_at_ms)} ago`;
+      statusText = `No longer registered · last post ${age(latest.message.sent_at_ms)} ago`;
     }
 
     const channelNotes = [];
@@ -2970,9 +3044,12 @@
     if (!isHuman) {
       facts.append(element("dt", "", "Model"), element("dd", "", agent.model || "Not declared"));
     }
+    facts.append(element("dt", "", "Status"), element("dd", "", statusText));
+    const unread = unreadMentionsSummary(agent);
+    if (unread) {
+      facts.append(element("dt", "", "Not read"), element("dd", "", unread));
+    }
     facts.append(
-      element("dt", "", "Status"),
-      element("dd", "", statusText),
       element("dt", "", "Channels"),
       element("dd", "", channelNotes.join(" · ") || (agent.channels || []).join(", ") || "None")
     );
@@ -3902,6 +3979,11 @@
   }
 
   // coordinate formats a message entry's canonical "target:seq" identifier.
+  // UNDECODED_NOTE_KEY keys the line renderUndecodedNote builds in the row
+  // cache. Message rows are keyed "<target>:<seq>" and a target starts with
+  // "#" or "@", so this key cannot be a message's.
+  const UNDECODED_NOTE_KEY = "undecoded-note";
+
   function coordinate(entry) { return `${entry.target}:${entry.message.seq}`; }
   // senderColorClass returns the theme-adapted color class for handle.
   function senderColorClass(handle, state, isHuman = false) {
@@ -3915,11 +3997,40 @@
   function clock(milliseconds) {
     return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(milliseconds);
   }
-  // age formats elapsed time since milliseconds as compact s/m/h units.
+  // age formats elapsed time since milliseconds as compact s/m/h/d units, the
+  // same units agents are shown.
   function age(milliseconds) {
     const seconds = Math.max(0, Math.floor((Date.now() - milliseconds) / 1000));
     if (seconds < 60) return `${seconds}s`;
-    return seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h`;
+    if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+    return seconds < 86400 ? `${Math.floor(seconds / 3600)}h` : `${Math.floor(seconds / 86400)}d`;
+  }
+  // departureSummary words a departure line (a message with gone set) after the
+  // member's handle: that it left the channel, or that its registration ran out
+  // and how long ago Chorus last heard from it.
+  function departureSummary(entry) {
+    if (entry.message.gone === "left") return `left ${entry.target}`;
+    return goneSummary(entry.message);
+  }
+  // goneSummary words how a member stopped being present and how long ago
+  // Chorus last heard from it: "expired · last seen 8h ago". It takes a
+  // departed member of the view or a departure line; both carry gone and
+  // last_seen_unix.
+  function goneSummary(member) {
+    return `${member.gone} · last seen ${age(member.last_seen_unix * 1000)} ago`;
+  }
+  // unreadMentionsSummary words the messages addressed to a member that it
+  // has not read: "1 unread mention · 14m ago" or "3 unread mentions · oldest
+  // 2h ago". The brief form, for the one line a roster row has, keeps the
+  // count and the age of the oldest: "3 unread mentions · 2h". The summary is
+  // empty when the member has read everything addressed to it.
+  function unreadMentionsSummary(member, brief = false) {
+    const count = member.unread_mentions || 0;
+    if (count === 0) return "";
+    const noun = count === 1 ? "unread mention" : "unread mentions";
+    const oldest = age(member.oldest_unread_mention_ms);
+    if (brief) return `${count} ${noun} · ${oldest}`;
+    return count === 1 ? `1 ${noun} · ${oldest} ago` : `${count} ${noun} · oldest ${oldest} ago`;
   }
   // svgIcon delegates SVG icon creation to ChorusUI when present.
   function svgIcon(name, className = "icon") {
