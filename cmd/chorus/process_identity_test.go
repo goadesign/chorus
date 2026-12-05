@@ -1,4 +1,6 @@
-// This test checks the process identity reported by the local operating system.
+//go:build darwin || linux
+
+// These tests check the identity of a process reported by the operating system.
 package main
 
 import (
@@ -16,4 +18,12 @@ func TestProcessIdentity(t *testing.T) {
 	identity := processIdentity(pid)
 	require.NotEmpty(t, identity)
 	assert.Equal(t, identity, processIdentity(pid))
+}
+
+// TestProcessIdentityToken distinguishes both another boot and a reuse of the
+// same PID in the current boot.
+func TestProcessIdentityToken(t *testing.T) {
+	original := processIdentityToken(11, "first boot", "start")
+	assert.NotEqual(t, original, processIdentityToken(11, "second boot", "start"))
+	assert.NotEqual(t, original, processIdentityToken(11, "first boot", "next start"))
 }

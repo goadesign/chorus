@@ -15,6 +15,10 @@ import (
 	"github.com/goadesign/chorus/chorus/hcdriver"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"goa.design/pulse/rmap"
 )
 
@@ -22,6 +26,7 @@ import (
 // observation without changing the labels that survive a restart.
 type managedPresenceInventory struct {
 	*terminalInventory
+	bindings    *hcdriver.Bindings
 	lists       atomic.Int32
 	unavailable atomic.Bool
 }
@@ -100,7 +105,10 @@ func TestManagedPresenceSurvivesSweepBeforeDriver(t *testing.T) {
 func TestManagedPresenceRestoresAnAnnouncedExpiry(t *testing.T) {
 	const swarm = "restore-after-outage"
 	inventory := newManagedPresenceInventory()
-	c := managedPresenceCluster(t, inventory, fakeProcessIdentity)
+	spans := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
+	t.Cleanup(func() { assert.NoError(t, provider.Shutdown(context.Background())) })
+	c := managedPresenceCluster(t, inventory, fakeProcessIdentity, chorus.WithTestTracer(provider.Tracer("test")))
 	api := c.newAgent(0, swarm, "api")
 	lead := c.newAgent(0, swarm, "lead")
 	joinManagedTerminal(t, c, api, "t1", "Reviewer")
@@ -121,19 +129,136 @@ func TestManagedPresenceRestoresAnAnnouncedExpiry(t *testing.T) {
 	assert.Len(t, view.Channels[0].Messages, 2)
 
 	inventory.unavailable.Store(false)
-	require.NoError(t, fresh.svc.TouchAgent(t.Context(), swarm, "api"))
+	require.NoError(t, fresh.svc.TouchManagedAgent(t.Context(), swarm, "api", inventory.bindings.ManagedTerminalCheck()))
 	next := c.newAgent(1, swarm, "api")
 	assert.Contains(t, next.call("read", map[string]any{}), "#work#2 ! api expired")
 	assert.Equal(t, "none", next.call("read", map[string]any{}))
 	view, _ = getView(t, base, swarm, "", 0, http.StatusOK)
 	assert.Empty(t, view.Departed)
 	assert.Len(t, view.Channels[0].Messages, 2, "the existing expiry line stays visible once")
+	var operations []string
+	for _, span := range spans.Ended() {
+		switch span.Name() {
+		case "chorus.check_departures", "chorus.hc.restore_presence":
+			operations = append(operations, span.Name())
+			assert.Equal(t, codes.Unset, span.Status().Code, "both operations completed despite the Herdr outage")
+			var events []string
+			for _, event := range span.Events() {
+				events = append(events, event.Name)
+				switch event.Name {
+				case "managed terminal presence not restored":
+					assert.Contains(t, event.Attributes, attribute.String("chorus.reason", "terminal process could not be verified"))
+				case "managed terminal presence restored":
+					assert.Contains(t, event.Attributes, attribute.String("chorus.reason", "original terminal process verified"))
+				}
+			}
+			if span.Name() == "chorus.check_departures" {
+				assert.Contains(t, events, "exception", "the failed Herdr observation is recorded")
+				assert.Contains(t, events, "managed terminal presence not restored")
+			} else {
+				assert.Contains(t, events, "managed terminal presence restored")
+			}
+		}
+	}
+	assert.Equal(t, []string{"chorus.check_departures", "chorus.hc.restore_presence"}, operations)
+}
+
+// TestManagedPresenceFinishesAnInterruptedLeave checks both a partial leave
+// and a final leave after Redis saved the unsubscribe but interrupted notice.
+func TestManagedPresenceFinishesAnInterruptedLeave(t *testing.T) {
+	for _, final := range []bool{false, true} {
+		t.Run(fmt.Sprintf("final=%t", final), func(t *testing.T) {
+			const swarm = "finish-interrupted-leave"
+			inventory := newManagedPresenceInventory()
+			c := managedPresenceCluster(t, inventory, fakeProcessIdentity)
+			api, lead := c.newAgent(0, swarm, "api"), c.newAgent(0, swarm, "lead")
+			joinManagedTerminal(t, c, api, "t1", "Reviewer")
+			if !final {
+				api.call("join", map[string]any{"channels": []string{"#other"}})
+			}
+			joinManagedTerminal(t, c, lead, "t2", "Lead")
+			lead.call("join", map[string]any{"channels": []string{"#other"}})
+			lead.call("send", map[string]any{"to": "#work", "text": "Review the release", "pin": true})
+			lead.call("send", map[string]any{"to": "#other", "text": "Review the notes", "pin": true})
+			failNextRedisCommand(c, "mention:lead:#work")
+			api.callExpectingError("leave", map[string]any{"channels": []string{"#work"}})
+			c.advanceClock(10 * time.Minute)
+			fresh := c.replicas[1]
+			base := fresh.httpServer.URL
+			getView(t, base, swarm, "", 0, http.StatusOK)
+			if final {
+				require.NoError(t, fresh.svc.TouchManagedAgent(t.Context(), swarm, "api", inventory.bindings.ManagedTerminalCheck()))
+				before, _ := getView(t, base, swarm, "", 0, http.StatusOK)
+				for _, agent := range before.Agents {
+					assert.NotEqual(t, "api", agent.Handle, "a final leave must finish before the pane can become present")
+				}
+			}
+			fresh.svc.CheckDepartures(t.Context())
+			view, _ := getView(t, base, swarm, "", 0, http.StatusOK)
+			wakes, err := fresh.svc.AgentWakeSequences(t.Context(), swarm, "lead")
+			require.NoError(t, err)
+			assert.Equal(t, map[string]int{"#work": 2}, wakes)
+			for _, ch := range view.Channels {
+				if ch.Name == "#other" {
+					assert.Len(t, ch.Messages, 1, "no expiry in the channel api did not leave")
+				}
+			}
+			if final {
+				require.Len(t, view.Departed, 1)
+				assert.Equal(t, "api", view.Departed[0].Handle)
+				assert.Equal(t, "left", view.Departed[0].Gone)
+				return
+			}
+			assert.Empty(t, view.Departed)
+			require.Len(t, view.Agents, 2)
+			for _, agent := range view.Agents {
+				if agent.Handle == "api" {
+					assert.Equal(t, []string{"#other"}, agent.Channels)
+				}
+			}
+		})
+	}
+}
+
+// TestManagedPresenceWaitsForAnInterruptedExpiry ensures the driver doesn't
+// restore a pane before the sweep finishes publishing an owed expiry notice.
+func TestManagedPresenceWaitsForAnInterruptedExpiry(t *testing.T) {
+	const swarm = "interrupted-expiry"
+	inventory := newManagedPresenceInventory()
+	c := managedPresenceCluster(t, inventory, fakeProcessIdentity)
+	api, lead := c.newAgent(0, swarm, "api"), c.newAgent(0, swarm, "lead")
+	joinManagedTerminal(t, c, api, "t1", "Reviewer")
+	lead.call("join", map[string]any{"channels": []string{"#work"}})
+	lead.call("send", map[string]any{"to": "#work", "text": "Review the release", "pin": true})
+	c.advanceClock(90 * time.Second)
+	lead.call("who", map[string]any{})
+	c.advanceClock(60 * time.Second)
+	fresh := c.replicas[1]
+	base := fresh.httpServer.URL
+	getView(t, base, swarm, "", 0, http.StatusOK)
+	inventory.unavailable.Store(true)
+	failNextRedisCommand(c, "mention:lead:#work")
+	fresh.svc.CheckDepartures(t.Context())
+	inventory.unavailable.Store(false)
+	require.NoError(t, fresh.svc.TouchManagedAgent(t.Context(), swarm, "api", inventory.bindings.ManagedTerminalCheck()))
+	view, _ := getView(t, base, swarm, "", 0, http.StatusOK)
+	require.Len(t, view.Departed, 1, "the pending expiry is still recorded")
+	assert.Equal(t, "api", view.Departed[0].Handle)
+
+	fresh.svc.CheckDepartures(t.Context())
+	wakes, err := fresh.svc.AgentWakeSequences(t.Context(), swarm, "lead")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{"#work": 2}, wakes, "the interrupted notice still wakes the lead")
+	require.NoError(t, fresh.svc.TouchManagedAgent(t.Context(), swarm, "api", inventory.bindings.ManagedTerminalCheck()))
+	view, _ = getView(t, base, swarm, "", 0, http.StatusOK)
+	assert.Empty(t, view.Departed)
+	assert.Len(t, view.Channels[0].Messages, 2)
 }
 
 // TestManagedPresenceRefusesUnverifiedTerminals starts from a real claim and
 // varies the terminal facts that Chorus sees after its restart.
 func TestManagedPresenceRefusesUnverifiedTerminals(t *testing.T) {
-	for _, missing := range []string{"ended", "idle", "launcher", "PID only", "reused PID", "duplicate"} {
+	for _, missing := range []string{"ended", "idle", "launcher", "PID only", "reused PID", "duplicate", "past retention"} {
 		t.Run(missing, func(t *testing.T) {
 			const swarm = "unverified-presence"
 			inventory := newManagedPresenceInventory()
@@ -143,7 +268,7 @@ func TestManagedPresenceRefusesUnverifiedTerminals(t *testing.T) {
 					return "the replacement process"
 				}
 				return fakeProcessIdentity(pid)
-			})
+			}, chorus.WithSwarmTTL(3*time.Minute))
 			api := c.newAgent(0, swarm, "api")
 			lead := c.newAgent(0, swarm, "lead")
 			joinManagedTerminal(t, c, api, "t1", "Reviewer")
@@ -151,6 +276,9 @@ func TestManagedPresenceRefusesUnverifiedTerminals(t *testing.T) {
 			c.advanceClock(90 * time.Second)
 			lead.call("who", map[string]any{})
 			c.advanceClock(60 * time.Second)
+			if missing == "past retention" {
+				c.advanceClock(45 * time.Second)
+			}
 			inventory.mu.Lock()
 			term := inventory.records["t1"]
 			switch missing {
@@ -169,7 +297,7 @@ func TestManagedPresenceRefusesUnverifiedTerminals(t *testing.T) {
 				other := inventory.records["t2"]
 				other.Labels = map[string]string{
 					"chorus.swarm": swarm, "chorus.handle": "api", "chorus.bound": "22",
-					"chorus.process-start": fakeProcessIdentity(22),
+					"chorus.process-start": "22:" + fakeProcessIdentity(22),
 				}
 				inventory.records["t2"] = other
 			}
@@ -179,7 +307,7 @@ func TestManagedPresenceRefusesUnverifiedTerminals(t *testing.T) {
 			base := fresh.httpServer.URL
 			getView(t, base, swarm, "", 0, http.StatusOK)
 			fresh.svc.CheckDepartures(t.Context())
-			require.NoError(t, fresh.svc.TouchAgent(t.Context(), swarm, "api"))
+			require.NoError(t, fresh.svc.TouchManagedAgent(t.Context(), swarm, "api", inventory.bindings.ManagedTerminalCheck()))
 			view, _ := getView(t, base, swarm, "", 0, http.StatusOK)
 			require.Len(t, view.Departed, 1)
 			assert.Equal(t, "api", view.Departed[0].Handle)
@@ -219,7 +347,7 @@ func TestManagedPresenceDoesNotReclaimReleasedHandle(t *testing.T) {
 			base := fresh.httpServer.URL
 			getView(t, base, swarm, "", 0, http.StatusOK)
 			fresh.svc.CheckDepartures(t.Context())
-			require.NoError(t, fresh.svc.TouchAgent(t.Context(), swarm, "api"))
+			require.NoError(t, fresh.svc.TouchManagedAgent(t.Context(), swarm, "api", inventory.bindings.ManagedTerminalCheck()))
 			view, _ := getView(t, base, swarm, "", 0, http.StatusOK)
 			require.Len(t, view.Departed, 1)
 			assert.Equal(t, "api", view.Departed[0].Handle)
@@ -231,6 +359,37 @@ func TestManagedPresenceDoesNotReclaimReleasedHandle(t *testing.T) {
 			} else {
 				assert.Equal(t, "left", view.Departed[0].Gone)
 			}
+		})
+	}
+}
+
+// TestManagedPresenceLeavesLocalPostersExpired sends a real local HTTP
+// message, then associates the sender's name with an otherwise valid pane.
+func TestManagedPresenceLeavesLocalPostersExpired(t *testing.T) {
+	for _, kind := range []string{"human", "service"} {
+		t.Run(kind, func(t *testing.T) {
+			const swarm = "local-poster-expires"
+			inventory := newManagedPresenceInventory()
+			c := managedPresenceCluster(t, inventory, fakeProcessIdentity)
+			lead := c.newAgent(0, swarm, "lead")
+			lead.call("join", map[string]any{"channels": []string{"#work"}})
+			postLocalMessage(t, c.replicas[0].httpServer.URL, swarm, "poster", kind, "#work", "Release notes", "")
+			require.NoError(t, inventory.SetLabels(t.Context(), "t1", map[string]string{
+				"chorus.swarm": swarm, "chorus.handle": "poster", "chorus.bound": "11",
+				"chorus.process-start": "11:" + fakeProcessIdentity(11),
+			}))
+			c.advanceClock(90 * time.Second)
+			lead.call("who", map[string]any{})
+			c.advanceClock(60 * time.Second)
+			fresh := c.replicas[1]
+			base := fresh.httpServer.URL
+			getView(t, base, swarm, "", 0, http.StatusOK)
+			fresh.svc.CheckDepartures(t.Context())
+			require.NoError(t, fresh.svc.TouchManagedAgent(t.Context(), swarm, "poster", inventory.bindings.ManagedTerminalCheck()))
+			view, _ := getView(t, base, swarm, "", 0, http.StatusOK)
+			require.Len(t, view.Agents, 1)
+			assert.Equal(t, "lead", view.Agents[0].Handle)
+			assert.Len(t, view.Channels[0].Messages, 1, "expiry remains quiet for a local HTTP sender")
 		})
 	}
 }
@@ -276,12 +435,13 @@ func newManagedPresenceInventory() *managedPresenceInventory {
 // swarm, over the same store the first replica will populate.
 func managedPresenceCluster(
 	t *testing.T, inventory *managedPresenceInventory, identity func(int) string,
+	opts ...chorus.Option,
 ) *testCluster {
 	t.Helper()
-	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, identity)
-	return newTestCluster(t, 2, []chorus.Option{
-		chorus.WithTerminalBindings(bindings), chorus.WithOnlineWindow(2 * time.Minute),
-	})
+	inventory.bindings = hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, identity)
+	return newTestCluster(t, 2, append([]chorus.Option{
+		chorus.WithTerminalBindings(inventory.bindings), chorus.WithOnlineWindow(2 * time.Minute),
+	}, opts...))
 }
 
 // joinManagedTerminal records a normal local binding before the simulated outage.

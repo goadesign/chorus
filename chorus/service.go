@@ -51,8 +51,6 @@ type (
 		tracer trace.Tracer
 		// terminalBindings is present only when the running daemon owns Herdr labels.
 		terminalBindings *hcdriver.Bindings
-		// terminalPresence supplies the process evidence used to keep or restore a registration.
-		terminalPresence managedTerminalPresence
 		// mu guards swarms and closed.
 		mu sync.Mutex
 		// swarms holds active per-swarm replicated map handles keyed by swarm name.
@@ -405,7 +403,7 @@ func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genc
 // again from the stored state, so there is nothing for the caller to handle.
 func (s *Service) CheckDepartures(ctx context.Context) {
 	now := s.clock()
-	presence := &managedPresencePass{source: s.terminalPresence}
+	presence := s.managedTerminalCheck()
 	for _, sw := range s.openSwarms() {
 		expired, leaving, forgotten := sw.departuresDue(now)
 		if len(expired)+len(leaving)+len(forgotten) == 0 {

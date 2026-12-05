@@ -101,15 +101,20 @@ func TestMatchingClaimUpgradesPIDOnlyBinding(t *testing.T) {
 	assert.Empty(t, terminals["t1"].Labels[processIdentityLabel], "a child cannot attest to the old binding")
 	terminals["t1"] = term
 	require.NoError(t, bind.Bind(ctx, "t1", "work", "api"))
-	assert.Equal(t, identity, terminals["t1"].Labels[processIdentityLabel])
-	check, err := bind.ObserveManagedTerminals(ctx)
+	assert.Equal(t, "11:"+identity, terminals["t1"].Labels[processIdentityLabel])
+	check := bind.ManagedTerminalCheck()
+	verified, err := check(ctx, "work", "api")
 	require.NoError(t, err)
-	assert.True(t, check("work", "api"))
+	assert.True(t, verified)
 
 	identity = ""
-	assert.False(t, check("work", "api"), "a process that cannot be verified cannot restore a registration")
+	verified, err = check(ctx, "work", "api")
+	require.NoError(t, err)
+	assert.False(t, verified, "a process that cannot be verified cannot restore a registration")
 	require.NoError(t, bind.prune(ctx, terminals["t1"]))
 	assert.Equal(t, "11", terminals["t1"].Labels[boundLabel], "an unavailable identity does not remove live labels")
+	require.NoError(t, bind.Release(ctx, "work", "api"))
+	assert.Empty(t, terminals["t1"].Labels, "release removes the process proof too")
 }
 
 // TestUnattachedProcessIdentityIsIgnoredAndRemoved models a rollback where
@@ -119,9 +124,9 @@ func TestUnattachedProcessIdentityIsIgnoredAndRemoved(t *testing.T) {
 	term.Labels = map[string]string{swarmLabel: "work", handleLabel: "api", processIdentityLabel: "start"}
 	terminals := bindingTerminals{"t1": term}
 	bind := NewBindings(terminals, "zsh", func(int) bool { return true }, func(int) string { return "start" })
-	check, err := bind.ObserveManagedTerminals(t.Context())
+	verified, err := bind.ManagedTerminalCheck()(t.Context(), "work", "api")
 	require.NoError(t, err)
-	assert.False(t, check("work", "api"))
+	assert.False(t, verified)
 	require.NoError(t, bind.prune(t.Context(), term))
 	assert.Equal(t, map[string]string{swarmLabel: "work", handleLabel: "api"}, terminals["t1"].Labels)
 }
@@ -178,6 +183,10 @@ func TestTerminalBindingDeadlines(t *testing.T) {
 		{"bind", func(b *Bindings, ctx context.Context) error { return b.Bind(ctx, "t1", "work", "api") }},
 		{"check_leave", func(b *Bindings, ctx context.Context) error { return b.CheckLeave(ctx, "t1", "work", "api") }},
 		{"release", func(b *Bindings, ctx context.Context) error { return b.Release(ctx, "work", "api") }},
+		{"observe", func(b *Bindings, ctx context.Context) error {
+			_, err := b.ManagedTerminalCheck()(ctx, "work", "api")
+			return err
+		}},
 	} {
 		t.Run(operation.name, func(t *testing.T) {
 			for _, stall := range []string{"herdr", "guard"} {

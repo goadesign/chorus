@@ -6,13 +6,23 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/goadesign/chorus/chorus/hcdriver"
 )
 
 // TouchAgent refreshes a registered agent's presence while its terminal is
-// running. A managed terminal with a verified process can restore its retained
-// registration after expiry. A missing or moved registration, or a local HTTP
-// sender, is ignored. Labels alone cannot create an agent or move it to a swarm.
+// running. It ignores expired, missing, moved, and local HTTP registrations.
 func (s *Service) TouchAgent(ctx context.Context, swarm, handle string) error {
+	return s.TouchManagedAgent(ctx, swarm, handle, nil)
+}
+
+// TouchManagedAgent refreshes a running terminal's registration. If the
+// registration expired, the driver can prove the original process is still
+// running using the check it shares within this pass. It returns storage
+// failures. A terminal cannot create a registration or move it between swarms.
+func (s *Service) TouchManagedAgent(
+	ctx context.Context, swarm, handle string, check hcdriver.TerminalPresenceCheck,
+) error {
 	bound, err := agentBinding(ctx, s.rdb, handle)
 	if err != nil {
 		return err
@@ -32,8 +42,8 @@ func (s *Service) TouchAgent(ctx context.Context, swarm, handle string) error {
 		return nil
 	}
 	if !sw.isLiveAgent(handle) {
-		if s.terminalPresence != nil {
-			return s.restoreTerminalPresence(ctx, sw, handle)
+		if check != nil {
+			return s.restoreTerminalPresence(ctx, sw, handle, check)
 		}
 		return nil
 	}

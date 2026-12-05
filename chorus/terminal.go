@@ -29,11 +29,16 @@ var localTerminalAddress = regexp.MustCompile(`^t[1-9][0-9bcdfghjkmnpqrstvwxyz]{
 func WithTerminalBindings(bindings *hcdriver.Bindings) Option {
 	return func(s *Service) {
 		s.terminalBindings = bindings
-		s.terminalPresence = nil
-		if bindings != nil {
-			s.terminalPresence = bindings
-		}
 	}
+}
+
+// managedTerminalCheck starts one observation for all the candidates a sweep
+// checks. An embedded server without Herdr labels can only expire agents.
+func (s *Service) managedTerminalCheck() hcdriver.TerminalPresenceCheck {
+	if s.terminalBindings == nil {
+		return nil
+	}
+	return s.terminalBindings.ManagedTerminalCheck()
 }
 
 // terminalRequest passes through all callers and accepts a terminal claim

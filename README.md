@@ -134,10 +134,12 @@ refused.
 
 After an outage longer than the online window, Chorus refreshes a saved
 registration without a new `join` if the terminal's `chorus.process-start`
-label still matches the running program and the agent did not leave. For a
-terminal labeled by an older version, Chorus records `chorus.process-start`
-on the next matching `join` or `chorus watch` while the original program is in
-the foreground.
+label still matches the running program and the agent did not leave. Recovery
+requires one matching terminal with a label written by Chorus. Launcher
+labels alone or two terminals claiming the same agent leave it expired. For
+a terminal labeled by an older version, the next matching `join`, `who`,
+`send`, `read`, or `chorus watch` can record `chorus.process-start` while the
+original program is in the foreground.
 
 [Chorus skill](skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session)
 

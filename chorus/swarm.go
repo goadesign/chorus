@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/goadesign/chorus/chorus/hcdriver"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel/trace"
 	"goa.design/pulse/rmap"
@@ -709,8 +710,8 @@ func (s *swarmHandle) channelSubscriptions(snap map[string]string, now time.Time
 
 // sweep brings the stored records in line with who is still registered. A
 // handle whose registration ran out (no call and no blocking read for longer
-// than the online window) is recorded as expired, and each channel it is
-// subscribed to is told so with a departure line; its role, model,
+// than the online window) can stay registered if its original terminal program
+// still runs. Otherwise each subscribed channel is told of its expiry; its role, model,
 // subscriptions and read positions stay, so the swarm can still say when it was
 // last seen and it can return where it stopped. A leave that stopped partway is
 // finished. A departed handle last seen longer ago than the swarm TTL is
@@ -718,18 +719,18 @@ func (s *swarmHandle) channelSubscriptions(snap map[string]string, now time.Time
 // and Service.CheckDepartures does the same work for every open swarm. Each
 // handle is settled on its own; sweep returns the joined errors of the handles
 // it could not settle.
-func (s *swarmHandle) sweep(ctx context.Context, now time.Time, presence *managedPresencePass) error {
+func (s *swarmHandle) sweep(ctx context.Context, now time.Time, presence hcdriver.TerminalPresenceCheck) error {
 	expired, leaving, forgotten := s.departuresDue(now)
 	return s.settleDepartures(ctx, now, expired, leaving, forgotten, presence)
 }
 
-// settleDepartures records the expiry of each handle in expired, finishes each
+// settleDepartures refreshes verified terminals or records expiry, finishes each
 // leave in leaving and forgets each handle in forgotten, the three lists
 // departuresDue returns. Every entry is judged again under the handle's
 // registration lease, so a list that is no longer current does no harm.
 func (s *swarmHandle) settleDepartures(
 	ctx context.Context, now time.Time, expired []string, leaving []pendingLeave, forgotten []string,
-	presence *managedPresencePass,
+	presence hcdriver.TerminalPresenceCheck,
 ) error {
 	var errs []error
 	for _, handle := range expired {
@@ -788,8 +789,8 @@ func (s *swarmHandle) departuresDue(
 	return expired, leaving, forgotten
 }
 
-// expire records that handle's registration ran out and tells each channel the
-// handle is subscribed to. It holds the handle's registration lease, the one
+// expire refreshes a verified terminal or records that handle's registration
+// ran out and tells its channels. It holds the handle's registration lease, the one
 // join and who hold while they register, so it never marks a handle that is
 // registering at the same moment.
 //
@@ -805,7 +806,7 @@ func (s *swarmHandle) departuresDue(
 // written and adds no second one. People and local services get no line: they
 // read on the dashboard and are registered only while they post.
 func (s *swarmHandle) expire(
-	ctx context.Context, handle string, now time.Time, presence *managedPresencePass,
+	ctx context.Context, handle string, now time.Time, presence hcdriver.TerminalPresenceCheck,
 ) error {
 	ctx, release, err := acquireHandleLease(ctx, s.rdb, handle)
 	if err != nil {
@@ -825,7 +826,7 @@ func (s *swarmHandle) expire(
 		if _, live := parseLiveAgentRecord(now, s.onlineWindow, raw, s.hasActiveWatch(handle)); live {
 			return nil
 		}
-		if restored, err := s.restoreManagedPresence(ctx, handle, raw, rec, now, presence); err != nil || restored {
+		if handled, err := s.preserveManagedPresence(ctx, handle, raw, rec, now, presence); err != nil || handled {
 			return err
 		}
 		model, _ := s.state.Get(modelMapKey(handle))

@@ -19,6 +19,11 @@ type (
 		SetLabels(ctx context.Context, address string, labels map[string]string) error
 	}
 
+	// TerminalPresenceCheck verifies a swarm and handle at the time Chorus is
+	// deciding whether to refresh its saved registration. Checks within one
+	// driver pass or departure sweep share a single Herdr observation.
+	TerminalPresenceCheck func(ctx context.Context, swarm, handle string) (bool, error)
+
 	// Bindings serializes Chorus label changes. Herdr holds the only records of
 	// which terminal and process are assigned to a participant.
 	Bindings struct {
@@ -93,9 +98,9 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 	if labelsMatch(term, swarm, handle) && b.running(term) {
 		// A matching request can establish the missing identity of a PID-only
 		// binding. A child in the foreground cannot attest to its parent.
-		if pid := boundPID(term); pid > 0 && term.Labels[processIdentityLabel] == "" &&
+		if pid := boundPID(term); pid > 0 && boundProcessIdentity(term) == "" &&
 			term.Foreground != nil && term.Foreground.PID == pid {
-			if identity := b.processIdentity(pid); identity != "" {
+			if identity := b.processLabel(pid); identity != "" {
 				return b.hc.SetLabels(ctx, address, map[string]string{processIdentityLabel: identity})
 			}
 		}
@@ -132,7 +137,7 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 	labels := map[string]string{
 		handleLabel:          handle,
 		boundLabel:           strconv.Itoa(term.Foreground.PID),
-		processIdentityLabel: b.processIdentity(term.Foreground.PID),
+		processIdentityLabel: b.processLabel(term.Foreground.PID),
 	}
 	if keepSwarm {
 		labels[boundLabel] += borrowedSwarmSuffix
@@ -188,12 +193,29 @@ func (b *Bindings) Release(ctx context.Context, swarm, handle string) error {
 	return nil
 }
 
-// ObserveManagedTerminals takes one bounded snapshot of Herdr's labels. The
-// returned check verifies that a swarm and handle have exactly one live
-// matching pane and that the original bound process still owns its PID.
-// A launcher label, a PID-only binding, or an unattached identity never proves
-// that an expired registration can be restored.
-func (b *Bindings) ObserveManagedTerminals(ctx context.Context) (func(swarm, handle string) bool, error) {
+// ManagedTerminalCheck returns the check used for one sweep or driver pass.
+// Its first call reads Herdr's labels. Each call checks that exactly one
+// matching pane was live and that the original process still owns its PID.
+// A failed read is returned once so the pass can report it and continue.
+func (b *Bindings) ManagedTerminalCheck() TerminalPresenceCheck {
+	var observed bool
+	var check func(string, string) bool
+	return func(ctx context.Context, swarm, handle string) (bool, error) {
+		if !observed {
+			observed = true
+			var err error
+			check, err = b.observeManagedTerminals(ctx)
+			if err != nil {
+				return false, err
+			}
+		}
+		return check != nil && check(swarm, handle), nil
+	}
+}
+
+// observeManagedTerminals bounds the shared Herdr read. Each match is checked
+// against the OS again when a caller is ready to refresh its registration.
+func (b *Bindings) observeManagedTerminals(ctx context.Context) (func(swarm, handle string) bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, b.changeTimeout)
 	defer cancel()
 	release, err := b.beginChange(ctx)
@@ -220,7 +242,7 @@ func (b *Bindings) ObserveManagedTerminals(ctx context.Context) (func(swarm, han
 			byHandle[key] = process{}
 			continue
 		}
-		byHandle[key] = process{pid: boundPID(term), identity: term.Labels[processIdentityLabel]}
+		byHandle[key] = process{pid: boundPID(term), identity: boundProcessIdentity(term)}
 	}
 	return func(swarm, handle string) bool {
 		p := byHandle[[2]string{swarm, handle}]
@@ -267,8 +289,8 @@ func (b *Bindings) prune(ctx context.Context, observed Terminal) error {
 	if strings.Contains(observed.Address, "/") {
 		return nil
 	}
-	bound, identity := observed.Labels[boundLabel], observed.Labels[processIdentityLabel]
-	if bound == "" && identity == "" || bound != "" && b.running(observed) {
+	bound := observed.Labels[boundLabel]
+	if !hasUnattachedProcessIdentity(observed) && (bound == "" || b.running(observed)) {
 		return nil
 	}
 	release, err := b.beginChange(ctx)
@@ -280,12 +302,13 @@ func (b *Bindings) prune(ctx context.Context, observed Terminal) error {
 	if err != nil || !found {
 		return err
 	}
-	if bound == "" && term.Labels[boundLabel] == "" && term.Labels[processIdentityLabel] == identity {
-		return b.hc.SetLabels(ctx, term.Address, map[string]string{processIdentityLabel: ""})
-	}
 	if bound != "" && term.Labels[boundLabel] == bound &&
 		labelsMatch(term, observed.Labels[swarmLabel], observed.Labels[handleLabel]) && !b.running(term) {
 		return b.clear(ctx, term)
+	}
+	if term.Labels[boundLabel] == bound &&
+		term.Labels[processIdentityLabel] == observed.Labels[processIdentityLabel] && hasUnattachedProcessIdentity(term) {
+		return b.hc.SetLabels(ctx, term.Address, map[string]string{processIdentityLabel: ""})
 	}
 	return nil
 }
@@ -304,7 +327,7 @@ func (b *Bindings) running(term Terminal) bool {
 	if pid <= 0 {
 		return false
 	}
-	if identity := term.Labels[processIdentityLabel]; identity != "" {
+	if identity := boundProcessIdentity(term); identity != "" {
 		if current := b.processIdentity(pid); current != "" {
 			return current == identity
 		}
@@ -352,6 +375,30 @@ func boundPID(term Terminal) int {
 		return 0
 	}
 	return pid
+}
+
+// processLabel identifies which bound PID the starting process belongs to.
+// Older servers may change the PID and leave this label alone on rollback.
+func (b *Bindings) processLabel(pid int) string {
+	identity := b.processIdentity(pid)
+	if identity == "" {
+		return ""
+	}
+	return strconv.Itoa(pid) + ":" + identity
+}
+
+// boundProcessIdentity reads only evidence that belongs to the bound PID.
+func boundProcessIdentity(term Terminal) string {
+	pid, identity, ok := strings.Cut(term.Labels[processIdentityLabel], ":")
+	if !ok || pid != strconv.Itoa(boundPID(term)) || pid == "0" {
+		return ""
+	}
+	return identity
+}
+
+// hasUnattachedProcessIdentity finds evidence left by a different binding.
+func hasUnattachedProcessIdentity(term Terminal) bool {
+	return term.Labels[processIdentityLabel] != "" && boundProcessIdentity(term) == ""
 }
 
 // labelsMatch checks that a terminal's claims refer to this participant.
