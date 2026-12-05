@@ -30,6 +30,8 @@ type (
 		processAlive func(int) bool
 		// changing serializes decisions so claims and cleanup cannot interleave.
 		changing chan struct{}
+		// changeTimeout bounds a caller's wait for the guard and the Herdr calls.
+		changeTimeout time.Duration
 	}
 )
 
@@ -53,10 +55,11 @@ var ErrHandleBound = errors.New("handle in use")
 // process check refers to PIDs on the Herdr core's local machine.
 func NewBindings(hc LabelClient, shell string, processAlive func(int) bool) *Bindings {
 	return &Bindings{
-		hc:           hc,
-		shell:        shellName(shell),
-		processAlive: processAlive,
-		changing:     make(chan struct{}, 1),
+		hc:            hc,
+		shell:         shellName(shell),
+		processAlive:  processAlive,
+		changing:      make(chan struct{}, 1),
+		changeTimeout: labelChangeTimeout,
 	}
 }
 
@@ -68,7 +71,7 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 	if strings.Contains(address, "/") {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, labelChangeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, b.changeTimeout)
 	defer cancel()
 	release, err := b.beginChange(ctx)
 	if err != nil {
@@ -87,8 +90,12 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 	if !ownerAlive && !b.canBind(term) {
 		return nil
 	}
-	if err := b.checkPeerBinding(ctx, address, swarm, handle); err != nil {
+	_, peer, err := b.liveBinding(ctx, address, swarm, handle)
+	if err != nil {
 		return err
+	}
+	if peer != "" {
+		return handleBoundError(swarm, handle, peer)
 	}
 	if bound == "" && term.Labels[handleLabel] != "" {
 		return nil
@@ -118,23 +125,31 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 	return b.hc.SetLabels(ctx, address, labels)
 }
 
-// CheckLeave refuses a terminal's attempt to leave on behalf of a participant
-// still bound to another live terminal. It reads Herdr without changing labels.
+// CheckLeave allows a live terminal to leave for its own participant, even
+// when a launcher label caused two terminals to share the registration. An
+// unmatched caller is refused if a live peer owns the handle. Labels stay intact.
 func (b *Bindings) CheckLeave(ctx context.Context, address, swarm, handle string) error {
-	ctx, cancel := context.WithTimeout(ctx, labelChangeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, b.changeTimeout)
 	defer cancel()
 	release, err := b.beginChange(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	return b.checkPeerBinding(ctx, address, swarm, handle)
+	callerMatches, peer, err := b.liveBinding(ctx, address, swarm, handle)
+	if err != nil {
+		return err
+	}
+	if !callerMatches && peer != "" {
+		return handleBoundError(swarm, handle, peer)
+	}
+	return nil
 }
 
 // Release removes labels Chorus owns for the departed participant, including
 // when its final leave came from a different client.
 func (b *Bindings) Release(ctx context.Context, swarm, handle string) error {
-	ctx, cancel := context.WithTimeout(ctx, labelChangeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, b.changeTimeout)
 	defer cancel()
 	release, err := b.beginChange(ctx)
 	if err != nil {
@@ -156,22 +171,37 @@ func (b *Bindings) Release(ctx context.Context, swarm, handle string) error {
 	return nil
 }
 
-// checkPeerBinding refuses a handle already bound to a different live local
-// terminal. The caller holds the label guard and bounds the Herdr exchange.
-func (b *Bindings) checkPeerBinding(ctx context.Context, address, swarm, handle string) error {
+// handleBoundError tells the caller which peer currently holds the handle.
+func handleBoundError(swarm, handle, peer string) error {
+	return fmt.Errorf(
+		"%w: @%s is already bound to terminal %s in swarm %q; choose a distinct handle (do not call leave on @%s)",
+		ErrHandleBound, handle, peer, swarm, handle,
+	)
+}
+
+// liveBinding checks the caller and finds a matching peer in one Herdr snapshot.
+// The caller holds the label guard and bounds the Herdr exchange.
+func (b *Bindings) liveBinding(
+	ctx context.Context, address, swarm, handle string,
+) (callerMatches bool, peer string, err error) {
 	terminals, err := b.hc.Terminals(ctx, false)
 	if err != nil {
-		return err
+		return false, "", err
 	}
-	for _, peer := range terminals {
-		if peer.Address != address && labelsMatch(peer, swarm, handle) && b.running(peer) {
-			return fmt.Errorf(
-				"%w: @%s is already bound to terminal %s in swarm %q; choose a distinct handle (do not call leave on @%s)",
-				ErrHandleBound, handle, peer.Address, swarm, handle,
-			)
+	for _, term := range terminals {
+		if !labelsMatch(term, swarm, handle) || !b.running(term) {
+			continue
+		}
+		if term.Address == address {
+			callerMatches = true
+		} else if peer == "" {
+			peer = term.Address
+		}
+		if callerMatches && peer != "" {
+			break
 		}
 	}
-	return nil
+	return callerMatches, peer, nil
 }
 
 // prune removes labels for a process that ended. It checks Herdr again after

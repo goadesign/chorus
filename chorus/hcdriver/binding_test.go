@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,6 +14,10 @@ import (
 // bindingTerminals supplies fresh records and applies the same label updates
 // as Herdr without requiring an OS process for each lifecycle case.
 type bindingTerminals map[string]Terminal
+
+// stalledBindingReads simulates Herdr returning no terminal facts until the
+// context ends. A stalled read must never make it to a label write.
+type stalledBindingReads struct{ bindingTerminals }
 
 // TestTerminalBindingLifecycle verifies what survives an editor, a competing
 // claim, and a final leave or process exit.
@@ -33,6 +38,8 @@ func TestTerminalBindingLifecycle(t *testing.T) {
 	assert.Equal(t, "11", terminals["t1"].Labels[boundLabel])
 	require.NoError(t, bind.Bind(ctx, "t1", "work", "api-helper"))
 	assert.Equal(t, "api", terminals["t1"].Labels[handleLabel], "a second handle cannot replace the running owner")
+	require.NoError(t, bind.Bind(ctx, "t1", "other", "api-helper"))
+	assert.Equal(t, "work", terminals["t1"].Labels[swarmLabel], "a second handle cannot move the running owner")
 	require.NoError(t, bind.Release(ctx, "work", "api-helper"))
 	assert.Equal(t, "11", terminals["t1"].Labels[boundLabel], "the second handle's leave preserves the owner's binding")
 	err := bind.Bind(ctx, "t2", "work", "api")
@@ -48,9 +55,10 @@ func TestTerminalBindingLifecycle(t *testing.T) {
 	require.NoError(t, bind.prune(ctx, withEditor))
 	assert.Equal(t, "11", terminals["t1"].Labels[boundLabel])
 	delete(alive, 11)
+	require.NoError(t, bind.CheckLeave(ctx, "t2", "work", "api"), "an exited process cannot block leave while its labels remain")
+	require.NoError(t, bind.Bind(ctx, "t2", "work", "api"), "an exited process cannot block rejoin while its labels remain")
 	require.NoError(t, bind.prune(ctx, withEditor))
 	assert.Empty(t, terminals["t1"].Labels)
-	require.NoError(t, bind.Bind(ctx, "t2", "work", "api"))
 	require.NoError(t, bind.Release(ctx, "work", "api"))
 	assert.Empty(t, terminals["t2"].Labels)
 
@@ -116,6 +124,35 @@ func TestLauncherSwarmAcceptsAJoin(t *testing.T) {
 	}
 }
 
+// TestTerminalBindingDeadlines verifies the operation's shorter deadline
+// bounds both waiting for Herdr and waiting for another label change.
+func TestTerminalBindingDeadlines(t *testing.T) {
+	for _, operation := range []struct {
+		name string
+		call func(*Bindings, context.Context) error
+	}{
+		{"bind", func(b *Bindings, ctx context.Context) error { return b.Bind(ctx, "t1", "work", "api") }},
+		{"check_leave", func(b *Bindings, ctx context.Context) error { return b.CheckLeave(ctx, "t1", "work", "api") }},
+		{"release", func(b *Bindings, ctx context.Context) error { return b.Release(ctx, "work", "api") }},
+	} {
+		t.Run(operation.name, func(t *testing.T) {
+			for _, stall := range []string{"herdr", "guard"} {
+				t.Run(stall, func(t *testing.T) {
+					bind := NewBindings(stalledBindingReads{}, "zsh", func(int) bool { return true })
+					bind.changeTimeout = 10 * time.Millisecond
+					if stall == "guard" {
+						bind.changing <- struct{}{}
+					}
+					ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+					defer cancel()
+					assert.ErrorIs(t, operation.call(bind, ctx), context.DeadlineExceeded)
+					assert.NoError(t, ctx.Err(), "the operation must stop before the caller's deadline")
+				})
+			}
+		})
+	}
+}
+
 // runningBindingTerminal models a local program in the foreground.
 func runningBindingTerminal(address string, pid int, program string) Terminal {
 	return Terminal{
@@ -153,4 +190,16 @@ func (f bindingTerminals) SetLabels(_ context.Context, address string, labels ma
 	}
 	f[address] = record
 	return nil
+}
+
+// Terminal never answers before the label operation's deadline.
+func (stalledBindingReads) Terminal(ctx context.Context, _ string) (Terminal, bool, error) {
+	<-ctx.Done()
+	return Terminal{}, false, ctx.Err()
+}
+
+// Terminals never answers before the label operation's deadline.
+func (stalledBindingReads) Terminals(ctx context.Context, _ bool) ([]Terminal, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
 }

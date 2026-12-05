@@ -333,6 +333,13 @@ func (hc hcConnect) exchange(
 	if err := cmd.Start(); err != nil {
 		return false, fmt.Errorf("start hc connect: %w", err)
 	}
+	// The decoder runs before Wait. Close our pipe ends on cancellation so a
+	// descendant of the helper cannot keep a read or write blocked.
+	stopClosing := context.AfterFunc(ctx, func() {
+		stdin.Close()
+		stdout.Close()
+	})
+	defer stopClosing()
 	// Stop and reap the helper even when it continues waiting after a reply.
 	defer cmd.Wait()
 	defer cancel(nil)

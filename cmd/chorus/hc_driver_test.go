@@ -6,6 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -119,6 +122,57 @@ func TestHCSendDistinguishesLostReply(t *testing.T) {
 	err := (hcConnect{binary: program}).Send(ctx, "t1", "idle", "read")
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, hcdriver.ErrWakeNotSubmitted)
+}
+
+// TestHCCancellationClosesInheritedOutput runs a real child process because
+// an inherited pipe stays open even after the direct child is killed.
+func TestHCCancellationClosesInheritedOutput(t *testing.T) {
+	root := t.TempDir()
+	program, pidFile := filepath.Join(root, "hc"), filepath.Join(root, "child-pid")
+	const script = `#!/bin/sh
+IFS= read -r request || exit 1
+/bin/sleep 3 &
+printf '%s\n' "$!" > "$CHORUS_TEST_HC_CHILD_PID"
+wait
+`
+	t.Setenv("CHORUS_TEST_HC_CHILD_PID", pidFile)
+	require.NoError(t, os.WriteFile(program, []byte(script), 0o755))
+	ctx, cancel := context.WithCancel(t.Context())
+	var callErr error
+	done := make(chan struct{})
+	go func() {
+		_, _, callErr = (hcConnect{binary: program}).Terminal(ctx, "t1")
+		close(done)
+	}()
+	var pid int
+	t.Cleanup(func() {
+		cancel()
+		if pid > 0 {
+			if err := syscall.Kill(pid, syscall.SIGKILL); err != syscall.ESRCH {
+				assert.NoError(t, err)
+			}
+		}
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Error("the cancelled Herdr request did not stop")
+		}
+	})
+	require.Eventually(t, func() bool {
+		raw, err := os.ReadFile(pidFile)
+		if err != nil {
+			return false
+		}
+		pid, err = strconv.Atoi(strings.TrimSpace(string(raw)))
+		return err == nil && pid > 0
+	}, time.Second, 5*time.Millisecond, "the subprocess must inherit stdout before cancellation")
+	cancel()
+	select {
+	case <-done:
+		assert.ErrorIs(t, callErr, context.Canceled)
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("cancellation waited for the inherited pipe's holder")
+	}
 }
 
 // TestHCMissedEventsReplaceTerminalFacts checks the delta owning code without

@@ -101,8 +101,48 @@ func TestTerminalClaimsFollowMCPMembership(t *testing.T) {
 	}
 }
 
+// TestEitherLiveMatchingTerminalCanLeave covers an idle launcher pane whose
+// handle was claimed by another pane before the launcher pane started an agent.
+func TestEitherLiveMatchingTerminalCanLeave(t *testing.T) {
+	for _, leaving := range []string{"t1", "t2"} {
+		t.Run(leaving, func(t *testing.T) {
+			const swarm = "launcher-overlap"
+			launcher := testAgentTerminal("t1", 11)
+			launcher.Foreground = &hcdriver.Foreground{PID: 11, Argv: []string{"zsh"}}
+			launcher.Labels = map[string]string{"chorus.swarm": swarm, "chorus.handle": "api"}
+			inventory := &terminalInventory{records: map[string]hcdriver.Terminal{
+				"t1": launcher, "t2": testAgentTerminal("t2", 22),
+			}}
+			bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true })
+			cluster := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+			api := cluster.newAgent(0, swarm, "api")
+			client := cluster.replicas[0].httpServer.Client()
+			underlying := client.Transport
+			channels := map[string]any{"channels": []string{"#work"}}
+			client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t2"}
+			require.Contains(t, api.call("join", channels), "joined #work")
+			client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t1"}
+			api.callExpectingError("leave", channels)
+			inventory.mu.Lock()
+			launcher.Foreground = &hcdriver.Foreground{PID: 12, Argv: []string{"agent"}}
+			inventory.records["t1"] = launcher
+			inventory.mu.Unlock()
+			require.Contains(t, api.call("join", channels), "joined #work")
+
+			client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: leaving}
+			assert.Equal(t, "left #work", api.call("leave", channels))
+			managed, _, err := inventory.Terminal(t.Context(), "t2")
+			require.NoError(t, err)
+			assert.Empty(t, managed.Labels)
+			launcherAfter, _, err := inventory.Terminal(t.Context(), "t1")
+			require.NoError(t, err)
+			assert.Equal(t, launcher.Labels, launcherAfter.Labels)
+		})
+	}
+}
+
 // TestTerminalRebindsAfterItsAgentChangesSwarm follows one running terminal
-// whose agent expires and registers in another swarm under the same handle.
+// whose agent expires, registers without a claim, then watches in another swarm.
 func TestTerminalRebindsAfterItsAgentChangesSwarm(t *testing.T) {
 	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{
 		"t1": testAgentTerminal("t1", 11), "t2": testAgentTerminal("t2", 22),
@@ -117,13 +157,18 @@ func TestTerminalRebindsAfterItsAgentChangesSwarm(t *testing.T) {
 	channels := map[string]any{"channels": []string{"#work"}}
 	cluster.newAgent(0, "first", "api").call("join", channels)
 	inventory.mu.Lock()
-	withEditor := inventory.records["t1"]
-	withEditor.Foreground = &hcdriver.Foreground{PID: 32, Argv: []string{"vim"}}
-	inventory.records["t1"] = withEditor
+	bound := inventory.records["t1"]
+	bound.Foreground = nil
+	inventory.records["t1"] = bound
 	inventory.mu.Unlock()
 	cluster.advanceClock(3 * time.Minute)
 	api := cluster.newAgent(0, "second", "api")
+	client.Transport = underlying
 	api.call("join", channels)
+	client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t1"}
+	status, body := collectForTerminal(t, cluster.replicas[0].httpServer.URL, client)
+	assert.Equal(t, http.StatusOK, status)
+	assert.Contains(t, body, "none")
 	term, _, err := inventory.Terminal(t.Context(), "t1")
 	require.NoError(t, err)
 	assert.Equal(t, "second", term.Labels["chorus.swarm"])
