@@ -100,6 +100,8 @@ func TestLauncherSwarmAcceptsAJoin(t *testing.T) {
 				assert.Equal(t, "api", bound.Labels[handleLabel])
 				assert.NotEmpty(t, bound.Labels[boundLabel])
 				assert.True(t, bindings.running(bound))
+				require.NoError(t, bindings.Bind(ctx, "t1", "other", "api"))
+				assert.Equal(t, bound.Labels, terminals["t1"].Labels, "a launcher-owned swarm label is fixed")
 			} else {
 				assert.Equal(t, term.Labels, bound.Labels)
 			}

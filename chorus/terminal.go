@@ -10,6 +10,7 @@ import (
 	"regexp"
 
 	"github.com/goadesign/chorus/chorus/hcdriver"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // terminalContextKey stores the terminal address accepted by the HTTP server.
@@ -62,13 +63,18 @@ func (s *Service) bindTerminal(ctx context.Context, swarm, handle string) error 
 		return nil
 	}
 	ctx, span := s.tracer.Start(ctx, "chorus.hc.bind")
-	err := s.terminalBindings.Bind(ctx, address, swarm, handle)
-	if errors.Is(err, hcdriver.ErrHandleBound) {
-		span.End()
-		return fmt.Errorf("%w: %w", errInvalidCallerState, err)
+	return finishTerminalClaim(span, s.terminalBindings.Bind(ctx, address, swarm, handle))
+}
+
+// checkTerminalLeave protects the live terminal's subscription from another
+// terminal using the same handle. The caller holds the handle lease.
+func (s *Service) checkTerminalLeave(ctx context.Context, swarm, handle string) error {
+	address := requestTerminal(ctx)
+	if s.terminalBindings == nil || address == "" {
+		return nil
 	}
-	finishSpan(span, err)
-	return nil
+	ctx, span := s.tracer.Start(ctx, "chorus.hc.check_leave")
+	return finishTerminalClaim(span, s.terminalBindings.CheckLeave(ctx, address, swarm, handle))
 }
 
 // resolveTerminalAgent uses the ordinary lookup for unclaimed requests. A
@@ -102,4 +108,15 @@ func (s *Service) releaseTerminal(ctx context.Context, swarm, handle string) {
 	}
 	ctx, span := s.tracer.Start(ctx, "chorus.hc.release_binding")
 	finishSpan(span, s.terminalBindings.Release(ctx, swarm, handle))
+}
+
+// finishTerminalClaim records Herdr failures on the operation span. Only a
+// confirmed claim by another terminal prevents the Chorus operation.
+func finishTerminalClaim(span trace.Span, err error) error {
+	if errors.Is(err, hcdriver.ErrHandleBound) {
+		span.End()
+		return fmt.Errorf("%w: %w", errInvalidCallerState, err)
+	}
+	finishSpan(span, err)
+	return nil
 }

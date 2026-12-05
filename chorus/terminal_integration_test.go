@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/goadesign/chorus/chorus"
 	"github.com/goadesign/chorus/chorus/hcdriver"
@@ -23,6 +24,13 @@ type terminalInventory struct {
 	mu sync.Mutex
 	// records owns label maps; writes replace them so earlier snapshots stay valid.
 	records map[string]hcdriver.Terminal
+}
+
+// pausedTerminalLookup holds a claimed read after it resolved its registration.
+type pausedTerminalLookup struct {
+	*terminalInventory
+	started chan struct{}
+	resume  chan struct{}
 }
 
 // TestTerminalClaimsFollowMCPMembership verifies the daemon owns the terminal
@@ -59,6 +67,9 @@ func TestTerminalClaimsFollowMCPMembership(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, status)
 	assert.Contains(t, body, "api is already bound to terminal t1")
 	assert.Empty(t, labels("t2"))
+	api.callExpectingError("leave", map[string]any{"channels": []string{"#work", "#other"}})
+	assert.Equal(t, "api", labels("t1")["chorus.handle"], "the refused pane cannot clear the owner's labels")
+	api.callExpectingError("join", join)
 
 	selectTerminal("t1")
 	assert.Equal(t, "left #other", api.call("leave", map[string]any{"channels": []string{"#other"}}))
@@ -88,6 +99,90 @@ func TestTerminalClaimsFollowMCPMembership(t *testing.T) {
 			api.call("leave", map[string]any{"channels": []string{"#work"}})
 		})
 	}
+}
+
+// TestTerminalRebindsAfterItsAgentChangesSwarm follows one running terminal
+// whose agent expires and registers in another swarm under the same handle.
+func TestTerminalRebindsAfterItsAgentChangesSwarm(t *testing.T) {
+	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{
+		"t1": testAgentTerminal("t1", 11), "t2": testAgentTerminal("t2", 22),
+	}}
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true })
+	cluster := newTestCluster(t, 1, []chorus.Option{
+		chorus.WithTerminalBindings(bindings), chorus.WithOnlineWindow(2 * time.Minute),
+	})
+	client := cluster.replicas[0].httpServer.Client()
+	underlying := client.Transport
+	client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t1"}
+	channels := map[string]any{"channels": []string{"#work"}}
+	cluster.newAgent(0, "first", "api").call("join", channels)
+	inventory.mu.Lock()
+	withEditor := inventory.records["t1"]
+	withEditor.Foreground = &hcdriver.Foreground{PID: 32, Argv: []string{"vim"}}
+	inventory.records["t1"] = withEditor
+	inventory.mu.Unlock()
+	cluster.advanceClock(3 * time.Minute)
+	api := cluster.newAgent(0, "second", "api")
+	api.call("join", channels)
+	term, _, err := inventory.Terminal(t.Context(), "t1")
+	require.NoError(t, err)
+	assert.Equal(t, "second", term.Labels["chorus.swarm"])
+	assert.Equal(t, "11", term.Labels["chorus.bound"])
+	client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t2"}
+	api.callExpectingError("join", channels)
+}
+
+// TestTerminalClaimDoesNotOutliveConcurrentLeave pauses a claiming read at
+// Herdr and starts a leave on another replica. The leave cannot clear the
+// registration while that read might still put labels on the terminal.
+func TestTerminalClaimDoesNotOutliveConcurrentLeave(t *testing.T) {
+	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{"t1": testAgentTerminal("t1", 11)}}
+	lookup := &pausedTerminalLookup{terminalInventory: inventory, started: make(chan struct{}), resume: make(chan struct{})}
+	resume := sync.OnceFunc(func() { close(lookup.resume) })
+	defer resume()
+	bindings := hcdriver.NewBindings(lookup, "zsh", func(int) bool { return true })
+	cluster := newTestCluster(t, 2, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+	api, other := cluster.newAgent(0, "leave-during-bind", "api"), cluster.newAgent(1, "leave-during-bind", "api")
+	channels := map[string]any{"channels": []string{"#work"}}
+	api.call("join", channels)
+	client := cluster.replicas[0].httpServer.Client()
+	client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: "t1"}
+	read, left := make(chan string, 1), make(chan string, 1)
+	go func() { read <- api.call("read", map[string]any{}) }()
+	select {
+	case <-lookup.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the claiming read did not reach Herdr")
+	}
+
+	const holders = "semaphore:chorus:participant:api:holders"
+	count, err := cluster.rdb.ZCard(t.Context(), holders).Result()
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, count, "the read holds the registration while Herdr has not answered")
+	waiting := make(chan struct{})
+	beforeNextRedisCommand(cluster, holders, func() { close(waiting) })
+	go func() { left <- other.call("leave", channels) }()
+	select {
+	case <-waiting:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the leave did not attempt to take the same lease")
+	}
+	resume()
+	select {
+	case out := <-read:
+		assert.Equal(t, "none", out)
+	case <-time.After(3 * time.Second):
+		t.Fatal("the read did not finish after Herdr answered")
+	}
+	select {
+	case out := <-left:
+		assert.Equal(t, "left #work", out)
+	case <-time.After(3 * time.Second):
+		t.Fatal("the leave did not finish after the claiming read")
+	}
+	term, _, err := inventory.Terminal(t.Context(), "t1")
+	require.NoError(t, err)
+	assert.Empty(t, term.Labels)
 }
 
 // TestRecoveredFinalLeaveReleasesTerminal interrupts the last-channel leave
@@ -182,4 +277,15 @@ func (f *terminalInventory) SetLabels(_ context.Context, address string, updates
 	}
 	f.records[address] = terminal
 	return nil
+}
+
+// Terminal resumes its lookup when the test releases the paused request.
+func (f *pausedTerminalLookup) Terminal(ctx context.Context, address string) (hcdriver.Terminal, bool, error) {
+	close(f.started)
+	select {
+	case <-f.resume:
+		return f.terminalInventory.Terminal(ctx, address)
+	case <-ctx.Done():
+		return hcdriver.Terminal{}, false, ctx.Err()
+	}
 }

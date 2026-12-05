@@ -14,6 +14,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// serveBindingProbe answers the daemon's Herdr requests for one live local
+// terminal and records what the running server asks Herdr to label.
+const serveBindingProbe = `#!/bin/sh
+IFS= read -r request || exit 1
+case "$request" in
+  *events.subscribe*)
+    printf '{"jsonrpc":"2.0","id":1,"result":{"seq":0,"terminals":[]}}\n'
+    IFS= read -r unused
+    ;;
+  *terminal.get*)
+    printf '{"jsonrpc":"2.0","id":1,"result":{"address":"t1","state":"live","pid":%s,"foreground":{"pid":%s,"argv":["agent"]}}}\n' "$CHORUS_TEST_HERDR_PID" "$CHORUS_TEST_HERDR_PID"
+    ;;
+  *terminal.list*)
+    printf '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}\n'
+    ;;
+  *terminal.label*)
+    printf '%s\n' "$request" >> "$CHORUS_TEST_HERDR_LABELS"
+    printf '{"jsonrpc":"2.0","id":1,"result":{}}\n'
+    ;;
+  *) exit 1 ;;
+esac
+`
+
 // TestHCWake exercises the installed hc's real event stream
 // and PTY input path. Its state, config, socket and terminal are disposable.
 func TestHCWake(t *testing.T) {
@@ -115,6 +138,30 @@ func TestHCMissedEventsReplaceTerminalFacts(t *testing.T) {
 	assert.Equal(t, "done", update.Terminals[0].Status.State)
 	require.NoError(t, applyHCEvent(terminals, hcEvent{Terminal: "t9", Type: "removed"}, emit))
 	assert.Empty(t, terminals)
+}
+
+// TestHCExitEventsKeepBindingsForCleanup verifies the driver receives the
+// terminal's labels with a lost or finished event so it can release them.
+func TestHCExitEventsKeepBindingsForCleanup(t *testing.T) {
+	for _, kind := range []string{"lost", "finished"} {
+		t.Run(kind, func(t *testing.T) {
+			pid := 100
+			original := hcdriver.Terminal{
+				Address: "t1", PID: &pid, State: "live",
+				Labels: map[string]string{"chorus.swarm": "demo", "chorus.handle": "worker", "chorus.bound": "100"},
+			}
+			terminals := map[string]hcdriver.Terminal{"t1": original}
+			var update hcdriver.Update
+			require.NoError(t, applyHCEvent(terminals, hcEvent{Terminal: "t1", Type: kind}, func(u hcdriver.Update) {
+				update = u
+			}))
+			require.Len(t, update.Terminals, 1)
+			changed := update.Terminals[0]
+			assert.Nil(t, changed.PID)
+			assert.Equal(t, kind, changed.State)
+			assert.Equal(t, original.Labels, changed.Labels)
+		})
+	}
 }
 
 // waitHCTerminal reads the snapshot or the live notification for the idle PTY.

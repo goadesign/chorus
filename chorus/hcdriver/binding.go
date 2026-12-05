@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type (
@@ -39,6 +40,10 @@ const (
 	// borrowedSwarmSuffix follows the process ID when Chorus uses a swarm
 	// label supplied by the launcher and must keep it after the agent leaves.
 	borrowedSwarmSuffix = ":existing-swarm"
+	// labelChangeTimeout bounds the whole decision while a Chorus caller waits.
+	// A local get, list, and label exchange measured under 85 ms in total. One
+	// second allows for scheduling delays and leaves time for the watch request.
+	labelChangeTimeout = time.Second
 )
 
 // ErrHandleBound means another live terminal already owns this participant.
@@ -63,7 +68,7 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 	if strings.Contains(address, "/") {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, activityTimeout)
+	ctx, cancel := context.WithTimeout(ctx, labelChangeTimeout)
 	defer cancel()
 	release, err := b.beginChange(ctx)
 	if err != nil {
@@ -77,28 +82,28 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 	if labelsMatch(term, swarm, handle) && b.running(term) {
 		return nil
 	}
-	if !b.canBind(term) {
+	bound := term.Labels[boundLabel]
+	ownerAlive := bound != "" && b.running(term)
+	if !ownerAlive && !b.canBind(term) {
 		return nil
 	}
-	terminals, err := b.hc.Terminals(ctx, false)
-	if err != nil {
+	if err := b.checkPeerBinding(ctx, address, swarm, handle); err != nil {
 		return err
 	}
-	for _, peer := range terminals {
-		if peer.Address != address && labelsMatch(peer, swarm, handle) && b.running(peer) {
-			return fmt.Errorf(
-				"%w: @%s is already bound to terminal %s in swarm %q; choose a distinct handle (do not call leave on @%s)",
-				ErrHandleBound, handle, peer.Address, swarm, handle,
-			)
-		}
-	}
-	bound := term.Labels[boundLabel]
-	if bound != "" && b.running(term) || bound == "" && term.Labels[handleLabel] != "" {
+	if bound == "" && term.Labels[handleLabel] != "" {
 		return nil
 	}
 	previousSwarm := term.Labels[swarmLabel]
 	keepSwarm := strings.HasSuffix(bound, borrowedSwarmSuffix) || bound == "" && previousSwarm != ""
 	if keepSwarm && previousSwarm != swarm {
+		return nil
+	}
+	if ownerAlive {
+		// The same handle can register in a new swarm after its first
+		// registration expires. Keep the original process ID as the owner.
+		if term.Labels[handleLabel] == handle {
+			return b.hc.SetLabels(ctx, address, map[string]string{swarmLabel: swarm})
+		}
 		return nil
 	}
 	labels := map[string]string{
@@ -113,10 +118,23 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 	return b.hc.SetLabels(ctx, address, labels)
 }
 
+// CheckLeave refuses a terminal's attempt to leave on behalf of a participant
+// still bound to another live terminal. It reads Herdr without changing labels.
+func (b *Bindings) CheckLeave(ctx context.Context, address, swarm, handle string) error {
+	ctx, cancel := context.WithTimeout(ctx, labelChangeTimeout)
+	defer cancel()
+	release, err := b.beginChange(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return b.checkPeerBinding(ctx, address, swarm, handle)
+}
+
 // Release removes labels Chorus owns for the departed participant, including
 // when its final leave came from a different client.
 func (b *Bindings) Release(ctx context.Context, swarm, handle string) error {
-	ctx, cancel := context.WithTimeout(ctx, activityTimeout)
+	ctx, cancel := context.WithTimeout(ctx, labelChangeTimeout)
 	defer cancel()
 	release, err := b.beginChange(ctx)
 	if err != nil {
@@ -133,6 +151,24 @@ func (b *Bindings) Release(ctx context.Context, swarm, handle string) error {
 		}
 		if err := b.clear(ctx, term); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// checkPeerBinding refuses a handle already bound to a different live local
+// terminal. The caller holds the label guard and bounds the Herdr exchange.
+func (b *Bindings) checkPeerBinding(ctx context.Context, address, swarm, handle string) error {
+	terminals, err := b.hc.Terminals(ctx, false)
+	if err != nil {
+		return err
+	}
+	for _, peer := range terminals {
+		if peer.Address != address && labelsMatch(peer, swarm, handle) && b.running(peer) {
+			return fmt.Errorf(
+				"%w: @%s is already bound to terminal %s in swarm %q; choose a distinct handle (do not call leave on @%s)",
+				ErrHandleBound, handle, peer.Address, swarm, handle,
+			)
 		}
 	}
 	return nil

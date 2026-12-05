@@ -316,6 +316,9 @@ func (s *Service) Leave(ctx context.Context, p *genchorus.LeavePayload) (res *ge
 		return nil, err
 	}
 	span.SetAttributes(attribute.String("chorus.swarm", sw.name))
+	if err := s.checkTerminalLeave(ctx, sw.name, p.Agent); err != nil {
+		return nil, err
+	}
 	out, err := sw.leaveChannels(ctx, p.Agent, p.Channels)
 	if err != nil {
 		return nil, err

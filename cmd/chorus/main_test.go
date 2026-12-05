@@ -23,12 +23,18 @@ import (
 	"time"
 
 	"github.com/goadesign/chorus/chorus"
+	"github.com/goadesign/chorus/chorus/hcdriver"
 	genchorus "github.com/goadesign/chorus/gen/chorus"
 	"github.com/goadesign/chorus/skills"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// stalledTerminalLabels accepts a label request and waits without answering.
+type stalledTerminalLabels struct {
+	hcdriver.LabelClient
+}
 
 // TestCheckDeparturesRepeatsUntilStopped verifies the server's timer for
 // announcing members that dropped out: it calls the check again and again, and
@@ -447,6 +453,7 @@ func TestBuildServeArgs(t *testing.T) {
 func TestRunWatch(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("HC_TERMINAL_ID", "")
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("allocate free port: %v", err)
@@ -464,7 +471,8 @@ func TestRunWatch(t *testing.T) {
 		t.Fatalf("connectOrStartRedis: %v", err)
 	}
 
-	svc, err := chorus.New(rdb)
+	bindings := hcdriver.NewBindings(stalledTerminalLabels{}, "zsh", func(int) bool { return true })
+	svc, err := chorus.New(rdb, chorus.WithTerminalBindings(bindings))
 	if err != nil {
 		t.Fatalf("chorus.New: %v", err)
 	}
@@ -719,6 +727,21 @@ func TestRunWatch(t *testing.T) {
 		assert.ErrorContains(t, err, "requires a matching Chorus server version")
 		assert.Empty(t, output.String())
 	})
+	t.Run("a stuck terminal service does not block watch", func(t *testing.T) {
+		const channel = "#stalled-terminal"
+		for _, agent := range []string{"api", "db"} {
+			_, err := svc.Join(ctx, &genchorus.JoinPayload{
+				Agent: agent, Swarm: "default", Channels: []string{channel}, Model: "test-model",
+			})
+			require.NoError(t, err)
+		}
+		_, err := svc.Send(ctx, &genchorus.SendPayload{Agent: "db", To: channel, Text: "@api review complete"})
+		require.NoError(t, err)
+		t.Setenv("HC_TERMINAL_ID", "t9")
+		var out bytes.Buffer
+		require.NoError(t, runWatch([]string{"api", "-addr", parsedURL.Host, "-from", channel, "-wait", "0s"}, &out))
+		assert.Equal(t, "#stalled-terminal#1 @db: @api review complete\n", out.String())
+	})
 
 	// 3. When the server is unreachable and stays down, runWatch must fail
 	// bounded by watchReconnectWindow (or -wait when shorter) rather than hanging.
@@ -741,6 +764,12 @@ func TestRunWatch(t *testing.T) {
 	if elapsed := time.Since(deadStart); elapsed < 200*time.Millisecond || elapsed > 2*time.Second {
 		t.Fatalf("expected unreachable runWatch to retry briefly and fail within 450ms..2s, took %v", elapsed)
 	}
+}
+
+// Terminal accepts the request but never answers before the caller gives up.
+func (stalledTerminalLabels) Terminal(ctx context.Context, _ string) (hcdriver.Terminal, bool, error) {
+	<-ctx.Done()
+	return hcdriver.Terminal{}, false, ctx.Err()
 }
 
 // TestRedisHandover verifies the fixed handover behavior:

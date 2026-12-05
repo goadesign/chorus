@@ -573,12 +573,19 @@ func TestUpdateHandler(t *testing.T) {
 // installs the release over A's binary, shuts down only A exactly as on
 // SIGTERM, and returns A's binary for serve to exec, while server B keeps
 // answering on its own address with its own version. Nothing reads the
-// shared ~/.chorus/chorus.pid to find the server to stop.
+// shared ~/.chorus/chorus.pid to find the server to stop. A real watch request
+// also verifies the serving process passes its Herdr bindings to Chorus.
 func TestServeRestartsInPlace(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("CHORUS_FAKE_LOG", filepath.Join(t.TempDir(), "runs.log"))
 	t.Setenv("REDIS_PASSWORD", "")
+	herdrBin := t.TempDir()
+	labels := filepath.Join(t.TempDir(), "terminal-labels")
+	t.Setenv("PATH", herdrBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CHORUS_TEST_HERDR_PID", strconv.Itoa(os.Getpid()))
+	t.Setenv("CHORUS_TEST_HERDR_LABELS", labels)
+	writeExecutable(t, filepath.Join(herdrBin, "hc"), []byte(serveBindingProbe))
 
 	redisAddr := unusedAddr(t)
 	_, redisPort, err := net.SplitHostPort(redisAddr)
@@ -629,6 +636,21 @@ func TestServeRestartsInPlace(t *testing.T) {
 	addrA, addrB := unusedAddr(t), unusedAddr(t)
 	doneA := start(addrA, exeA)
 	doneB := start(addrB, exeB)
+	baseURLA, err := localBaseURL(addrA)
+	require.NoError(t, err)
+	parsedURLA, err := url.Parse(baseURLA)
+	require.NoError(t, err)
+	_, err = callMCPTool(t.Context(), parsedURLA, "join", map[string]any{
+		"agent": "binding-test", "channels": []string{"#work"}, "swarm": "default", "model": "test-model",
+	}, watchRequestGrace)
+	if assert.NoError(t, err) {
+		t.Setenv("HC_TERMINAL_ID", "t1")
+		assert.NoError(t, runWatch([]string{"binding-test", "-addr", addrA, "-wait", "0s"}, &bytes.Buffer{}))
+		result, readErr := os.ReadFile(labels)
+		if assert.NoError(t, readErr, "the daemon should write labels through its Herdr adapter") {
+			assert.Contains(t, string(result), `"chorus.handle":"binding-test"`)
+		}
+	}
 
 	assert.Equal(t, http.StatusAccepted, update(addrA))
 	select {
@@ -642,8 +664,6 @@ func TestServeRestartsInPlace(t *testing.T) {
 		t.Fatal("server A did not shut down for its restart")
 	}
 	assert.Equal(t, next, binaryVersion(context.Background(), exeA))
-	baseURLA, err := localBaseURL(addrA)
-	require.NoError(t, err)
 	upA, _ := probeServer(baseURLA)
 	assert.False(t, upA, "server A stopped listening before its restart")
 	baseURLB, err := localBaseURL(addrB)
