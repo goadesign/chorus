@@ -320,9 +320,7 @@ func (v *viewService) view(ctx context.Context, p *genview.ViewPayload) (*genvie
 		return nil, errNotModified
 	}
 
-	// Wait phase: rebuild on every change signal until the ETag differs.
-	// Dashboard acknowledgements use separate storage, so they appear on the
-	// next rebuild or request, after at most p.Wait seconds.
+	// Wait phase: rebuild on every swarm change signal until the ETag differs.
 	timer := time.NewTimer(time.Duration(p.Wait) * time.Second)
 	defer timer.Stop()
 	for {
@@ -539,11 +537,7 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle, viewer *string
 		Inboxes:  inboxes,
 	}
 	if viewer != nil {
-		projection, err := sw.dashboardAttention(ctx, *viewer, attention)
-		if err != nil {
-			return nil, err
-		}
-		res.Attention = projection
+		res.Attention = dashboardAttention(ctx, snap, *viewer, attention)
 	}
 	etag, err := viewETag(res)
 	if err != nil {

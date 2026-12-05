@@ -2,6 +2,7 @@ package chorus_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"goa.design/pulse/rmap"
 	"goa.design/pulse/streaming"
 	"goa.design/pulse/streaming/options"
 
@@ -79,25 +81,32 @@ func TestDashboardSeenScopesPositionsToViewerAndConversation(t *testing.T) {
 	assert.NotEqual(t, etag, otherETag)
 	_, unscopedETag := getView(t, first, swarm, "", 0, http.StatusOK)
 	assert.NotEqual(t, etag, unscopedETag)
-	assert.Equal(t, int64(0), c.rdb.Exists(t.Context(), "chorus:"+swarm+":dashboard:seen").Val())
-
 	// Acknowledging this conversation changes neither another person's ETag
 	// nor the agent state (including head, membership, cursor and wake keys).
 	stateKey := "map:chorus:" + swarm + ":state:content"
+	channelKey, dmKey := "seen:maria:#review", "seen:maria:@maria:lead"
 	before, err := c.rdb.HGetAll(t.Context(), stateKey).Result()
 	require.NoError(t, err)
+	assert.NotContains(t, before, channelKey)
+	assert.NotContains(t, before, dmKey)
 	assert.Empty(t, acknowledgeDashboard(t, second, swarm, viewer, channel.Position, http.StatusNoContent))
 	assert.Empty(t, acknowledgeDashboard(t, second, swarm, viewer, attn.Conversations[2].Position, http.StatusNoContent))
 	after, err := c.rdb.HGetAll(t.Context(), stateKey).Result()
 	require.NoError(t, err)
+	assert.NotEmpty(t, after[channelKey])
+	assert.NotEmpty(t, after[dmKey])
+	for _, key := range []string{channelKey, dmKey, "=kind", "=rev"} {
+		delete(before, key)
+		delete(after, key)
+	}
 	assert.Equal(t, before, after)
 	getView(t, first, swarm, unscopedETag, 0, http.StatusNotModified)
 	scopedDashboardView(t, first, swarm, "visitor", otherETag, http.StatusNotModified)
-	remaining, refreshed := scopedDashboardView(t, first, swarm, viewer, etag, http.StatusOK)
+	remaining, refreshed := scopedDashboardView(t, second, swarm, viewer, etag, http.StatusOK)
 	require.Len(t, remaining.Conversations, 1)
 	assert.Equal(t, attn.Conversations[1:2], remaining.Conversations)
 	assert.NotEqual(t, etag, refreshed)
-	same, _ := scopedDashboardView(t, second, swarm, viewer, "", http.StatusOK)
+	same, _ := scopedDashboardView(t, first, swarm, viewer, etag, http.StatusOK, "?wait=5")
 	assert.Equal(t, remaining, same, "both replicas serve the same person's positions")
 
 	newer := lead.send("#review", "@maria the new report is ready", 0)
@@ -109,6 +118,90 @@ func TestDashboardSeenScopesPositionsToViewerAndConversation(t *testing.T) {
 	acknowledgeDashboard(t, first, swarm, viewer, channel.Position, http.StatusNoContent)
 	final, _ := scopedDashboardView(t, first, swarm, viewer, "", http.StatusOK)
 	assert.Equal(t, remaining, final, "the later request cannot lower a saved position")
+}
+
+// TestDashboardSeenUpdatesAnAlreadyWaitingReplica checks that a dashboard
+// acknowledgement releases a conditional poll and leaves agent wakes intact.
+func TestDashboardSeenUpdatesAnAlreadyWaitingReplica(t *testing.T) {
+	c := newTestCluster(t, 2, nil)
+	const swarm, viewer = "seen-poll", "viewer"
+	first, second := c.replicas[0].httpServer.URL, c.replicas[1].httpServer.URL
+	lead := c.newAgent(0, swarm, "lead")
+	join := map[string]any{"channels": []string{"#review"}}
+	lead.call("join", join)
+	c.newAgent(0, swarm, "reader").call("join", join)
+	c.newAgent(0, swarm, "idle").call("join", join)
+	message := lead.send("#review", "@reader @viewer an update", 0)
+	initial, etag := scopedDashboardView(t, second, swarm, viewer, "", http.StatusOK)
+	require.Len(t, initial.Conversations, 1)
+	ctx := t.Context()
+	readerWake, err := c.replicas[0].svc.AgentWakeSequences(ctx, swarm, "reader")
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"#review": message.seq}, readerWake)
+	idleWake, err := c.replicas[0].svc.AgentWakeSequences(ctx, swarm, "idle")
+	require.NoError(t, err)
+	require.Empty(t, idleWake)
+
+	// The view subscribes before loading the first stream. Wait for that
+	// read to begin and give the initial request a chance to finish building.
+	started := make(chan struct{})
+	beforeNextRedisCommand(c, "pulse:stream:chorus:"+swarm+":chan:review", func() { close(started) })
+	pollCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(pollCtx, http.MethodGet, second+"/swarms/"+swarm+"/view?wait=25", nil)
+	require.NoError(t, err)
+	req.Header.Set("Chorus-Viewer", viewer)
+	req.Header.Set("If-None-Match", etag)
+	poll := make(chan struct {
+		response *http.Response
+		err      error
+	}, 1)
+	go func() {
+		res, err := http.DefaultClient.Do(req)
+		poll <- struct {
+			response *http.Response
+			err      error
+		}{res, err}
+	}()
+	select {
+	case <-started:
+	case <-pollCtx.Done():
+		t.Fatal("poll did not reach its initial stream read")
+	}
+	select {
+	case result := <-poll:
+		if result.response != nil {
+			result.response.Body.Close()
+		}
+		t.Fatalf("poll returned before the acknowledgement: %v", result.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	acknowledgeDashboard(t, first, swarm, viewer, initial.Conversations[0].Position, http.StatusNoContent)
+	result := <-poll
+	require.NoError(t, result.err, "the other replica should see the changed count within this poll")
+	defer result.response.Body.Close()
+	require.Equal(t, http.StatusOK, result.response.StatusCode)
+	var doc genviewsrv.ViewResponseBody
+	require.NoError(t, json.NewDecoder(result.response.Body).Decode(&doc))
+	require.NotNil(t, doc.Attention)
+	assert.Empty(t, doc.Attention.Conversations)
+	assert.NotEqual(t, etag, result.response.Header.Get("ETag"))
+
+	// A second browser still has the snapshot from before the change. Its
+	// next wait starts after the notification and returns on the old ETag.
+	gapCtx, cancelGap := context.WithTimeout(ctx, 3*time.Second)
+	defer cancelGap()
+	afterGap, err := http.DefaultClient.Do(req.Clone(gapCtx))
+	require.NoError(t, err)
+	defer afterGap.Body.Close()
+	require.Equal(t, http.StatusOK, afterGap.StatusCode)
+	assert.Equal(t, result.response.Header.Get("ETag"), afterGap.Header.Get("ETag"))
+
+	for handle, previous := range map[string]map[string]int{"reader": readerWake, "idle": idleWake} {
+		wake, err := c.replicas[1].svc.AgentWakeSequences(ctx, swarm, handle)
+		require.NoError(t, err)
+		assert.Equal(t, previous, wake, handle)
+	}
 }
 
 // TestDashboardSeenRejectsUnpublishedAndRecreatedPositions distinguishes a
@@ -143,7 +236,17 @@ func TestDashboardSeenRejectsUnpublishedAndRecreatedPositions(t *testing.T) {
 	read, _ := scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
 	assert.Empty(t, read.Conversations)
 
+	// A last-member leave purges this channel's seen field and leaves the
+	// same viewer's independent incoming conversation intact.
+	lead.send("@viewer", "a separate conversation", 0)
+	inbox, _ := scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
+	require.Len(t, inbox.Conversations, 1)
+	acknowledgeDashboard(t, base, swarm, viewer, inbox.Conversations[0].Position, http.StatusNoContent)
+	stateKey := "map:chorus:" + swarm + ":state:content"
+	require.True(t, c.rdb.HExists(t.Context(), stateKey, "seen:viewer:#review").Val())
 	lead.call("leave", join)
+	assert.False(t, c.rdb.HExists(t.Context(), stateKey, "seen:viewer:#review").Val())
+	assert.True(t, c.rdb.HExists(t.Context(), stateKey, "seen:viewer:@viewer:lead").Val())
 	lead.call("join", join)
 	assert.Equal(t, 1, lead.send("#review", "@viewer replacement channel", 0).seq)
 	replaced, etag := scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
@@ -173,9 +276,8 @@ func TestDashboardSeenIgnoresExpiredAndTrimmedAnchors(t *testing.T) {
 	previous := old.Conversations[0].Position
 	acknowledgeDashboard(t, base, swarm, viewer, previous, http.StatusNoContent)
 
-	// Shorten the actual Redis expiration deadline, leaving the stream's
-	// lifecycle and the later acknowledgement intact. The application clock
-	// advances independently for the old registration, without waiting a day.
+	// Expire the swarm content and stream while keeping Pulse's stream
+	// lifecycle and the copy of the position the browser already received.
 	ctx := t.Context()
 	for _, key := range []string{"map:chorus:" + swarm + ":state:content", "pulse:stream:chorus:" + swarm + ":chan:review"} {
 		expired, err := c.rdb.PExpireAt(ctx, key, time.Unix(1, 0)).Result()
@@ -207,57 +309,41 @@ func TestDashboardSeenIgnoresExpiredAndTrimmedAnchors(t *testing.T) {
 	scopedDashboardView(t, base, swarm, viewer, etag, http.StatusNotModified)
 }
 
-// TestDashboardSeenRetentionFollowsMessageStorage exercises expiry without
-// sleeps. Redis owns the retention clock, so the test shortens the actual key
-// deadline and reads it back after an ordinary send and a departure.
-func TestDashboardSeenRetentionFollowsMessageStorage(t *testing.T) {
+// TestDashboardSeenUsesSwarmRetention exercises the ordinary swarm-map
+// deadline and verifies that a malformed position can be replaced.
+func TestDashboardSeenUsesSwarmRetention(t *testing.T) {
 	const swarm, viewer = "seen-expiry", "viewer"
 	const ttl = time.Hour
 	c := newTestCluster(t, 1, []chorus.Option{chorus.WithSwarmTTL(ttl)})
 	base := c.replicas[0].httpServer.URL
-	lead, agent := c.newAgent(0, swarm, "lead"), c.newAgent(0, swarm, "api")
+	lead := c.newAgent(0, swarm, "lead")
 	join := map[string]any{"channels": []string{"#review"}}
 	lead.call("join", join)
-	agent.call("join", join)
 	lead.send("#review", "@viewer an update", 0)
 	before, _ := scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
 	require.Len(t, before.Conversations, 1)
 	acknowledgeDashboard(t, base, swarm, viewer, before.Conversations[0].Position, http.StatusNoContent)
-	key := "chorus:" + swarm + ":dashboard:seen"
+	key := "map:chorus:" + swarm + ":state:content"
 	ctx := t.Context()
-	shorten := func() time.Duration {
-		require.NoError(t, c.rdb.PExpire(ctx, key, ttl/4).Err())
-		deadline, err := c.rdb.PExpireTime(ctx, key).Result()
-		require.NoError(t, err)
-		return deadline
-	}
-	shortDeadline := shorten()
+	require.NoError(t, c.rdb.PExpire(ctx, key, ttl/4).Err())
+	shortDeadline, err := c.rdb.PExpireTime(ctx, key).Result()
+	require.NoError(t, err)
 	scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
 	assert.Equal(t, shortDeadline, c.rdb.PExpireTime(ctx, key).Val(), "GET does not extend retention")
 
-	// A failed best-effort refresh cannot affect what an agent sends, what
-	// a mention wakes, or the unread messages the other agent can obtain.
-	failNextRedisCommand(c, key)
-	sent := lead.send("#review", "@api @viewer delivered despite the failure", 0)
-	assert.Equal(t, shortDeadline, c.rdb.PExpireTime(ctx, key).Val(), "the refresh was attempted and failed")
-	wake, err := c.replicas[0].svc.AgentWakeSequences(ctx, swarm, "api")
-	require.NoError(t, err)
-	assert.Equal(t, map[string]int{"#review": sent.seq}, wake)
-	assert.Contains(t, agent.call("read", map[string]any{"mentions_only": true}), "delivered despite the failure")
-
 	lead.send("#review", "@viewer the next update", 0)
 	assert.Greater(t, c.rdb.PExpireTime(ctx, key).Val(), shortDeadline)
-	latest, _ := scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
+	latest, etag := scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
 	require.Len(t, latest.Conversations, 1)
-	assert.Equal(t, 2, latest.Conversations[0].Count, "the first update remains acknowledged")
-	shortDeadline = shorten()
-	agent.call("leave", join)
-	assert.Greater(t, c.rdb.PExpireTime(ctx, key).Val(), shortDeadline, "stored departures also renew retention")
-
-	require.NoError(t, c.rdb.HSet(ctx, key, "viewer:#review", "damaged").Err())
-	damaged, _ := scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
+	assert.Equal(t, 1, latest.Conversations[0].Count, "the first update remains acknowledged")
+	state, err := rmap.Join(ctx, "chorus:"+swarm+":state", c.rdb)
+	require.NoError(t, err)
+	defer state.Close()
+	_, err = state.SetAndWait(ctx, "seen:viewer:#review", "damaged")
+	require.NoError(t, err)
+	damaged, _ := scopedDashboardView(t, base, swarm, viewer, etag, http.StatusOK, "?wait=5")
 	require.Len(t, damaged.Conversations, 1)
-	assert.Equal(t, 3, damaged.Conversations[0].Count)
+	assert.Equal(t, 2, damaged.Conversations[0].Count)
 	acknowledgeDashboard(t, base, swarm, viewer, damaged.Conversations[0].Position, http.StatusNoContent)
 	repaired, _ := scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
 	assert.Empty(t, repaired.Conversations)
@@ -332,10 +418,10 @@ func TestDashboardSeenEnforcesTheLocalHumanBoundary(t *testing.T) {
 // scopedDashboardView sends the same viewer header and optional ETag as the
 // dashboard and decodes the private part of its HTTP response.
 func scopedDashboardView(
-	t *testing.T, base, swarm, viewer, etag string, status int,
+	t *testing.T, base, swarm, viewer, etag string, status int, query ...string,
 ) (*genviewsrv.DashboardAttentionResponseBody, string) {
 	t.Helper()
-	res := viewRequest(t, base+"/swarms/"+swarm+"/view", func(r *http.Request) {
+	res := viewRequest(t, base+"/swarms/"+swarm+"/view"+strings.Join(query, ""), func(r *http.Request) {
 		r.Header.Set("Chorus-Viewer", viewer)
 		if etag != "" {
 			r.Header.Set("If-None-Match", etag)

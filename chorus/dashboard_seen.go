@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"goa.design/pulse/streaming"
@@ -30,6 +29,9 @@ type attentionCandidate struct {
 	addressed []int
 }
 
+// prefixDashboardSeen identifies the swarm's dashboard acknowledgement fields.
+const prefixDashboardSeen = "seen:"
+
 var (
 	// errInvalidViewer identifies a reserved or nonhuman dashboard handle.
 	errInvalidViewer = fmt.Errorf("%w: viewer must be a person's handle", errInvalidCallerState)
@@ -37,8 +39,8 @@ var (
 	errInvalidPosition = fmt.Errorf("%w: invalid dashboard position", errInvalidCallerState)
 )
 
-// Seen acknowledges a displayed conversation for a person without advancing
-// agent reads or publishing a swarm change. Stale positions succeed unchanged.
+// Seen acknowledges a displayed conversation for a person, so waiting
+// dashboards can update their counts. Stale positions succeed unchanged.
 func (v *viewService) Seen(ctx context.Context, p *genview.SeenPayload) error {
 	ctx, span := startToolSpan(ctx, v.svc.tracer, "dashboard.seen", p.Swarm, p.Viewer)
 	span.SetAttributes(attribute.String("chorus.source", p.Position.Source), attribute.Int("chorus.through", p.Position.Through))
@@ -159,27 +161,16 @@ func appendInboxAttention(
 	return attention
 }
 
-// dashboardAttention loads exactly this viewer's candidate fields in one
-// Redis read. Private positions are never part of the swarm's replicated map.
-func (sw *swarmHandle) dashboardAttention(
-	ctx context.Context, viewer string, candidates []attentionCandidate,
-) (*genview.DashboardAttention, error) {
+// dashboardAttention uses the same swarm snapshot as the view to count
+// addressed messages beyond the viewer's saved positions.
+func dashboardAttention(
+	ctx context.Context, snap map[string]string, viewer string, candidates []attentionCandidate,
+) *genview.DashboardAttention {
 	projection := &genview.DashboardAttention{Viewer: viewer, Conversations: []*genview.ConversationAttention{}}
-	if len(candidates) == 0 {
-		return projection, nil
-	}
-	fields := make([]string, len(candidates))
-	for i, c := range candidates {
-		fields[i] = dashboardSeenField(viewer, &c.position)
-	}
-	saved, err := sw.rdb.HMGet(ctx, sw.dashboardSeenKey(), fields...).Result()
-	if err != nil {
-		return nil, fmt.Errorf("read dashboard positions: %w", err)
-	}
 	for i := range candidates {
 		candidate := &candidates[i]
-		raw, _ := saved[i].(string)
-		through := candidate.retainedSeenThrough(raw)
+		field := dashboardSeenField(viewer, &candidate.position)
+		through := candidate.retainedSeenThrough(ctx, snap, field)
 		entry := genview.ConversationAttention{Position: &candidate.position}
 		for _, seq := range candidate.addressed {
 			if seq <= through {
@@ -203,14 +194,14 @@ func (sw *swarmHandle) dashboardAttention(
 		}
 		return strings.Compare(*a.Position.Peer, *b.Position.Peer)
 	})
-	return projection, nil
+	return projection
 }
 
 // retainedSeenThrough checks that the exact acknowledged entry still exists.
-// Redis trims oldest first, so a missing entry cannot leave earlier messages
-// unseen. A newly created stream may reuse its sequence after swarm expiry.
-func (c *attentionCandidate) retainedSeenThrough(raw string) int {
-	through, anchor := dashboardSeenPosition(raw, c.position.Generation)
+// Redis trims oldest first, so removal of the acknowledged entry also removes
+// earlier messages. A newly created stream may reuse sequences after expiry.
+func (c *attentionCandidate) retainedSeenThrough(ctx context.Context, snap map[string]string, field string) int {
+	through, anchor := dashboardSeenPosition(ctx, snap, field, c.position.Generation)
 	if through == 0 {
 		return 0
 	}
@@ -221,6 +212,7 @@ func (c *attentionCandidate) retainedSeenThrough(raw string) int {
 		return 0
 	}
 	if c.position.Peer != nil && c.messages[i].Sender != *c.position.Peer {
+		trace.SpanFromContext(ctx).RecordError(fmt.Errorf("saved dashboard position %s names a different sender", field))
 		return 0
 	}
 	return through
@@ -254,13 +246,8 @@ func (sw *swarmHandle) acknowledgeDashboardPosition(
 	if !currentAnchor {
 		return nil
 	}
-	key := sw.dashboardSeenKey()
 	field := dashboardSeenField(viewer, position)
-	current, err := sw.rdb.HGet(ctx, key, field).Result()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		return fmt.Errorf("read saved dashboard position: %w", err)
-	}
-	through, anchor := dashboardSeenPosition(current, position.Generation)
+	through, anchor := dashboardSeenPosition(ctx, snap, field, position.Generation)
 	if through >= position.Through {
 		prior := *position
 		prior.Through, prior.Anchor = through, anchor
@@ -270,20 +257,18 @@ func (sw *swarmHandle) acknowledgeDashboardPosition(
 		// The previous value may belong to an expired stream that reused
 		// both generation and sequence. Keep it only while its entry exists.
 		retained, err := sw.hasDashboardAnchor(ctx, &prior)
-		if err != nil && !errors.Is(err, errInvalidPosition) {
-			return err
+		if err != nil {
+			if !errors.Is(err, errInvalidPosition) {
+				return err
+			}
+			trace.SpanFromContext(ctx).RecordError(fmt.Errorf("verify saved dashboard position %s: %w", field, err))
 		}
 		if retained {
 			return nil
 		}
 	}
-	_, err = sw.rdb.TxPipelined(ctx, func(tx redis.Pipeliner) error {
-		value := position.Generation + ":" + strconv.Itoa(position.Through) + ":" + position.Anchor
-		tx.HSet(ctx, key, field, value)
-		tx.PExpire(ctx, key, sw.swarmTTL)
-		return nil
-	})
-	if err != nil {
+	value := position.Generation + ":" + strconv.Itoa(position.Through) + ":" + position.Anchor
+	if _, err := sw.state.SetAndWait(ctx, field, value); err != nil {
 		return fmt.Errorf("save dashboard position: %w", err)
 	}
 	return nil
@@ -313,37 +298,45 @@ func (sw *swarmHandle) hasDashboardAnchor(ctx context.Context, position *genview
 	return true, nil
 }
 
-// dashboardSeenKey contains every dashboard position in one swarm. Only an
-// acknowledgement creates the hash, and reads never refresh its expiration.
-func (sw *swarmHandle) dashboardSeenKey() string {
-	return "chorus:" + sw.name + ":dashboard:seen"
-}
-
-// dashboardSeenField keys by the exact viewer, source and, for DMs, sender.
+// dashboardSeenField identifies one viewer's conversation in the swarm map.
+// Channel fields end in the source so channel removal can delete them.
 func dashboardSeenField(viewer string, position *genview.SeenPosition) string {
-	key := viewer + ":" + position.Source
+	key := prefixDashboardSeen + viewer + ":" + position.Source
 	if position.Peer != nil {
 		key += ":" + *position.Peer
 	}
 	return key
 }
 
-// dashboardSeenPosition ignores absent or damaged values and positions from a
-// stream that was destroyed when its channel closed.
-func dashboardSeenPosition(raw, generation string) (int, string) {
-	if rest, ok := strings.CutPrefix(raw, generation+":"); ok {
-		if seq, anchor, ok := strings.Cut(rest, ":"); ok && anchor != "" {
-			return parseSeq(seq), anchor
-		}
+// dashboardSeenPosition reads a saved sequence and entry ID from the swarm
+// snapshot. A malformed value is recorded and treated as absent. A value
+// from an older stream generation is ignored.
+func dashboardSeenPosition(ctx context.Context, snap map[string]string, field, generation string) (int, string) {
+	raw, exists := snap[field]
+	if !exists {
+		return 0, ""
 	}
-	return 0, ""
+	savedGeneration, rest, hasGeneration := strings.Cut(raw, ":")
+	seq, anchor, hasAnchor := strings.Cut(rest, ":")
+	through := parseSeq(seq)
+	if !hasGeneration || savedGeneration == "" || !hasAnchor || through == 0 || !validDashboardAnchor(anchor) {
+		trace.SpanFromContext(ctx).RecordError(fmt.Errorf("decode saved dashboard position %s", field))
+		return 0, ""
+	}
+	if savedGeneration != generation {
+		return 0, ""
+	}
+	return through, anchor
 }
 
-// extendDashboardSeen keeps acknowledgements as long as a new stored message
-// keeps this swarm's retained history. Losing this separate expiry update must
-// not block publishing the message or change the sender's result.
-func (sw *swarmHandle) extendDashboardSeen(ctx context.Context) {
-	if err := sw.rdb.PExpire(ctx, sw.dashboardSeenKey(), sw.swarmTTL).Err(); err != nil {
-		trace.SpanFromContext(ctx).RecordError(fmt.Errorf("extend dashboard position retention: %w", err))
+// validDashboardAnchor checks the two Redis stream ID numbers before a
+// saved position can be used to search this stream.
+func validDashboardAnchor(anchor string) bool {
+	millis, ordinal, ok := strings.Cut(anchor, "-")
+	if !ok || millis == "" || millis[0] == '0' || (len(ordinal) > 1 && ordinal[0] == '0') {
+		return false
 	}
+	_, millisErr := strconv.ParseUint(millis, 10, 64)
+	_, ordinalErr := strconv.ParseUint(ordinal, 10, 64)
+	return millisErr == nil && ordinalErr == nil
 }

@@ -125,8 +125,8 @@ func New(rdb *redis.Client, opts ...Option) (*Service, error) {
 	return svc, nil
 }
 
-// WithSwarmTTL configures the sliding expiration for swarm maps, message
-// streams, and dashboard acknowledgements.
+// WithSwarmTTL configures the sliding expiration for swarm state and message
+// streams. Dashboard acknowledgements are part of the swarm state.
 func WithSwarmTTL(ttl time.Duration) Option {
 	return func(s *Service) {
 		s.swarmTTL = ttl

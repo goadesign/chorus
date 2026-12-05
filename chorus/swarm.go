@@ -1314,11 +1314,11 @@ func (s *swarmHandle) closeLeave(ctx context.Context, agent, channel string) err
 }
 
 // purgeChannel destroys a channel's Pulse stream and deletes its metadata,
-// pinned manifest, sequence counters and mention watermarks from rmap once its
-// last present subscriber has left. It also deletes every read position and
-// subscription still held for the channel, which can only belong to members
-// whose registration expired: a later channel of the same name starts its
-// sequence numbers again, and an old position would hide its first messages.
+// pinned manifest, sequence counters, mention watermarks and dashboard
+// acknowledgements after the last present subscriber leaves. It also deletes
+// read positions and subscriptions left by expired members. A later channel of
+// the same name starts numbering messages again, and an old position would
+// hide its first messages.
 // The records of leaves in progress are marked (see leaveRecord): a channel
 // that no longer exists owes nobody a departure line, and a later channel of
 // the same name must not receive one. The caller holds the channel's lease.
@@ -1340,7 +1340,8 @@ func (s *swarmHandle) purgeChannel(ctx context.Context, channel string, snap map
 	for k := range snap {
 		switch {
 		case strings.HasSuffix(k, channelSuffix) &&
-			(strings.HasPrefix(k, prefixMention) || strings.HasPrefix(k, prefixCursor)):
+			(strings.HasPrefix(k, prefixMention) || strings.HasPrefix(k, prefixCursor) ||
+				strings.HasPrefix(k, prefixDashboardSeen)):
 			keys = append(keys, k)
 		case strings.HasSuffix(k, channelSuffix) && strings.HasPrefix(k, prefixLeaving):
 			rec := parseLeaveRecord(snap[k])
@@ -1568,7 +1569,6 @@ func (s *swarmHandle) storeMessage(
 	if err != nil {
 		return nil, "", fmt.Errorf("append message to %s stream: %w", target, err)
 	}
-	s.extendDashboardSeen(ctx)
 	return payload, entryID, nil
 }
 
