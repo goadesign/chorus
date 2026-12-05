@@ -756,7 +756,9 @@ func (s *swarmHandle) appendDeparture(ctx context.Context, handle, channel, gone
 	}
 	// announced is the sequence number of handle's latest departure line, and
 	// since reports whether handle sent or was addressed by a later message.
-	var announced int
+	// own is the line of this very departure, known by its kind and time,
+	// when an earlier attempt already wrote it.
+	var announced, own int
 	var since bool
 	var wake []string
 	for _, ev := range events {
@@ -768,6 +770,9 @@ func (s *swarmHandle) appendDeparture(ctx context.Context, handle, channel, gone
 		case msg.Gone != "":
 			if msg.Sender == handle {
 				announced, since = msg.Seq, false
+				if msg.Gone == gone && msg.LastSeenUnix == lastSeen {
+					own = msg.Seq
+				}
 			}
 			continue
 		case msg.Sender == handle:
@@ -786,6 +791,12 @@ func (s *swarmHandle) appendDeparture(ctx context.Context, handle, channel, gone
 		}
 	}
 
+	// One departure gets one line, however often it is attempted and whatever
+	// was written in between. A member that departs again without having sent
+	// or been addressed since its last line gets no new line either.
+	if own > 0 {
+		return s.republishMessage(ctx, channel, own, wake)
+	}
 	if announced > 0 && !since {
 		return s.republishMessage(ctx, channel, announced, wake)
 	}
@@ -858,16 +869,19 @@ func (s *swarmHandle) dropMembership(ctx context.Context, handle string) error {
 	return nil
 }
 
-// leaveChannels unsubscribes agent from one or more channels and removes their
-// read watermarks from the swarm's replicated map. When no present member
-// remains subscribed to a channel, it destroys the channel stream and removes
-// its topic, pinned manifest, sequence counters, mention watermarks, and the
-// read positions and subscriptions that expired members still held for it.
-// When agent has no subscribed channel left, leaveChannels deletes its role and
-// model and records it as a handle that left, so the swarm can still tell a
-// sender that mentions it when it went. The caller holds agent's registration
+// leaveChannels unsubscribes agent from one or more channels. In each channel
+// the present members that stay are told that agent left; a channel in which
+// none stays is removed with its topic, pin, messages and counters, and with
+// the read positions and subscriptions that expired members still held for it.
+// When agent has no subscribed channel left, leaveChannels records it as a
+// handle that left (see recordLeft). The caller holds agent's registration
 // lease, which keeps a join of the same handle from landing between these
 // steps and being recorded as left.
+//
+// Each channel's leave keeps a record of itself (see leavingMapKey) until the
+// whole call is done, including the step for a handle with no channel left. A
+// call that stops partway therefore leaves a record behind, and the member's
+// retry or the next periodic check (see resumeLeave) does what is missing.
 func (s *swarmHandle) leaveChannels(ctx context.Context, agent string, channels []string) (string, error) {
 	now := s.clock()
 	unique := deduplicateStrings(channels)
@@ -883,43 +897,34 @@ func (s *swarmHandle) leaveChannels(ctx context.Context, agent string, channels 
 		if err := s.touchAgent(ctx, agent, now, true); err != nil {
 			return "", err
 		}
-		return "left " + strings.Join(unique, ", "), nil
-	}
-
-	if _, err := s.state.Delete(ctx, roleMapKey(agent)); err != nil {
-		return "", fmt.Errorf("delete role of departed agent %q: %w", agent, err)
-	}
-	if _, err := s.state.Delete(ctx, modelMapKey(agent)); err != nil {
-		return "", fmt.Errorf("delete model of departed agent %q: %w", agent, err)
-	}
-	encoded, err := encodeAgentRecord(agentRecord{LastSeenUnix: now.Unix(), Gone: goneLeft})
-	if err != nil {
+	} else if err := s.recordLeft(ctx, agent, now.Unix()); err != nil {
 		return "", err
 	}
-	// SetAndWait makes this server see the departure before the caller checks
-	// whether the handle is still registered.
-	if _, err := s.state.SetAndWait(ctx, agentMapKey(agent), encoded); err != nil {
-		return "", fmt.Errorf("record departure of %q: %w", agent, err)
+	for _, ch := range unique {
+		if err := s.closeLeave(ctx, agent, ch); err != nil {
+			return "", err
+		}
 	}
 	return "left " + strings.Join(unique, ", "), nil
 }
 
-// leaveChannel removes agent's subscription to and read position in one
-// channel and returns the channels agent is still subscribed to. When present
-// members remain in the channel it tells them agent left (see appendDeparture);
-// when none remains it removes the channel. It holds the channel's lease for
-// the whole decision, the same lease joinChannel holds, so a member that joins
-// at the same moment is either counted here or creates the channel anew
-// afterwards. The caller holds agent's registration lease.
+// leaveChannel removes agent's subscription to one channel and returns the
+// channels agent is still subscribed to. When present members remain in the
+// channel it tells them agent left (see appendDeparture); when none remains it
+// removes the channel. It holds the channel's lease for the whole decision,
+// the same lease joinChannel holds, so a member that joins at the same moment
+// is either counted here or creates the channel anew afterwards. The caller
+// holds agent's registration lease and calls closeLeave once the whole leave
+// is done.
 //
 // The steps are ordered so that a failure never shows a leave that did not
 // happen and never hides one that did. A record that the leave is in progress
-// is written first (see leavingMapKey), the subscription is removed second,
-// and finishLeave does the rest. If the leave stops after the first step the
-// record is found with the subscription still there: agent is still a member
-// and was told the leave failed, so nothing is announced. If it stops later,
-// the record is found with the subscription gone, and agent's retry or the
-// next periodic check finishes the leave.
+// is written first (see leavingMapKey) and the subscription is removed second.
+// If the leave stops in between, the record is found with the subscription
+// still there: agent is still a member and was told the leave failed, so
+// nothing is announced. If it stops later, the record is found with the
+// subscription gone, and agent's retry or the next periodic check finishes
+// the leave. A channel agent was not subscribed to gets no record and no line.
 func (s *swarmHandle) leaveChannel(
 	ctx context.Context, agent, channel string, now time.Time,
 ) (remaining []string, err error) {
@@ -931,29 +936,28 @@ func (s *swarmHandle) leaveChannel(
 	if err := s.state.Sync(ctx); err != nil {
 		return nil, fmt.Errorf("sync swarm state before leaving %s: %w", channel, err)
 	}
-	left := now.Unix()
+	// An earlier attempt that removed the subscription left its record: keep
+	// it, so the line it may have written is recognized by its time.
 	raw, leaving := s.state.Get(leavingMapKey(agent, channel))
+	rec := parseLeaveRecord(raw)
 	if subs, _ := s.state.GetValues(subMapKey(agent)); slices.Contains(subs, channel) {
-		if _, err := s.state.Set(ctx, leavingMapKey(agent, channel), strconv.FormatInt(left, 10)); err != nil {
-			return nil, fmt.Errorf("record that %q is leaving %s: %w", agent, channel, err)
+		rec, leaving = leaveRecord{LeftUnix: now.Unix()}, true
+		if err := s.setLeaveRecord(ctx, agent, channel, rec); err != nil {
+			return nil, err
 		}
-		leaving = true
-	} else if leaving {
-		// An earlier attempt removed the subscription: keep its time.
-		left, _ = strconv.ParseInt(raw, 10, 64)
 	}
 	remaining, _, err = s.state.RemoveValues(ctx, subMapKey(agent), channel)
 	if err != nil {
 		return nil, fmt.Errorf("unsubscribe %q from %s: %w", agent, channel, err)
 	}
-	return remaining, s.finishLeave(ctx, agent, channel, leaving, left, now)
+	return remaining, s.finishLeave(ctx, agent, channel, rec, leaving, now)
 }
 
 // resumeLeave settles a leave that stopped partway, found by its record (see
 // leavingMapKey). If handle is still subscribed, the leave never took effect:
 // the member was told it failed, so only the record is removed. Otherwise the
-// subscription is gone and the channel is still owed the rest, which
-// finishLeave does.
+// subscription is gone and the rest is owed: the channel is told, a handle
+// with no channel left is recorded as left, and the record is removed last.
 func (s *swarmHandle) resumeLeave(
 	ctx context.Context, handle, channel string, now time.Time,
 ) error {
@@ -974,31 +978,41 @@ func (s *swarmHandle) resumeLeave(
 	if !pending {
 		return nil
 	}
-	if subs, _ := s.state.GetValues(subMapKey(handle)); slices.Contains(subs, channel) {
+	subs, _ := s.state.GetValues(subMapKey(handle))
+	if slices.Contains(subs, channel) {
 		if _, err := s.state.Delete(ctx, leavingMapKey(handle, channel)); err != nil {
 			return fmt.Errorf("delete the record of an abandoned leave of %s: %w", channel, err)
 		}
 		return nil
 	}
-	left, _ := strconv.ParseInt(raw, 10, 64)
-	return s.finishLeave(ctx, handle, channel, true, left, now)
+	rec := parseLeaveRecord(raw)
+	if err := s.finishLeave(ctx, handle, channel, rec, true, now); err != nil {
+		return err
+	}
+	if len(subs) == 0 {
+		if err := s.recordLeft(ctx, handle, rec.LeftUnix); err != nil {
+			return err
+		}
+	}
+	return s.closeLeave(ctx, handle, channel)
 }
 
-// finishLeave does what follows the removal of agent's subscription to
-// channel: it tells the present members that stay, or removes the channel when
-// none stays, and then deletes agent's read position and the record of the
-// leave in progress. The read position goes after the line because the line's
-// wake depends on which messages agent had not read. Every step can be
-// repeated, so a caller that fails partway is simply run again.
+// finishLeave does for channel what follows the removal of agent's
+// subscription: it tells the present members that stay, or removes the channel
+// when none stays. It can be repeated: appendDeparture recognizes a line it
+// already wrote, and a removed channel is marked in the record so that a later
+// channel of the same name is left alone.
 //
 // pending says whether agent was a member when the leave began, that is,
-// whether a record of the leave exists; a leave of a channel agent never
-// joined announces nothing. left is the Unix time in seconds of the leave.
-// The caller holds agent's registration lease and channel's lease, and has
-// synced the swarm state.
+// whether rec is the record of this leave; a leave of a channel agent never
+// joined announces nothing. The caller holds agent's registration lease and
+// channel's lease, and has synced the swarm state.
 func (s *swarmHandle) finishLeave(
-	ctx context.Context, agent, channel string, pending bool, left int64, now time.Time,
+	ctx context.Context, agent, channel string, rec leaveRecord, pending bool, now time.Time,
 ) error {
+	if rec.ChannelRemoved {
+		return nil
+	}
 	snap := s.state.Map()
 	// This server's copy may not show the removed subscription yet, so agent
 	// is left out of the count explicitly.
@@ -1006,22 +1020,76 @@ func (s *swarmHandle) finishLeave(
 	subsByAgent[agent] = slices.DeleteFunc(slices.Clone(subsByAgent[agent]), func(c string) bool {
 		return c == channel
 	})
-	stays := hasChannelSubscribers(channel, subsByAgent)
-	if stays && pending {
-		if err := s.appendDeparture(ctx, agent, channel, goneLeft, left); err != nil {
-			return err
+	if hasChannelSubscribers(channel, subsByAgent) {
+		if !pending {
+			return nil
 		}
+		return s.appendDeparture(ctx, agent, channel, goneLeft, rec.LeftUnix)
 	}
-	if _, err := s.state.Delete(ctx, cursorMapKey(agent, channel)); err != nil {
-		return fmt.Errorf("delete cursor for %s: %w", channel, err)
-	}
-	if !stays {
-		if err := s.purgeChannel(ctx, channel, snap); err != nil {
-			return err
-		}
+	if err := s.purgeChannel(ctx, channel, snap); err != nil {
+		return err
 	}
 	if !pending {
 		return nil
+	}
+	// purgeChannel marks the records it finds in snap, which may not hold the
+	// one this leave has just written.
+	rec.ChannelRemoved = true
+	return s.setLeaveRecord(ctx, agent, channel, rec)
+}
+
+// recordLeft finishes the departure of a handle that has no subscribed channel
+// left: it deletes the role and model the handle declared, removes the binding
+// of the handle to this swarm, and records the handle as one that left at the
+// Unix time left, so the swarm can still tell a sender that mentions it when
+// it went. Every step can be repeated. The record is written last, so a
+// failure before it leaves a handle that still reads as registered, and the
+// record of the leave in progress makes the next periodic check run recordLeft
+// again. The caller holds the handle's registration lease.
+func (s *swarmHandle) recordLeft(ctx context.Context, agent string, left int64) error {
+	if _, err := s.state.Delete(ctx, roleMapKey(agent)); err != nil {
+		return fmt.Errorf("delete role of departed agent %q: %w", agent, err)
+	}
+	if _, err := s.state.Delete(ctx, modelMapKey(agent)); err != nil {
+		return fmt.Errorf("delete model of departed agent %q: %w", agent, err)
+	}
+	if err := unbindParticipant(ctx, s.rdb, agent, s.name); err != nil {
+		return err
+	}
+	encoded, err := encodeAgentRecord(agentRecord{LastSeenUnix: left, Gone: goneLeft})
+	if err != nil {
+		return err
+	}
+	// SetAndWait makes this server see the departure before it checks the
+	// handle's next call.
+	if _, err := s.state.SetAndWait(ctx, agentMapKey(agent), encoded); err != nil {
+		return fmt.Errorf("record departure of %q: %w", agent, err)
+	}
+	return nil
+}
+
+// setLeaveRecord stores rec as the record of agent's leave of channel.
+func (s *swarmHandle) setLeaveRecord(
+	ctx context.Context, agent, channel string, rec leaveRecord,
+) error {
+	encoded, err := encodeLeaveRecord(rec)
+	if err != nil {
+		return err
+	}
+	if _, err := s.state.Set(ctx, leavingMapKey(agent, channel), encoded); err != nil {
+		return fmt.Errorf("record that %q is leaving %s: %w", agent, channel, err)
+	}
+	return nil
+}
+
+// closeLeave removes agent's read position in channel and then the record of
+// the leave, the two things a leave keeps until everything else is done: the
+// read position because a repeated departure line wakes by what agent had not
+// read, the record because it is what makes the leave resumable. The caller
+// holds agent's registration lease.
+func (s *swarmHandle) closeLeave(ctx context.Context, agent, channel string) error {
+	if _, err := s.state.Delete(ctx, cursorMapKey(agent, channel)); err != nil {
+		return fmt.Errorf("delete cursor for %s: %w", channel, err)
 	}
 	if _, err := s.state.Delete(ctx, leavingMapKey(agent, channel)); err != nil {
 		return fmt.Errorf("delete the record of the leave of %s: %w", channel, err)
@@ -1035,9 +1103,9 @@ func (s *swarmHandle) finishLeave(
 // subscription still held for the channel, which can only belong to members
 // whose registration expired: a later channel of the same name starts its
 // sequence numbers again, and an old position would hide its first messages.
-// The records of leaves in progress go too: a channel that no longer exists
-// owes nobody a departure line, and a later channel of the same name must not
-// receive one. The caller holds the channel's lease.
+// The records of leaves in progress are marked (see leaveRecord): a channel
+// that no longer exists owes nobody a departure line, and a later channel of
+// the same name must not receive one. The caller holds the channel's lease.
 func (s *swarmHandle) purgeChannel(ctx context.Context, channel string, snap map[string]string) error {
 	if stream, err := s.openStream(channel); err == nil {
 		if err := stream.Destroy(ctx); err != nil &&
@@ -1055,9 +1123,19 @@ func (s *swarmHandle) purgeChannel(ctx context.Context, channel string, snap map
 	channelSuffix := ":" + channel
 	for k := range snap {
 		switch {
-		case strings.HasSuffix(k, channelSuffix) && (strings.HasPrefix(k, prefixMention) ||
-			strings.HasPrefix(k, prefixCursor) || strings.HasPrefix(k, prefixLeaving)):
+		case strings.HasSuffix(k, channelSuffix) &&
+			(strings.HasPrefix(k, prefixMention) || strings.HasPrefix(k, prefixCursor)):
 			keys = append(keys, k)
+		case strings.HasSuffix(k, channelSuffix) && strings.HasPrefix(k, prefixLeaving):
+			rec := parseLeaveRecord(snap[k])
+			rec.ChannelRemoved = true
+			encoded, err := encodeLeaveRecord(rec)
+			if err != nil {
+				return err
+			}
+			if _, err := s.state.Set(ctx, k, encoded); err != nil {
+				return fmt.Errorf("mark %s after removing %s: %w", k, channel, err)
+			}
 		case strings.HasPrefix(k, prefixSub):
 			if subs, _ := s.state.GetValues(k); !slices.Contains(subs, channel) {
 				continue

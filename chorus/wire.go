@@ -75,6 +75,21 @@ type (
 		// the next check finishes the job and clears the flag.
 		Untold bool `json:"untold,omitempty"`
 	}
+
+	// leaveRecord is the value stored under leavingMapKey while a member's
+	// leave of one channel is in progress.
+	leaveRecord struct {
+		// LeftUnix is the Unix time in seconds of the leave. The departure
+		// line carries it, which is how a repeated attempt recognizes the
+		// line it already wrote.
+		LeftUnix int64 `json:"ts"`
+		// ChannelRemoved is set once the channel itself was removed, by this
+		// leave or by the leave of its last other member. A removed channel
+		// is owed no line, and a later channel of the same name must not get
+		// one; the record then only waits for the member's own departure to
+		// be finished.
+		ChannelRemoved bool `json:"channel_removed,omitempty"`
+	}
 )
 
 const (
@@ -399,6 +414,26 @@ func writeHandle(b *strings.Builder, handle string, snap map[string]string) {
 	}
 }
 
+// encodeLeaveRecord serializes a leaveRecord to JSON for storage in rmap.
+func encodeLeaveRecord(rec leaveRecord) (string, error) {
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return "", fmt.Errorf("encode leave record: %w", err)
+	}
+	return string(b), nil
+}
+
+// parseLeaveRecord decodes a leaveRecord from its rmap JSON string. Only
+// Chorus writes these records, so an undecodable value does not occur; it
+// reads as a leave at time zero.
+func parseLeaveRecord(raw string) leaveRecord {
+	var rec leaveRecord
+	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+		return leaveRecord{}
+	}
+	return rec
+}
+
 // parseAgentRecord decodes an agentRecord from its rmap JSON string.
 func parseAgentRecord(raw string) (agentRecord, bool) {
 	if raw == "" {
@@ -583,11 +618,11 @@ func mentionMapKey(handleLower, channel string) string {
 }
 
 // leavingMapKey returns the rmap key that records that agent is leaving
-// channel. Its value is the Unix time in seconds of the leave. leave writes it
-// before it removes the subscription and deletes it once the members that stay
-// have been told, so a leave that stops partway is visible to the next retry
-// or periodic check: with the subscription still there the leave never took
-// effect, with the subscription gone the channel is still owed its line.
+// channel; its value is a leaveRecord. leave writes it before it removes the
+// subscription and deletes it as its very last step, so a leave that stops
+// partway is visible to the member's retry and to the periodic check: with the
+// subscription still there the leave never took effect, with the subscription
+// gone the rest of the leave is still owed.
 func leavingMapKey(agent, channel string) string {
 	return prefixLeaving + agent + ":" + channel
 }

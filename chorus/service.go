@@ -302,11 +302,6 @@ func (s *Service) Leave(ctx context.Context, p *genchorus.LeavePayload) (res *ge
 	if err != nil {
 		return nil, err
 	}
-	if !sw.isLiveAgent(p.Agent) {
-		if err := unbindParticipant(ctx, s.rdb, p.Agent, sw.name); err != nil {
-			return nil, err
-		}
-	}
 	return textResult(out), nil
 }
 

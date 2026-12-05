@@ -310,6 +310,106 @@ func TestPeriodicCheckFinishesAnInterruptedLeave(t *testing.T) {
 	assert.Equal(t, "none", lead.call("read", map[string]any{}))
 }
 
+// TestRetriedDepartureWritesOneLine verifies that a departure whose line was
+// stored but not finished gets no second line when it is attempted again, even
+// though a member addressed the absent handle in between. Without the first
+// line's own identity that later message would read as a reason for a new one.
+func TestRetriedDepartureWritesOneLine(t *testing.T) {
+	ctx := context.Background()
+	c := newTestCluster(t, 1, []chorus.Option{chorus.WithOnlineWindow(2 * time.Minute)})
+	const swarm = "one-line"
+	svc := c.replicas[0].svc
+	lead := c.newAgent(0, swarm, "lead")
+	ops := c.newAgent(0, swarm, "ops")
+	api := c.newAgent(0, swarm, "api")
+	for _, a := range []*emulatedAgent{lead, ops, api} {
+		a.call("join", map[string]any{"channels": []string{"#arch"}})
+	}
+	lead.call("send", map[string]any{"to": "#arch", "text": "Goal: ship the migration", "pin": true})
+	c.advanceClock(90 * time.Second)
+	lead.call("read", map[string]any{})
+	ops.call("read", map[string]any{})
+	c.advanceClock(60 * time.Second)
+
+	failNextRedisCommand(c, "mention:lead:#arch")
+	svc.CheckDepartures(ctx)
+	ops.call("send", map[string]any{"to": "#arch", "text": "@api can you review the migration?"})
+	svc.CheckDepartures(ctx)
+	svc.CheckDepartures(ctx)
+
+	assert.Equal(t, []string{
+		"#arch#2 ! api expired (last seen 2m ago; not reachable)",
+		"#arch#3 @ops: @api can you review the migration?",
+	}, strings.Split(lead.call("read", map[string]any{}), "\n"))
+}
+
+// TestPeriodicCheckFinishesLeaveOfLastChannel verifies that a member whose
+// leave of its last channel stopped partway ends up recorded as left without
+// calling again. The first check tells the channel but is cut short while it
+// records the departure; the next check finishes it: senders are told the
+// handle left, and the handle is free to join another swarm. A handle that
+// registered without joining a channel is not touched by any of this.
+func TestPeriodicCheckFinishesLeaveOfLastChannel(t *testing.T) {
+	ctx := context.Background()
+	c := newTestCluster(t, 1, nil)
+	const swarm = "last-channel"
+	svc := c.replicas[0].svc
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(0, swarm, "api")
+	guest := c.newAgent(0, swarm, "guest")
+	arch := map[string]any{"channels": []string{"#arch"}}
+	lead.call("join", arch)
+	api.call("join", arch)
+	guest.call("who", map[string]any{})
+	lead.call("send", map[string]any{"to": "#arch", "text": "Goal: ship the migration", "pin": true})
+	askAPI := map[string]any{"to": "#arch", "text": "@api can you review the migration?"}
+
+	failNextRedisCommand(c, "mention:lead:#arch")
+	api.callExpectingError("leave", arch)
+	failNextRedisCommand(c, "agent:api")
+	svc.CheckDepartures(ctx)
+	require.Equal(t, "#arch#2 ! api left #arch", lead.call("read", map[string]any{"mentions_only": true}))
+	require.Equal(t,
+		[]string{"! not in #arch: @api (present in swarm, not subscribed)"},
+		noticeLines(lead.call("send", askAPI)), "the departure is not recorded yet")
+
+	svc.CheckDepartures(ctx)
+	assert.Equal(t,
+		[]string{"! not present: @api (left, last seen 0s ago)"}, noticeLines(lead.call("send", askAPI)))
+	bound, err := c.rdb.HExists(ctx, "chorus:agents", "api").Result()
+	require.NoError(t, err)
+	assert.False(t, bound, "the handle is no longer bound to the swarm it left")
+	assert.Contains(t, c.newAgent(0, "another-swarm", "api").call("join", arch), "joined #arch")
+	assert.Contains(t, guest.call("send", map[string]any{"to": "@lead", "text": "still registered"}), "sent @lead#1")
+	svc.CheckDepartures(ctx)
+	assert.NotContains(t, lead.call("read", map[string]any{}), "left #arch", "no second line")
+}
+
+// TestLeaveOfLastChannelSurvivesChannelRemoval verifies that an unfinished
+// leave of a member's last channel is still finished after the channel itself
+// was removed: nobody is owed a line any more, but the member is recorded as
+// left.
+func TestLeaveOfLastChannelSurvivesChannelRemoval(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm = "last-removed"
+	arch := map[string]any{"channels": []string{"#arch"}}
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(0, swarm, "api")
+	lead.call("join", map[string]any{"channels": []string{"#arch", "#ops"}})
+	api.call("join", arch)
+	lead.call("send", map[string]any{"to": "#arch", "text": "Goal: ship the migration", "pin": true})
+
+	failNextRedisCommand(c, "mention:lead:#arch")
+	api.callExpectingError("leave", arch)
+	assert.Equal(t, "left #arch", lead.call("leave", arch))
+	lead.call("join", arch)
+	c.replicas[0].svc.CheckDepartures(context.Background())
+
+	assert.Equal(t, "none", lead.call("read", map[string]any{}), "the new #arch is not told")
+	out := lead.call("send", map[string]any{"to": "#ops", "text": "@api are you still on this?"})
+	assert.Equal(t, []string{"! not present: @api (left, last seen 0s ago)"}, noticeLines(out))
+}
+
 // TestRemovedChannelOwesNoLeaveLine verifies that a leave which stopped before
 // its line was published is dropped when the channel itself is removed: a
 // channel created later under the same name is not told about it.
