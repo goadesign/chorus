@@ -82,8 +82,8 @@
                                 "interactionStyle": "Synchronous"
                             },
                             {
-                                "id": "ro0jkd",
-                                "description": "Replicates state in memory (0ms directory reads \u0026 Subscribe wakeups)",
+                                "id": "g41e0c",
+                                "description": "Replicates swarm state and saves dashboard seen positions",
                                 "tags": "Relationship,Asynchronous",
                                 "sourceId": "1fnj5rf",
                                 "destinationId": "1ca6gcd",
@@ -109,7 +109,7 @@
                     {
                         "id": "1ca6gcd",
                         "name": "Swarm Control Plane",
-                        "description": "Replicated hash map holding agent presence, channel topics, pinned manifests, subscriptions, sequence counters, stream heads, and read watermarks.",
+                        "description": "Replicates agent presence, channel topics, pinned manifests, subscriptions, stream positions, and agent read positions. Stores dashboard seen positions in a separate hash.",
                         "technology": "Redis \u0026 Pulse rmap",
                         "tags": "Element,Container,Database"
                     }
@@ -217,12 +217,12 @@
                         "description": "Serializes publication and watch confirmations for each target"
                     },
                     {
-                        "id": "mkq5bs",
-                        "description": "Collects unread messages and confirms them after printing"
+                        "id": "g41e0c",
+                        "description": "Replicates swarm state and saves dashboard seen positions"
                     },
                     {
-                        "id": "ro0jkd",
-                        "description": "Replicates state in memory (0ms directory reads \u0026 Subscribe wakeups)"
+                        "id": "mkq5bs",
+                        "description": "Collects unread messages and confirms them after printing"
                     }
                 ],
                 "externalSoftwareSystemBoundariesVisible": true,

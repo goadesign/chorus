@@ -40,7 +40,7 @@ var _ = Design("Chorus Architecture", "Token-minimal multi-agent coordination MC
 			func() {
 				URL("https://github.com/goadesign/chorus")
 				Uses("Herdr Core", "Labels terminals, verifies running agents across restarts, and wakes idle agents", "Local hc connect", Asynchronous)
-				Uses("Chorus/Swarm Control Plane", "Replicates state in memory (0ms directory reads & Subscribe wakeups)", "Redis Lua + Pub/Sub", Asynchronous)
+				Uses("Chorus/Swarm Control Plane", "Replicates swarm state and saves dashboard seen positions", "Redis Lua + Pub/Sub", Asynchronous)
 				Uses("Chorus/Message Streams", "Appends messages and snapshots unread deltas when head > watermark", "Redis XADD / XRANGE", Synchronous)
 				Uses("Chorus/Publication Lock", "Serializes publication and watch confirmations for each target", "Pulse Semaphore", Synchronous)
 			},
@@ -48,7 +48,7 @@ var _ = Design("Chorus Architecture", "Token-minimal multi-agent coordination MC
 
 		Container(
 			"Swarm Control Plane",
-			"Replicated hash map holding agent presence, channel topics, pinned manifests, subscriptions, sequence counters, stream heads, and read watermarks.",
+			"Replicates agent presence, channel topics, pinned manifests, subscriptions, stream positions, and agent read positions. Stores dashboard seen positions in a separate hash.",
 			"Redis & Pulse rmap",
 			func() {
 				Tag("Database")

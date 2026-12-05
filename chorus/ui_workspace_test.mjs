@@ -97,12 +97,21 @@ function nodeText(node) {
   return (node.childNodes || []).map(nodeText).join('');
 }
 
+// unseenCounter supplies a private conversation count and the position
+// returned by the server for the current decoded history.
+function unseenCounter(source, oldest, through, count, peer) {
+  const position = { source, generation: `generation-${source}`, anchor: `${1000 * through}-0`, through };
+  if (peer) position.peer = peer;
+  return { position, oldest_seq: oldest, count };
+}
+
 // createWorkspaceHarness boots marked.umd.js, stream.js, and app.js inside an
 // isolated vm context with deterministic fetch/long-poll control.
 function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], handle = '', hash = '', conflictSender = '', reducedMotion = false, initialStorage = [], now = null } = {}) {
   let currentView = initialView;
   let currentEtag = '"v1"';
   const posted = [];
+  const acknowledged = [];
   // scrolledIntoView lists, in order, the message rows the page scrolled to:
   // the row's message key and the scroll behavior it asked for.
   const scrolledIntoView = [];
@@ -453,9 +462,44 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   // heldPost, while set, makes the POST of a message wait until the test
   // releases it, so a test can act while a send is still under way.
   let heldPost = null;
+  let heldAcknowledgement = null;
+  let rejectAcknowledgement = false;
+
+  // viewReply exposes a private payload only when it matches the request's
+  // viewer, using a fresh response snapshot as fetch would.
+  function viewReply(headers) {
+    const view = structuredClone(currentView);
+    if (view.attention?.viewer !== headers?.["Chorus-Viewer"]) delete view.attention;
+    const etag = currentEtag;
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: (k) => (k.toLowerCase() === 'etag' ? etag : null) },
+      async json() { return view; },
+    };
+  }
+
   async function fetch(url, opts = {}) {
     if (url === '/swarms') {
       return { ok: true, status: 200, headers: new Map(), async json() { return { swarms }; } };
+    }
+    if (url.endsWith('/seen') && opts.method === 'POST') {
+      const viewer = opts.headers["Chorus-Viewer"];
+      const { position } = JSON.parse(opts.body);
+      acknowledged.push({ viewer, position });
+      if (heldAcknowledgement) await heldAcknowledgement;
+      if (rejectAcknowledgement) {
+        rejectAcknowledgement = false;
+        return { ok: false, status: 500 };
+      }
+      if (currentView.attention?.viewer === viewer) {
+        currentView.attention.conversations = currentView.attention.conversations.filter(({ position: current }) =>
+          current.source !== position.source || current.peer !== position.peer ||
+          current.generation !== position.generation || current.anchor !== position.anchor ||
+          current.through > position.through);
+        currentEtag = `"seen-${acknowledged.length}"`;
+      }
+      return { ok: true, status: 204 };
     }
     if (url.includes('/messages') && opts.method === 'POST') {
       if (heldPost) await heldPost;
@@ -500,12 +544,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
       };
     }
     if (url.includes('/view?wait=0')) {
-      return {
-        ok: true,
-        status: 200,
-        headers: { get: (k) => (k.toLowerCase() === 'etag' ? currentEtag : null) },
-        async json() { return currentView; },
-      };
+      return viewReply(opts.headers);
     }
     // Hold long-polls until explicitly settled or aborted so tests stay deterministic.
     return new Promise((resolve, reject) => {
@@ -514,7 +553,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
         return;
       }
       opts.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
-      pendingLongPolls.push(resolve);
+      pendingLongPolls.push({ resolve, headers: opts.headers });
     });
   }
 
@@ -566,6 +605,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     document,
     byId,
     posted,
+    acknowledged,
     scrolledIntoView,
     storage,
     flush,
@@ -575,6 +615,14 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
       let release;
       heldPost = new Promise((resolve) => { release = resolve; });
       return () => { heldPost = null; release(); };
+    },
+    holdAcknowledgements() {
+      let release;
+      heldAcknowledgement = new Promise((resolve) => { release = resolve; });
+      return () => { heldAcknowledgement = null; release(); };
+    },
+    rejectNextAcknowledgement() {
+      rejectAcknowledgement = true;
     },
     async dispatchDocument(type, init = {}) {
       let prevented = false;
@@ -600,21 +648,15 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     // answerUnchanged ends every pending long-poll the way the server does
     // when its wait runs out with nothing new: 304 and no body.
     answerUnchanged() {
-      for (const resolve of pendingLongPolls.splice(0)) {
+      for (const { resolve } of pendingLongPolls.splice(0)) {
         resolve({ ok: false, status: 304, headers: { get: () => null } });
       }
     },
     pushLiveView(nextView, nextEtag = `"v-${Date.now()}"`) {
       currentView = nextView;
       currentEtag = nextEtag;
-      const resolvers = pendingLongPolls.splice(0);
-      for (const resolve of resolvers) {
-        resolve({
-          ok: true,
-          status: 200,
-          headers: { get: (k) => (k.toLowerCase() === 'etag' ? currentEtag : null) },
-          async json() { return currentView; },
-        });
+      for (const { resolve, headers } of pendingLongPolls.splice(0)) {
+        resolve(viewReply(headers));
       }
     },
   };
@@ -623,6 +665,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
 test('attention-first landing picks #passkeys with human blocker, folds goal into #active-subtitle, and renders compact SVG discussion map', async () => {
   const initialView = {
     swarm: 'passkey-rollout',
+    attention: { viewer: 'raphael', conversations: [unseenCounter('#passkeys', 3, 3, 1)] },
     agents: [
       { handle: 'claude', model: 'claude-sonnet-4-6', role: 'Lead', channels: ['#passkeys'], last_seen_unix: Math.floor(Date.now() / 1000), watching_on_this_server: true },
       { handle: 'codex', model: 'gpt-5.4', role: 'Verifier', channels: ['#passkeys', '#benchmarks'], last_seen_unix: Math.floor(Date.now() / 1000), watching_on_this_server: true },
@@ -696,13 +739,21 @@ test('attention-first landing picks #passkeys with human blocker, folds goal int
   assert.equal(h.byId.get('btn-toggle-plan').hidden, true);
 });
 
-test('clicking a conversation that shows a number opens it at the oldest message waiting for a reply, and each further click shows the next one', async () => {
+test('opening an unseen message keeps focus and a late send leaves newer navigation and drafts alone', async () => {
   const agents = ['claude', 'codex'].map((handle) => ({
     handle, model: 'gpt-5.4', channels: ['#benchmarks', '#notes', '#passkeys'], last_seen_unix: 100, watching_on_this_server: true,
   }));
   const from = (seq, sender, text) => ({ seq, sender, model: 'gpt-5.4', sent_at_ms: 1000 * seq, text });
   const initialView = {
     swarm: 'passkey-rollout',
+    attention: {
+      viewer: 'raphael',
+      conversations: [
+        unseenCounter('#benchmarks', 1, 1, 1),
+        unseenCounter('#passkeys', 2, 5, 3),
+        unseenCounter('@raphael', 1, 1, 1, 'codex'),
+      ],
+    },
     agents,
     channels: [
       { name: '#benchmarks', head_seq: 1, positions: [], pin: null, messages: [from(1, 'codex', '@raphael which baseline should I compare against?')] },
@@ -729,6 +780,7 @@ test('clicking a conversation that shows a number opens it at the oldest message
     }],
   };
   const h = createWorkspaceHarness({ initialView, handle: 'raphael', hash: '#swarm=passkey-rollout&target=%23notes' });
+  const acceptAcknowledgements = h.holdAcknowledgements();
   await h.flush();
   const state = h.window.ChorusUI.state;
   const streamEl = h.byId.get('message-stream');
@@ -738,7 +790,7 @@ test('clicking a conversation that shows a number opens it at the oldest message
   const lastScroll = () => h.scrolledIntoView[h.scrolledIntoView.length - 1];
 
   assert.equal(state.selectedTarget.name, '#notes');
-  assert.equal(channelRow('#passkeys').querySelector('.attention-pill').textContent, '2');
+  assert.equal(channelRow('#passkeys').querySelector('.attention-pill').textContent, '3');
   assert.equal(channelRow('#benchmarks').querySelector('.attention-pill').textContent, '1');
   assert.equal(channelRow('#notes').querySelector('.attention-pill'), null);
   assert.equal(shown(), null);
@@ -746,15 +798,15 @@ test('clicking a conversation that shows a number opens it at the oldest message
 
   // A screen reader hears the row's name once, with what the number means;
   // the number itself is explained on hover and hidden from the name.
-  assert.equal(channelRow('#passkeys').getAttribute('aria-label'), '#passkeys, 2 messages waiting for your reply');
-  assert.equal(channelRow('#benchmarks').getAttribute('aria-label'), '#benchmarks, 1 message waiting for your reply');
+  assert.equal(channelRow('#passkeys').getAttribute('aria-label'), '#passkeys, 3 unseen messages addressed to you');
+  assert.equal(channelRow('#benchmarks').getAttribute('aria-label'), '#benchmarks, 1 unseen message addressed to you');
   assert.equal(channelRow('#notes').getAttribute('aria-label'), null);
   const pill = channelRow('#passkeys').querySelector('.attention-pill');
   assert.equal(pill.getAttribute('aria-hidden'), 'true');
-  assert.equal(pill.getAttribute('title'), '2 messages waiting for your reply');
+  assert.equal(pill.getAttribute('title'), '3 unseen messages addressed to you');
   assert.equal(pill.getAttribute('aria-label'), null);
 
-  // The first click opens the conversation at the oldest waiting message, in
+  // The first click opens the conversation at the oldest unseen message, in
   // place at once: nothing glides in a conversation that was just opened.
   // The row is activated from the keyboard here: it has the focus, and the
   // row drawn in its place has it afterwards.
@@ -768,17 +820,10 @@ test('clicking a conversation that shows a number opens it at the oldest message
   assert.equal(h.document.activeElement, channelRow('#passkeys'));
   assert.notEqual(h.document.activeElement, focusedRow, 'the sidebar was redrawn');
 
-  // A second activation of the focused row shows the next waiting message
-  // and glides to it; the mention that asks nothing (#3) is not one of them.
-  await h.document.activeElement.click();
-  assert.equal(shown(), '#passkeys:4');
-  assert.deepEqual(highlighted(), ['#passkeys:4']);
-  assert.deepEqual(lastScroll(), { key: '#passkeys:4', behavior: 'smooth' });
-
-  // After the newest waiting message the next click returns to the oldest.
-  await channelRow('#passkeys').click();
-  assert.equal(shown(), '#passkeys:2');
-  assert.deepEqual(lastScroll(), { key: '#passkeys:2', behavior: 'smooth' });
+  assert.deepEqual(h.acknowledged, [{
+    viewer: 'raphael',
+    position: initialView.attention.conversations[1].position,
+  }]);
 
   // Another conversation with a number opens at its own oldest waiting
   // message, whatever was highlighted before.
@@ -791,7 +836,7 @@ test('clicking a conversation that shows a number opens it at the oldest message
   // A direct-message row with a number does the same.
   const dmRow = h.byId.get('dm-nav').querySelector('[data-nav-key="dm:codex↔raphael"]');
   assert.equal(dmRow.querySelector('.attention-pill').textContent, '1');
-  assert.equal(dmRow.getAttribute('aria-label'), '@codex, 1 message waiting for your reply');
+  assert.equal(dmRow.getAttribute('aria-label'), '@codex, 1 unseen message addressed to you');
   dmRow.focus();
   await dmRow.click();
   assert.equal(state.selectedTarget.kind, 'dm');
@@ -945,6 +990,117 @@ test('clicking a conversation that shows a number opens it at the oldest message
   assert.equal(h.posted.length, 6);
   assert.equal(shown(), '#notes:101');
   assert.equal(state.pinnedToBottom, false);
+  acceptAcknowledgements();
+  await h.flush();
+});
+
+test('an unseen count stays until the acknowledgement succeeds and is clear in another browser', async () => {
+  const channel = '#notes';
+  const initialView = {
+    swarm: 'passkey-rollout',
+    attention: { viewer: 'sam', conversations: [unseenCounter(channel, 1, 2, 2)] },
+    agents: [],
+    channels: [{
+      name: channel,
+      head_seq: 2,
+      positions: [],
+      pin: null,
+      messages: [
+        { seq: 1, sender: 'api', sent_at_ms: 1000, text: '@sam the change is ready.' },
+        { seq: 2, sender: 'qa', sent_at_ms: 2000, text: '@sam could you review it?' },
+      ],
+    }],
+    inboxes: [],
+  };
+  const h = createWorkspaceHarness({ initialView, handle: 'sam' });
+  const row = () => h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#notes"]');
+  const pill = () => row().querySelector('.attention-pill');
+  await h.flush();
+  assert.equal(pill().textContent, '2');
+  assert.deepEqual(h.acknowledged, [], 'loading an open conversation alone does not mark it seen');
+
+  h.rejectNextAcknowledgement();
+  row().focus();
+  await row().click();
+  await h.flush();
+  assert.equal(h.window.ChorusUI.state.selectedMessage?.seq, 1, 'an informational mention is the oldest unseen message');
+  assert.equal(pill().textContent, '2');
+  assert.equal(h.document.activeElement, row());
+
+  const accept = h.holdAcknowledgements();
+  await row().click();
+  assert.equal(pill().textContent, '2', 'a pending write does not clear the count');
+  assert.deepEqual(h.acknowledged.at(-1), { viewer: 'sam', position: initialView.attention.conversations[0].position });
+  const composer = h.byId.get('send-text');
+  composer.focus();
+  accept();
+  await h.flush();
+  assert.equal(pill(), null);
+  assert.equal(h.document.activeElement, composer, 'acceptance does not move a focus that left the row');
+  assert.equal(h.window.ChorusUI.state.selectedMessage?.seq, 1);
+
+  const otherBrowser = createWorkspaceHarness({ initialView, handle: 'sam' });
+  await otherBrowser.flush();
+  assert.equal(otherBrowser.byId.get('primary-nav').querySelector('.attention-pill'), null);
+  assert.deepEqual(otherBrowser.acknowledged, []);
+
+  const nextView = structuredClone(initialView);
+  nextView.channels[0].head_seq = 3;
+  nextView.channels[0].messages.push({ seq: 3, sender: 'api', sent_at_ms: 3000, text: '@sam one more update.' });
+  nextView.attention.conversations = [unseenCounter(channel, 3, 3, 1)];
+  h.pushLiveView(nextView, '"another-mention"');
+  await h.flush();
+  assert.equal(pill().textContent, '1');
+  row().focus();
+  await row().click();
+  await h.flush();
+  assert.equal(pill(), null);
+  assert.equal(h.document.activeElement, row(), 'the row keeps focus when its count clears');
+});
+
+test('a successful send marks only the incoming history displayed when it was started', async () => {
+  const initialView = {
+    swarm: 'passkey-rollout',
+    attention: { viewer: 'sam', conversations: [] },
+    agents: [],
+    channels: [{
+      name: '#notes', head_seq: 1, positions: [], pin: null,
+      messages: [{ seq: 1, sender: 'api', sent_at_ms: 1000, text: 'Initial status' }],
+    }],
+    inboxes: [],
+  };
+  const h = createWorkspaceHarness({ initialView, handle: 'sam' });
+  const row = () => h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#notes"]');
+  await h.flush();
+  assert.equal(h.window.ChorusUI.state.selectedTarget.name, '#notes');
+
+  const withMention = structuredClone(initialView);
+  withMention.channels[0].head_seq = 2;
+  withMention.channels[0].messages.push({ seq: 2, sender: 'api', sent_at_ms: 2000, text: '@sam ready for review.' });
+  withMention.attention.conversations = [unseenCounter('#notes', 2, 2, 1)];
+  h.pushLiveView(withMention, '"mention"');
+  await h.flush();
+  assert.equal(row().querySelector('.attention-pill').textContent, '1');
+  assert.deepEqual(h.acknowledged, [], 'a message arriving in the open conversation is still unseen');
+
+  const textarea = h.byId.get('send-text');
+  textarea.value = 'I will take a look.';
+  await textarea.dispatch('input');
+  const finishSend = h.holdPosts();
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  await h.flush();
+  assert.deepEqual(h.acknowledged, [], 'the send has not succeeded');
+
+  const withNewerMessage = structuredClone(withMention);
+  withNewerMessage.channels[0].head_seq = 3;
+  withNewerMessage.channels[0].messages.push({ seq: 3, sender: 'qa', sent_at_ms: 3000, text: '@sam another finding.' });
+  withNewerMessage.attention.conversations = [unseenCounter('#notes', 2, 3, 2)];
+  h.pushLiveView(withNewerMessage, '"newer-mention"');
+  await h.flush();
+  finishSend();
+  await h.flush();
+  assert.deepEqual(h.acknowledged, [{ viewer: 'sam', position: withMention.attention.conversations[0].position }]);
+  assert.ok(row().querySelector('.attention-pill'), 'the older acknowledgement does not clear newer messages');
 });
 
 test('read-only Plan split pane opens for pinned channels, closes on Escape, and clamps >28-line messages cleanly', async () => {
@@ -1089,6 +1245,7 @@ test('composer guards IME Enter, shows >=12k char counter, enforces 16k limit, a
 test('flat typographic stream distinguishes unanswered questions from FYI @mentions, suppresses adjacent parent quotes, and renders workspace-aware cold start', async () => {
   const initialView = {
     swarm: 'passkey-rollout',
+    attention: { viewer: 'raphael', conversations: [unseenCounter('#passkeys', 3, 5, 2)] },
     agents: [
       { handle: 'claude', model: 'claude-sonnet-4-6', channels: ['#passkeys'], last_seen_unix: 100, watching_on_this_server: true },
       { handle: 'codex', model: 'gpt-5.4', channels: ['#passkeys'], last_seen_unix: 100, watching_on_this_server: true },
@@ -1112,9 +1269,10 @@ test('flat typographic stream distinguishes unanswered questions from FYI @menti
   const h = createWorkspaceHarness({ initialView });
   await h.flush();
 
-  // Only @codex's open question (#passkeys:4) increments the channel count pill (1), not @claude's FYI report or the pin.
+  // Both the FYI and the question are addressed to the person. The active
+  // pin is outside the count, and the inline reply cue remains independent.
   const passkeysBtn = h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#passkeys"]');
-  assert.equal(passkeysBtn.querySelector('.attention-pill')?.textContent, '1');
+  assert.equal(passkeysBtn.querySelector('.attention-pill')?.textContent, '2');
 
   // Message rows stay flat and badge-free: structured pin collapses to 1 line, adjacent reply (#3 -> #2) omits parent quote,
   // and non-adjacent reply (#4 -> #2) shows plain ↳ @raphael plus .is-unanswered left accent.
@@ -1132,7 +1290,7 @@ test('flat typographic stream distinguishes unanswered questions from FYI @menti
   assert.equal(channelRows[3].querySelector('.parent-quote-sender')?.textContent, '@raphael');
   assert.equal(channelRows[4].querySelector('.message-parent-quote'), null, 'replying to pinned plan omits raw wire pin quote');
 
-  // Answering in #passkeys clears the channel attention count pill naturally.
+  // A successful send also acknowledges the history displayed when it began.
   const textarea = h.byId.get('send-text');
   textarea.value = 'Keep the existing session cookie.';
   await textarea.dispatch('input');
