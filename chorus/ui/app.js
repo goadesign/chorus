@@ -36,6 +36,10 @@
   // the reader actually scrolls upward, never when layout grows or the viewport
   // shrinks beneath an unchanged scrollTop (Timeline expand, Plan slide, rewrap).
   let lastStreamScrollTop = 0;
+  // composerEdits counts the person's edits of the message box. A send that
+  // is answered late compares it with the count at send time, so it never
+  // clears text typed since, even text equal to what was sent.
+  let composerEdits = 0;
 
   // state holds all mutable UI and long-poll state for the active browser tab.
   const state = {
@@ -2010,6 +2014,7 @@
     const sentFrom = state.selectedTarget;
     const shownAtSend = state.selectedMessage;
     const replyAtSend = state.replyTo;
+    const editsAtSend = composerEdits;
     if (!text) return;
 
     sendBtn.disabled = true;
@@ -2023,7 +2028,7 @@
 
       if (state.activeSwarm === swarm) {
         // Text typed after sending is a new draft and stays.
-        if ((textInput.value || "").trim() === text) {
+        if (composerEdits === editsAtSend) {
           textInput.value = "";
           updateTextareaHeight(textInput);
           updateCharCounter(textInput);
@@ -2215,6 +2220,7 @@
       void sendMessage();
     });
     sendText?.addEventListener("input", () => {
+      composerEdits += 1;
       setComposerFeedback("");
       updateTextareaHeight(sendText);
       updateCharCounter(sendText);

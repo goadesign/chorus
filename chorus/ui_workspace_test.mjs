@@ -892,6 +892,26 @@ test('clicking a conversation that shows a number opens it at the oldest message
   assert.equal(state.pinnedToBottom, false);
   assert.equal(textarea.value, '', 'the text that was sent is cleared wherever the person is');
 
+  // Text typed since the send stays even when it equals what was sent.
+  textarea.value = 'Thanks, proceed.';
+  await textarea.dispatch('input');
+  const releaseSame = h.holdPosts();
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  await h.flush();
+  await channelRow('#benchmarks').click();
+  textarea.value = '';
+  await textarea.dispatch('input');
+  textarea.value = 'Thanks, proceed.';
+  await textarea.dispatch('input');
+  releaseSame();
+  await h.flush();
+  assert.equal(h.posted.length, 4);
+  assert.equal(h.posted[3].to, '#notes');
+  assert.equal(textarea.value, 'Thanks, proceed.');
+  textarea.value = '';
+  await textarea.dispatch('input');
+  await channelRow('#notes').click();
+
   // In the conversation the send came from, a message the person picked
   // while the send was under way keeps its highlight and keeps the stream.
   textarea.value = 'one more note';
@@ -904,7 +924,7 @@ test('clicking a conversation that shows a number opens it at the oldest message
   state.pinnedToBottom = false;
   releaseThird();
   await h.flush();
-  assert.equal(h.posted.length, 4);
+  assert.equal(h.posted.length, 5);
   assert.equal(shown(), '#notes:101');
   assert.equal(state.pinnedToBottom, false);
 });
