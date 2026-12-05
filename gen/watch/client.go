@@ -29,6 +29,7 @@ func NewClient(collect, confirm goa.Endpoint) *Client {
 
 // Collect calls the "collect" endpoint of the "watch" service.
 // Collect may return the following errors:
+//   - "invalid_pattern" (type *goa.ServiceError): The agent handle or channel filter is malformed.
 //   - "invalid_caller" (type *goa.ServiceError): The agent is not registered, is not subscribed to the channel, or already has a blocking watch.
 //   - error: internal error
 func (c *Client) Collect(ctx context.Context, p *CollectPayload) (res *CollectResult, err error) {

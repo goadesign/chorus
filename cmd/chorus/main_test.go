@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -502,6 +503,30 @@ func TestRunWatch(t *testing.T) {
 	}, &typoOut)
 	if typoErr == nil || !strings.Contains(typoErr.Error(), `unknown agent "api-typo"`) || !strings.Contains(typoErr.Error(), "@api") {
 		t.Fatalf("expected unregistered agent error listing @api, got: %v", typoErr)
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "invalid filter", args: []string{"api", "-from", "auth"}, want: "from"},
+		{name: "invalid handle", args: []string{"bad.handle"}, want: "agent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var collectCalls atomic.Int32
+			handler := chorus.NewHTTPHandler(svc)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				collectCalls.Add(1)
+				handler.ServeHTTP(w, req)
+			}))
+			defer server.Close()
+			base, err := url.Parse(server.URL)
+			require.NoError(t, err)
+			err = runWatch(append(tc.args, "-addr", base.Host, "-wait", "450ms"), io.Discard)
+			require.ErrorContains(t, err, tc.want)
+			assert.NotContains(t, err.Error(), "invalid response code")
+			assert.EqualValues(t, 1, collectCalls.Load(), "a refused request is not retried")
+		})
 	}
 
 	// 1. Instant hook check (-wait 0s) with no unread messages must write 0 bytes.

@@ -14,8 +14,6 @@ import (
 
 	genwatch "github.com/goadesign/chorus/gen/watch"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
-	goa "goa.design/goa/v3/pkg"
 	"goa.design/pulse/streaming"
 )
 
@@ -31,11 +29,14 @@ func (w *watchService) Collect(
 	ctx context.Context, p *genwatch.CollectPayload,
 ) (result *genwatch.CollectResult, err error) {
 	ctx, span := startToolSpan(ctx, w.svc.tracer, "watch.collect", "", p.Agent)
-	defer func() { finishWatchSpan(span, err) }()
+	defer func() {
+		finishSpan(span, err)
+		err = watchCallerError(err)
+	}()
 
 	sw, err := w.svc.resolveMCPAgentSwarm(ctx, p.Agent)
 	if err != nil {
-		return nil, watchCallerError(err)
+		return nil, err
 	}
 	span.SetAttributes(attribute.String("chorus.swarm", sw.name))
 	from := ""
@@ -44,7 +45,7 @@ func (w *watchService) Collect(
 	}
 	batch, err := sw.readOrWait(ctx, p.Agent, from, p.WaitSec, p.Limit, p.MentionsOnly, sw.collectUnread)
 	if err != nil {
-		return nil, watchCallerError(err)
+		return nil, err
 	}
 	if len(batch.lines) == 0 {
 		return &genwatch.CollectResult{Outcome: genwatch.NewOutcomeNoMessages("none")}, nil
@@ -73,19 +74,22 @@ func (w *watchService) Collect(
 // intervening reads can make a position redundant or stale.
 func (w *watchService) Confirm(ctx context.Context, p *genwatch.ConfirmPayload) (err error) {
 	ctx, span := startToolSpan(ctx, w.svc.tracer, "watch.confirm", p.Confirmation.Swarm, p.Agent)
-	defer func() { finishWatchSpan(span, err) }()
+	defer func() {
+		finishSpan(span, err)
+		err = watchCallerError(err)
+	}()
 
 	sw, err := w.svc.resolveMCPAgentSwarm(ctx, p.Agent)
 	if err != nil {
-		return watchCallerError(err)
+		return err
 	}
 	if p.Confirmation.Swarm != sw.name {
-		return watchCallerError(fmt.Errorf("%w: delivery belongs to a different swarm", errInvalidCallerState))
+		return fmt.Errorf("%w: delivery belongs to a different swarm", errInvalidCallerState)
 	}
 	for _, position := range p.Confirmation.Positions {
 		if position.Through <= position.After ||
 			(strings.HasPrefix(position.Target, "@") && position.Target != "@"+p.Agent) {
-			return watchCallerError(fmt.Errorf("%w: invalid watch position for %s", errInvalidCallerState, position.Target))
+			return fmt.Errorf("%w: invalid watch position for %s", errInvalidCallerState, position.Target)
 		}
 	}
 	for _, position := range p.Confirmation.Positions {
@@ -122,16 +126,6 @@ func watchOriginPolicy(origins []string) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, req)
 		})
 	}
-}
-
-// finishWatchSpan treats a reported caller conflict as an expected outcome.
-func finishWatchSpan(span trace.Span, err error) {
-	var serviceErr *goa.ServiceError
-	if errors.As(err, &serviceErr) && serviceErr.Name == "invalid_caller" {
-		span.End()
-		return
-	}
-	finishSpan(span, err)
 }
 
 // confirmWatchPosition owns the check and write on the current target. A

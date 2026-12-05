@@ -54,6 +54,7 @@ func EncodeCollectRequest(encoder func(*http.Request) goahttp.Encoder) func(*htt
 // collect endpoint. restoreBody controls whether the response body should be
 // restored after having been read.
 // DecodeCollectResponse may return the following errors:
+//   - "invalid_pattern" (type *goa.ServiceError): http.StatusBadRequest
 //   - "invalid_caller" (type *goa.ServiceError): http.StatusConflict
 //   - error: internal error
 func DecodeCollectResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
@@ -92,6 +93,20 @@ func DecodeCollectResponse(decoder func(*http.Response) goahttp.Decoder, restore
 			}
 			res := NewCollectResultOK(&body)
 			return res, nil
+		case http.StatusBadRequest:
+			var (
+				body CollectInvalidPatternResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("watch", "collect", err)
+			}
+			err = ValidateCollectInvalidPatternResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("watch", "collect", err)
+			}
+			return nil, NewCollectInvalidPattern(&body)
 		case http.StatusConflict:
 			var (
 				body CollectInvalidCallerResponseBody

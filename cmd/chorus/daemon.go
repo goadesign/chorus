@@ -61,12 +61,6 @@ const (
 	serveArgsFile = "chorus.args"
 )
 
-var (
-	// errMCPToolError marks application-level MCP tool errors returned by
-	// Chorus tools so callers fail fast instead of retrying them as transport drops.
-	errMCPToolError = errors.New("tool error")
-)
-
 // runUp is the one command a new user runs after installing Chorus. It
 // registers Chorus with the coding agents on this machine (the same global
 // setup as "chorus setup -global", including the launcher when Herdr has a
@@ -791,7 +785,7 @@ func callMCPTool(
 		if strings.Contains(errText, context.Canceled.Error()) {
 			return "", errors.New(errText)
 		}
-		return "", fmt.Errorf("%w: %s", errMCPToolError, errText)
+		return "", fmt.Errorf("tool error: %s", errText)
 	}
 	if len(complete.Content) == 0 || complete.Content[0].Text == nil {
 		return "", nil

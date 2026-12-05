@@ -104,6 +104,11 @@ type WatchPosition struct {
 	Generation string
 }
 
+// MakeInvalidPattern builds a goa.ServiceError from an error.
+func MakeInvalidPattern(err error) *goa.ServiceError {
+	return goa.NewServiceError(err, "invalid_pattern", false, false, false)
+}
+
 // MakeInvalidCaller builds a goa.ServiceError from an error.
 func MakeInvalidCaller(err error) *goa.ServiceError {
 	return goa.NewServiceError(err, "invalid_caller", false, false, false)

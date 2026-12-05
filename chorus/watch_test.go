@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	goahttp "goa.design/goa/v3/http"
+	goa "goa.design/goa/v3/pkg"
 )
 
 // TestWatchConfirmation exercises a real server and Redis because stream
@@ -113,4 +114,84 @@ func TestWatchConfirmation(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestWatchConfirmationRequiresDeliveredPositions checks bounds and membership
+// with a real delivery so the stream generation cannot mask a missing guard.
+func TestWatchConfirmationRequiresDeliveredPositions(t *testing.T) {
+	cluster := newTestCluster(t, 1, nil)
+	server := cluster.replicas[0].httpServer
+	base, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	client := genwatchclient.NewClient(
+		base.Scheme, base.Host, server.Client(), goahttp.RequestEncoder, goahttp.ResponseDecoder, false,
+	)
+	ctx := t.Context()
+	const swarm = "watch-bounds"
+	channel := "#watch"
+	lead := cluster.newAgent(0, swarm, "lead")
+	api := cluster.newAgent(0, swarm, "api")
+	lead.call("join", map[string]any{"channels": []string{channel}})
+	api.call("join", map[string]any{"channels": []string{channel, "#other"}})
+	lead.send(channel, "first", 0)
+	lead.send(channel, "second", 0)
+	req := &genwatch.CollectPayload{Agent: "api", From: &channel, Limit: 2}
+	const stateKey = "map:chorus:" + swarm + ":state:content"
+	// Simulate a publisher with a second event in the stream that has not
+	// committed its head yet. Only the first event may leave the daemon.
+	require.NoError(t, cluster.rdb.HSet(ctx, stateKey, "head:#watch", "1").Err())
+	require.NoError(t, cluster.rdb.HIncrBy(ctx, stateKey, "=rev", 1).Err())
+	raw, err := client.Collect()(ctx, req)
+	require.NoError(t, err)
+	delivery, ok := raw.(*genwatch.CollectResult).Outcome.AsDelivery()
+	require.True(t, ok)
+	require.Len(t, delivery.Confirmation.Positions, 1)
+	assert.Equal(t, "#watch#1 @lead: first", delivery.Text)
+	assert.Equal(t, 1, delivery.Confirmation.Positions[0].Through)
+
+	require.NoError(t, cluster.rdb.HSet(ctx, stateKey, "head:#watch", "2").Err())
+	require.NoError(t, cluster.rdb.HIncrBy(ctx, stateKey, "=rev", 1).Err())
+	confirm := client.Confirm()
+	for _, tc := range []struct {
+		name    string
+		swarm   string
+		target  string
+		after   int
+		through int
+		refused bool
+	}{
+		{name: "skips an unread position", swarm: swarm, target: channel, after: 1, through: 2},
+		{name: "passes the published head", swarm: swarm, target: channel, through: 3},
+		{name: "backs up the read position", swarm: swarm, target: channel, after: 1, through: 1, refused: true},
+		{name: "another swarm", swarm: "elsewhere", target: channel, through: 1, refused: true},
+		{name: "another agent's inbox", swarm: swarm, target: "@lead", through: 1, refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := confirm(ctx, &genwatch.ConfirmPayload{
+				Agent: "api",
+				Confirmation: &genwatch.WatchConfirmation{
+					Swarm: tc.swarm,
+					Positions: []*genwatch.WatchPosition{{
+						Target: tc.target, After: tc.after, Through: tc.through,
+						Generation: delivery.Confirmation.Positions[0].Generation,
+					}},
+				},
+			})
+			if tc.refused {
+				var rejected *goa.ServiceError
+				require.ErrorAs(t, err, &rejected)
+				assert.Equal(t, "invalid_caller", rejected.Name)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+	assert.Equal(t, "#watch#1 @lead: first\n#watch#2 @lead: second", api.call("read", map[string]any{"from": channel}))
+
+	api.call("leave", map[string]any{"channels": []string{channel}})
+	_, err = confirm(ctx, &genwatch.ConfirmPayload{Agent: "api", Confirmation: delivery.Confirmation})
+	require.NoError(t, err)
+	subscribedCursor, err := cluster.rdb.HExists(ctx, stateKey, "cur:api:#watch").Result()
+	require.NoError(t, err)
+	assert.False(t, subscribedCursor, "confirming after leave cannot recreate a removed read position")
 }

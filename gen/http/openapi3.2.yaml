@@ -537,6 +537,19 @@ paths:
                                                   through: 1164175955786157119
                                             swarm: "0"
                                         text: sr
+                "400":
+                    description: 'invalid_pattern: The agent handle or channel filter is malformed.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: invalid_pattern
+                                temporary: false
+                                timeout: false
                 "409":
                     description: 'invalid_caller: The agent is not registered, is not subscribed to the channel, or already has a blocking watch.'
                     content:

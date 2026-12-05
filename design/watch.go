@@ -70,10 +70,12 @@ var _ = Service("watch", func() {
 			})
 			Required("outcome")
 		})
+		Error("invalid_pattern", ErrorResult, "The agent handle or channel filter is malformed.")
 		Error("invalid_caller", ErrorResult, "The agent is not registered, is not subscribed to the channel, or already has a blocking watch.")
 		HTTP(func() {
 			POST("/watch/collect")
 			Response(StatusOK)
+			Response("invalid_pattern", StatusBadRequest)
 			Response("invalid_caller", StatusConflict)
 		})
 	})
