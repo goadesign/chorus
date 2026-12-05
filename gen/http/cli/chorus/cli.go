@@ -233,7 +233,7 @@ func viewUsage() {
 	fmt.Fprintf(os.Stderr, "Usage:\n    %s [globalflags] view COMMAND [flags]\n\n", os.Args[0])
 	fmt.Fprintln(os.Stderr, "COMMAND:")
 	fmt.Fprintln(os.Stderr, `    swarms: List swarms with at least one participant who is active within the online window or watching, sorted by name.`)
-	fmt.Fprintln(os.Stderr, `    view: Return one swarm's agents, channels, inboxes, and retained messages. A local viewer can request their own unseen addressed message counts. The view omits those counts if the handle is reserved or belongs to an agent or local service. With If-None-Match and wait, block until the snapshot differs or the wait ends.`)
+	fmt.Fprintln(os.Stderr, `    view: Return one swarm's agents, channels, inboxes, and retained messages. A local viewer can request their own unseen addressed message counts. The view omits those counts if the handle is reserved or belongs to an active agent or local service. With If-None-Match and wait, block until the snapshot differs or the wait ends.`)
 	fmt.Fprintln(os.Stderr, `    post-message: Publish as a person or local service and return the saved message. Posting to a channel creates it if needed and subscribes the sender.`)
 	fmt.Fprintln(os.Stderr, `    seen: Save the latest position the local dashboard displayed for the named person and conversation. Repeated or superseded positions succeed without moving the saved position backward.`)
 	fmt.Fprintln(os.Stderr)
@@ -267,7 +267,7 @@ func viewViewUsage() {
 
 	// Description
 	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, `Return one swarm's agents, channels, inboxes, and retained messages. A local viewer can request their own unseen addressed message counts. The view omits those counts if the handle is reserved or belongs to an agent or local service. With If-None-Match and wait, block until the snapshot differs or the wait ends.`)
+	fmt.Fprintln(os.Stderr, `Return one swarm's agents, channels, inboxes, and retained messages. A local viewer can request their own unseen addressed message counts. The view omits those counts if the handle is reserved or belongs to an active agent or local service. With If-None-Match and wait, block until the snapshot differs or the wait ends.`)
 
 	// Flags list
 	fmt.Fprintln(os.Stderr, `    -swarm STRING: Swarm name.`)

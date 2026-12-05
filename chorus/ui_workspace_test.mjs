@@ -1074,6 +1074,36 @@ test('an unseen count stays until the acknowledgement succeeds and is clear in a
   assert.equal(h.document.activeElement, row(), 'the row keeps focus when its count clears');
 });
 
+test('a row rendered for another handle opens the conversation without acknowledging it', async () => {
+  const h = createWorkspaceHarness({
+    handle: 'sam',
+    hash: '#swarm=passkey-rollout&target=%23notes',
+    initialView: {
+      swarm: 'passkey-rollout',
+      attention: { viewer: 'sam', conversations: [unseenCounter('#release', 1, 1, 1)] },
+      agents: [],
+      channels: [
+        { name: '#notes', head_seq: 0, positions: [], pin: null, messages: [] },
+        { name: '#release', head_seq: 1, positions: [], pin: null, messages: [
+          { seq: 1, sender: 'api', sent_at_ms: 1000, text: '@sam the change is ready.' },
+        ] },
+      ],
+      inboxes: [],
+    },
+  });
+  await h.flush();
+  const row = h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#release"]');
+  assert.equal(row.querySelector('.attention-pill').textContent, '1');
+
+  // A send in another tab can save another handle before this row is redrawn.
+  h.storage.set('chorus_handle:passkey-rollout', 'robin');
+  await row.click();
+  await h.flush();
+  assert.equal(h.window.ChorusUI.state.selectedTarget.name, '#release');
+  assert.deepEqual(h.acknowledged, []);
+  assert.equal(h.window.ChorusUI.state.selectedMessage, null);
+});
+
 test('a successful send marks only the incoming history displayed when it was started', async () => {
   const initialView = {
     swarm: 'passkey-rollout',

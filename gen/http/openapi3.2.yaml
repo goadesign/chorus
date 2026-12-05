@@ -162,7 +162,7 @@ paths:
                                 temporary: false
                                 timeout: false
                 "409":
-                    description: 'invalid_viewer: The viewer handle is reserved or is known as an agent or local service.'
+                    description: 'invalid_viewer: The viewer handle is reserved or belongs to an active agent or local service.'
                     content:
                         application/vnd.goa.error:
                             schema:
@@ -179,7 +179,7 @@ paths:
             tags:
                 - view
             summary: view view
-            description: Return one swarm's agents, channels, inboxes, and retained messages. A local viewer can request their own unseen addressed message counts. The view omits those counts if the handle is reserved or belongs to an agent or local service. With If-None-Match and wait, block until the snapshot differs or the wait ends.
+            description: Return one swarm's agents, channels, inboxes, and retained messages. A local viewer can request their own unseen addressed message counts. The view omits those counts if the handle is reserved or belongs to an active agent or local service. With If-None-Match and wait, block until the snapshot differs or the wait ends.
             operationId: view#view
             parameters:
                 - name: wait

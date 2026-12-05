@@ -512,11 +512,8 @@
     return /\b(?:needs?\s+(?:your\s+)?(?:decision|input|approval|sign-?off|review)|blocking\s+on|blocked\s+on|please\s+(?:confirm|approve|choose|decide|advise|let\s+(?:me|us)\s+know)|waiting\s+(?:on|for)\s+@)/i.test(prose);
   }
 
-  // computeAttention summarizes unanswered questions and direct messages
-  // addressed to the person across channels and inboxes, excluding the person's
-  // own posts and active channel plan manifests. byChannel and byDMPair list,
-  // per conversation, the messages that need a reply as { target, seq } from
-  // oldest to newest; the sidebar shows how many there are and opens them.
+  // computeAttention finds the newest unanswered message per conversation to
+  // choose an initial view. It also supplies the tab count and inline reply cues.
   function computeAttention(view, me) {
     const byChannel = new Map();
     const byDMPair = new Map();
@@ -525,6 +522,7 @@
     if (!view || !me) {
       return { unansweredTotal: 0, byChannel, byDMPair, incoming, unansweredKeys };
     }
+    let unansweredTotal = 0;
     const isMine = (m) => m.sender.toLowerCase() === me.toLowerCase();
 
     for (const ch of view.channels || []) {
@@ -536,8 +534,7 @@
           ownSeqs.add(m.seq);
         }
       }
-      const waiting = [];
-      let newestUnansweredMs = 0;
+      let newestUnansweredMs;
       for (const m of ch.messages || []) {
         // A departure line (m.gone) is addressed to nobody.
         if (isMine(m) || m.gone) continue;
@@ -549,12 +546,12 @@
         incoming.push({ target: ch.name, message: m });
         if (m.seq > lastMineSeq && messageAsksForReply(ch.name, m.text)) {
           unansweredKeys.add(key);
-          waiting.push({ target: ch.name, seq: m.seq });
-          newestUnansweredMs = Math.max(newestUnansweredMs, m.sent_at_ms);
+          unansweredTotal++;
+          newestUnansweredMs = Math.max(newestUnansweredMs ?? 0, m.sent_at_ms);
         }
       }
-      if (waiting.length > 0) {
-        byChannel.set(ch.name, { waiting, newestMs: newestUnansweredMs });
+      if (newestUnansweredMs !== undefined) {
+        byChannel.set(ch.name, newestUnansweredMs);
       }
     }
 
@@ -576,19 +573,16 @@
         const repliedAt = lastMineDMByPeer.get(m.sender.toLowerCase()) || 0;
         if (m.sent_at_ms > repliedAt) {
           unansweredKeys.add(key);
+          unansweredTotal++;
           const [a, b] = m.sender <= ib.recipient ? [m.sender, ib.recipient] : [ib.recipient, m.sender];
           const pairKey = `${a}↔${b}`;
-          const entry = byDMPair.get(pairKey) || { waiting: [], newestMs: 0, a, b };
-          entry.waiting.push({ target: `@${ib.recipient}`, seq: m.seq });
+          const entry = byDMPair.get(pairKey) || { newestMs: 0, a, b };
           entry.newestMs = Math.max(entry.newestMs, m.sent_at_ms);
           byDMPair.set(pairKey, entry);
         }
       }
     }
 
-    let unansweredTotal = 0;
-    for (const v of byChannel.values()) unansweredTotal += v.waiting.length;
-    for (const v of byDMPair.values()) unansweredTotal += v.waiting.length;
     incoming.sort((a, b) => a.message.sent_at_ms - b.message.sent_at_ms || a.message.seq - b.message.seq);
     return { unansweredTotal, byChannel, byDMPair, incoming, unansweredKeys };
   }
@@ -665,9 +659,9 @@
     if (attention && attention.byChannel.size > 0) {
       let bestName = "";
       let bestMs = -1;
-      for (const [name, info] of attention.byChannel) {
-        if (info.newestMs > bestMs) {
-          bestMs = info.newestMs;
+      for (const [name, newestMs] of attention.byChannel) {
+        if (newestMs > bestMs) {
+          bestMs = newestMs;
           bestName = name;
         }
       }
@@ -927,9 +921,9 @@
   }
 
   // viewerAttention uses only the private projection for the selected person.
-  function viewerAttention() {
+  function viewerAttention(handle) {
     const view = state.view;
-    if (view?.swarm !== state.activeSwarm || view?.attention?.viewer !== effectivePersonHandle()) {
+    if (view?.swarm !== state.activeSwarm || view?.attention?.viewer !== handle) {
       return null;
     }
     return view.attention;
@@ -975,9 +969,13 @@
       return changed;
     },
 
-    // openUnseenConversation reveals the oldest unseen message before
-    // acknowledging the incoming history included in the displayed view.
+    // openUnseenConversation reveals and acknowledges the displayed history
+    // if the selected handle still matches the one that received the count.
     openUnseenConversation(targetObj, counter, viewer) {
+      if (viewer !== effectivePersonHandle()) {
+        actions.selectTarget(targetObj);
+        return;
+      }
       const swarm = state.activeSwarm;
       const fromMobileNav = state.mobileNavOpen;
       openTarget(targetObj);
@@ -1174,8 +1172,7 @@
   }
 
   // updateUnseenAndTitle tracks unseen incoming messages and updates document.title.
-  function updateUnseenAndTitle(attention) {
-    const me = effectivePersonHandle();
+  function updateUnseenAndTitle(attention, me) {
     if (!state.activeSwarm || !state.view || !me) {
       document.title = state.activeSwarm ? `${state.activeSwarm} · Chorus` : "Chorus";
       return 0;
@@ -1185,8 +1182,8 @@
     const newestIncoming = attention.incoming.at(-1);
     const newestMs = newestIncoming?.message.sent_at_ms || 0;
 
-    // Seed seenMs on first visit so older retained history does not inflate tab badges,
-    // while unanswered questions still appear in channel and DM pills.
+    // Seed seenMs on first visit so older retained history does not inflate
+    // the tab count. Unanswered questions can still appear in the tab title.
     if (seenMs === 0 && newestMs > 0 && attention.unansweredTotal === 0) {
       seenMs = newestMs;
       localStorage.setItem(seenKey, String(seenMs));
@@ -1215,7 +1212,7 @@
 
   // renderSidebar updates the workspace header/picker, search toggle,
   // channel navigation, Direct Messages, and live Team roster.
-  function renderSidebar() {
+  function renderSidebar(handle) {
     const workspaceBar = document.getElementById("sidebar-workspace-bar");
     const singleLabel = document.getElementById("swarm-single");
     const picker = document.getElementById("swarm-picker");
@@ -1226,7 +1223,7 @@
     if (state.activeSwarm) allSwarms.add(state.activeSwarm);
     const sortedSwarms = Array.from(allSwarms).sort();
     const swarmListKey = sortedSwarms.length > 0 ? sortedSwarms.join(",") : "__empty__";
-    const attention = viewerAttention();
+    const attention = viewerAttention(handle);
     const unseen = new Map(
       (attention?.conversations || []).map((counter) => [seenTargetKey(counter.position), counter])
     );
@@ -1256,7 +1253,6 @@
     }
     renderLiveStatus();
 
-    const handle = currentUserHandle();
     const channels = state.view?.channels || [];
     const agents = state.view?.agents || [];
     const pairedDMs = state.pairedDMs || [];
@@ -1694,11 +1690,12 @@
   // renderAll reconciles state and updates sidebar, composer, stream, and modal overlays.
   function renderAll(opts = {}) {
     state.pairedDMs = buildPairedDMs(state.view?.inboxes || []);
-    const attention = computeAttention(state.view, effectivePersonHandle());
+    const handle = effectivePersonHandle();
+    const attention = computeAttention(state.view, handle);
     reconcileSelectedTarget(state.view, state.pairedDMs, attention);
     reconcileAwaiting();
-    updateUnseenAndTitle(attention);
-    renderSidebar();
+    updateUnseenAndTitle(attention, handle);
+    renderSidebar(handle);
     syncComposerUI();
     window.ChorusMention?.refresh();
 
@@ -2062,7 +2059,7 @@
     const replyAtSend = state.replyTo;
     const editsAtSend = composerEdits;
     const boxAtSend = textInput.value;
-    const attentionAtSend = viewerAttention();
+    const attentionAtSend = viewerAttention(agent);
     const seenAtSend = attentionAtSend?.conversations?.find(({ position }) =>
       seenTargetKey(position) === sidebarTargetKey(sentFrom)
       && (position.peer ? `@${position.peer}` : position.source) === to
@@ -2434,8 +2431,8 @@
 
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible" && state.view) {
-        const attention = computeAttention(state.view, effectivePersonHandle());
-        updateUnseenAndTitle(attention);
+        const handle = effectivePersonHandle();
+        updateUnseenAndTitle(computeAttention(state.view, handle), handle);
       }
     });
 

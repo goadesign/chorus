@@ -29,9 +29,9 @@ type Service interface {
 	Swarms(context.Context) (res *SwarmsResult, err error)
 	// Return one swarm's agents, channels, inboxes, and retained messages. A local
 	// viewer can request their own unseen addressed message counts. The view omits
-	// those counts if the handle is reserved or belongs to an agent or local
-	// service. With If-None-Match and wait, block until the snapshot differs or
-	// the wait ends.
+	// those counts if the handle is reserved or belongs to an active agent or
+	// local service. With If-None-Match and wait, block until the snapshot differs
+	// or the wait ends.
 	View(context.Context, *ViewPayload) (res *SwarmView, err error)
 	// Publish as a person or local service and return the saved message. Posting
 	// to a channel creates it if needed and subscribes the sender.
