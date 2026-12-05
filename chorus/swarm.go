@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel/trace"
 	"goa.design/pulse/rmap"
 	"goa.design/pulse/semaphore"
 	"goa.design/pulse/streaming"
@@ -663,23 +664,11 @@ func (s *swarmHandle) appendUnderSemaphore(
 	pin bool,
 	kind string,
 ) (*publishedMessage, error) {
-	sem, err := semaphore.New(
-		s.rdb,
-		semaphoreName(s.name, target),
-		1,
-		semaphore.WithLeaseTTL(publishLeaseTTL),
-		semaphore.WithHeartbeatInterval(publishHeartbeatInterval),
-	)
+	ctx, release, err := s.acquireTargetLease(ctx, target)
 	if err != nil {
-		return nil, fmt.Errorf("create semaphore for %s: %w", target, err)
+		return nil, err
 	}
-	lease, err := sem.Acquire(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("acquire publish lease for %s: %w", target, err)
-	}
-	defer func() {
-		_ = lease.Release(context.Background())
-	}()
+	defer release()
 
 	// The sender's declared model at publication time decides, once and for
 	// good, whether this message came from a person; the role is free text and
@@ -773,6 +762,36 @@ func (s *swarmHandle) appendUnderSemaphore(
 		return nil, fmt.Errorf("commit head sequence for %s: %w", target, err)
 	}
 	return &publishedMessage{event: event, entryID: entryID}, nil
+}
+
+// acquireTargetLease gives a caller exclusive use of the channel or inbox while
+// it checks and updates that target. Use the returned context for the work so a
+// lost lease cancels it, and defer release as soon as acquisition succeeds.
+func (s *swarmHandle) acquireTargetLease(ctx context.Context, target string) (context.Context, func(), error) {
+	sem, err := semaphore.New(
+		s.rdb,
+		semaphoreName(s.name, target),
+		1,
+		semaphore.WithLeaseTTL(publishLeaseTTL),
+		semaphore.WithHeartbeatInterval(publishHeartbeatInterval),
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create semaphore for %s: %w", target, err)
+	}
+	lease, err := sem.Acquire(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("acquire target lease for %s: %w", target, err)
+	}
+	release := func() {
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishHeartbeatInterval)
+		defer cancel()
+		if err := lease.Release(releaseCtx); err != nil {
+			// The lease expires on its own if Redis cannot release it. A result
+			// already saved under the lease remains valid.
+			trace.SpanFromContext(ctx).RecordError(fmt.Errorf("release target lease for %s: %w", target, err))
+		}
+	}
+	return lease.Context(), release, nil
 }
 
 // findMessageSender returns the sender handle of the message with sequence
