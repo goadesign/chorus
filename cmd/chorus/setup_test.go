@@ -639,9 +639,9 @@ func TestSetupRegistersClaudeCode(t *testing.T) {
 	}
 }
 
-// TestSetupAddsTerminalHeadersToExistingCLIEntries verifies an existing
-// install on the same address can receive terminal claims after setup, and a
-// second setup leaves the config bytes identical.
+// TestSetupAddsTerminalHeadersToExistingCLIEntries verifies that Claude Code
+// and Codex can send terminal claims after setup, Gemini CLI keeps its plain
+// URL, and a second setup leaves the config bytes identical.
 func TestSetupAddsTerminalHeadersToExistingCLIEntries(t *testing.T) {
 	const endpoint = "http://localhost:9440/mcp"
 	root := t.TempDir()
@@ -666,7 +666,7 @@ func TestSetupAddsTerminalHeadersToExistingCLIEntries(t *testing.T) {
 	geminiRaw := mustReadFile(t, geminiConfig)
 	codexRaw := mustReadFile(t, codexConfig)
 	assert.JSONEq(t, `{"mcpServers":{"chorus":{"type":"http","url":"`+endpoint+`","headers":{"Chorus-Terminal":"${HC_TERMINAL_ID:-}"}}}}`, string(claudeRaw))
-	assert.JSONEq(t, `{"mcpServers":{"chorus":{"httpUrl":"`+endpoint+`","headers":{"Chorus-Terminal":"${HC_TERMINAL_ID}"}}}}`, string(geminiRaw))
+	assert.JSONEq(t, `{"mcpServers":{"chorus":{"httpUrl":"`+endpoint+`"}}}`, string(geminiRaw))
 	var config map[string]any
 	require.NoError(t, toml.Unmarshal([]byte(codexRaw), &config))
 	servers := config["mcp_servers"].(map[string]any)
@@ -775,7 +775,7 @@ func TestSetupRegistersAdditionalAgents(t *testing.T) {
 	assert.Contains(t, updated, geminiSkill)
 	rawGemini, err := os.ReadFile(geminiCfg)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"mcpServers":{"chorus":{"httpUrl":"`+url+`","headers":{"Chorus-Terminal":"${HC_TERMINAL_ID}"}}}}`, string(rawGemini))
+	assert.JSONEq(t, `{"mcpServers":{"chorus":{"httpUrl":"`+url+`"}}}`, string(rawGemini))
 	assert.FileExists(t, geminiSkill)
 
 	// Windsurf must receive "serverUrl" while keeping existing servers.
@@ -842,7 +842,7 @@ func TestSetupRegistersAdditionalAgents(t *testing.T) {
 	assert.Contains(t, projUpdated, filepath.Join(proj, ".vscode", "mcp.json"))
 	rawProjGemini, err := os.ReadFile(filepath.Join(proj, ".gemini", "settings.json"))
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"mcpServers":{"chorus":{"httpUrl":"`+url+`","headers":{"Chorus-Terminal":"${HC_TERMINAL_ID}"}}}}`, string(rawProjGemini))
+	assert.JSONEq(t, `{"mcpServers":{"chorus":{"httpUrl":"`+url+`"}}}`, string(rawProjGemini))
 	rawProjVSCode, err := os.ReadFile(filepath.Join(proj, ".vscode", "mcp.json"))
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"servers":{"chorus":{"type":"http","url":"`+url+`"}}}`, string(rawProjVSCode))

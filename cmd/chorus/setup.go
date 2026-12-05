@@ -147,16 +147,6 @@ func setupMCPConfigs(cwd, homeDir, mcpURL string, global bool) ([]string, error)
 	httpEntry := func() map[string]any {
 		return map[string]any{"type": "http", "url": mcpURL}
 	}
-	local := localMCPDestination(mcpURL)
-	withTerminalHeader := func(entry map[string]any, reference string) map[string]any {
-		if local {
-			entry["headers"] = map[string]string{chorus.TerminalHeader: reference}
-		}
-		return entry
-	}
-	geminiEntry := func() map[string]any {
-		return withTerminalHeader(map[string]any{"httpUrl": mcpURL}, "${"+terminalIDEnv+"}")
-	}
 	if !global {
 		jsonTargets = append(jsonTargets, jsonMCPTarget{
 			path:       filepath.Join(cwd, ".mcp.json"),
@@ -167,7 +157,7 @@ func setupMCPConfigs(cwd, homeDir, mcpURL string, global bool) ([]string, error)
 			jsonTargets = append(jsonTargets, jsonMCPTarget{
 				path:       filepath.Join(cwd, ".gemini", "settings.json"),
 				serversKey: "mcpServers",
-				entry:      geminiEntry(),
+				entry:      map[string]any{"httpUrl": mcpURL},
 			})
 		}
 		if info, err := os.Stat(filepath.Join(cwd, ".vscode")); err == nil && info.IsDir() {
@@ -231,7 +221,7 @@ func setupMCPConfigs(cwd, homeDir, mcpURL string, global bool) ([]string, error)
 			jsonTargets = append(jsonTargets, jsonMCPTarget{
 				path:       geminiSettings,
 				serversKey: "mcpServers",
-				entry:      geminiEntry(),
+				entry:      map[string]any{"httpUrl": mcpURL},
 			})
 			skillTargets = append(skillTargets, filepath.Join(geminiSkillsDir, "chorus", "SKILL.md"))
 		}
@@ -247,10 +237,14 @@ func setupMCPConfigs(cwd, homeDir, mcpURL string, global bool) ([]string, error)
 			claudeConfig = filepath.Join(dir, ".claude.json")
 		}
 		if claudeInstalled(homeDir, claudeDir, claudeConfig) {
+			entry := httpEntry()
+			if localMCPDestination(mcpURL) {
+				entry["headers"] = map[string]string{chorus.TerminalHeader: "${" + terminalIDEnv + ":-}"}
+			}
 			jsonTargets = append(jsonTargets, jsonMCPTarget{
 				path:       claudeConfig,
 				serversKey: "mcpServers",
-				entry:      withTerminalHeader(httpEntry(), "${"+terminalIDEnv+":-}"),
+				entry:      entry,
 			})
 			skillTargets = append(skillTargets, filepath.Join(claudeDir, "skills", "chorus", "SKILL.md"))
 		}
