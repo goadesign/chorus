@@ -246,6 +246,9 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 					}
 					continue
 				}
+				if term.Labels[boundLabel] == "" && term.Labels[processIdentityLabel] != "" {
+					d.prune(ctx, term)
+				}
 				d.touch(ctx, term)
 			}
 			d.watchSwarms(ctx, &workers, terminals, swarms, changed)
@@ -292,6 +295,9 @@ func (d *driver) applyUpdate(ctx context.Context, terminals map[string]Terminal,
 			delete(terminals, term.Address)
 			delete(d.wakes, term.Address)
 			continue
+		}
+		if term.Labels[boundLabel] == "" && term.Labels[processIdentityLabel] != "" {
+			d.prune(ctx, term)
 		}
 		old, existed := terminals[term.Address]
 		terminals[term.Address] = term

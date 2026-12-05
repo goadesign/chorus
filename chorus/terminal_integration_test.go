@@ -33,6 +33,10 @@ type pausedTerminalLookup struct {
 	resume  chan struct{}
 }
 
+// unverifiedProcessIdentity models a system that can check a PID but cannot
+// verify its process start time.
+func unverifiedProcessIdentity(int) string { return "" }
+
 // TestTerminalClaimsFollowMCPMembership verifies the daemon owns the terminal
 // from join through the final leave and refuses the same handle in another pane.
 func TestTerminalClaimsFollowMCPMembership(t *testing.T) {
@@ -40,7 +44,7 @@ func TestTerminalClaimsFollowMCPMembership(t *testing.T) {
 		"t1": testAgentTerminal("t1", 11),
 		"t2": testAgentTerminal("t2", 22),
 	}}
-	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true })
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
 	cluster := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
 	server := cluster.replicas[0].httpServer
 	client := server.Client()
@@ -113,7 +117,7 @@ func TestEitherLiveMatchingTerminalCanLeave(t *testing.T) {
 			inventory := &terminalInventory{records: map[string]hcdriver.Terminal{
 				"t1": launcher, "t2": testAgentTerminal("t2", 22),
 			}}
-			bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true })
+			bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
 			cluster := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
 			api := cluster.newAgent(0, swarm, "api")
 			client := cluster.replicas[0].httpServer.Client()
@@ -147,7 +151,7 @@ func TestTerminalRebindsAfterItsAgentChangesSwarm(t *testing.T) {
 	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{
 		"t1": testAgentTerminal("t1", 11), "t2": testAgentTerminal("t2", 22),
 	}}
-	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true })
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
 	cluster := newTestCluster(t, 1, []chorus.Option{
 		chorus.WithTerminalBindings(bindings), chorus.WithOnlineWindow(2 * time.Minute),
 	})
@@ -185,7 +189,7 @@ func TestTerminalClaimDoesNotOutliveConcurrentLeave(t *testing.T) {
 	lookup := &pausedTerminalLookup{terminalInventory: inventory, started: make(chan struct{}), resume: make(chan struct{})}
 	resume := sync.OnceFunc(func() { close(lookup.resume) })
 	defer resume()
-	bindings := hcdriver.NewBindings(lookup, "zsh", func(int) bool { return true })
+	bindings := hcdriver.NewBindings(lookup, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
 	cluster := newTestCluster(t, 2, []chorus.Option{chorus.WithTerminalBindings(bindings)})
 	api, other := cluster.newAgent(0, "leave-during-bind", "api"), cluster.newAgent(1, "leave-during-bind", "api")
 	channels := map[string]any{"channels": []string{"#work"}}
@@ -235,7 +239,7 @@ func TestTerminalClaimDoesNotOutliveConcurrentLeave(t *testing.T) {
 // Herdr labels even though the terminal never retries the request.
 func TestRecoveredFinalLeaveReleasesTerminal(t *testing.T) {
 	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{"t1": testAgentTerminal("t1", 11)}}
-	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true })
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
 	cluster := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
 	replica := cluster.replicas[0]
 	client := replica.httpServer.Client()

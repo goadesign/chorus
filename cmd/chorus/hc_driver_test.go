@@ -84,7 +84,7 @@ func TestHCWake(t *testing.T) {
 		return true
 	}, 3*time.Second, 20*time.Millisecond, "Herdr must identify the foreground program")
 	require.Empty(t, running.Labels)
-	bindings := hcdriver.NewBindings(hc, "sh", processAlive)
+	bindings := hcdriver.NewBindings(hc, "sh", processAlive, processIdentity)
 	require.NoError(t, bindings.Bind(ctx, running.Address, "demo", "worker"))
 
 	updates := make(chan hcdriver.Update)

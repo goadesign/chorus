@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -207,13 +208,19 @@ func localHCDriver() (hcConnect, *hcdriver.Bindings) {
 		}
 	}
 	hc := hcConnect{binary: program}
-	return hc, hcdriver.NewBindings(hc, os.Getenv("SHELL"), processAlive)
+	return hc, hcdriver.NewBindings(hc, os.Getenv("SHELL"), processAlive, processIdentity)
 }
 
 // processAlive checks a PID from the local Herdr core without signaling it.
 func processAlive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// processIdentityToken makes a bound process comparable across Chorus
+// restarts without putting the host's boot ID in a Herdr label.
+func processIdentityToken(pid int, boot, start string) string {
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%d:%s:%s", pid, boot, start)))
 }
 
 // startHCDriver runs while the Chorus HTTP listener is serving, if hc is

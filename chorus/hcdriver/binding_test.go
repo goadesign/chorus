@@ -19,6 +19,9 @@ type bindingTerminals map[string]Terminal
 // context ends. A stalled read must never make it to a label write.
 type stalledBindingReads struct{ bindingTerminals }
 
+// unverifiedProcessIdentity models a caller that can only check PIDs.
+func unverifiedProcessIdentity(int) string { return "" }
+
 // TestTerminalBindingLifecycle verifies what survives an editor, a competing
 // claim, and a final leave or process exit.
 func TestTerminalBindingLifecycle(t *testing.T) {
@@ -30,7 +33,7 @@ func TestTerminalBindingLifecycle(t *testing.T) {
 		"t4": runningBindingTerminal("t4", 44, "zsh"),
 	}
 	alive := map[int]bool{11: true, 22: true, 33: true, 44: true, 55: true}
-	bind := NewBindings(terminals, "zsh", func(pid int) bool { return alive[pid] })
+	bind := NewBindings(terminals, "zsh", func(pid int) bool { return alive[pid] }, unverifiedProcessIdentity)
 
 	require.NoError(t, bind.Bind(ctx, "t1", "work", "api"))
 	assert.Equal(t, "work", terminals["t1"].Labels[swarmLabel])
@@ -74,12 +77,53 @@ func TestLauncherLabelsRemainOwnedByHerdr(t *testing.T) {
 	term := runningBindingTerminal("t1", 11, "agent")
 	term.Labels = map[string]string{swarmLabel: "work", handleLabel: "api"}
 	terminals := bindingTerminals{"t1": term}
-	bind := NewBindings(terminals, "zsh", func(int) bool { return true })
+	bind := NewBindings(terminals, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
 	ctx := t.Context()
 	require.NoError(t, bind.Bind(ctx, "t1", "work", "api"))
 	require.NoError(t, bind.Bind(ctx, "t1", "work", "other"))
 	require.NoError(t, bind.Release(ctx, "work", "api"))
 	assert.Equal(t, term.Labels, terminals["t1"].Labels)
+}
+
+// TestMatchingClaimUpgradesPIDOnlyBinding gives an old binding a process
+// identity only after its original program makes a matching claim again.
+func TestMatchingClaimUpgradesPIDOnlyBinding(t *testing.T) {
+	ctx := t.Context()
+	term := runningBindingTerminal("t1", 11, "agent")
+	term.Labels = map[string]string{swarmLabel: "work", handleLabel: "api", boundLabel: "11"}
+	editor := term
+	editor.Foreground = &Foreground{PID: 55, Argv: []string{"vim"}}
+	terminals := bindingTerminals{"t1": editor}
+	identity := "original start"
+	bind := NewBindings(terminals, "zsh", func(int) bool { return true }, func(int) string { return identity })
+
+	require.NoError(t, bind.Bind(ctx, "t1", "work", "api"))
+	assert.Empty(t, terminals["t1"].Labels[processIdentityLabel], "a child cannot attest to the old binding")
+	terminals["t1"] = term
+	require.NoError(t, bind.Bind(ctx, "t1", "work", "api"))
+	assert.Equal(t, identity, terminals["t1"].Labels[processIdentityLabel])
+	check, err := bind.ObserveManagedTerminals(ctx)
+	require.NoError(t, err)
+	assert.True(t, check("work", "api"))
+
+	identity = ""
+	assert.False(t, check("work", "api"), "a process that cannot be verified cannot restore a registration")
+	require.NoError(t, bind.prune(ctx, terminals["t1"]))
+	assert.Equal(t, "11", terminals["t1"].Labels[boundLabel], "an unavailable identity does not remove live labels")
+}
+
+// TestUnattachedProcessIdentityIsIgnoredAndRemoved models a rollback where
+// the older server cleared its PID label and left the newer proof behind.
+func TestUnattachedProcessIdentityIsIgnoredAndRemoved(t *testing.T) {
+	term := runningBindingTerminal("t1", 11, "agent")
+	term.Labels = map[string]string{swarmLabel: "work", handleLabel: "api", processIdentityLabel: "start"}
+	terminals := bindingTerminals{"t1": term}
+	bind := NewBindings(terminals, "zsh", func(int) bool { return true }, func(int) string { return "start" })
+	check, err := bind.ObserveManagedTerminals(t.Context())
+	require.NoError(t, err)
+	assert.False(t, check("work", "api"))
+	require.NoError(t, bind.prune(t.Context(), term))
+	assert.Equal(t, map[string]string{swarmLabel: "work", handleLabel: "api"}, terminals["t1"].Labels)
 }
 
 // TestLauncherSwarmAcceptsAJoin verifies that a pane opened without a roster
@@ -101,7 +145,7 @@ func TestLauncherSwarmAcceptsAJoin(t *testing.T) {
 			term.Labels = map[string]string{swarmLabel: "work", "chorus.project": "/work"}
 			terminals := bindingTerminals{"t1": term}
 			alive := true
-			bindings := NewBindings(terminals, "zsh", func(int) bool { return alive })
+			bindings := NewBindings(terminals, "zsh", func(int) bool { return alive }, unverifiedProcessIdentity)
 			require.NoError(t, bindings.Bind(ctx, "t1", tc.swarm, "api"))
 			bound := terminals["t1"]
 			if tc.labels {
@@ -138,7 +182,7 @@ func TestTerminalBindingDeadlines(t *testing.T) {
 		t.Run(operation.name, func(t *testing.T) {
 			for _, stall := range []string{"herdr", "guard"} {
 				t.Run(stall, func(t *testing.T) {
-					bind := NewBindings(stalledBindingReads{}, "zsh", func(int) bool { return true })
+					bind := NewBindings(stalledBindingReads{}, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
 					bind.changeTimeout = 10 * time.Millisecond
 					if stall == "guard" {
 						bind.changing <- struct{}{}

@@ -387,35 +387,46 @@ func (s *swarmHandle) hasActiveWatch(agent string) bool {
 // touchAgent refreshes an existing presence record. A compare-and-set keeps
 // an older replica from restoring a registration removed during a tool call.
 func (s *swarmHandle) touchAgent(ctx context.Context, agent string, now time.Time, forceSync bool) error {
-	key := agentMapKey(agent)
-	raw, _ := s.state.Get(key)
+	raw, _ := s.state.Get(agentMapKey(agent))
 	rec, valid := parseAgentRecord(raw)
 	if !valid || rec.Gone != "" {
 		return fmt.Errorf("%w: %q has no presence in swarm %q", errInvalidCallerState, agent, s.name)
 	}
 	if now.Unix()-rec.LastSeenUnix >= int64(s.presenceInterval().Seconds()) {
 		rec.LastSeenUnix = now.Unix()
-		encoded, err := encodeAgentRecord(rec)
+		exists, _, err := s.updatePresence(ctx, agent, raw, rec)
 		if err != nil {
 			return err
 		}
-		_, exists, updated, err := s.state.TestAndSetEx(ctx, key, raw, encoded)
-		if err != nil {
-			return fmt.Errorf("update agent %q presence: %w", agent, err)
-		}
 		if !exists {
 			return fmt.Errorf("%w: %q left swarm %q", errInvalidCallerState, agent, s.name)
-		}
-		if updated {
-			if err := s.rdb.Expire(ctx, agentSwarmHashKey, s.swarmTTL).Err(); err != nil {
-				return fmt.Errorf("refresh participant bindings: %w", err)
-			}
 		}
 	}
 	if forceSync {
 		return s.state.Sync(ctx)
 	}
 	return nil
+}
+
+// updatePresence replaces the saved agent record only while it still matches
+// before and keeps the shared swarm binding alive when the update succeeds.
+func (s *swarmHandle) updatePresence(
+	ctx context.Context, agent, before string, rec agentRecord,
+) (exists, updated bool, err error) {
+	encoded, err := encodeAgentRecord(rec)
+	if err != nil {
+		return false, false, err
+	}
+	_, exists, updated, err = s.state.TestAndSetEx(ctx, agentMapKey(agent), before, encoded)
+	if err != nil {
+		return false, false, fmt.Errorf("update agent %q presence: %w", agent, err)
+	}
+	if updated {
+		if err := s.rdb.Expire(ctx, agentSwarmHashKey, s.swarmTTL).Err(); err != nil {
+			return exists, updated, fmt.Errorf("refresh participant bindings: %w", err)
+		}
+	}
+	return exists, updated, nil
 }
 
 // registerPresence makes a declared participant visible to other callers.
@@ -707,9 +718,9 @@ func (s *swarmHandle) channelSubscriptions(snap map[string]string, now time.Time
 // and Service.CheckDepartures does the same work for every open swarm. Each
 // handle is settled on its own; sweep returns the joined errors of the handles
 // it could not settle.
-func (s *swarmHandle) sweep(ctx context.Context, now time.Time) error {
+func (s *swarmHandle) sweep(ctx context.Context, now time.Time, presence *managedPresencePass) error {
 	expired, leaving, forgotten := s.departuresDue(now)
-	return s.settleDepartures(ctx, now, expired, leaving, forgotten)
+	return s.settleDepartures(ctx, now, expired, leaving, forgotten, presence)
 }
 
 // settleDepartures records the expiry of each handle in expired, finishes each
@@ -718,10 +729,11 @@ func (s *swarmHandle) sweep(ctx context.Context, now time.Time) error {
 // registration lease, so a list that is no longer current does no harm.
 func (s *swarmHandle) settleDepartures(
 	ctx context.Context, now time.Time, expired []string, leaving []pendingLeave, forgotten []string,
+	presence *managedPresencePass,
 ) error {
 	var errs []error
 	for _, handle := range expired {
-		errs = append(errs, s.expire(ctx, handle, now))
+		errs = append(errs, s.expire(ctx, handle, now, presence))
 	}
 	for _, l := range leaving {
 		errs = append(errs, s.resumeLeave(ctx, l.handle, l.channel, now))
@@ -792,7 +804,9 @@ func (s *swarmHandle) departuresDue(
 // on any server resumes here; appendDeparture then finds the lines already
 // written and adds no second one. People and local services get no line: they
 // read on the dashboard and are registered only while they post.
-func (s *swarmHandle) expire(ctx context.Context, handle string, now time.Time) error {
+func (s *swarmHandle) expire(
+	ctx context.Context, handle string, now time.Time, presence *managedPresencePass,
+) error {
 	ctx, release, err := acquireHandleLease(ctx, s.rdb, handle)
 	if err != nil {
 		return err
@@ -810,6 +824,9 @@ func (s *swarmHandle) expire(ctx context.Context, handle string, now time.Time) 
 	case rec.Gone == "":
 		if _, live := parseLiveAgentRecord(now, s.onlineWindow, raw, s.hasActiveWatch(handle)); live {
 			return nil
+		}
+		if restored, err := s.restoreManagedPresence(ctx, handle, raw, rec, now, presence); err != nil || restored {
+			return err
 		}
 		model, _ := s.state.Get(modelMapKey(handle))
 		rec.Gone, rec.Untold = goneExpired, !isHTTPParticipant(model)

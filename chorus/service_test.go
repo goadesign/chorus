@@ -1417,7 +1417,7 @@ func TestSendUsesLatestDeclaration(t *testing.T) {
 // TestTerminalOutageDoesNotStopChorus verifies that a local agent can still
 // join, exchange messages and leave when Herdr cannot read its terminal.
 func TestTerminalOutageDoesNotStopChorus(t *testing.T) {
-	bindings := hcdriver.NewBindings(unavailableTerminalLabels{}, "zsh", func(int) bool { return true })
+	bindings := hcdriver.NewBindings(unavailableTerminalLabels{}, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
 	c := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
 	client := c.replicas[0].httpServer.Client()
 	client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: "t9"}

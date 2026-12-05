@@ -29,6 +29,10 @@ var localTerminalAddress = regexp.MustCompile(`^t[1-9][0-9bcdfghjkmnpqrstvwxyz]{
 func WithTerminalBindings(bindings *hcdriver.Bindings) Option {
 	return func(s *Service) {
 		s.terminalBindings = bindings
+		s.terminalPresence = nil
+		if bindings != nil {
+			s.terminalPresence = bindings
+		}
 	}
 }
 

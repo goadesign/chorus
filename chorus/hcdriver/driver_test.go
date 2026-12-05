@@ -91,7 +91,7 @@ func TestSessionRefreshesPresentTerminal(t *testing.T) {
 	terminals := bindingTerminals{terminal.Address: terminal}
 	var alive atomic.Bool
 	alive.Store(true)
-	bindings := NewBindings(terminals, "zsh", func(pid int) bool { return pid == 100 && alive.Load() })
+	bindings := NewBindings(terminals, "zsh", func(pid int) bool { return pid == 100 && alive.Load() }, unverifiedProcessIdentity)
 	d := &driver{bus: bus, hc: hc, bindings: bindings, wakes: make(map[string]delivery)}
 	ticks := make(chan time.Time)
 	done := make(chan error, 1)
@@ -142,7 +142,7 @@ func TestTerminalUpdatesRemoveBindings(t *testing.T) {
 			term := trackedTerminal()
 			term.Labels[boundLabel] = "100"
 			terminals := bindingTerminals{term.Address: term}
-			bindings := NewBindings(terminals, "zsh", func(int) bool { return true })
+			bindings := NewBindings(terminals, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
 			bus := &testBus{touches: make(chan string, 1)}
 			d := &driver{bus: bus, bindings: bindings, wakes: map[string]delivery{term.Address: {owner: terminalIdentity(term)}}}
 			tracked := map[string]Terminal{term.Address: term}

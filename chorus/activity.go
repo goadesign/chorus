@@ -9,10 +9,11 @@ import (
 )
 
 // TouchAgent refreshes a registered agent's presence while its terminal is
-// running. A missing or moved registration, or a local HTTP sender, is ignored.
-// Terminal labels cannot create an agent or move it between swarms.
+// running. A managed terminal with a verified process can restore its retained
+// registration after expiry. A missing or moved registration, or a local HTTP
+// sender, is ignored. Labels alone cannot create an agent or move it to a swarm.
 func (s *Service) TouchAgent(ctx context.Context, swarm, handle string) error {
-	bound, err := s.agentBinding(ctx, handle)
+	bound, err := agentBinding(ctx, s.rdb, handle)
 	if err != nil {
 		return err
 	}
@@ -27,7 +28,13 @@ func (s *Service) TouchAgent(ctx context.Context, swarm, handle string) error {
 		return fmt.Errorf("sync agent presence for %q: %w", handle, err)
 	}
 	model, ok := sw.state.Get(modelMapKey(handle))
-	if !ok || isHTTPParticipant(model) || !sw.isLiveAgent(handle) {
+	if !ok || isHTTPParticipant(model) {
+		return nil
+	}
+	if !sw.isLiveAgent(handle) {
+		if s.terminalPresence != nil {
+			return s.restoreTerminalPresence(ctx, sw, handle)
+		}
 		return nil
 	}
 	err = sw.touchAgent(ctx, handle, s.clock(), false)
