@@ -6,6 +6,7 @@
 package chorus
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -63,6 +64,10 @@ type (
 		name string
 		// headSeq is the latest sequence number observed in the channel stream.
 		headSeq int
+		// unread counts the messages after the read position the agent kept
+		// from an earlier subscription. It is zero for a first subscription,
+		// which starts at headSeq.
+		unread int
 		// lines holds the active pinned manifest line (if any) and recent tail messages.
 		lines []string
 	}
@@ -73,6 +78,28 @@ type (
 		event messageEvent
 		// entryID supplies the timestamp assigned by Redis.
 		entryID string
+		// addressed lists, in lowercase, the handles a channel message is meant
+		// to wake: every @handle in its text and the author of the message it
+		// replies to. It is empty for a direct message.
+		addressed []string
+	}
+
+	// handleState is what a swarm knows about one handle at one instant. send
+	// and who use it to tell a present member from one that expired, left, or
+	// never registered.
+	handleState struct {
+		// handle is the spelling the participant registered with.
+		handle string
+		// agent is true for an MCP agent and false for a person or local
+		// service, whose presence only reflects when they last posted.
+		agent bool
+		// present reports a registered and reachable handle. It says nothing
+		// about whether the participant is working.
+		present bool
+		// gone is goneExpired or goneLeft when present is false.
+		gone string
+		// lastSeen is the participant's last call or presence refresh.
+		lastSeen time.Time
 	}
 )
 
@@ -98,6 +125,13 @@ const (
 	// defaultReadLimit is the maximum number of unread messages returned by read
 	// or piggybacked on send when the caller omits limit.
 	defaultReadLimit = 20
+
+	// goneExpired marks a handle whose registration ran out: no call and no
+	// blocking read for longer than the online window.
+	goneExpired = "expired"
+
+	// goneLeft marks a handle that left its last channel.
+	goneLeft = "left"
 )
 
 // openSwarm joins the Pulse replicated map backing the named swarm and returns
@@ -125,6 +159,38 @@ func openSwarm(
 		clock:        clock,
 		watching:     make(map[string]struct{}),
 	}, nil
+}
+
+// acquireLease waits for the single-holder Redis lease called name and returns
+// a context that is cancelled if the lease is lost, plus the function that
+// gives the lease back. A server that stops while holding the lease loses it
+// after publishLeaseTTL. Use the returned context for the work done under the
+// lease and defer release as soon as acquisition succeeds.
+func acquireLease(ctx context.Context, rdb *redis.Client, name string) (context.Context, func(), error) {
+	sem, err := semaphore.New(
+		rdb,
+		name,
+		1,
+		semaphore.WithLeaseTTL(publishLeaseTTL),
+		semaphore.WithHeartbeatInterval(publishHeartbeatInterval),
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create lease %s: %w", name, err)
+	}
+	lease, err := sem.Acquire(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("acquire lease %s: %w", name, err)
+	}
+	release := func() {
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishHeartbeatInterval)
+		defer cancel()
+		if err := lease.Release(releaseCtx); err != nil {
+			// The lease expires on its own if Redis cannot release it. A result
+			// already saved under the lease remains valid.
+			trace.SpanFromContext(ctx).RecordError(fmt.Errorf("release lease %s: %w", name, err))
+		}
+	}
+	return lease.Context(), release, nil
 }
 
 // swarmStateMapName returns the name of the Pulse replicated map that holds
@@ -239,7 +305,7 @@ func (s *swarmHandle) touchAgent(ctx context.Context, agent string, now time.Tim
 	key := agentMapKey(agent)
 	raw, _ := s.state.Get(key)
 	rec, valid := parseAgentRecord(raw)
-	if !valid {
+	if !valid || rec.Gone != "" {
 		return fmt.Errorf("%w: %q has no presence in swarm %q", errInvalidCallerState, agent, s.name)
 	}
 	if now.Unix()-rec.LastSeenUnix >= int64(s.presenceInterval().Seconds()) {
@@ -326,9 +392,12 @@ func (s *swarmHandle) subscribePoster(ctx context.Context, sender, channel strin
 }
 
 // joinChannels subscribes agent to one or more channels, creating any that do
-// not yet exist, setting their read watermarks to the current stream heads, and
-// returning the formatted join summary (channel topic, subscribed members,
-// active pinned manifest, and up to tail recent messages) per channel.
+// not yet exist, and returns the formatted join summary (channel topic,
+// subscribed members, active pinned manifest, and up to tail recent messages)
+// per channel. A channel the agent is not yet subscribed to starts at the
+// current stream head. A channel it is already subscribed to keeps its read
+// position, so an agent that returns after its registration expired still
+// reads what was sent meanwhile.
 func (s *swarmHandle) joinChannels(
 	ctx context.Context,
 	agent string,
@@ -339,42 +408,12 @@ func (s *swarmHandle) joinChannels(
 	now := s.clock()
 	unique := deduplicateStrings(channels)
 	joined := make([]joinedChannel, 0, len(unique))
-
 	for _, ch := range unique {
-		chKey := channelMapKey(ch)
-		if topic != "" {
-			if _, err := s.state.Set(ctx, chKey, topic); err != nil {
-				return "", fmt.Errorf("set topic for %s: %w", ch, err)
-			}
-		} else {
-			if _, err := s.state.SetIfNotExists(ctx, chKey, ""); err != nil {
-				return "", fmt.Errorf("register channel %s: %w", ch, err)
-			}
-		}
-
-		events, err := s.snapshotTarget(ctx, ch)
+		jc, err := s.joinChannel(ctx, agent, ch, topic, tail)
 		if err != nil {
 			return "", err
 		}
-		curSnap := s.state.Map()
-		lines, headSeq, err := formatTailLines(ch, tail, curSnap[headMapKey(ch)], curSnap[pinMapKey(ch)], events)
-		if err != nil {
-			return "", err
-		}
-		if headSeq > 0 {
-			if _, err := s.state.Set(ctx, cursorMapKey(agent, ch), strconv.Itoa(headSeq)); err != nil {
-				return "", fmt.Errorf("set cursor for %s: %w", ch, err)
-			}
-		}
-		joined = append(joined, joinedChannel{
-			name:    ch,
-			headSeq: headSeq,
-			lines:   lines,
-		})
-	}
-
-	if _, err := s.state.AppendUniqueValues(ctx, subMapKey(agent), unique...); err != nil {
-		return "", fmt.Errorf("subscribe %q to channels: %w", agent, err)
+		joined = append(joined, jc)
 	}
 	if err := s.state.Sync(ctx); err != nil {
 		return "", fmt.Errorf("sync channels for %q: %w", agent, err)
@@ -388,7 +427,7 @@ func (s *swarmHandle) joinChannels(
 		if effectiveTopic == "" {
 			effectiveTopic = snap[channelMapKey(ch.name)]
 		}
-		header := fmt.Sprintf("joined %s (head #%d)", ch.name, ch.headSeq)
+		header := formatJoinHeader(ch.name, ch.headSeq, ch.unread)
 		if effectiveTopic != "" {
 			header += " - " + effectiveTopic
 		}
@@ -403,6 +442,63 @@ func (s *swarmHandle) joinChannels(
 		out += "\n" + formatWatchHint(agent)
 	}
 	return out, nil
+}
+
+// joinChannel subscribes agent to one channel while holding that channel's
+// lease, the same lease leaveChannel holds while it decides whether the channel
+// has lost its last member. A join therefore either lands before that decision,
+// and keeps the channel, or after the channel was removed, and creates it anew;
+// it can never be written into a channel that is being removed.
+func (s *swarmHandle) joinChannel(
+	ctx context.Context, agent, channel, topic string, tail int,
+) (joinedChannel, error) {
+	ctx, release, err := s.acquireTargetLease(ctx, channel)
+	if err != nil {
+		return joinedChannel{}, err
+	}
+	defer release()
+	// Another server may have changed the channel under this lease a moment
+	// ago; read its writes before deciding anything.
+	if err := s.state.Sync(ctx); err != nil {
+		return joinedChannel{}, fmt.Errorf("sync swarm state before joining %s: %w", channel, err)
+	}
+
+	chKey := channelMapKey(channel)
+	if topic != "" {
+		if _, err := s.state.Set(ctx, chKey, topic); err != nil {
+			return joinedChannel{}, fmt.Errorf("set topic for %s: %w", channel, err)
+		}
+	} else {
+		if _, err := s.state.SetIfNotExists(ctx, chKey, ""); err != nil {
+			return joinedChannel{}, fmt.Errorf("register channel %s: %w", channel, err)
+		}
+	}
+
+	events, err := s.snapshotTarget(ctx, channel)
+	if err != nil {
+		return joinedChannel{}, err
+	}
+	snap := s.state.Map()
+	lines, headSeq, err := formatTailLines(channel, tail, snap[headMapKey(channel)], snap[pinMapKey(channel)], events)
+	if err != nil {
+		return joinedChannel{}, err
+	}
+	jc := joinedChannel{name: channel, headSeq: headSeq, lines: lines}
+
+	subs, _ := s.state.GetValues(subMapKey(agent))
+	if slices.Contains(subs, channel) {
+		jc.unread = max(0, headSeq-parseSeq(snap[cursorMapKey(agent, channel)]))
+		return jc, nil
+	}
+	if headSeq > 0 {
+		if _, err := s.state.Set(ctx, cursorMapKey(agent, channel), strconv.Itoa(headSeq)); err != nil {
+			return joinedChannel{}, fmt.Errorf("set cursor for %s: %w", channel, err)
+		}
+	}
+	if _, err := s.state.AppendUniqueValues(ctx, subMapKey(agent), channel); err != nil {
+		return joinedChannel{}, fmt.Errorf("subscribe %q to %s: %w", agent, channel, err)
+	}
+	return jc, nil
 }
 
 // channelSubscriptions extracts the subscribed channel list for every live
@@ -426,136 +522,211 @@ func (s *swarmHandle) channelSubscriptions(snap map[string]string, now time.Time
 	return subsByAgent
 }
 
-// reapExpiredAgents removes agent records, channel subscriptions, and channel
-// read cursors for any agent whose LastSeenUnix is older than onlineWindow
-// (preserving direct-message cursors alongside retained DM streams).
-// Registration expiry never removes channel history or pins.
-func (s *swarmHandle) reapExpiredAgents(ctx context.Context, now time.Time) error {
-	snap := s.state.Map()
-	var expired []string
-	for k, v := range snap {
-		if !strings.HasPrefix(k, prefixAgent) {
+// sweep brings the stored records in line with who is still registered. A
+// handle whose registration ran out (no call and no blocking read for longer
+// than the online window) is recorded as expired; its role, model,
+// subscriptions and read positions stay, so the swarm can still say when it was
+// last seen and it can return where it stopped. A departed handle last seen
+// longer ago than the swarm TTL is forgotten entirely. join and who run sweep
+// after registering their caller. Each handle is settled on its own; sweep
+// returns the joined errors of the handles it could not settle.
+func (s *swarmHandle) sweep(ctx context.Context, now time.Time) error {
+	var errs []error
+	for k, raw := range s.state.Map() {
+		handle, ok := strings.CutPrefix(k, prefixAgent)
+		if !ok {
 			continue
 		}
-		handle := strings.TrimPrefix(k, prefixAgent)
-		if _, live := parseLiveAgentRecord(now, s.onlineWindow, v, s.hasActiveWatch(handle)); !live {
-			expired = append(expired, handle)
+		rec, valid := parseAgentRecord(raw)
+		if !valid {
+			continue
+		}
+		switch {
+		case rec.Gone == "":
+			if _, live := parseLiveAgentRecord(now, s.onlineWindow, raw, s.hasActiveWatch(handle)); !live {
+				errs = append(errs, s.expire(ctx, handle, now))
+			}
+		case now.Sub(time.Unix(rec.LastSeenUnix, 0)) > s.swarmTTL:
+			errs = append(errs, s.forget(ctx, handle, now))
 		}
 	}
+	return errors.Join(errs...)
+}
 
-	for _, handle := range expired {
-		oldSubs, _ := s.state.GetValues(subMapKey(handle))
-		for _, ch := range oldSubs {
-			if _, err := s.state.Delete(ctx, cursorMapKey(handle, ch)); err != nil {
-				return fmt.Errorf("delete expired cursor for %s: %w", ch, err)
-			}
+// expire records that handle's registration ran out. It holds the handle's
+// registration lease, the one join and who hold while they register, so it
+// never marks a handle that is registering at the same moment, and it writes
+// only if the record still holds the value it judged, so a refresh through
+// another server wins.
+func (s *swarmHandle) expire(ctx context.Context, handle string, now time.Time) error {
+	ctx, release, err := acquireHandleLease(ctx, s.rdb, handle)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := s.state.Sync(ctx); err != nil {
+		return fmt.Errorf("sync swarm state before expiring %q: %w", handle, err)
+	}
+	key := agentMapKey(handle)
+	raw, _ := s.state.Get(key)
+	rec, valid := parseAgentRecord(raw)
+	if !valid || rec.Gone != "" {
+		return nil
+	}
+	if _, live := parseLiveAgentRecord(now, s.onlineWindow, raw, s.hasActiveWatch(handle)); live {
+		return nil
+	}
+	rec.Gone = goneExpired
+	encoded, err := encodeAgentRecord(rec)
+	if err != nil {
+		return err
+	}
+	if _, _, _, err := s.state.TestAndSetEx(ctx, key, raw, encoded); err != nil {
+		return fmt.Errorf("record expiry of %q: %w", handle, err)
+	}
+	return nil
+}
+
+// forget deletes what the swarm kept about a departed handle: its record,
+// role, model, subscriptions and channel read positions, and its binding to
+// this swarm. It holds the handle's registration lease and deletes the record
+// only if it is still the departed value it judged, so a handle that registers
+// again at the same moment keeps its fresh registration and binding.
+func (s *swarmHandle) forget(ctx context.Context, handle string, now time.Time) error {
+	ctx, release, err := acquireHandleLease(ctx, s.rdb, handle)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := s.state.Sync(ctx); err != nil {
+		return fmt.Errorf("sync swarm state before forgetting %q: %w", handle, err)
+	}
+	key := agentMapKey(handle)
+	raw, _ := s.state.Get(key)
+	rec, valid := parseAgentRecord(raw)
+	if !valid || rec.Gone == "" || now.Sub(time.Unix(rec.LastSeenUnix, 0)) <= s.swarmTTL {
+		return nil
+	}
+	_, existed, deleted, err := s.state.TestAndDeleteEx(ctx, key, raw)
+	if err != nil {
+		return fmt.Errorf("forget departed agent %q: %w", handle, err)
+	}
+	if !existed || !deleted {
+		return nil
+	}
+	if err := s.dropMembership(ctx, handle); err != nil {
+		return err
+	}
+	return unbindParticipant(ctx, s.rdb, handle, s.name)
+}
+
+// dropMembership deletes the role, model, subscriptions and channel read
+// positions stored for handle. The read position in the handle's own inbox
+// stays: direct messages are kept as long as the swarm, and a handle that
+// registers again must not be shown the ones it already read. The caller holds
+// the handle's registration lease.
+func (s *swarmHandle) dropMembership(ctx context.Context, handle string) error {
+	keys := []string{subMapKey(handle), roleMapKey(handle), modelMapKey(handle)}
+	channelCursors := prefixCursor + handle + ":#"
+	for k := range s.state.Map() {
+		if strings.HasPrefix(k, channelCursors) {
+			keys = append(keys, k)
 		}
-		if _, err := s.state.Delete(ctx, subMapKey(handle)); err != nil {
-			return fmt.Errorf("delete expired subscriptions for %q: %w", handle, err)
-		}
-		if _, err := s.state.Delete(ctx, roleMapKey(handle)); err != nil {
-			return fmt.Errorf("delete expired role %q: %w", handle, err)
-		}
-		if _, err := s.state.Delete(ctx, modelMapKey(handle)); err != nil {
-			return fmt.Errorf("delete expired model %q: %w", handle, err)
-		}
-		if _, err := s.state.Delete(ctx, agentMapKey(handle)); err != nil {
-			return fmt.Errorf("delete expired agent %q: %w", handle, err)
-		}
-		if err := unbindParticipant(ctx, s.rdb, handle, s.name); err != nil {
-			return err
+	}
+	for _, k := range keys {
+		if _, err := s.state.Delete(ctx, k); err != nil {
+			return fmt.Errorf("delete %s: %w", k, err)
 		}
 	}
 	return nil
 }
 
-// leaveChannels unsubscribes agent from one or more channels, removes their
-// read watermarks from the swarm's replicated map, unregisters agent when no
-// subscribed channels remain, and—when no subscribed members remain in a
-// channel—destroys the channel stream and removes its topic, pinned manifest,
-// sequence counters, and mention watermarks.
+// leaveChannels unsubscribes agent from one or more channels and removes their
+// read watermarks from the swarm's replicated map. When no present member
+// remains subscribed to a channel, it destroys the channel stream and removes
+// its topic, pinned manifest, sequence counters, mention watermarks, and the
+// read positions and subscriptions that expired members still held for it.
+// When agent has no subscribed channel left, leaveChannels deletes its role and
+// model and records it as a handle that left, so the swarm can still tell a
+// sender that mentions it when it went.
 func (s *swarmHandle) leaveChannels(ctx context.Context, agent string, channels []string) (string, error) {
 	now := s.clock()
-	prevSubs, _ := s.state.GetValues(subMapKey(agent))
 	unique := deduplicateStrings(channels)
-
-	var remainingSubs []string
-	for _, sub := range prevSubs {
-		if !slices.Contains(unique, sub) {
-			remainingSubs = append(remainingSubs, sub)
-		}
-	}
-
-	snap := s.state.Map()
-	subsByAgent := s.channelSubscriptions(snap, now)
-	if len(remainingSubs) == 0 {
-		delete(subsByAgent, agent)
-	} else {
-		subsByAgent[agent] = remainingSubs
-	}
-
+	var remaining []string
 	for _, ch := range unique {
-		if _, err := s.state.Delete(ctx, cursorMapKey(agent, ch)); err != nil {
-			return "", fmt.Errorf("delete cursor for %s: %w", ch, err)
+		subs, err := s.leaveChannel(ctx, agent, ch, now)
+		if err != nil {
+			return "", err
 		}
-		if !hasChannelSubscribers(ch, subsByAgent) {
-			if err := s.purgeChannel(ctx, ch, snap); err != nil {
-				return "", err
-			}
-		}
+		remaining = subs
 	}
-
-	if len(remainingSubs) == 0 {
-		if _, err := s.state.Delete(ctx, subMapKey(agent)); err != nil {
-			return "", fmt.Errorf("delete empty subscription key for %q: %w", agent, err)
-		}
-		if _, err := s.state.Delete(ctx, roleMapKey(agent)); err != nil {
-			return "", fmt.Errorf("delete role of departed agent %q: %w", agent, err)
-		}
-		if _, err := s.state.Delete(ctx, modelMapKey(agent)); err != nil {
-			return "", fmt.Errorf("delete model of departed agent %q: %w", agent, err)
-		}
-		if err := s.deleteAndWait(ctx, agentMapKey(agent)); err != nil {
-			return "", fmt.Errorf("unregister departed agent %q: %w", agent, err)
+	if len(remaining) > 0 {
+		if err := s.touchAgent(ctx, agent, now, true); err != nil {
+			return "", err
 		}
 		return "left " + strings.Join(unique, ", "), nil
 	}
 
-	if _, _, err := s.state.RemoveValues(ctx, subMapKey(agent), unique...); err != nil {
-		return "", fmt.Errorf("unsubscribe %q from channels: %w", agent, err)
+	if _, err := s.state.Delete(ctx, roleMapKey(agent)); err != nil {
+		return "", fmt.Errorf("delete role of departed agent %q: %w", agent, err)
 	}
-	if err := s.touchAgent(ctx, agent, now, true); err != nil {
+	if _, err := s.state.Delete(ctx, modelMapKey(agent)); err != nil {
+		return "", fmt.Errorf("delete model of departed agent %q: %w", agent, err)
+	}
+	encoded, err := encodeAgentRecord(agentRecord{LastSeenUnix: now.Unix(), Gone: goneLeft})
+	if err != nil {
 		return "", err
+	}
+	// SetAndWait makes this server see the departure before the caller checks
+	// whether the handle is still registered.
+	if _, err := s.state.SetAndWait(ctx, agentMapKey(agent), encoded); err != nil {
+		return "", fmt.Errorf("record departure of %q: %w", agent, err)
 	}
 	return "left " + strings.Join(unique, ", "), nil
 }
 
-// deleteAndWait removes key from s.state and waits for the local rmap replica
-// to observe the deletion.
-func (s *swarmHandle) deleteAndWait(ctx context.Context, key string) error {
-	notifyCh := s.state.Subscribe()
-	if notifyCh != nil {
-		defer s.state.Unsubscribe(notifyCh)
+// leaveChannel removes agent's subscription to and read position in one
+// channel, removes the channel when no present member is subscribed to it any
+// more, and returns the channels agent is still subscribed to. It holds the
+// channel's lease for the whole decision, the same lease joinChannel holds, so
+// a member that joins at the same moment is either counted here or creates the
+// channel anew afterwards.
+func (s *swarmHandle) leaveChannel(
+	ctx context.Context, agent, channel string, now time.Time,
+) (remaining []string, err error) {
+	ctx, release, err := s.acquireTargetLease(ctx, channel)
+	if err != nil {
+		return nil, err
 	}
-	if _, err := s.state.Delete(ctx, key); err != nil {
-		return err
+	defer release()
+	if err := s.state.Sync(ctx); err != nil {
+		return nil, fmt.Errorf("sync swarm state before leaving %s: %w", channel, err)
 	}
-	for notifyCh != nil {
-		if _, exists := s.state.Get(key); !exists {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-notifyCh:
-		}
+	remaining, _, err = s.state.RemoveValues(ctx, subMapKey(agent), channel)
+	if err != nil {
+		return nil, fmt.Errorf("unsubscribe %q from %s: %w", agent, channel, err)
 	}
-	return nil
+	if _, err := s.state.Delete(ctx, cursorMapKey(agent, channel)); err != nil {
+		return nil, fmt.Errorf("delete cursor for %s: %w", channel, err)
+	}
+	// This server's copy may not show the removal above yet, so count agent
+	// by the subscriptions Redis just returned.
+	snap := s.state.Map()
+	subsByAgent := s.channelSubscriptions(snap, now)
+	subsByAgent[agent] = remaining
+	if hasChannelSubscribers(channel, subsByAgent) {
+		return remaining, nil
+	}
+	return remaining, s.purgeChannel(ctx, channel, snap)
 }
 
 // purgeChannel destroys a channel's Pulse stream and deletes its metadata,
-// pinned manifest, sequence counters, and mention watermarks from rmap once
-// its last subscriber has left.
+// pinned manifest, sequence counters and mention watermarks from rmap once its
+// last present subscriber has left. It also deletes every read position and
+// subscription still held for the channel, which can only belong to members
+// whose registration expired: a later channel of the same name starts its
+// sequence numbers again, and an old position would hide its first messages.
+// The caller holds the channel's lease.
 func (s *swarmHandle) purgeChannel(ctx context.Context, channel string, snap map[string]string) error {
 	if stream, err := s.openStream(channel); err == nil {
 		if err := stream.Destroy(ctx); err != nil &&
@@ -570,10 +741,19 @@ func (s *swarmHandle) purgeChannel(ctx context.Context, channel string, snap map
 		headMapKey(channel),
 		seqMapKey(channel),
 	}
-	mentionSuffix := ":" + channel
+	channelSuffix := ":" + channel
 	for k := range snap {
-		if strings.HasPrefix(k, prefixMention) && strings.HasSuffix(k, mentionSuffix) {
+		switch {
+		case strings.HasSuffix(k, channelSuffix) &&
+			(strings.HasPrefix(k, prefixMention) || strings.HasPrefix(k, prefixCursor)):
 			keys = append(keys, k)
+		case strings.HasPrefix(k, prefixSub):
+			if subs, _ := s.state.GetValues(k); !slices.Contains(subs, channel) {
+				continue
+			}
+			if _, _, err := s.state.RemoveValues(ctx, k, channel); err != nil {
+				return fmt.Errorf("unsubscribe %s from removed %s: %w", k, channel, err)
+			}
 		}
 	}
 	for _, k := range keys {
@@ -590,7 +770,9 @@ func (s *swarmHandle) purgeChannel(ctx context.Context, channel string, snap map
 // releases the semaphore, drains any unread messages waiting for sender across
 // all subscribed channels and direct messages, and—when no unread messages are
 // immediately present and waitSec > 0—waits up to waitSec seconds for a reply,
-// mention, or direct message.
+// mention, or direct message. The result names every handle the message
+// addresses that will not be woken by it (see absentLines); the message is
+// stored either way.
 func (s *swarmHandle) publish(
 	ctx context.Context,
 	sender string,
@@ -642,7 +824,8 @@ func (s *swarmHandle) publish(
 		}
 		unread = waited
 	}
-	out := formatSendOutput(target, sent.event.Seq, unread)
+	absent := s.absentLines(s.state.Map(), s.clock(), sender, target, sent.addressed)
+	out := formatSendOutput(target, sent.event.Seq, absent, unread)
 	if waitSec > 0 || !s.hasActiveWatch(sender) {
 		out += "\n" + formatWatchHint(sender)
 	}
@@ -761,37 +944,100 @@ func (s *swarmHandle) appendUnderSemaphore(
 	if _, err := s.state.SetAndWait(ctx, headMapKey(target), strconv.Itoa(seq)); err != nil {
 		return nil, fmt.Errorf("commit head sequence for %s: %w", target, err)
 	}
-	return &publishedMessage{event: event, entryID: entryID}, nil
+	return &publishedMessage{event: event, entryID: entryID, addressed: mentions}, nil
 }
 
 // acquireTargetLease gives a caller exclusive use of the channel or inbox while
 // it checks and updates that target. Use the returned context for the work so a
 // lost lease cancels it, and defer release as soon as acquisition succeeds.
 func (s *swarmHandle) acquireTargetLease(ctx context.Context, target string) (context.Context, func(), error) {
-	sem, err := semaphore.New(
-		s.rdb,
-		semaphoreName(s.name, target),
-		1,
-		semaphore.WithLeaseTTL(publishLeaseTTL),
-		semaphore.WithHeartbeatInterval(publishHeartbeatInterval),
-	)
-	if err != nil {
-		return nil, nil, fmt.Errorf("create semaphore for %s: %w", target, err)
+	return acquireLease(ctx, s.rdb, semaphoreName(s.name, target))
+}
+
+// handleStates describes every handle the swarm holds a record for, keyed by
+// the handle in lowercase, which is how a message's text names it. A record
+// that is not live and not yet marked gone counts as expired: sweep records
+// that state only later. When two records differ only by letter case, the
+// present one is kept.
+func (s *swarmHandle) handleStates(snap map[string]string, now time.Time) map[string]handleState {
+	states := make(map[string]handleState)
+	for k, raw := range snap {
+		handle, ok := strings.CutPrefix(k, prefixAgent)
+		if !ok {
+			continue
+		}
+		rec, valid := parseAgentRecord(raw)
+		if !valid {
+			continue
+		}
+		lower := strings.ToLower(handle)
+		if states[lower].present {
+			continue
+		}
+		st := handleState{
+			handle:   handle,
+			agent:    !isHTTPParticipant(snap[modelMapKey(handle)]),
+			lastSeen: time.Unix(rec.LastSeenUnix, 0),
+		}
+		_, st.present = parseLiveAgentRecord(now, s.onlineWindow, raw, s.hasActiveWatch(handle))
+		if !st.present {
+			st.gone = cmp.Or(rec.Gone, goneExpired)
+		}
+		states[lower] = st
 	}
-	lease, err := sem.Acquire(ctx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("acquire target lease for %s: %w", target, err)
+	return states
+}
+
+// absentLines returns one send-result line for each handle a just-published
+// message addresses that the message will not wake, sorted by handle:
+//
+//   - a handle whose registration expired or that left the swarm, with when it
+//     was last seen;
+//   - a present handle that is not subscribed to the target channel, which
+//     never receives the channel's messages;
+//   - a handle the swarm holds no record for, which may be a typo or a
+//     person's name.
+//
+// For a channel, addressed lists the lowercase handles the message mentions or
+// replies to; for a direct message the recipient is the only handle addressed.
+// The sender, "all", and people and local services (who read on the dashboard
+// and are registered only while they post) get no line.
+func (s *swarmHandle) absentLines(
+	snap map[string]string, now time.Time, sender, target string, addressed []string,
+) []string {
+	channel := strings.HasPrefix(target, "#")
+	if !channel {
+		addressed = []string{strings.ToLower(strings.TrimPrefix(target, "@"))}
 	}
-	release := func() {
-		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishHeartbeatInterval)
-		defer cancel()
-		if err := lease.Release(releaseCtx); err != nil {
-			// The lease expires on its own if Redis cannot release it. A result
-			// already saved under the lease remains valid.
-			trace.SpanFromContext(ctx).RecordError(fmt.Errorf("release target lease for %s: %w", target, err))
+	states := s.handleStates(snap, now)
+	senderLower := strings.ToLower(sender)
+	addressed = slices.Clone(addressed)
+	slices.Sort(addressed)
+
+	var lines []string
+	for _, lower := range addressed {
+		if lower == "all" || lower == senderLower {
+			continue
+		}
+		st, known := states[lower]
+		switch {
+		case !known:
+			lines = append(lines, formatUnknownHandleLine(lower))
+		case !st.agent:
+		case !st.present:
+			// An expired member keeps its channel read position, and every
+			// handle keeps its direct-message position, so those messages
+			// are read when it returns. A member that left a channel has no
+			// position there to return to.
+			saved := !channel || st.gone == goneExpired
+			lines = append(lines, formatNotPresentLine(st.handle, st.gone, now.Sub(st.lastSeen), saved))
+		case channel:
+			if subs, _ := s.state.GetValues(subMapKey(st.handle)); !slices.Contains(subs, target) {
+				lines = append(lines, formatNotInChannelLine(st.handle, target))
+			}
 		}
 	}
-	return lease.Context(), release, nil
+	return lines
 }
 
 // findMessageSender returns the sender handle of the message with sequence

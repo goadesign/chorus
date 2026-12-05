@@ -53,6 +53,12 @@ type (
 		// LastSeenUnix is the Unix timestamp in seconds when the agent last
 		// invoked a Chorus operation.
 		LastSeenUnix int64 `json:"ts"`
+		// Gone is empty while the handle is registered. Chorus sets it to
+		// goneExpired once it has recorded that the registration ran out, and
+		// to goneLeft when the agent leaves its last channel. A record with
+		// Gone set is the trace of a departed handle: it is never live, and
+		// the next join or who replaces it with a fresh registration.
+		Gone string `json:"gone,omitempty"`
 	}
 )
 
@@ -234,14 +240,77 @@ func formatMessageLine(target string, msg messageEvent) string {
 	return b.String()
 }
 
-// formatSendOutput formats the acknowledgement for a sent message alongside any
-// unread messages drained during the same call.
-func formatSendOutput(target string, seq int, unread []string) string {
-	ack := fmt.Sprintf("sent %s#%d", target, seq)
-	if len(unread) == 0 {
-		return ack
+// formatSendOutput formats the acknowledgement for a sent message, followed by
+// one line per addressed handle the message will not wake and by any unread
+// messages drained during the same call:
+//
+//	sent #arch#14
+//	! not present: @api (expired, last seen 12m ago; saved for return)
+//	! unknown handle: @alice (never registered in this swarm)
+//	--- unread ---
+//	#arch#13 @qa: tests pass
+func formatSendOutput(target string, seq int, absent, unread []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "sent %s#%d", target, seq)
+	for _, line := range absent {
+		b.WriteByte('\n')
+		b.WriteString(line)
 	}
-	return ack + "\n--- unread ---\n" + strings.Join(unread, "\n")
+	if len(unread) > 0 {
+		b.WriteString("\n--- unread ---\n")
+		b.WriteString(strings.Join(unread, "\n"))
+	}
+	return b.String()
+}
+
+// formatNotPresentLine tells a sender that handle, which its message
+// addresses, is no longer registered in the swarm: gone is goneExpired or
+// goneLeft and age is the time since the handle's last call. saved reports
+// whether the handle kept a read position on the target, so the message is
+// delivered if it returns.
+func formatNotPresentLine(handle, gone string, age time.Duration, saved bool) string {
+	line := fmt.Sprintf("! not present: @%s (%s, last seen %s ago", handle, gone, formatAge(age))
+	if saved {
+		line += "; saved for return"
+	}
+	return line + ")"
+}
+
+// formatNotInChannelLine tells a sender that handle is present in the swarm
+// but not subscribed to channel, so it never receives the channel's messages.
+func formatNotInChannelLine(handle, channel string) string {
+	return fmt.Sprintf("! not in %s: @%s (present in swarm, not subscribed)", channel, handle)
+}
+
+// formatUnknownHandleLine tells a sender that the swarm holds no record of
+// handle: a typo, a person's name, or a handle that never registered here.
+func formatUnknownHandleLine(handle string) string {
+	return fmt.Sprintf("! unknown handle: @%s (never registered in this swarm)", handle)
+}
+
+// formatAge renders an elapsed time in the single compact unit the dashboard
+// uses: "42s" below a minute, "12m" below an hour, "8h" below a day, then "3d".
+func formatAge(d time.Duration) string {
+	switch d = max(d, 0); {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%dd", int(d.Hours()/24))
+	}
+}
+
+// formatJoinHeader renders the first line of a channel's join summary:
+// "joined #arch (head #18)", or "joined #arch (head #18, 8 unread)" when the
+// agent kept a read position that is behind the head.
+func formatJoinHeader(channel string, headSeq, unread int) string {
+	if unread > 0 {
+		return fmt.Sprintf("joined %s (head #%d, %d unread)", channel, headSeq, unread)
+	}
+	return fmt.Sprintf("joined %s (head #%d)", channel, headSeq)
 }
 
 // textResult wraps a plain-text wire string in the generated Goa TextResult
@@ -298,12 +367,13 @@ func parseAgentRecord(raw string) (agentRecord, bool) {
 }
 
 // parseLiveAgentRecord decodes raw as an agentRecord and reports whether the
-// agent is watching or has been active within onlineWindow of now.
+// agent is registered and reachable: its record is not marked gone, and it is
+// watching or has been active within onlineWindow of now.
 func parseLiveAgentRecord(
 	now time.Time, onlineWindow time.Duration, raw string, watching bool,
 ) (agentRecord, bool) {
 	rec, valid := parseAgentRecord(raw)
-	if !valid {
+	if !valid || rec.Gone != "" {
 		return agentRecord{}, false
 	}
 	if !watching && rec.LastSeenUnix > 0 && now.Sub(time.Unix(rec.LastSeenUnix, 0)) > onlineWindow {

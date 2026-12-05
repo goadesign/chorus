@@ -1,0 +1,275 @@
+package chorus_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/goadesign/chorus/chorus"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"goa.design/pulse/semaphore"
+)
+
+// TestSendReportsAbsentHandles verifies that a sender is told, in the result
+// of the send itself, about every handle its message addresses that the message
+// will not wake: a member whose registration expired, a member that left, a
+// present member that is not in the channel, and a handle the swarm never
+// registered. It then verifies that the message was stored all the same: an
+// expired member that returns reads what it missed from its kept read position,
+// while a member that left starts again at the channel head.
+func TestSendReportsAbsentHandles(t *testing.T) {
+	c := newTestCluster(t, 2, []chorus.Option{chorus.WithOnlineWindow(2 * time.Minute)})
+	const swarm = "absent"
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(1, swarm, "api")
+	db := c.newAgent(0, swarm, "db")
+	qa := c.newAgent(1, swarm, "qa")
+	ops := c.newAgent(0, swarm, "ops")
+	for _, ag := range []*emulatedAgent{lead, api, db, qa} {
+		ag.call("join", map[string]any{"channels": []string{"#arch"}})
+	}
+	ops.call("join", map[string]any{"channels": []string{"#ops"}})
+	base := c.replicas[0].httpServer.URL
+	postLocalMessage(t, base, swarm, "raphael", "human", "#arch", "please keep me posted", "Reviewer")
+	draft := api.send("#arch", "schema draft ready", 0)
+	require.Equal(t, 2, draft.seq)
+	lead.call("read", map[string]any{})
+
+	// @api, @qa and the person stop calling. @lead, @db and @ops keep calling
+	// read, which refreshes their own registration and records nothing about
+	// anyone else: the first sends below run before any server has recorded
+	// that a registration ran out.
+	stayPresent := func(agents ...*emulatedAgent) {
+		c.advanceClock(time.Minute)
+		for _, ag := range agents {
+			ag.call("read", map[string]any{})
+		}
+	}
+	stayPresent(lead, db, ops)
+	stayPresent(lead, db, ops)
+	stayPresent(lead, db, ops)
+	db.call("leave", map[string]any{"channels": []string{"#arch"}})
+	stayPresent(lead, ops)
+	lead.call("read", map[string]any{})
+
+	const (
+		apiExpired  = "! not present: @api (expired, last seen 4m ago; saved for return)"
+		ghostLine   = "! unknown handle: @ghost (never registered in this swarm)"
+		opsNotInArc = "! not in #arch: @ops (present in swarm, not subscribed)"
+	)
+	cases := []struct {
+		// name describes the message under test.
+		name string
+		// to, text and replyTo are the send arguments.
+		to, text string
+		replyTo  int
+		// want lists the expected notice lines of the send result, in order.
+		want []string
+	}{
+		{
+			name: "channel message naming every kind of handle",
+			to:   "#arch",
+			text: "@ops @ghost @db @API @raphael @all @lead status? mail user@api.com",
+			want: []string{
+				apiExpired,
+				"! not present: @db (left, last seen 1m ago)",
+				ghostLine,
+				opsNotInArc,
+			},
+		},
+		{
+			name:    "reply to a message of an expired member",
+			to:      "#arch",
+			text:    "any update on the draft?",
+			replyTo: draft.seq,
+			want:    []string{apiExpired},
+		},
+		{name: "channel message naming nobody", to: "#arch", text: "merging at noon"},
+		{name: "direct message to an expired member", to: "@api", text: "ping", want: []string{apiExpired}},
+		{
+			name: "direct message to a member that left",
+			to:   "@db",
+			text: "ping",
+			want: []string{"! not present: @db (left, last seen 1m ago; saved for return)"},
+		},
+		{name: "direct message to an unknown handle", to: "@ghost", text: "ping", want: []string{ghostLine}},
+		{name: "direct message to a present member", to: "@ops", text: "ping"},
+		{name: "direct message to a person", to: "@raphael", text: "ping"},
+	}
+	for _, tc := range cases {
+		args := map[string]any{"to": tc.to, "text": tc.text}
+		if tc.replyTo > 0 {
+			args["reply_to"] = tc.replyTo
+		}
+		out := lead.call("send", args)
+		assert.True(t, strings.HasPrefix(out, "sent "+tc.to+"#"), "%s: %s", tc.name, out)
+		assert.Equal(t, tc.want, noticeLines(out), "%s:\n%s", tc.name, out)
+	}
+
+	// who records the expired registrations. The answer to the sender stays
+	// the same.
+	lead.call("who", map[string]any{})
+	out := lead.call("send", map[string]any{"to": "#arch", "text": "@api still there?"})
+	assert.Equal(t, []string{apiExpired}, noticeLines(out), out)
+
+	// @api returns with join and @qa with who. Each kept its read position,
+	// so each reads every message sent while it was away.
+	rejoined := api.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
+	assert.Contains(t, rejoined, "joined #arch (head #6, 4 unread)")
+	missed := parseWireMessages(t, api.call("read", map[string]any{}))
+	var seqs []string
+	for _, m := range missed {
+		head, _, _ := strings.Cut(m.raw, ":")
+		seqs = append(seqs, head)
+	}
+	assert.Equal(t, []string{
+		"@lead->me#1", "#arch#3 @lead", "#arch#4↩#2 @lead", "#arch#5 @lead", "#arch#6 @lead",
+	}, seqs)
+
+	assert.Contains(t, qa.call("who", map[string]any{}), "#arch [sub, 6 unread, head #6]")
+	assert.Len(t, parseWireMessages(t, qa.call("read", map[string]any{})), 6)
+
+	// @db left, so it starts again at the channel head and is shown only the
+	// direct message kept for it.
+	returned := db.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
+	assert.Contains(t, returned, "joined #arch (head #6)")
+	assert.Equal(t, "@lead->me#1: ping", strings.Split(db.call("read", map[string]any{}), "\n")[0])
+}
+
+// noticeLines returns the lines of a tool result that Chorus adds about
+// addressed handles, each of which starts with "! " and is not the reminder to
+// start a watcher.
+func noticeLines(out string) []string {
+	var lines []string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "! ") && !strings.HasPrefix(line, "! watch:") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// TestChannelMembershipChangesWaitForChannelLease verifies that join and leave
+// reserve the channel with the same lease a publication holds. That is what
+// keeps a member that joins from being written into a channel that another
+// server is removing because its last member just left.
+func TestChannelMembershipChangesWaitForChannelLease(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm = "leases"
+	lead := c.newAgent(0, swarm, "lead")
+	peer := c.newAgent(0, swarm, "peer")
+	lead.call("join", map[string]any{"channels": []string{"#arch"}})
+	peer.call("join", map[string]any{"channels": []string{"#other"}})
+	sem, err := semaphore.New(c.rdb, "chorus:"+swarm+":pub:#arch", 1)
+	require.NoError(t, err)
+
+	cases := []struct {
+		// name is the tool under test.
+		name string
+		// agent calls the tool on #arch.
+		agent *emulatedAgent
+		// want is the text the completed call must contain.
+		want string
+	}{
+		{name: "join", agent: peer, want: "joined #arch"},
+		{name: "leave", agent: lead, want: "left #arch"},
+	}
+	for _, tc := range cases {
+		lease, err := sem.Acquire(context.Background())
+		require.NoError(t, err, tc.name)
+		done := make(chan string, 1)
+		go func() {
+			done <- tc.agent.call(tc.name, map[string]any{"channels": []string{"#arch"}})
+		}()
+		select {
+		case out := <-done:
+			t.Fatalf("%s returned while another holder reserved #arch: %s", tc.name, out)
+		case <-time.After(150 * time.Millisecond):
+		}
+		require.NoError(t, lease.Release(context.Background()), tc.name)
+		select {
+		case out := <-done:
+			assert.Contains(t, out, tc.want, tc.name)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s did not finish after #arch was released", tc.name)
+		}
+	}
+}
+
+// TestChannelRemovalDropsPositionsOfExpiredMembers verifies that removing a
+// channel also removes the subscription and read position an expired member
+// kept for it. A later channel of the same name numbers its messages from 1
+// again, and the old position would hide them from the returning member.
+func TestChannelRemovalDropsPositionsOfExpiredMembers(t *testing.T) {
+	c := newTestCluster(t, 2, []chorus.Option{chorus.WithOnlineWindow(2 * time.Minute)})
+	const swarm = "removal"
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(1, swarm, "api")
+	lead.call("join", map[string]any{"channels": []string{"#arch"}})
+	api.call("join", map[string]any{"channels": []string{"#arch"}})
+	for _, text := range []string{"one", "two", "three"} {
+		lead.send("#arch", text, 0)
+	}
+	require.Len(t, parseWireMessages(t, api.call("read", map[string]any{})), 3)
+	for range 3 {
+		c.advanceClock(time.Minute)
+		lead.call("read", map[string]any{})
+	}
+
+	// @lead is the last present member: its leave removes #arch.
+	lead.call("leave", map[string]any{"channels": []string{"#arch"}})
+	lead.call("join", map[string]any{"channels": []string{"#arch"}})
+	lead.send("#arch", "new one", 0)
+	lead.send("#arch", "new two", 0)
+
+	assert.Contains(t, api.call("who", map[string]any{}), "#arch [unsub, head #2]")
+}
+
+// TestDepartedHandleForgottenAfterSwarmTTL verifies that the swarm keeps what
+// it knows about a departed handle only as long as it keeps anything else: a
+// handle last seen longer ago than the swarm TTL is unknown again, and starts
+// at the channel head when it returns.
+func TestDepartedHandleForgottenAfterSwarmTTL(t *testing.T) {
+	c := newTestCluster(t, 1, []chorus.Option{
+		chorus.WithOnlineWindow(2 * time.Minute),
+		chorus.WithSwarmTTL(time.Hour),
+	})
+	const swarm = "forgotten"
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(0, swarm, "api")
+	lead.call("join", map[string]any{"channels": []string{"#arch"}})
+	api.call("join", map[string]any{"channels": []string{"#arch"}})
+	lead.send("#arch", "one", 0)
+
+	c.advanceClock(3 * time.Minute)
+	lead.call("who", map[string]any{})
+	out := lead.call("send", map[string]any{"to": "#arch", "text": "@api ping"})
+	assert.Equal(t, []string{"! not present: @api (expired, last seen 3m ago; saved for return)"}, noticeLines(out))
+
+	c.advanceClock(2 * time.Hour)
+	lead.call("who", map[string]any{})
+	out = lead.call("send", map[string]any{"to": "#arch", "text": "@api ping again"})
+	assert.Equal(t, []string{"! unknown handle: @api (never registered in this swarm)"}, noticeLines(out))
+	joined := api.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
+	assert.Contains(t, joined, "joined #arch (head #3)")
+}
+
+// TestHandleReusedByAnotherKindStartsClean verifies that an agent registering
+// under a handle a person last posted with does not inherit the channels the
+// person's posts subscribed that handle to.
+func TestHandleReusedByAnotherKindStartsClean(t *testing.T) {
+	c := newTestCluster(t, 1, []chorus.Option{chorus.WithOnlineWindow(2 * time.Minute)})
+	const swarm = "reuse"
+	lead := c.newAgent(0, swarm, "lead")
+	lead.call("join", map[string]any{"channels": []string{"#arch"}})
+	postLocalMessage(t, c.replicas[0].httpServer.URL, swarm, "sam", "human", "#arch", "hello", "Reviewer")
+	for range 3 {
+		c.advanceClock(time.Minute)
+		lead.call("read", map[string]any{})
+	}
+
+	sam := c.newAgent(0, swarm, "sam")
+	assert.Contains(t, sam.call("who", map[string]any{}), "#arch [unsub, head #1]")
+}

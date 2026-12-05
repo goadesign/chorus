@@ -918,8 +918,8 @@ func TestMultiSwarmIsolationAndLiveness(t *testing.T) {
 		t.Fatalf("swarm-beta observed state from swarm-alpha:\n%s", whoBeta)
 	}
 
-	// Advance synthetic clock past onlineWindow (2m) and verify @alpha-lead's stale
-	// registration is reaped while its channel survives both when
+	// Advance synthetic clock past onlineWindow (2m) and verify @alpha-lead is
+	// no longer listed as registered while its channel survives both when
 	// observed by a peer (swarm-alpha) and when the expired agent itself calls
 	// who (swarm-beta).
 	c.advanceClock(3 * time.Minute)
@@ -951,9 +951,12 @@ func TestMultiSwarmIsolationAndLiveness(t *testing.T) {
 		t.Fatalf("expected re-joined @alpha-lead to receive only new dm #2 (not already-read dm #1), got %q", got)
 	}
 
+	// A member whose registration expired keeps its subscriptions and read
+	// positions, so calling who registers @beta-lead again as a member of the
+	// channel it never left.
 	whoBetaExpiredSelf := betaLead.call("who", map[string]any{"role": "Beta Lead"})
-	if !strings.Contains(whoBetaExpiredSelf, "#arch [unsub, head #0] - Beta Topic") {
-		t.Fatalf("expected stale subscription removed and channel retained, got:\n%s", whoBetaExpiredSelf)
+	if !strings.Contains(whoBetaExpiredSelf, "#arch [sub, 0 unread, head #0] - Beta Topic") {
+		t.Fatalf("expected the returning member to keep its subscription, got:\n%s", whoBetaExpiredSelf)
 	}
 }
 

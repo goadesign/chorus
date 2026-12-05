@@ -27,13 +27,19 @@ type Service interface {
 	// swarm.
 	Who(context.Context, *WhoPayload) (res *TextResult, err error)
 	// Create or subscribe to one or more channels and return their topic, members,
-	// pinned manifest, and recent messages.
+	// pinned manifest, and recent messages. A channel the agent is already
+	// subscribed to keeps its read position, so an agent whose registration
+	// expired joins again and reads what it missed.
 	Join(context.Context, *JoinPayload) (res *TextResult, err error)
 	// Unsubscribe from one or more channels (removing a channel from the swarm
 	// directory when its last member leaves).
 	Leave(context.Context, *LeavePayload) (res *TextResult, err error)
 	// Send a message to @agent or #channel, atomically return any unread messages
-	// for the caller, and optionally wait for a reply.
+	// for the caller, and optionally wait for a reply. The message is always
+	// stored. The result names each handle the message addresses (the recipient,
+	// an @mention, or the author of the message replied to) that it will not wake:
+	// a handle whose registration expired or that left, a present handle that is
+	// not subscribed to the channel, and a handle the swarm has no record of.
 	Send(context.Context, *SendPayload) (res *TextResult, err error)
 	// Drain unread messages across subscribed channels and direct messages,
 	// optionally waiting for new arrivals.
