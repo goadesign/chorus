@@ -387,6 +387,11 @@ func TestMergeCodexConfigFile(t *testing.T) {
 			want:      "[mcp_servers.chorus]\nurl = \"" + url + "\"\nenv_http_headers = { Other = \"OTHER\" }\n",
 			customEnv: true,
 		},
+		{
+			name:   "existing URL on the last line without a newline",
+			before: "[mcp_servers.chorus]\nurl = \"old\"",
+			want:   "[mcp_servers.chorus]\nurl = \"" + url + "\"\n",
+		},
 		{name: "duplicate url", before: "[mcp_servers.chorus]\nurl = \"a\"\nurl = \"b\"\n", wantErr: "not valid TOML"},
 		{name: "duplicate table", before: "[mcp_servers.chorus]\nurl = \"a\"\n[mcp_servers.chorus]\nenabled = true\n", wantErr: "not valid TOML"},
 		{name: "conflicting types", before: "mcp_servers = 1\n[mcp_servers.chorus]\nurl = \"a\"\n", wantErr: "not valid TOML"},
@@ -394,6 +399,7 @@ func TestMergeCodexConfigFile(t *testing.T) {
 		{name: "inline mcp_servers", before: "mcp_servers = { other = { url = \"x\" } }\n", wantErr: "inline table"},
 		{name: "dotted keys without url", before: "[mcp_servers]\nchorus.command = \"chorus\"\n", wantErr: "dotted keys"},
 		{name: "array of tables", before: "[[mcp_servers.chorus]]\nurl = \"x\"\n", wantErr: "array of tables"},
+		{name: "mcp_servers array of tables", before: "[[mcp_servers]]\nchorus.url = \"x\"\n", wantErr: "array of tables"},
 		{name: "invalid TOML", before: "[mcp_servers.chorus\n", wantErr: "not valid TOML"},
 	}
 	for _, tc := range cases {
@@ -433,6 +439,65 @@ func TestMergeCodexConfigFile(t *testing.T) {
 			again, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, string(raw), string(again), "second run must not change the file")
+		})
+	}
+}
+
+// TestMergeCodexConfigFileTerminalHeader checks whole-file preservation when
+// setup removes its terminal header on a remote move or leaves a header alone.
+func TestMergeCodexConfigFileTerminalHeader(t *testing.T) {
+	const (
+		local    = "http://localhost:9440/mcp"
+		entry    = "[mcp_servers.chorus]\nurl = \"" + local + "\"\n"
+		header   = "[mcp_servers.chorus.env_http_headers]\nChorus-Terminal = \"HC_TERMINAL_ID\"\n"
+		peer     = "[mcp_servers.docs]\ncommand = \"docs-mcp\"\n"
+		comment  = "# forwards the Herdr terminal ID\n"
+		features = "[features]\nweb_search = true\n"
+		custom   = "[mcp_servers.chorus.env_http_headers]\n'Chorus-Terminal' = 'HC_TERMINAL_ID'\n"
+	)
+	commentedURL := strings.TrimSuffix(entry, "\n") + " # chorus up\n"
+	for _, tc := range []struct {
+		name     string
+		before   string
+		keep     string
+		endpoint string
+	}{
+		{name: "compact table after comment", before: entry + comment + header + peer, keep: entry + comment + peer},
+		{name: "compact table after inline comment", before: commentedURL + header + features, keep: commentedURL + features},
+		{name: "compact table between two entries", before: entry + header + peer, keep: entry + peer},
+		{name: "generated blank line before table", before: entry + "\n" + header + peer, keep: entry + peer},
+		{name: "table at beginning of file", before: header + entry + peer, keep: entry + peer},
+		{name: "table at end without newline", before: entry + strings.TrimSuffix(header, "\n"), keep: entry},
+		{
+			name:   "Windows line endings",
+			before: strings.ReplaceAll(entry+"\n"+header+peer, "\n", "\r\n"),
+			keep:   strings.ReplaceAll(entry+peer, "\n", "\r\n"),
+		},
+		{name: "custom spelling of the same header", before: entry + custom + peer, keep: entry + custom + peer},
+		{
+			name:     "move to another loopback address",
+			before:   entry + header + peer,
+			keep:     entry + header + peer,
+			endpoint: "http://[::1]:9440/mcp",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			endpoint := tc.endpoint
+			if endpoint == "" {
+				endpoint = "http://localhost.example:9440/mcp?address=127.0.0.1"
+			}
+			path := filepath.Join(t.TempDir(), "config.toml")
+			require.NoError(t, os.WriteFile(path, []byte(tc.before), 0o600))
+			require.NoError(t, mergeCodexConfigFile(path, endpoint))
+			want := strings.Replace(tc.keep, local, endpoint, 1)
+			raw := mustReadFile(t, path)
+			var expected, actual map[string]any
+			require.NoError(t, toml.Unmarshal([]byte(want), &expected))
+			require.NoError(t, toml.Unmarshal(raw, &actual))
+			assert.Equal(t, expected, actual)
+			assert.Equal(t, want, string(raw))
+			require.NoError(t, mergeCodexConfigFile(path, endpoint))
+			assert.Equal(t, raw, mustReadFile(t, path), "second setup must keep the config identical")
 		})
 	}
 }

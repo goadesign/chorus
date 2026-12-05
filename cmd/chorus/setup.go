@@ -73,9 +73,10 @@ const (
 	// herdrLauncherAction is Herdr's documented command shorthand for this mod.
 	herdrLauncherAction = "mod.open:chorus-launcher"
 
-	// codexTerminalHeaders supplies the terminal address only when it is present.
-	codexTerminalHeaders = "\n[mcp_servers.chorus.env_http_headers]\n" + chorus.TerminalHeader +
-		` = "` + terminalIDEnv + `"` + "\n"
+	// codexTerminalHeaderTable is the table line setup owns in a Codex config.
+	codexTerminalHeaderTable = "[mcp_servers.chorus.env_http_headers]"
+	// codexTerminalHeaderSetting forwards the terminal address when it is present.
+	codexTerminalHeaderSetting = chorus.TerminalHeader + ` = "` + terminalIDEnv + `"`
 )
 
 // runSetup registers the Chorus MCP server URL in project and/or global MCP
@@ -740,7 +741,7 @@ func mergeCodexConfigFile(path, mcpURL string) error {
 		if len(out) > 0 && out[len(out)-1] != '\n' {
 			out = append(out, '\n')
 		}
-		out = append(out, codexTerminalHeaders...)
+		out = append(out, "\n"+codexTerminalHeaderTable+"\n"+codexTerminalHeaderSetting+"\n"...)
 	}
 	if err := os.WriteFile(path, out, perm); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
@@ -782,17 +783,15 @@ func locateCodexChorusURL(doc []byte) (codexURLEdit, error) {
 		case unstable.Table, unstable.ArrayTable:
 			var last *unstable.Node
 			table, last = tomlKeyPath(nil, expr.Key())
+			isChorus := slices.Equal(table, chorus)
+			if expr.Kind == unstable.ArrayTable && (isChorus || slices.Equal(table, chorus[:1])) {
+				return edit, fmt.Errorf("%s is defined as an array of tables", strings.Join(table, "."))
+			}
 			if generated && slices.Equal(table, []string{"mcp_servers", "chorus", "env_http_headers"}) {
-				start := bytes.LastIndexByte(doc[:last.Raw.Offset], '\n')
-				if start >= 0 && bytes.HasPrefix(doc[start:], []byte(codexTerminalHeaders)) {
-					edit.terminalHeader = unstable.Range{Offset: uint32(start), Length: uint32(len(codexTerminalHeaders))}
-				}
+				edit.terminalHeader = codexTerminalHeaderRange(doc, int(last.Raw.Offset))
 			}
-			if !slices.Equal(table, chorus) {
+			if !isChorus {
 				continue // other tables, including ones nested under the entry
-			}
-			if expr.Kind == unstable.ArrayTable {
-				return edit, errors.New("mcp_servers.chorus is defined as an array of tables")
 			}
 			end := int(last.Raw.Offset + last.Raw.Length)
 			if nl := bytes.IndexByte(doc[end:], '\n'); nl >= 0 {
@@ -823,6 +822,30 @@ func locateCodexChorusURL(doc []byte) (codexURLEdit, error) {
 		return edit, errors.New("mcp_servers.chorus is defined with dotted keys and no url")
 	}
 	return edit, nil
+}
+
+// codexTerminalHeaderRange uses the parsed table's key offset to find the two
+// lines written by setup. It includes their line endings and any empty line
+// immediately above. A different spelling belongs to the user's config.
+func codexTerminalHeaderRange(doc []byte, keyOffset int) unstable.Range {
+	start := bytes.LastIndexByte(doc[:keyOffset], '\n') + 1
+	table, rest, hasNewline := bytes.Cut(doc[start:], []byte("\n"))
+	if !hasNewline || string(bytes.TrimSuffix(table, []byte("\r"))) != codexTerminalHeaderTable {
+		return unstable.Range{}
+	}
+	setting, after, _ := bytes.Cut(rest, []byte("\n"))
+	if string(bytes.TrimSuffix(setting, []byte("\r"))) != codexTerminalHeaderSetting {
+		return unstable.Range{}
+	}
+	end := len(doc) - len(after)
+	if start > 0 {
+		previousEnd := start - 1
+		previousStart := bytes.LastIndexByte(doc[:previousEnd], '\n') + 1
+		if len(bytes.TrimSuffix(doc[previousStart:previousEnd], []byte("\r"))) == 0 {
+			start = previousStart
+		}
+	}
+	return unstable.Range{Offset: uint32(start), Length: uint32(end - start)}
 }
 
 // tomlKeyPath appends the decoded segments of a TOML key (bare, quoted, or
