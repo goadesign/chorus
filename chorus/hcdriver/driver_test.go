@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,19 +76,26 @@ func attemptWake(ctx context.Context, d *driver, term Terminal) {
 	d.finishWake(<-results)
 }
 
-// TestSessionRefreshesPresentTerminal runs the injected subscription and
-// drives the timer directly, so no real time needs to pass for a heartbeat.
+// TestSessionRefreshesPresentTerminal drives the presence timer directly.
+// A running owner is refreshed and its exited process loses the binding even
+// if Herdr still shows a different foreground program in the same terminal.
 func TestSessionRefreshesPresentTerminal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	updates := make(chan Update, 1)
 	bus := &testBus{touches: make(chan string, 3)}
 	hc := &testHC{updates: updates}
-	d := &driver{bus: bus, hc: hc, wakes: make(map[string]delivery)}
+	terminal := trackedTerminal()
+	terminal.Labels[boundLabel] = "100"
+	terminal.Foreground = &Foreground{PID: 200, Argv: []string{"vim"}}
+	terminals := bindingTerminals{terminal.Address: terminal}
+	var alive atomic.Bool
+	alive.Store(true)
+	bindings := NewBindings(terminals, "zsh", func(pid int) bool { return pid == 100 && alive.Load() })
+	d := &driver{bus: bus, hc: hc, bindings: bindings, wakes: make(map[string]delivery)}
 	ticks := make(chan time.Time)
 	done := make(chan error, 1)
 	go func() { done <- d.runSession(ctx, ticks) }()
-	terminal := trackedTerminal()
 	updates <- Update{Snapshot: true, Terminals: []Terminal{terminal}}
 	select {
 	case target := <-bus.touches:
@@ -106,8 +114,48 @@ func TestSessionRefreshesPresentTerminal(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("presence timer did not refresh the terminal")
 	}
+	alive.Store(false)
+	for range 2 {
+		select {
+		case ticks <- time.Now():
+		case <-ctx.Done():
+			t.Fatal("driver did not recheck the exited process")
+		}
+	}
 	cancel()
 	assert.ErrorIs(t, <-done, context.Canceled)
+	assert.Empty(t, bus.touches, "an editor cannot keep the exited agent present")
+	assert.Empty(t, terminals[terminal.Address].Labels)
+}
+
+// TestTerminalUpdatesRemoveBindings verifies the driver drops wake state and
+// cleans up Herdr's labels when its foreground owner loses the process.
+func TestTerminalUpdatesRemoveBindings(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state string
+	}{
+		{name: "lost process", state: "live"},
+		{name: "finished terminal", state: "finished"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			term := trackedTerminal()
+			term.Labels[boundLabel] = "100"
+			terminals := bindingTerminals{term.Address: term}
+			bindings := NewBindings(terminals, "zsh", func(int) bool { return true })
+			bus := &testBus{touches: make(chan string, 1)}
+			d := &driver{bus: bus, bindings: bindings, wakes: map[string]delivery{term.Address: {owner: terminalIdentity(term)}}}
+			tracked := map[string]Terminal{term.Address: term}
+
+			term.State, term.PID = tc.state, nil
+			terminals[term.Address] = term
+			d.applyUpdate(t.Context(), tracked, Update{Terminals: []Terminal{term}})
+			assert.Empty(t, terminals[term.Address].Labels)
+			assert.Empty(t, tracked)
+			assert.Empty(t, d.wakes)
+			assert.Empty(t, bus.touches)
+		})
+	}
 }
 
 // TestDraftWaitDoesNotBlockOtherTerminals holds one send open like a draft in

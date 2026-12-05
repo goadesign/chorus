@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// TestTerminalRequestAcceptsOnlyLoopback verifies the peer check shared by
-// the watch and MCP routes independent of Herdr's label behavior.
+// TestTerminalRequestAcceptsOnlyLoopback verifies the watch and MCP routes
+// only accept a single local terminal address from a loopback peer.
 func TestTerminalRequestAcceptsOnlyLoopback(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -19,8 +19,13 @@ func TestTerminalRequestAcceptsOnlyLoopback(t *testing.T) {
 	}{
 		{name: "local", peer: "127.0.0.1:41000", headers: []string{"t9"}, want: "t9"},
 		{name: "IPv6 local", peer: "[::1]:41000", headers: []string{"t9"}, want: "t9"},
+		{name: "multi-character address", peer: "127.0.0.1:41000", headers: []string{"t17b"}, want: "t17b"},
 		{name: "remote peer", peer: "192.0.2.1:41000", headers: []string{"t9"}},
 		{name: "ambiguous claim", peer: "127.0.0.1:41000", headers: []string{"t9", "t8"}},
+		{name: "unexpanded variable", peer: "127.0.0.1:41000", headers: []string{"${HC_TERMINAL_ID}"}},
+		{name: "remote terminal", peer: "127.0.0.1:41000", headers: []string{"remote/t1"}},
+		{name: "terminal name", peer: "127.0.0.1:41000", headers: []string{"draft"}},
+		{name: "oversize", peer: "127.0.0.1:41000", headers: []string{"t10000000"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			handler := terminalRequest(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {

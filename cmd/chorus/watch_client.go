@@ -49,7 +49,7 @@ func collectWatch(
 		baseURL.Host,
 		watchCollectClient{&http.Client{
 			Timeout:   time.Duration(waitSec)*time.Second + watchRequestGrace,
-			Transport: terminalClaimTransport{},
+			Transport: terminalClaimTransport{http.DefaultTransport},
 		}},
 		goahttp.RequestEncoder,
 		goahttp.ResponseDecoder,

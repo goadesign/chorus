@@ -36,6 +36,9 @@ const (
 	swarmLabel  = "chorus.swarm"
 	handleLabel = "chorus.handle"
 	boundLabel  = "chorus.bound"
+	// borrowedSwarmSuffix follows the process ID when Chorus uses a swarm
+	// label supplied by the launcher and must keep it after the agent leaves.
+	borrowedSwarmSuffix = ":existing-swarm"
 )
 
 // ErrHandleBound means another live terminal already owns this participant.
@@ -89,14 +92,25 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 			)
 		}
 	}
-	if b.running(term) && (term.Labels[swarmLabel] != "" || term.Labels[handleLabel] != "") {
+	bound := term.Labels[boundLabel]
+	if bound != "" && b.running(term) || bound == "" && term.Labels[handleLabel] != "" {
 		return nil
 	}
-	return b.hc.SetLabels(ctx, address, map[string]string{
-		swarmLabel:  swarm,
+	previousSwarm := term.Labels[swarmLabel]
+	keepSwarm := strings.HasSuffix(bound, borrowedSwarmSuffix) || bound == "" && previousSwarm != ""
+	if keepSwarm && previousSwarm != swarm {
+		return nil
+	}
+	labels := map[string]string{
 		handleLabel: handle,
 		boundLabel:  strconv.Itoa(term.Foreground.PID),
-	})
+	}
+	if keepSwarm {
+		labels[boundLabel] += borrowedSwarmSuffix
+	} else {
+		labels[swarmLabel] = swarm
+	}
+	return b.hc.SetLabels(ctx, address, labels)
 }
 
 // Release removes labels Chorus owns for the departed participant, including
@@ -117,7 +131,7 @@ func (b *Bindings) Release(ctx context.Context, swarm, handle string) error {
 		if term.Labels[boundLabel] == "" || !labelsMatch(term, swarm, handle) || strings.Contains(term.Address, "/") {
 			continue
 		}
-		if err := b.clear(ctx, term.Address); err != nil {
+		if err := b.clear(ctx, term); err != nil {
 			return err
 		}
 	}
@@ -141,7 +155,7 @@ func (b *Bindings) prune(ctx context.Context, observed Terminal) error {
 	}
 	if term.Labels[boundLabel] == observed.Labels[boundLabel] &&
 		labelsMatch(term, observed.Labels[swarmLabel], observed.Labels[handleLabel]) && !b.running(term) {
-		return b.clear(ctx, term.Address)
+		return b.clear(ctx, term)
 	}
 	return nil
 }
@@ -156,7 +170,8 @@ func (b *Bindings) running(term Terminal) bool {
 	if bound == "" {
 		return true
 	}
-	pid, err := strconv.Atoi(bound)
+	pidText, _ := strings.CutSuffix(bound, borrowedSwarmSuffix)
+	pid, err := strconv.Atoi(pidText)
 	return err == nil && pid > 0 && b.processAlive(pid)
 }
 
@@ -179,12 +194,15 @@ func (b *Bindings) beginChange(ctx context.Context) (func(), error) {
 }
 
 // clear removes only the labels managed by this service.
-func (b *Bindings) clear(ctx context.Context, address string) error {
-	return b.hc.SetLabels(ctx, address, map[string]string{
-		swarmLabel:  "",
+func (b *Bindings) clear(ctx context.Context, term Terminal) error {
+	labels := map[string]string{
 		handleLabel: "",
 		boundLabel:  "",
-	})
+	}
+	if !strings.HasSuffix(term.Labels[boundLabel], borrowedSwarmSuffix) {
+		labels[swarmLabel] = ""
+	}
+	return b.hc.SetLabels(ctx, term.Address, labels)
 }
 
 // labelsMatch checks that a terminal's claims refer to this participant.

@@ -74,6 +74,46 @@ func TestLauncherLabelsRemainOwnedByHerdr(t *testing.T) {
 	assert.Equal(t, term.Labels, terminals["t1"].Labels)
 }
 
+// TestLauncherSwarmAcceptsAJoin verifies that a pane opened without a roster
+// gains a handle when it joins and retains the launcher's labels afterward.
+func TestLauncherSwarmAcceptsAJoin(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		swarm  string
+		labels bool
+		prune  bool
+	}{
+		{name: "release after leave", swarm: "work", labels: true},
+		{name: "prune after exit", swarm: "work", labels: true, prune: true},
+		{name: "different swarm", swarm: "other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			term := runningBindingTerminal("t1", 11, "agent")
+			term.Labels = map[string]string{swarmLabel: "work", "chorus.project": "/work"}
+			terminals := bindingTerminals{"t1": term}
+			alive := true
+			bindings := NewBindings(terminals, "zsh", func(int) bool { return alive })
+			require.NoError(t, bindings.Bind(ctx, "t1", tc.swarm, "api"))
+			bound := terminals["t1"]
+			if tc.labels {
+				assert.Equal(t, "api", bound.Labels[handleLabel])
+				assert.NotEmpty(t, bound.Labels[boundLabel])
+				assert.True(t, bindings.running(bound))
+			} else {
+				assert.Equal(t, term.Labels, bound.Labels)
+			}
+			if tc.prune {
+				alive = false
+				require.NoError(t, bindings.prune(ctx, bound))
+			} else {
+				require.NoError(t, bindings.Release(ctx, tc.swarm, "api"))
+			}
+			assert.Equal(t, term.Labels, terminals["t1"].Labels)
+		})
+	}
+}
+
 // runningBindingTerminal models a local program in the foreground.
 func runningBindingTerminal(address string, pid int, program string) Terminal {
 	return Terminal{

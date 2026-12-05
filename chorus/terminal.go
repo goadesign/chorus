@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"regexp"
 
 	"github.com/goadesign/chorus/chorus/hcdriver"
 )
@@ -16,6 +17,11 @@ type terminalContextKey struct{}
 
 // TerminalHeader identifies the claiming terminal on a loopback HTTP request.
 const TerminalHeader = "Chorus-Terminal"
+
+// localTerminalAddress matches the IDs Herdr puts in HC_TERMINAL_ID. Its
+// address encoder maps a positive uint32 to t, a digit from 1 to 9, and up
+// to six digits from its 30-symbol alphabet.
+var localTerminalAddress = regexp.MustCompile(`^t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}$`)
 
 // WithTerminalBindings enables Herdr label management on the running daemon.
 // Services without a driver leave terminal labels under their current owner.
@@ -30,7 +36,7 @@ func WithTerminalBindings(bindings *hcdriver.Bindings) Option {
 func terminalRequest(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		values := req.Header.Values(TerminalHeader)
-		if len(values) == 1 && values[0] != "" {
+		if len(values) == 1 && localTerminalAddress.MatchString(values[0]) {
 			peer, _, err := net.SplitHostPort(req.RemoteAddr)
 			if err == nil && net.ParseIP(peer).IsLoopback() {
 				req = req.WithContext(context.WithValue(req.Context(), terminalContextKey{}, values[0]))

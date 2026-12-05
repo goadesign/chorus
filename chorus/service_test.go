@@ -109,6 +109,8 @@ type (
 	// the Herdr terminal it runs inside.
 	claimedTerminalTransport struct {
 		http.RoundTripper
+		// address is the terminal reported by the simulated client.
+		address string
 	}
 
 	// unavailableTerminalLabels supplies errors at the daemon's Herdr boundary.
@@ -1411,7 +1413,7 @@ func TestTerminalOutageDoesNotStopChorus(t *testing.T) {
 	bindings := hcdriver.NewBindings(unavailableTerminalLabels{}, "zsh", func(int) bool { return true })
 	c := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
 	client := c.replicas[0].httpServer.Client()
-	client.Transport = claimedTerminalTransport{client.Transport}
+	client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: "t9"}
 	const swarm = "unavailable-terminal"
 	worker := c.newAgent(0, swarm, "worker")
 	guide := c.newAgent(0, swarm, "guide")
@@ -1854,7 +1856,7 @@ func (a *emulatedAgent) send(to, text string, replyTo int) parsedSendResult {
 // RoundTrip adds a local terminal claim without mutating the caller's request.
 func (t claimedTerminalTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	claimed := req.Clone(req.Context())
-	claimed.Header.Set(chorus.TerminalHeader, "test-terminal")
+	claimed.Header.Set(chorus.TerminalHeader, t.address)
 	return t.RoundTripper.RoundTrip(claimed)
 }
 
