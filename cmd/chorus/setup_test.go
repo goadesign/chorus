@@ -333,16 +333,17 @@ func TestRunSetupInstallsHerdrOnlyGlobally(t *testing.T) {
 }
 
 // TestMergeCodexConfigFile verifies that registering Chorus in a Codex
-// config.toml changes only mcp_servers.chorus.url: comments, other servers,
-// quoted and dotted key spellings, and multi-line values are left as they
-// were, and entries it cannot edit in place are refused without writing.
+// config.toml updates the URL and installs the stock terminal header while
+// keeping existing headers, comments, key spellings, and other servers.
 func TestMergeCodexConfigFile(t *testing.T) {
 	const url = "http://localhost:9440/mcp"
+	const header = "\n[mcp_servers.chorus.env_http_headers]\nChorus-Terminal = \"HC_TERMINAL_ID\"\n"
 	cases := []struct {
-		name    string
-		before  string
-		want    string
-		wantErr string
+		name      string
+		before    string
+		want      string
+		wantErr   string
+		customEnv bool
 	}{
 		{name: "missing file", want: "[mcp_servers.chorus]\nurl = \"" + url + "\"\n"},
 		{
@@ -380,6 +381,12 @@ func TestMergeCodexConfigFile(t *testing.T) {
 			before: "[mcp_servers.chorus.http_headers]\nX-Example = \"1\"\n",
 			want:   "[mcp_servers.chorus.http_headers]\nX-Example = \"1\"\n\n[mcp_servers.chorus]\nurl = \"" + url + "\"\n",
 		},
+		{
+			name:      "existing environment headers",
+			before:    "[mcp_servers.chorus]\nurl = \"http://old/mcp\"\nenv_http_headers = { Other = \"OTHER\" }\n",
+			want:      "[mcp_servers.chorus]\nurl = \"" + url + "\"\nenv_http_headers = { Other = \"OTHER\" }\n",
+			customEnv: true,
+		},
 		{name: "duplicate url", before: "[mcp_servers.chorus]\nurl = \"a\"\nurl = \"b\"\n", wantErr: "not valid TOML"},
 		{name: "duplicate table", before: "[mcp_servers.chorus]\nurl = \"a\"\n[mcp_servers.chorus]\nenabled = true\n", wantErr: "not valid TOML"},
 		{name: "conflicting types", before: "mcp_servers = 1\n[mcp_servers.chorus]\nurl = \"a\"\n", wantErr: "not valid TOML"},
@@ -408,7 +415,11 @@ func TestMergeCodexConfigFile(t *testing.T) {
 			require.NoError(t, err)
 			raw, err := os.ReadFile(path)
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, string(raw))
+			want := tc.want
+			if !tc.customEnv {
+				want += header
+			}
+			assert.Equal(t, want, string(raw))
 
 			var doc struct {
 				MCPServers map[string]struct {
@@ -548,13 +559,103 @@ func TestSetupRegistersClaudeCode(t *testing.T) {
 				assert.Contains(t, updated, skill)
 				raw, err := os.ReadFile(config)
 				require.NoError(t, err)
-				assert.JSONEq(t, `{"mcpServers":{"chorus":{"type":"http","url":"`+url+`"}}}`, string(raw))
+				assert.JSONEq(t, `{"mcpServers":{"chorus":{"type":"http","url":"`+url+`","headers":{"Chorus-Terminal":"${HC_TERMINAL_ID:-}"}}}}`, string(raw))
 				assert.FileExists(t, skill)
 			}
 			if tc.customDir {
 				assert.NoFileExists(t, filepath.Join(home, ".claude.json"))
 				assert.NoDirExists(t, filepath.Join(home, ".claude"))
 			}
+		})
+	}
+}
+
+// TestSetupAddsTerminalHeadersToExistingCLIEntries verifies an existing
+// install on the same address can receive terminal claims after setup, and a
+// second setup leaves the config bytes identical.
+func TestSetupAddsTerminalHeadersToExistingCLIEntries(t *testing.T) {
+	const endpoint = "http://localhost:9440/mcp"
+	root := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("COPILOT_HOME", "")
+
+	claudeConfig := filepath.Join(root, ".claude.json")
+	geminiConfig := filepath.Join(root, ".gemini", "settings.json")
+	codexConfig := filepath.Join(root, ".codex", "config.toml")
+	for path, content := range map[string]string{
+		claudeConfig: `{"mcpServers":{"chorus":{"type":"http","url":"` + endpoint + `"}}}`,
+		geminiConfig: `{"mcpServers":{"chorus":{"httpUrl":"` + endpoint + `"}}}`,
+		codexConfig:  "[mcp_servers.chorus]\nurl = \"" + endpoint + "\"\nstartup_timeout_sec = 15\n",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	}
+
+	_, err := setupMCPConfigs("", root, endpoint, true)
+	require.NoError(t, err)
+	claudeRaw := mustReadFile(t, claudeConfig)
+	geminiRaw := mustReadFile(t, geminiConfig)
+	codexRaw := mustReadFile(t, codexConfig)
+	assert.JSONEq(t, `{"mcpServers":{"chorus":{"type":"http","url":"`+endpoint+`","headers":{"Chorus-Terminal":"${HC_TERMINAL_ID:-}"}}}}`, string(claudeRaw))
+	assert.JSONEq(t, `{"mcpServers":{"chorus":{"httpUrl":"`+endpoint+`","headers":{"Chorus-Terminal":"${HC_TERMINAL_ID}"}}}}`, string(geminiRaw))
+	var config map[string]any
+	require.NoError(t, toml.Unmarshal([]byte(codexRaw), &config))
+	servers := config["mcp_servers"].(map[string]any)
+	entry := servers["chorus"].(map[string]any)
+	assert.Equal(t, map[string]any{"Chorus-Terminal": "HC_TERMINAL_ID"}, entry["env_http_headers"])
+	assert.EqualValues(t, 15, entry["startup_timeout_sec"])
+
+	_, err = setupMCPConfigs("", root, endpoint, true)
+	require.NoError(t, err)
+	assert.Equal(t, claudeRaw, mustReadFile(t, claudeConfig))
+	assert.Equal(t, geminiRaw, mustReadFile(t, geminiConfig))
+	assert.Equal(t, codexRaw, mustReadFile(t, codexConfig))
+}
+
+// TestSetupOmitsTerminalHeaderOnRemoteEndpoints checks fresh remote entries
+// and moves from loopback. A user-supplied Codex header table belongs to the
+// user on either endpoint.
+func TestSetupOmitsTerminalHeaderOnRemoteEndpoints(t *testing.T) {
+	const local = "http://localhost:9440/mcp"
+	const remote = "http://192.0.2.5:9440/mcp"
+	for _, tc := range []struct {
+		name   string
+		move   bool
+		custom bool
+	}{
+		{name: "fresh remote registration"},
+		{name: "move from loopback", move: true},
+		{name: "move keeps a custom Codex table", move: true, custom: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			t.Setenv("COPILOT_HOME", "")
+			for _, dir := range []string{".claude", ".codex", ".gemini/skills"} {
+				require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o755))
+			}
+			codexPath := filepath.Join(root, ".codex", "config.toml")
+			geminiPath := filepath.Join(root, ".gemini", "settings.json")
+			claudePath := filepath.Join(root, ".claude.json")
+			if tc.move {
+				_, err := setupMCPConfigs("", root, local, true)
+				require.NoError(t, err)
+				assert.Contains(t, string(mustReadFile(t, codexPath)), `Chorus-Terminal = "HC_TERMINAL_ID"`)
+				if tc.custom {
+					existing := append(mustReadFile(t, codexPath), "Custom = \"CUSTOM_HEADER\"\n"...)
+					require.NoError(t, os.WriteFile(codexPath, existing, 0o600))
+				}
+			}
+
+			_, err := setupMCPConfigs("", root, remote, true)
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"mcpServers":{"chorus":{"type":"http","url":"`+remote+`"}}}`, string(mustReadFile(t, claudePath)))
+			assert.JSONEq(t, `{"mcpServers":{"chorus":{"httpUrl":"`+remote+`"}}}`, string(mustReadFile(t, geminiPath)))
+			want := "[mcp_servers.chorus]\nurl = \"" + remote + "\"\n"
+			if tc.custom {
+				want += "\n[mcp_servers.chorus.env_http_headers]\nChorus-Terminal = \"HC_TERMINAL_ID\"\nCustom = \"CUSTOM_HEADER\"\n"
+			}
+			assert.Equal(t, want, string(mustReadFile(t, codexPath)))
 		})
 	}
 }
@@ -605,7 +706,7 @@ func TestSetupRegistersAdditionalAgents(t *testing.T) {
 	assert.Contains(t, updated, geminiSkill)
 	rawGemini, err := os.ReadFile(geminiCfg)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"mcpServers":{"chorus":{"httpUrl":"`+url+`"}}}`, string(rawGemini))
+	assert.JSONEq(t, `{"mcpServers":{"chorus":{"httpUrl":"`+url+`","headers":{"Chorus-Terminal":"${HC_TERMINAL_ID}"}}}}`, string(rawGemini))
 	assert.FileExists(t, geminiSkill)
 
 	// Windsurf must receive "serverUrl" while keeping existing servers.
@@ -672,7 +773,7 @@ func TestSetupRegistersAdditionalAgents(t *testing.T) {
 	assert.Contains(t, projUpdated, filepath.Join(proj, ".vscode", "mcp.json"))
 	rawProjGemini, err := os.ReadFile(filepath.Join(proj, ".gemini", "settings.json"))
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"mcpServers":{"chorus":{"httpUrl":"`+url+`"}}}`, string(rawProjGemini))
+	assert.JSONEq(t, `{"mcpServers":{"chorus":{"httpUrl":"`+url+`","headers":{"Chorus-Terminal":"${HC_TERMINAL_ID}"}}}}`, string(rawProjGemini))
 	rawProjVSCode, err := os.ReadFile(filepath.Join(proj, ".vscode", "mcp.json"))
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"servers":{"chorus":{"type":"http","url":"`+url+`"}}}`, string(rawProjVSCode))

@@ -16,10 +16,13 @@ type terminalClaimTransport struct {
 	next http.RoundTripper
 }
 
+// terminalIDEnv is set by Herdr to the address of the program's terminal.
+const terminalIDEnv = "HC_TERMINAL_ID"
+
 // RoundTrip forwards the request with this program's Herdr terminal address
 // when the server is local and the program runs in a Herdr terminal.
 func (t terminalClaimTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if address := os.Getenv("HC_TERMINAL_ID"); address != "" && chorus.IsLoopbackHost(req.URL.Host) {
+	if address := os.Getenv(terminalIDEnv); address != "" && chorus.IsLoopbackHost(req.URL.Host) {
 		req = req.Clone(req.Context())
 		req.Header.Set(chorus.TerminalHeader, address)
 	}
