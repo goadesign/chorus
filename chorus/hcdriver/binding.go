@@ -19,6 +19,11 @@ type (
 		SetLabels(ctx context.Context, address string, labels map[string]string) error
 	}
 
+	// TerminalPresenceCheck verifies a swarm and handle at the time Chorus is
+	// deciding whether to refresh its saved registration. Checks within one
+	// driver pass or departure sweep share a single Herdr observation.
+	TerminalPresenceCheck func(ctx context.Context, swarm, handle string) (bool, error)
+
 	// Bindings serializes Chorus label changes. Herdr holds the only records of
 	// which terminal and process are assigned to a participant.
 	Bindings struct {
@@ -28,6 +33,8 @@ type (
 		shell string
 		// processAlive checks local process IDs reported by Herdr.
 		processAlive func(int) bool
+		// processIdentity identifies one lifetime of a local process for recovery.
+		processIdentity func(int) string
 		// changing serializes decisions so claims and cleanup cannot interleave.
 		changing chan struct{}
 		// changeTimeout bounds a caller's wait for the guard and the Herdr calls.
@@ -39,6 +46,8 @@ const (
 	swarmLabel  = "chorus.swarm"
 	handleLabel = "chorus.handle"
 	boundLabel  = "chorus.bound"
+	// processIdentityLabel ties the bound PID to its original process.
+	processIdentityLabel = "chorus.process-start"
 	// borrowedSwarmSuffix follows the process ID when Chorus uses a swarm
 	// label supplied by the launcher and must keep it after the agent leaves.
 	borrowedSwarmSuffix = ":existing-swarm"
@@ -52,14 +61,18 @@ const (
 var ErrHandleBound = errors.New("handle in use")
 
 // NewBindings creates the label owner for one running Chorus daemon. The
-// process check refers to PIDs on the Herdr core's local machine.
-func NewBindings(hc LabelClient, shell string, processAlive func(int) bool) *Bindings {
+// process checks refer to PIDs on the Herdr core's local machine. Identity
+// returns an empty string when the system cannot verify a process lifetime.
+func NewBindings(
+	hc LabelClient, shell string, processAlive func(int) bool, processIdentity func(int) string,
+) *Bindings {
 	return &Bindings{
-		hc:            hc,
-		shell:         shellName(shell),
-		processAlive:  processAlive,
-		changing:      make(chan struct{}, 1),
-		changeTimeout: labelChangeTimeout,
+		hc:              hc,
+		shell:           shellName(shell),
+		processAlive:    processAlive,
+		processIdentity: processIdentity,
+		changing:        make(chan struct{}, 1),
+		changeTimeout:   labelChangeTimeout,
 	}
 }
 
@@ -83,6 +96,14 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 		return err
 	}
 	if labelsMatch(term, swarm, handle) && b.running(term) {
+		// A matching request can establish the missing identity of a PID-only
+		// binding. A child in the foreground cannot attest to its parent.
+		if pid := boundPID(term); pid > 0 && boundProcessIdentity(term) == "" &&
+			term.Foreground != nil && term.Foreground.PID == pid {
+			if identity := b.processLabel(pid); identity != "" {
+				return b.hc.SetLabels(ctx, address, map[string]string{processIdentityLabel: identity})
+			}
+		}
 		return nil
 	}
 	bound := term.Labels[boundLabel]
@@ -114,8 +135,9 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 		return nil
 	}
 	labels := map[string]string{
-		handleLabel: handle,
-		boundLabel:  strconv.Itoa(term.Foreground.PID),
+		handleLabel:          handle,
+		boundLabel:           strconv.Itoa(term.Foreground.PID),
+		processIdentityLabel: b.processLabel(term.Foreground.PID),
 	}
 	if keepSwarm {
 		labels[boundLabel] += borrowedSwarmSuffix
@@ -171,6 +193,63 @@ func (b *Bindings) Release(ctx context.Context, swarm, handle string) error {
 	return nil
 }
 
+// ManagedTerminalCheck returns the check used for one sweep or driver pass.
+// Its first call reads Herdr's labels. Each call checks that exactly one
+// matching pane was live and that the original process still owns its PID.
+// A failed read is returned once so the pass can report it and continue.
+func (b *Bindings) ManagedTerminalCheck() TerminalPresenceCheck {
+	var observed bool
+	var check func(string, string) bool
+	return func(ctx context.Context, swarm, handle string) (bool, error) {
+		if !observed {
+			observed = true
+			var err error
+			check, err = b.observeManagedTerminals(ctx)
+			if err != nil {
+				return false, err
+			}
+		}
+		return check != nil && check(swarm, handle), nil
+	}
+}
+
+// observeManagedTerminals bounds the shared Herdr read. Each match is checked
+// against the OS again when a caller is ready to refresh its registration.
+func (b *Bindings) observeManagedTerminals(ctx context.Context) (func(swarm, handle string) bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, b.changeTimeout)
+	defer cancel()
+	release, err := b.beginChange(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	terminals, err := b.hc.Terminals(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	type process struct {
+		pid      int
+		identity string
+	}
+	byHandle := make(map[[2]string]process)
+	for _, term := range terminals {
+		swarm, handle := term.Labels[swarmLabel], term.Labels[handleLabel]
+		if !swarmName.MatchString(swarm) || !handleName.MatchString(handle) || !b.running(term) {
+			continue
+		}
+		key := [2]string{swarm, handle}
+		if _, seen := byHandle[key]; seen {
+			byHandle[key] = process{}
+			continue
+		}
+		byHandle[key] = process{pid: boundPID(term), identity: boundProcessIdentity(term)}
+	}
+	return func(swarm, handle string) bool {
+		p := byHandle[[2]string{swarm, handle}]
+		return p.pid > 0 && p.identity != "" && b.processIdentity(p.pid) == p.identity
+	}, nil
+}
+
 // handleBoundError tells the caller which peer currently holds the handle.
 func handleBoundError(swarm, handle, peer string) error {
 	return fmt.Errorf(
@@ -204,10 +283,10 @@ func (b *Bindings) liveBinding(
 	return callerMatches, peer, nil
 }
 
-// prune removes labels for a process that ended. It checks Herdr again after
-// acquiring the label guard because an observation may predate a fresh bind.
+// prune removes labels for a program that ended, under the label guard. An
+// observation may predate a fresh bind, so it checks Herdr before writing.
 func (b *Bindings) prune(ctx context.Context, observed Terminal) error {
-	if strings.Contains(observed.Address, "/") || observed.Labels[boundLabel] == "" || b.running(observed) {
+	if !b.canPrune(observed) {
 		return nil
 	}
 	release, err := b.beginChange(ctx)
@@ -220,7 +299,7 @@ func (b *Bindings) prune(ctx context.Context, observed Terminal) error {
 		return err
 	}
 	if term.Labels[boundLabel] == observed.Labels[boundLabel] &&
-		labelsMatch(term, observed.Labels[swarmLabel], observed.Labels[handleLabel]) && !b.running(term) {
+		labelsMatch(term, observed.Labels[swarmLabel], observed.Labels[handleLabel]) && b.canPrune(term) {
 		return b.clear(ctx, term)
 	}
 	return nil
@@ -236,9 +315,28 @@ func (b *Bindings) running(term Terminal) bool {
 	if bound == "" {
 		return true
 	}
-	pidText, _ := strings.CutSuffix(bound, borrowedSwarmSuffix)
-	pid, err := strconv.Atoi(pidText)
-	return err == nil && pid > 0 && b.processAlive(pid)
+	pid := boundPID(term)
+	if pid <= 0 {
+		return false
+	}
+	if identity := boundProcessIdentity(term); identity != "" {
+		if current := b.processIdentity(pid); current != "" {
+			return current == identity
+		}
+	}
+	// An unavailable identity cannot prove recovery or invalidate a live PID.
+	return b.processAlive(pid)
+}
+
+// canPrune identifies Chorus-owned labels eligible for the existing cleanup
+// when a program ends. A mismatched identity gives no presence to the old
+// process, but the next claim can replace its label while the new PID is live.
+func (b *Bindings) canPrune(term Terminal) bool {
+	if term.Labels[boundLabel] == "" || strings.Contains(term.Address, "/") {
+		return false
+	}
+	pid := boundPID(term)
+	return term.PID == nil || !roleRunning(term, b.shell) || pid <= 0 || !b.processAlive(pid)
 }
 
 // canBind refuses an idle terminal and a manually invoked Chorus watcher.
@@ -262,13 +360,43 @@ func (b *Bindings) beginChange(ctx context.Context) (func(), error) {
 // clear removes only the labels managed by this service.
 func (b *Bindings) clear(ctx context.Context, term Terminal) error {
 	labels := map[string]string{
-		handleLabel: "",
-		boundLabel:  "",
+		handleLabel:          "",
+		boundLabel:           "",
+		processIdentityLabel: "",
 	}
 	if !strings.HasSuffix(term.Labels[boundLabel], borrowedSwarmSuffix) {
 		labels[swarmLabel] = ""
 	}
 	return b.hc.SetLabels(ctx, term.Address, labels)
+}
+
+// boundPID returns a positive PID for a Chorus-owned label and zero otherwise.
+func boundPID(term Terminal) int {
+	value, _ := strings.CutSuffix(term.Labels[boundLabel], borrowedSwarmSuffix)
+	pid, err := strconv.Atoi(value)
+	if err != nil || pid < 1 {
+		return 0
+	}
+	return pid
+}
+
+// processLabel identifies which bound PID the starting process belongs to.
+// Older servers may change the PID and leave this label alone on rollback.
+func (b *Bindings) processLabel(pid int) string {
+	identity := b.processIdentity(pid)
+	if identity == "" {
+		return ""
+	}
+	return strconv.Itoa(pid) + ":" + identity
+}
+
+// boundProcessIdentity reads only evidence that belongs to the bound PID.
+func boundProcessIdentity(term Terminal) string {
+	pid, identity, ok := strings.Cut(term.Labels[processIdentityLabel], ":")
+	if !ok || pid != strconv.Itoa(boundPID(term)) || pid == "0" {
+		return ""
+	}
+	return identity
 }
 
 // labelsMatch checks that a terminal's claims refer to this participant.

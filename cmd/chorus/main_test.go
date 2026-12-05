@@ -471,7 +471,7 @@ func TestRunWatch(t *testing.T) {
 		t.Fatalf("connectOrStartRedis: %v", err)
 	}
 
-	bindings := hcdriver.NewBindings(stalledTerminalLabels{}, "zsh", func(int) bool { return true })
+	bindings := hcdriver.NewBindings(stalledTerminalLabels{}, "zsh", func(int) bool { return true }, processIdentity)
 	svc, err := chorus.New(rdb, chorus.WithTerminalBindings(bindings))
 	if err != nil {
 		t.Fatalf("chorus.New: %v", err)

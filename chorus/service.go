@@ -387,8 +387,9 @@ func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genc
 }
 
 // CheckDepartures runs one departure check in every swarm this server has
-// open. In each it records the registrations that ran out since the last
-// check, tells the channels those members are subscribed to, finishes
+// open. In each it refreshes expired registrations that still have a verified
+// running terminal program. Otherwise it records the expiry and tells the
+// channels those members are subscribed to. It also finishes
 // announcements and leaves that an earlier failure left unfinished, and
 // forgets the handles that departed longer ago than the swarm TTL (the work of
 // swarmHandle.sweep).
@@ -402,6 +403,7 @@ func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genc
 // again from the stored state, so there is nothing for the caller to handle.
 func (s *Service) CheckDepartures(ctx context.Context) {
 	now := s.clock()
+	presence := s.managedTerminalCheck()
 	for _, sw := range s.openSwarms() {
 		expired, leaving, forgotten := sw.departuresDue(now)
 		if len(expired)+len(leaving)+len(forgotten) == 0 {
@@ -410,7 +412,7 @@ func (s *Service) CheckDepartures(ctx context.Context) {
 		spanCtx, span := s.tracer.Start(
 			ctx, "chorus.check_departures", trace.WithAttributes(attribute.String("chorus.swarm", sw.name)),
 		)
-		finishSpan(span, sw.settleDepartures(spanCtx, now, expired, leaving, forgotten))
+		finishSpan(span, sw.settleDepartures(spanCtx, now, expired, leaving, forgotten, presence))
 	}
 }
 
@@ -535,7 +537,7 @@ func (s *Service) swarmHasLiveAgent(ctx context.Context, name string, agents []s
 // checkAgentSwarmAvailable verifies that agent is not currently active in a
 // different swarm and returns the swarmHandle for swarmName.
 func (s *Service) checkAgentSwarmAvailable(ctx context.Context, agent, swarmName string) (*swarmHandle, error) {
-	boundSwarm, err := s.agentBinding(ctx, agent)
+	boundSwarm, err := agentBinding(ctx, s.rdb, agent)
 	if err != nil {
 		return nil, err
 	}
@@ -572,7 +574,7 @@ func (s *Service) recordAgentSwarm(ctx context.Context, agent, swarmName string)
 // resolveAgentSwarm returns the active swarmHandle in which agent is currently
 // registered, or an errInvalidCallerState error when agent is unknown or expired.
 func (s *Service) resolveAgentSwarm(ctx context.Context, agent string) (*swarmHandle, error) {
-	bound, err := s.agentBinding(ctx, agent)
+	bound, err := agentBinding(ctx, s.rdb, agent)
 	if err != nil {
 		return nil, err
 	}
@@ -584,7 +586,7 @@ func (s *Service) resolveAgentSwarm(ctx context.Context, agent string) (*swarmHa
 		if err := sw.state.Sync(ctx); err != nil {
 			return nil, fmt.Errorf("sync participant %q: %w", agent, err)
 		}
-		current, err := s.agentBinding(ctx, agent)
+		current, err := agentBinding(ctx, s.rdb, agent)
 		if err != nil {
 			return nil, err
 		}
@@ -619,8 +621,8 @@ func (s *Service) resolveAgentSwarm(ctx context.Context, agent string) (*swarmHa
 }
 
 // agentBinding reads the shared swarm index. An unbound handle is expected.
-func (s *Service) agentBinding(ctx context.Context, handle string) (string, error) {
-	bound, err := s.rdb.HGet(ctx, agentSwarmHashKey, handle).Result()
+func agentBinding(ctx context.Context, rdb *redis.Client, handle string) (string, error) {
+	bound, err := rdb.HGet(ctx, agentSwarmHashKey, handle).Result()
 	if err != nil && !errors.Is(err, redis.Nil) {
 		return "", fmt.Errorf("read swarm binding for %q: %w", handle, err)
 	}

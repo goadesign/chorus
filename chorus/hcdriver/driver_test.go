@@ -91,7 +91,7 @@ func TestSessionRefreshesPresentTerminal(t *testing.T) {
 	terminals := bindingTerminals{terminal.Address: terminal}
 	var alive atomic.Bool
 	alive.Store(true)
-	bindings := NewBindings(terminals, "zsh", func(pid int) bool { return pid == 100 && alive.Load() })
+	bindings := NewBindings(terminals, "zsh", func(pid int) bool { return pid == 100 && alive.Load() }, unverifiedProcessIdentity)
 	d := &driver{bus: bus, hc: hc, bindings: bindings, wakes: make(map[string]delivery)}
 	ticks := make(chan time.Time)
 	done := make(chan error, 1)
@@ -142,7 +142,7 @@ func TestTerminalUpdatesRemoveBindings(t *testing.T) {
 			term := trackedTerminal()
 			term.Labels[boundLabel] = "100"
 			terminals := bindingTerminals{term.Address: term}
-			bindings := NewBindings(terminals, "zsh", func(int) bool { return true })
+			bindings := NewBindings(terminals, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
 			bus := &testBus{touches: make(chan string, 1)}
 			d := &driver{bus: bus, bindings: bindings, wakes: map[string]delivery{term.Address: {owner: terminalIdentity(term)}}}
 			tracked := map[string]Terminal{term.Address: term}
@@ -156,6 +156,77 @@ func TestTerminalUpdatesRemoveBindings(t *testing.T) {
 			assert.Empty(t, bus.touches)
 		})
 	}
+}
+
+// TestDriverIgnoresStaleProcessIdentity preserves the ordinary heartbeat
+// after rollback and rejects a reused bound PID without querying Herdr.
+func TestDriverIgnoresStaleProcessIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		label       string
+		keepsLabels bool
+	}{
+		{name: "stale proof after rebinding by old server", label: "99:earlier-start", keepsLabels: true},
+		{name: "same PID was reused", label: "100:earlier-start"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			term := trackedTerminal()
+			term.Labels[boundLabel] = "100"
+			term.Labels[processIdentityLabel] = tc.label
+			terminals := &countingBindingReads{bindingTerminals: bindingTerminals{term.Address: term}}
+			bindings := NewBindings(terminals, "zsh", func(int) bool { return true }, func(int) string { return "current-start" })
+			bus := &testBus{touches: make(chan string, 1)}
+			d := &driver{bus: bus, bindings: bindings, wakes: make(map[string]delivery)}
+			tracked := make(map[string]Terminal)
+			d.applyUpdate(t.Context(), tracked, Update{Snapshot: true, Terminals: []Terminal{term}})
+			labels := terminals.bindingTerminals[term.Address].Labels
+			assert.Zero(t, terminals.gets, "mismatched proof does not trigger a Herdr lookup")
+			assert.Equal(t, term.Labels, labels, "neither invalid proof needs a Herdr label write")
+			if tc.keepsLabels {
+				assert.Len(t, bus.touches, 1, "a stale proof must not stop ordinary heartbeats")
+			} else {
+				assert.Empty(t, bus.touches)
+				assert.Empty(t, tracked)
+			}
+		})
+	}
+}
+
+// TestDriverSharesTerminalObservation ensures several expired registrations
+// in a pass use one Herdr list, even when that list fails.
+func TestDriverSharesTerminalObservation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	first := runningBindingTerminal("t1", 11, "agent")
+	first.Labels = map[string]string{swarmLabel: "work", handleLabel: "api", boundLabel: "11", processIdentityLabel: "11:start"}
+	second := runningBindingTerminal("t2", 22, "agent")
+	second.Labels = map[string]string{swarmLabel: "work", handleLabel: "docs", boundLabel: "22", processIdentityLabel: "22:start"}
+	legacy := runningBindingTerminal("t3", 33, "agent")
+	legacy.Labels = map[string]string{swarmLabel: "work", handleLabel: "legacy", boundLabel: "33"}
+	inventory := &unavailableBindingInventory{bindingTerminals: bindingTerminals{"t1": first, "t2": second, "t3": legacy}}
+	bindings := NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string { return "start" })
+	bus := &testBus{touches: make(chan string, 3), verify: true}
+	updates := make(chan Update, 1)
+	d := &driver{hc: &testHC{updates: updates}, bus: bus, managed: bus, bindings: bindings, wakes: make(map[string]delivery)}
+	ticks := make(chan time.Time, 1)
+	done := make(chan error, 1)
+	go func() { done <- d.runSession(ctx, ticks) }()
+	updates <- Update{Snapshot: true, Terminals: []Terminal{first, second, legacy}}
+	for pass := int32(1); pass <= 2; pass++ {
+		for range 3 {
+			select {
+			case <-bus.touches:
+			case <-ctx.Done():
+				t.Fatal("driver did not finish its observations")
+			}
+		}
+		assert.Equal(t, pass, inventory.lists.Load())
+		if pass == 1 {
+			ticks <- time.Now()
+		}
+	}
+	cancel()
+	assert.ErrorIs(t, <-done, context.Canceled)
 }
 
 // TestDraftWaitDoesNotBlockOtherTerminals holds one send open like a draft in
@@ -393,15 +464,47 @@ func (hc *testHC) Send(ctx context.Context, address, guard, text string) error {
 type testBus struct {
 	sequences map[string]int
 	touches   chan string
+	// verify models a saved registration that has expired before the touch.
+	verify bool
 }
 
 func (b *testBus) TouchAgent(ctx context.Context, swarm, handle string) error {
+	return b.TouchManagedAgent(ctx, swarm, handle, nil)
+}
+
+func (b *testBus) TouchManagedAgent(ctx context.Context, swarm, handle string, check TerminalPresenceCheck) error {
+	var err error
+	if b.verify && check != nil {
+		_, err = check(ctx, swarm, handle)
+	}
 	select {
 	case b.touches <- swarm + "/" + handle:
-		return nil
+		return err
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// unavailableBindingInventory counts requests for a Herdr list that fails.
+type unavailableBindingInventory struct {
+	bindingTerminals
+	lists atomic.Int32
+}
+
+// countingBindingReads observes cleanup lookups, independent of label writes.
+type countingBindingReads struct {
+	bindingTerminals
+	gets int
+}
+
+func (i *countingBindingReads) Terminal(ctx context.Context, address string) (Terminal, bool, error) {
+	i.gets++
+	return i.bindingTerminals.Terminal(ctx, address)
+}
+
+func (i *unavailableBindingInventory) Terminals(context.Context, bool) ([]Terminal, error) {
+	i.lists.Add(1)
+	return nil, errors.New("Herdr temporarily unavailable")
 }
 
 func (b *testBus) AgentWakeSequences(context.Context, string, string) (map[string]int, error) {

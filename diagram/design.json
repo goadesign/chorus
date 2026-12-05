@@ -55,15 +55,6 @@
                         "url": "https://github.com/goadesign/chorus",
                         "relationships": [
                             {
-                                "id": "17tv2b5",
-                                "description": "Labels terminals for Chorus, observes their status, and wakes idle agents",
-                                "tags": "Relationship,Asynchronous",
-                                "sourceId": "1fnj5rf",
-                                "destinationId": "19xsv31",
-                                "technology": "Local hc connect",
-                                "interactionStyle": "Asynchronous"
-                            },
-                            {
                                 "id": "1yvdce7",
                                 "description": "Appends messages and snapshots unread deltas when head \u003e watermark",
                                 "tags": "Relationship",
@@ -71,6 +62,15 @@
                                 "destinationId": "17lwoy0",
                                 "technology": "Redis XADD / XRANGE",
                                 "interactionStyle": "Synchronous"
+                            },
+                            {
+                                "id": "46ork6",
+                                "description": "Labels terminals, verifies running agents across restarts, and wakes idle agents",
+                                "tags": "Relationship,Asynchronous",
+                                "sourceId": "1fnj5rf",
+                                "destinationId": "19xsv31",
+                                "technology": "Local hc connect",
+                                "interactionStyle": "Asynchronous"
                             },
                             {
                                 "id": "dhkgsd",
@@ -193,10 +193,6 @@
                 ],
                 "relationships": [
                     {
-                        "id": "17tv2b5",
-                        "description": "Labels terminals for Chorus, observes their status, and wakes idle agents"
-                    },
-                    {
                         "id": "1x48xvb",
                         "description": "Calls who, join, leave, send, and read; receives piggybacked unread deltas"
                     },
@@ -207,6 +203,10 @@
                     {
                         "id": "40ghaq",
                         "description": "Reads swarm activity and posts messages"
+                    },
+                    {
+                        "id": "46ork6",
+                        "description": "Labels terminals, verifies running agents across restarts, and wakes idle agents"
                     },
                     {
                         "id": "6v0hql",

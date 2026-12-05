@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/goadesign/chorus/chorus/hcdriver"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel/trace"
 	"goa.design/pulse/rmap"
@@ -387,35 +388,46 @@ func (s *swarmHandle) hasActiveWatch(agent string) bool {
 // touchAgent refreshes an existing presence record. A compare-and-set keeps
 // an older replica from restoring a registration removed during a tool call.
 func (s *swarmHandle) touchAgent(ctx context.Context, agent string, now time.Time, forceSync bool) error {
-	key := agentMapKey(agent)
-	raw, _ := s.state.Get(key)
+	raw, _ := s.state.Get(agentMapKey(agent))
 	rec, valid := parseAgentRecord(raw)
 	if !valid || rec.Gone != "" {
 		return fmt.Errorf("%w: %q has no presence in swarm %q", errInvalidCallerState, agent, s.name)
 	}
 	if now.Unix()-rec.LastSeenUnix >= int64(s.presenceInterval().Seconds()) {
 		rec.LastSeenUnix = now.Unix()
-		encoded, err := encodeAgentRecord(rec)
+		exists, _, err := s.updatePresence(ctx, agent, raw, rec)
 		if err != nil {
 			return err
 		}
-		_, exists, updated, err := s.state.TestAndSetEx(ctx, key, raw, encoded)
-		if err != nil {
-			return fmt.Errorf("update agent %q presence: %w", agent, err)
-		}
 		if !exists {
 			return fmt.Errorf("%w: %q left swarm %q", errInvalidCallerState, agent, s.name)
-		}
-		if updated {
-			if err := s.rdb.Expire(ctx, agentSwarmHashKey, s.swarmTTL).Err(); err != nil {
-				return fmt.Errorf("refresh participant bindings: %w", err)
-			}
 		}
 	}
 	if forceSync {
 		return s.state.Sync(ctx)
 	}
 	return nil
+}
+
+// updatePresence replaces the saved agent record only while it still matches
+// before and keeps the shared swarm binding alive when the update succeeds.
+func (s *swarmHandle) updatePresence(
+	ctx context.Context, agent, before string, rec agentRecord,
+) (exists, updated bool, err error) {
+	encoded, err := encodeAgentRecord(rec)
+	if err != nil {
+		return false, false, err
+	}
+	_, exists, updated, err = s.state.TestAndSetEx(ctx, agentMapKey(agent), before, encoded)
+	if err != nil {
+		return false, false, fmt.Errorf("update agent %q presence: %w", agent, err)
+	}
+	if updated {
+		if err := s.rdb.Expire(ctx, agentSwarmHashKey, s.swarmTTL).Err(); err != nil {
+			return exists, updated, fmt.Errorf("refresh participant bindings: %w", err)
+		}
+	}
+	return exists, updated, nil
 }
 
 // registerPresence makes a declared participant visible to other callers.
@@ -698,8 +710,8 @@ func (s *swarmHandle) channelSubscriptions(snap map[string]string, now time.Time
 
 // sweep brings the stored records in line with who is still registered. A
 // handle whose registration ran out (no call and no blocking read for longer
-// than the online window) is recorded as expired, and each channel it is
-// subscribed to is told so with a departure line; its role, model,
+// than the online window) can stay registered if its original terminal program
+// still runs. Otherwise each subscribed channel is told of its expiry; its role, model,
 // subscriptions and read positions stay, so the swarm can still say when it was
 // last seen and it can return where it stopped. A leave that stopped partway is
 // finished. A departed handle last seen longer ago than the swarm TTL is
@@ -707,21 +719,22 @@ func (s *swarmHandle) channelSubscriptions(snap map[string]string, now time.Time
 // and Service.CheckDepartures does the same work for every open swarm. Each
 // handle is settled on its own; sweep returns the joined errors of the handles
 // it could not settle.
-func (s *swarmHandle) sweep(ctx context.Context, now time.Time) error {
+func (s *swarmHandle) sweep(ctx context.Context, now time.Time, presence hcdriver.TerminalPresenceCheck) error {
 	expired, leaving, forgotten := s.departuresDue(now)
-	return s.settleDepartures(ctx, now, expired, leaving, forgotten)
+	return s.settleDepartures(ctx, now, expired, leaving, forgotten, presence)
 }
 
-// settleDepartures records the expiry of each handle in expired, finishes each
+// settleDepartures refreshes verified terminals or records expiry, finishes each
 // leave in leaving and forgets each handle in forgotten, the three lists
 // departuresDue returns. Every entry is judged again under the handle's
 // registration lease, so a list that is no longer current does no harm.
 func (s *swarmHandle) settleDepartures(
 	ctx context.Context, now time.Time, expired []string, leaving []pendingLeave, forgotten []string,
+	presence hcdriver.TerminalPresenceCheck,
 ) error {
 	var errs []error
 	for _, handle := range expired {
-		errs = append(errs, s.expire(ctx, handle, now))
+		errs = append(errs, s.expire(ctx, handle, now, presence))
 	}
 	for _, l := range leaving {
 		errs = append(errs, s.resumeLeave(ctx, l.handle, l.channel, now))
@@ -776,8 +789,8 @@ func (s *swarmHandle) departuresDue(
 	return expired, leaving, forgotten
 }
 
-// expire records that handle's registration ran out and tells each channel the
-// handle is subscribed to. It holds the handle's registration lease, the one
+// expire refreshes a verified terminal or records that handle's registration
+// ran out and tells its channels. It holds the handle's registration lease, the one
 // join and who hold while they register, so it never marks a handle that is
 // registering at the same moment.
 //
@@ -792,7 +805,9 @@ func (s *swarmHandle) departuresDue(
 // on any server resumes here; appendDeparture then finds the lines already
 // written and adds no second one. People and local services get no line: they
 // read on the dashboard and are registered only while they post.
-func (s *swarmHandle) expire(ctx context.Context, handle string, now time.Time) error {
+func (s *swarmHandle) expire(
+	ctx context.Context, handle string, now time.Time, presence hcdriver.TerminalPresenceCheck,
+) error {
 	ctx, release, err := acquireHandleLease(ctx, s.rdb, handle)
 	if err != nil {
 		return err
@@ -810,6 +825,9 @@ func (s *swarmHandle) expire(ctx context.Context, handle string, now time.Time) 
 	case rec.Gone == "":
 		if _, live := parseLiveAgentRecord(now, s.onlineWindow, raw, s.hasActiveWatch(handle)); live {
 			return nil
+		}
+		if handled, err := s.preserveManagedPresence(ctx, handle, raw, rec, now, presence); err != nil || handled {
+			return err
 		}
 		model, _ := s.state.Get(modelMapKey(handle))
 		rec.Gone, rec.Untold = goneExpired, !isHTTPParticipant(model)

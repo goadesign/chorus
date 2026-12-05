@@ -79,7 +79,7 @@ func TestTerminalFailuresAreTraced(t *testing.T) {
 	}
 	svc := &Service{
 		tracer:           tracer,
-		terminalBindings: hcdriver.NewBindings(failedTerminalClient{err: outage}, "zsh", func(int) bool { return true }),
+		terminalBindings: hcdriver.NewBindings(failedTerminalClient{err: outage}, "zsh", func(int) bool { return true }, func(int) string { return "" }),
 	}
 	ctx := context.WithValue(t.Context(), terminalContextKey{}, "t1")
 	require.NoError(t, svc.bindTerminal(ctx, "work", "api"))

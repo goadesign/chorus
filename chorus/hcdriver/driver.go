@@ -35,6 +35,12 @@ type (
 		WatchSwarm(ctx context.Context, swarm string, changed func()) error
 	}
 
+	// managedChorus adds recovery for a bus that accepts the driver's process
+	// checks. Existing implementations still support ordinary refreshes.
+	managedChorus interface {
+		TouchManagedAgent(ctx context.Context, swarm, handle string, check TerminalPresenceCheck) error
+	}
+
 	// Terminal holds the hc terminal facts that affect presence and wake-ups.
 	Terminal struct {
 		// Address is the stable name hc accepts for a send.
@@ -79,6 +85,8 @@ type (
 	driver struct {
 		hc  HCClient
 		bus Chorus
+		// managed provides recovery when the supplied bus implements it.
+		managed managedChorus
 		// bindings removes labels that the daemon assigned to exited programs.
 		bindings *Bindings
 		// shell is the login executable used in the idle foreground check.
@@ -161,6 +169,7 @@ var (
 // before closing bus.
 func Run(ctx context.Context, hc HCClient, bus Chorus, bindings *Bindings, onlineWindow time.Duration) {
 	d := &driver{hc: hc, bus: bus, bindings: bindings, wakes: make(map[string]delivery)}
+	d.managed, _ = bus.(managedChorus)
 	ticker := time.NewTicker(min(presenceInterval, max(time.Second, onlineWindow/2)))
 	defer ticker.Stop()
 	for ctx.Err() == nil {
@@ -235,6 +244,7 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 		case <-retrySignal:
 			retrySignal = nil
 		case <-presence:
+			check := d.managedTerminalCheck()
 			for address, term := range terminals {
 				if !d.tracked(term) {
 					d.prune(ctx, term)
@@ -246,7 +256,7 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 					}
 					continue
 				}
-				d.touch(ctx, term)
+				d.touch(ctx, term, check)
 			}
 			d.watchSwarms(ctx, &workers, terminals, swarms, changed)
 		case <-changed:
@@ -286,6 +296,7 @@ func (d *driver) applyUpdate(ctx context.Context, terminals map[string]Terminal,
 	if update.Snapshot {
 		clear(terminals)
 	}
+	check := d.managedTerminalCheck()
 	for _, term := range update.Terminals {
 		if !d.tracked(term) {
 			d.prune(ctx, term)
@@ -300,7 +311,7 @@ func (d *driver) applyUpdate(ctx context.Context, terminals map[string]Terminal,
 			delete(d.wakes, term.Address)
 		}
 		if !existed || terminalIdentity(old) != owner {
-			d.touch(ctx, term)
+			d.touch(ctx, term, check)
 		}
 	}
 	if update.Snapshot {
@@ -353,12 +364,27 @@ func (d *driver) watchSwarm(ctx context.Context, swarm string, changed chan<- st
 	}
 }
 
-// touch refreshes the agent profile if it has already joined this swarm.
-func (d *driver) touch(ctx context.Context, term Terminal) {
+// touch refreshes an existing profile. A launcher label or a PID alone
+// supports ordinary heartbeats, but cannot ask Chorus to verify recovery.
+func (d *driver) touch(ctx context.Context, term Terminal, check TerminalPresenceCheck) {
 	ctx, cancel := context.WithTimeout(ctx, activityTimeout)
 	defer cancel()
-	err := d.bus.TouchAgent(ctx, term.Labels["chorus.swarm"], term.Labels["chorus.handle"])
+	swarm, handle := term.Labels[swarmLabel], term.Labels[handleLabel]
+	var err error
+	if d.managed != nil && check != nil && boundProcessIdentity(term) != "" {
+		err = d.managed.TouchManagedAgent(ctx, swarm, handle, check)
+	} else {
+		err = d.bus.TouchAgent(ctx, swarm, handle)
+	}
 	recordFailure(ctx, "touch_agent", err)
+}
+
+// managedTerminalCheck starts an observation shared by a whole driver pass.
+func (d *driver) managedTerminalCheck() TerminalPresenceCheck {
+	if d.bindings == nil {
+		return nil
+	}
+	return d.bindings.ManagedTerminalCheck()
 }
 
 // planWake tracks drained targets even while the terminal is working. It

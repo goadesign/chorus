@@ -104,7 +104,7 @@ func (s *Service) registerParticipant(
 	if err != nil {
 		return nil, err
 	}
-	if err := sw.sweep(ctx, s.clock()); err != nil {
+	if err := sw.sweep(ctx, s.clock(), s.managedTerminalCheck()); err != nil {
 		return nil, err
 	}
 	return sw, nil

@@ -6,13 +6,24 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/goadesign/chorus/chorus/hcdriver"
 )
 
 // TouchAgent refreshes a registered agent's presence while its terminal is
-// running. A missing or moved registration, or a local HTTP sender, is ignored.
-// Terminal labels cannot create an agent or move it between swarms.
+// running. It ignores expired, missing, moved, and local HTTP registrations.
 func (s *Service) TouchAgent(ctx context.Context, swarm, handle string) error {
-	bound, err := s.agentBinding(ctx, handle)
+	return s.TouchManagedAgent(ctx, swarm, handle, nil)
+}
+
+// TouchManagedAgent refreshes a running terminal's registration. If the
+// registration expired, the driver can prove the original process is still
+// running using the check it shares within this pass. It returns storage
+// failures. A terminal cannot create a registration or move it between swarms.
+func (s *Service) TouchManagedAgent(
+	ctx context.Context, swarm, handle string, check hcdriver.TerminalPresenceCheck,
+) error {
+	bound, err := agentBinding(ctx, s.rdb, handle)
 	if err != nil {
 		return err
 	}
@@ -27,7 +38,13 @@ func (s *Service) TouchAgent(ctx context.Context, swarm, handle string) error {
 		return fmt.Errorf("sync agent presence for %q: %w", handle, err)
 	}
 	model, ok := sw.state.Get(modelMapKey(handle))
-	if !ok || isHTTPParticipant(model) || !sw.isLiveAgent(handle) {
+	if !ok || isHTTPParticipant(model) {
+		return nil
+	}
+	if !sw.isLiveAgent(handle) {
+		if check != nil {
+			return s.restoreTerminalPresence(ctx, sw, handle, check)
+		}
 		return nil
 	}
 	err = sw.touchAgent(ctx, handle, s.clock(), false)

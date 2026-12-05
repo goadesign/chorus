@@ -32,6 +32,15 @@ func WithTerminalBindings(bindings *hcdriver.Bindings) Option {
 	}
 }
 
+// managedTerminalCheck starts one observation for all the candidates a sweep
+// checks. An embedded server without Herdr labels can only expire agents.
+func (s *Service) managedTerminalCheck() hcdriver.TerminalPresenceCheck {
+	if s.terminalBindings == nil {
+		return nil
+	}
+	return s.terminalBindings.ManagedTerminalCheck()
+}
+
 // terminalRequest passes through all callers and accepts a terminal claim
 // only from the local machine.
 func terminalRequest(next http.Handler) http.Handler {
