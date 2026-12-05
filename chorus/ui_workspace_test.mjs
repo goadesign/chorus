@@ -1154,6 +1154,7 @@ test('flat typographic stream distinguishes unanswered questions from FYI @menti
   assert.equal(emptyH.byId.get('primary-nav').hidden, true);
   assert.equal(emptyH.byId.get('composer-dock').hidden, true);
   assert.equal(emptyH.byId.get('message-stream').querySelector('.cold-start-code')?.textContent, '/chorus use swarm fresh-project');
+  const namedWorkspaceHint = emptyH.byId.get('message-stream').querySelector('.cold-start-desc')?.textContent;
 
   // As soon as a coding agent connects, #composer-dock appears so the user can kick off #fresh-project.
   emptyH.pushLiveView({
@@ -1180,6 +1181,11 @@ test('flat typographic stream distinguishes unanswered questions from FYI @menti
   assert.equal(zeroSwarmsH.byId.get('primary-nav').hidden, true);
   assert.equal(zeroSwarmsH.byId.get('composer-dock').hidden, true);
   assert.equal(zeroSwarmsH.byId.get('message-stream').querySelector('.cold-start-code')?.textContent, '/chorus');
+  const firstWorkspaceHint = zeroSwarmsH.byId.get('message-stream').querySelector('.cold-start-desc')?.textContent;
+  assert.deepEqual([namedWorkspaceHint, firstWorkspaceHint], [
+    'Paste this in Claude Code, Codex, Antigravity, or Cursor so your agents join workspace "fresh-project":',
+    'Start Chorus in Claude Code, Codex, Antigravity, or Cursor so your agents join this workspace:',
+  ]);
   await zeroSwarmsH.dispatchDocument('keydown', { key: '/' });
   assert.notEqual(zeroSwarmsH.document.activeElement, zeroSwarmsH.byId.get('search-input'));
   zeroSwarmsH.window.ChorusUI.state.pollAbort?.abort();

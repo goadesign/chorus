@@ -2591,8 +2591,8 @@
         element("h2", "cold-start-title", "Connect your coding agents"),
         element("p", "cold-start-desc",
           swarmName && swarmName !== "default"
-            ? `Paste this in Claude Code, Codex, Gemini CLI, Antigravity, or Cursor so your agents join workspace "${swarmName}":`
-            : "Start Chorus in Claude Code, Codex, Gemini CLI, Antigravity, or Cursor so your agents join this workspace:"),
+            ? `Paste this in Claude Code, Codex, Antigravity, or Cursor so your agents join workspace "${swarmName}":`
+            : "Start Chorus in Claude Code, Codex, Antigravity, or Cursor so your agents join this workspace:"),
         element("div", "cold-start-cmd-row",
           element("code", "cold-start-code", startCmd),
           copyCmd),
