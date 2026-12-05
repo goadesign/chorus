@@ -12,6 +12,8 @@
     syncAgentPopover,
     inspectAgent,
     closeAgentDrawer,
+    unreadMentionsSummary,
+    goneSummary,
     renderMessageText,
     formattedPreview,
     cleanPinHeadline,
@@ -2773,9 +2775,12 @@
     return null;
   }
 
-  // findParticipant builds the live or historical participant record for handle.
+  // findParticipant builds the record of handle for its card: a present
+  // participant, an agent that expired or left, or a handle known only from
+  // the messages it sent or was sent.
   function findParticipant(handle, state, entries) {
     const reg = (state.view?.agents || []).find((a) => a.handle === handle);
+    const gone = (state.view?.departed || []).find((d) => d.handle === handle);
     let latest = null;
     let latestModel = reg?.model || "";
     const seenChannels = new Set(reg?.channels || []);
@@ -2793,15 +2798,18 @@
         latest,
       };
     }
-    if (!latest && !(state.view?.inboxes || []).some((ib) => ib.recipient === handle)) {
+    if (!gone && !latest && !(state.view?.inboxes || []).some((ib) => ib.recipient === handle)) {
       return null;
     }
     return {
       agent: {
         handle,
-        role: "",
-        model: latestModel,
-        last_seen_unix: 0,
+        role: gone?.role || "",
+        model: gone?.model || latestModel,
+        gone: gone?.gone || "",
+        unread_mentions: gone?.unread_mentions || 0,
+        oldest_unread_mention_ms: gone?.oldest_unread_mention_ms,
+        last_seen_unix: gone?.last_seen_unix || 0,
         last_message_ms: latest ? latest.message.sent_at_ms : 0,
         channels: [...seenChannels],
         watching_on_this_server: false,
@@ -2975,12 +2983,15 @@
       if (isHuman) {
         statusText = `Connected · last active ${age(agent.last_seen_unix * 1000)} ago`;
       } else if (agent.watching_on_this_server) {
-        statusText = "Listening for messages";
+        statusText = "Present · listening for messages";
       } else {
-        statusText = `Connected · last seen ${age(agent.last_seen_unix * 1000)} ago`;
+        // Present says that Chorus can reach the agent, not that it is working.
+        statusText = `Present · registered and reachable · last seen ${age(agent.last_seen_unix * 1000)} ago`;
       }
+    } else if (agent.gone) {
+      statusText = `Not present (${agent.gone}) · last seen ${age(agent.last_seen_unix * 1000)} ago`;
     } else if (latest) {
-      statusText = `Left workspace · last post ${age(latest.message.sent_at_ms)} ago`;
+      statusText = `No longer registered · last post ${age(latest.message.sent_at_ms)} ago`;
     }
 
     const channelNotes = [];
@@ -2997,9 +3008,12 @@
     if (!isHuman) {
       facts.append(element("dt", "", "Model"), element("dd", "", agent.model || "Not declared"));
     }
+    facts.append(element("dt", "", "Status"), element("dd", "", statusText));
+    const unread = unreadMentionsSummary(agent);
+    if (unread) {
+      facts.append(element("dt", "", "Not read"), element("dd", "", unread));
+    }
     facts.append(
-      element("dt", "", "Status"),
-      element("dd", "", statusText),
       element("dt", "", "Channels"),
       element("dd", "", channelNotes.join(" · ") || (agent.channels || []).join(", ") || "None")
     );
@@ -3955,7 +3969,27 @@
   // and how long ago Chorus last heard from it.
   function departureSummary(entry) {
     if (entry.message.gone === "left") return `left ${entry.target}`;
-    return `expired · last seen ${age(entry.message.last_seen_unix * 1000)} ago`;
+    return goneSummary(entry.message);
+  }
+  // goneSummary words how a member stopped being present and how long ago
+  // Chorus last heard from it: "expired · last seen 8h ago". It takes a
+  // departed member of the view or a departure line; both carry gone and
+  // last_seen_unix.
+  function goneSummary(member) {
+    return `${member.gone} · last seen ${age(member.last_seen_unix * 1000)} ago`;
+  }
+  // unreadMentionsSummary words the messages addressed to a member that it
+  // has not read: "1 unread mention · 14m ago" or "3 unread mentions · oldest
+  // 2h ago". The brief form, for the one line a roster row has, keeps the
+  // count and the age of the oldest: "3 unread mentions · 2h". The summary is
+  // empty when the member has read everything addressed to it.
+  function unreadMentionsSummary(member, brief = false) {
+    const count = member.unread_mentions || 0;
+    if (count === 0) return "";
+    const noun = count === 1 ? "unread mention" : "unread mentions";
+    const oldest = age(member.oldest_unread_mention_ms);
+    if (brief) return `${count} ${noun} · ${oldest}`;
+    return count === 1 ? `1 ${noun} · ${oldest} ago` : `${count} ${noun} · oldest ${oldest} ago`;
   }
   // svgIcon delegates SVG icon creation to ChorusUI when present.
   function svgIcon(name, className = "icon") {

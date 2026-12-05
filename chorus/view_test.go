@@ -26,7 +26,7 @@ type (
 	viewDoc struct {
 		// Swarm is the swarm name echoed by the server.
 		Swarm string `json:"swarm"`
-		// Agents lists live agents sorted by handle.
+		// Agents lists present participants sorted by handle.
 		Agents []struct {
 			Handle   string   `json:"handle"`
 			Role     *string  `json:"role"`
@@ -34,7 +34,14 @@ type (
 			Channels []string `json:"channels"`
 			Watching bool     `json:"watching_on_this_server"`
 			LastSeen int64    `json:"last_seen_unix"`
+			// UnreadMentions counts the channel messages addressed to the
+			// agent that it has not read; OldestUnreadMentionMs is when the
+			// oldest was sent, and nil when there is none.
+			UnreadMentions        int    `json:"unread_mentions"`
+			OldestUnreadMentionMs *int64 `json:"oldest_unread_mention_ms"`
 		} `json:"agents"`
+		// Departed lists the agents that expired or left, sorted by handle.
+		Departed []viewDeparted `json:"departed"`
 		// Channels lists channels sorted by name.
 		Channels []struct {
 			Name    string `json:"name"`
@@ -61,6 +68,22 @@ type (
 			Behind    int       `json:"behind"`
 			Messages  []viewMsg `json:"messages"`
 		} `json:"inboxes"`
+	}
+
+	// viewDeparted mirrors one agent that is no longer present.
+	viewDeparted struct {
+		// Handle is the agent's handle.
+		Handle string `json:"handle"`
+		// Gone is "expired" or "left".
+		Gone string `json:"gone"`
+		// LastSeen is when the agent last called Chorus, in Unix seconds.
+		LastSeen int64 `json:"last_seen_unix"`
+		// Role and Model are what the agent last declared; nil once it left.
+		Role  *string `json:"role"`
+		Model *string `json:"model"`
+		// UnreadMentions and OldestUnreadMentionMs are as on a present agent.
+		UnreadMentions        int    `json:"unread_mentions"`
+		OldestUnreadMentionMs *int64 `json:"oldest_unread_mention_ms"`
 	}
 
 	// viewMsg mirrors one retained message in the view body.

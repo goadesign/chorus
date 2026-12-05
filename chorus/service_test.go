@@ -949,9 +949,9 @@ func TestMultiSwarmIsolationAndLiveness(t *testing.T) {
 	}
 
 	// Advance synthetic clock past onlineWindow (2m) and verify @alpha-lead is
-	// no longer listed as registered while its channel survives both when
-	// observed by a peer (swarm-alpha) and when the expired agent itself calls
-	// who (swarm-beta).
+	// no longer listed as present, and is listed as departed, while its
+	// channel survives both when observed by a peer (swarm-alpha) and when the
+	// expired agent itself calls who (swarm-beta).
 	c.advanceClock(3 * time.Minute)
 	alphaLead.callExpectingError("send", map[string]any{
 		"to":   "#arch",
@@ -960,11 +960,17 @@ func TestMultiSwarmIsolationAndLiveness(t *testing.T) {
 	alphaObserver := c.newAgent(0, "swarm-alpha", "observer")
 	whoAlpha := alphaObserver.call("who", map[string]any{"role": "Observer"})
 	// #arch#2 is the line telling the channel that @alpha-lead expired.
-	if strings.Contains(whoAlpha, "@alpha-lead") || !strings.Contains(whoAlpha, "#arch [unsub, head #2] - Alpha Topic") {
-		t.Fatalf("expected expired registration removed and channel retained, got:\n%s", whoAlpha)
-	}
-	if !strings.Contains(whoAlpha, "@observer (Observer)\n") {
-		t.Fatalf("expected @observer in directory, got:\n%s", whoAlpha)
+	wantAlpha := "me: @observer (Observer)\n" +
+		"present (registered, reachable):\n" +
+		"@observer (Observer)\n" +
+		"departed:\n" +
+		"@alpha-lead [expired, last seen 3m ago]\n" +
+		"@alpha-peer [left, last seen 3m ago]\n" +
+		"channels:\n" +
+		"#arch [unsub, head #2] - Alpha Topic\n" +
+		"dm: 0 unread"
+	if whoAlpha != wantAlpha {
+		t.Fatalf("expected the expired registration listed as departed and its channel retained, got:\n%s", whoAlpha)
 	}
 
 	// If a peer sends a new DM while @alpha-lead is expired, re-joining delivers
@@ -1268,16 +1274,17 @@ func TestPinnedManifestAndChannelMembersOnJoin(t *testing.T) {
 
 	// 6. When all subscribed members leave #auth, the channel, its pin, and its
 	// stream history are removed so who no longer lists #auth and re-creating
-	// #auth starts cleanly at head #0.
+	// #auth starts cleanly at head #0. The members that left their last
+	// channel are no longer present; who lists them as departed.
 	for _, ag := range []*emulatedAgent{arch, api, db, qa} {
 		ag.call("leave", map[string]any{"channels": []string{"#auth"}})
 	}
 	whoAfterAllLeft := arch.call("who", map[string]any{})
+	present, departed, _ := strings.Cut(whoAfterAllLeft, "departed:\n")
 	if strings.Contains(whoAfterAllLeft, "#auth") ||
-		strings.Contains(whoAfterAllLeft, "@api") ||
-		strings.Contains(whoAfterAllLeft, "@db") ||
-		strings.Contains(whoAfterAllLeft, "@qa") {
-		t.Fatalf("expected #auth and departed agents (@api, @db, @qa) to be removed from who after leaving their last channel, got:\n%s", whoAfterAllLeft)
+		strings.Contains(present, "@api") || strings.Contains(present, "@db") || strings.Contains(present, "@qa") ||
+		!strings.HasPrefix(departed, "@api [left, last seen 0s ago]\n@db [left, last seen 0s ago]\n@qa [left, last seen 0s ago]\n") {
+		t.Fatalf("expected #auth removed and @api, @db, @qa listed as departed after leaving their last channel, got:\n%s", whoAfterAllLeft)
 	}
 	recreatedJoin := arch.call("join", map[string]any{
 		"channels": []string{"#auth"},

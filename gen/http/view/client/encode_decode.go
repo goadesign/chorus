@@ -385,15 +385,33 @@ func DecodePostMessageResponse(decoder func(*http.Response) goahttp.Decoder, res
 // from a value of type *AgentResponseBody.
 func unmarshalAgentResponseBodyToViewAgent(v *AgentResponseBody) *view.Agent {
 	res := &view.Agent{
-		Handle:               *v.Handle,
-		Role:                 v.Role,
-		Model:                v.Model,
-		LastSeenUnix:         *v.LastSeenUnix,
-		WatchingOnThisServer: *v.WatchingOnThisServer,
+		Handle:                *v.Handle,
+		Role:                  v.Role,
+		Model:                 v.Model,
+		LastSeenUnix:          *v.LastSeenUnix,
+		WatchingOnThisServer:  *v.WatchingOnThisServer,
+		UnreadMentions:        *v.UnreadMentions,
+		OldestUnreadMentionMs: v.OldestUnreadMentionMs,
 	}
 	res.Channels = make([]string, len(v.Channels))
 	for i, val := range v.Channels {
 		res.Channels[i] = val
+	}
+
+	return res
+}
+
+// unmarshalDepartedResponseBodyToViewDeparted builds a value of type
+// *view.Departed from a value of type *DepartedResponseBody.
+func unmarshalDepartedResponseBodyToViewDeparted(v *DepartedResponseBody) *view.Departed {
+	res := &view.Departed{
+		Handle:                *v.Handle,
+		Gone:                  *v.Gone,
+		LastSeenUnix:          *v.LastSeenUnix,
+		Role:                  v.Role,
+		Model:                 v.Model,
+		UnreadMentions:        *v.UnreadMentions,
+		OldestUnreadMentionMs: v.OldestUnreadMentionMs,
 	}
 
 	return res

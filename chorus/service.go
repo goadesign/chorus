@@ -266,7 +266,11 @@ func (s *Service) Who(ctx context.Context, p *genchorus.WhoPayload) (res *gencho
 	if err != nil {
 		return nil, err
 	}
-	return textResult(sw.directory(p.Agent)), nil
+	directory, err := sw.directory(ctx, p.Agent)
+	if err != nil {
+		return nil, err
+	}
+	return textResult(directory), nil
 }
 
 // Join creates or subscribes the calling agent to one or more channels,

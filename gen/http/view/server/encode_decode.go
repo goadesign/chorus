@@ -227,11 +227,13 @@ func EncodePostMessageError(encoder func(context.Context, http.ResponseWriter) g
 // *AgentResponseBody from a value of type *view.Agent.
 func marshalViewAgentToAgentResponseBody(v *view.Agent) *AgentResponseBody {
 	res := &AgentResponseBody{
-		Handle:               v.Handle,
-		Role:                 v.Role,
-		Model:                v.Model,
-		LastSeenUnix:         v.LastSeenUnix,
-		WatchingOnThisServer: v.WatchingOnThisServer,
+		Handle:                v.Handle,
+		Role:                  v.Role,
+		Model:                 v.Model,
+		LastSeenUnix:          v.LastSeenUnix,
+		WatchingOnThisServer:  v.WatchingOnThisServer,
+		UnreadMentions:        v.UnreadMentions,
+		OldestUnreadMentionMs: v.OldestUnreadMentionMs,
 	}
 	if v.Channels != nil {
 		res.Channels = make([]string, len(v.Channels))
@@ -240,6 +242,22 @@ func marshalViewAgentToAgentResponseBody(v *view.Agent) *AgentResponseBody {
 		}
 	} else {
 		res.Channels = []string{}
+	}
+
+	return res
+}
+
+// marshalViewDepartedToDepartedResponseBody builds a value of type
+// *DepartedResponseBody from a value of type *view.Departed.
+func marshalViewDepartedToDepartedResponseBody(v *view.Departed) *DepartedResponseBody {
+	res := &DepartedResponseBody{
+		Handle:                v.Handle,
+		Gone:                  v.Gone,
+		LastSeenUnix:          v.LastSeenUnix,
+		Role:                  v.Role,
+		Model:                 v.Model,
+		UnreadMentions:        v.UnreadMentions,
+		OldestUnreadMentionMs: v.OldestUnreadMentionMs,
 	}
 
 	return res

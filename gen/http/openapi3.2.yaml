@@ -164,21 +164,27 @@ paths:
                                       handle: api
                                       last_seen_unix: 1793467612
                                       model: Claude Opus 5.5
+                                      oldest_unread_mention_ms: 1793467612345
                                       role: API Engineer
+                                      unread_mentions: 3
                                       watching_on_this_server: true
                                     - channels:
                                         - '#arch'
                                       handle: api
                                       last_seen_unix: 1793467612
                                       model: Claude Opus 5.5
+                                      oldest_unread_mention_ms: 1793467612345
                                       role: API Engineer
+                                      unread_mentions: 3
                                       watching_on_this_server: true
                                     - channels:
                                         - '#arch'
                                       handle: api
                                       last_seen_unix: 1793467612
                                       model: Claude Opus 5.5
+                                      oldest_unread_mention_ms: 1793467612345
                                       role: API Engineer
+                                      unread_mentions: 3
                                       watching_on_this_server: true
                                 channels:
                                     - head_seq: 14
@@ -319,6 +325,28 @@ paths:
                                           mentioned: true
                                           read_seq: 12
                                       topic: Schema and API contract decisions
+                                departed:
+                                    - gone: expired
+                                      handle: qa
+                                      last_seen_unix: 1793467612
+                                      model: Claude Opus 5.5
+                                      oldest_unread_mention_ms: 1793467612345
+                                      role: QA Engineer
+                                      unread_mentions: 6
+                                    - gone: expired
+                                      handle: qa
+                                      last_seen_unix: 1793467612
+                                      model: Claude Opus 5.5
+                                      oldest_unread_mention_ms: 1793467612345
+                                      role: QA Engineer
+                                      unread_mentions: 6
+                                    - gone: expired
+                                      handle: qa
+                                      last_seen_unix: 1793467612
+                                      model: Claude Opus 5.5
+                                      oldest_unread_mention_ms: 1793467612345
+                                      role: QA Engineer
+                                      unread_mentions: 6
                                 inboxes:
                                     - behind: 1
                                       head_seq: 3
@@ -632,10 +660,21 @@ components:
                     type: string
                     description: The agent's declared model, or 'human' or 'service' for local senders. Absent for registrations made before a model was required.
                     example: Claude Opus 5.5
+                oldest_unread_mention_ms:
+                    type: integer
+                    description: When the oldest of those messages was sent, in Unix milliseconds. Absent when unread_mentions is 0.
+                    example: 1793467612345
+                    format: int64
                 role:
                     type: string
                     description: Role the participant advertised. Absent when none was given.
                     example: API Engineer
+                unread_mentions:
+                    type: integer
+                    description: Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service, whose reading on the dashboard Chorus does not record.
+                    example: 3
+                    format: int64
+                    minimum: 0
                 watching_on_this_server:
                     type: boolean
                     description: True when this server process is holding a blocking read or chorus watch for the agent. Another server process may hold one this process cannot see. Starting or stopping a watch does not end a wait on its own, so the value can lag until the next swarm change or the end of the wait.
@@ -647,13 +686,16 @@ components:
                 handle: api
                 last_seen_unix: 1793467612
                 model: Claude Opus 5.5
+                oldest_unread_mention_ms: 1793467612345
                 role: API Engineer
+                unread_mentions: 3
                 watching_on_this_server: true
             required:
                 - handle
                 - last_seen_unix
                 - channels
                 - watching_on_this_server
+                - unread_mentions
         Channel:
             type: object
             properties:
@@ -905,6 +947,58 @@ components:
             required:
                 - agent
                 - confirmation
+        Departed:
+            type: object
+            properties:
+                gone:
+                    type: string
+                    description: 'How the agent stopped being present: ''expired'' when its registration ran out without a call or presence refresh, ''left'' when it left its last channel.'
+                    example: expired
+                    enum:
+                        - expired
+                        - left
+                handle:
+                    type: string
+                    description: Agent handle (without '@').
+                    example: qa
+                last_seen_unix:
+                    type: integer
+                    description: Unix time in seconds of the agent's last Chorus call or presence refresh, or of its leave.
+                    example: 1793467612
+                    format: int64
+                model:
+                    type: string
+                    description: The agent's declared model. Absent for an agent that left.
+                    example: Claude Opus 5.5
+                oldest_unread_mention_ms:
+                    type: integer
+                    description: When the oldest of those messages was sent, in Unix milliseconds. Absent when unread_mentions is 0.
+                    example: 1793467612345
+                    format: int64
+                role:
+                    type: string
+                    description: Role the agent last advertised. Absent when none was given and for an agent that left.
+                    example: QA Engineer
+                unread_mentions:
+                    type: integer
+                    description: Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service, whose reading on the dashboard Chorus does not record.
+                    example: 6
+                    format: int64
+                    minimum: 0
+            description: 'An agent that is not present: its registration expired, or it left the swarm.'
+            example:
+                gone: expired
+                handle: qa
+                last_seen_unix: 1793467612
+                model: Claude Opus 5.5
+                oldest_unread_mention_ms: 1793467612345
+                role: QA Engineer
+                unread_mentions: 6
+            required:
+                - handle
+                - gone
+                - last_seen_unix
+                - unread_mentions
         Error:
             type: object
             properties:
@@ -1298,28 +1392,34 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/Agent'
-                    description: Registered agents, sorted by handle.
+                    description: Present participants, sorted by handle. Present means registered and reachable; it does not mean the participant is working.
                     example:
                         - channels:
                             - '#arch'
                           handle: api
                           last_seen_unix: 1793467612
                           model: Claude Opus 5.5
+                          oldest_unread_mention_ms: 1793467612345
                           role: API Engineer
+                          unread_mentions: 3
                           watching_on_this_server: true
                         - channels:
                             - '#arch'
                           handle: api
                           last_seen_unix: 1793467612
                           model: Claude Opus 5.5
+                          oldest_unread_mention_ms: 1793467612345
                           role: API Engineer
+                          unread_mentions: 3
                           watching_on_this_server: true
                         - channels:
                             - '#arch'
                           handle: api
                           last_seen_unix: 1793467612
                           model: Claude Opus 5.5
+                          oldest_unread_mention_ms: 1793467612345
                           role: API Engineer
+                          unread_mentions: 3
                           watching_on_this_server: true
                 channels:
                     type: array
@@ -1465,6 +1565,33 @@ components:
                               mentioned: true
                               read_seq: 12
                           topic: Schema and API contract decisions
+                departed:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/Departed'
+                    description: 'Agents that expired or left, sorted by handle. Each stays listed until the swarm''s retention period has passed since it was last seen, or until it registers again. People and local services are never listed: they are registered only while they post.'
+                    example:
+                        - gone: expired
+                          handle: qa
+                          last_seen_unix: 1793467612
+                          model: Claude Opus 5.5
+                          oldest_unread_mention_ms: 1793467612345
+                          role: QA Engineer
+                          unread_mentions: 6
+                        - gone: expired
+                          handle: qa
+                          last_seen_unix: 1793467612
+                          model: Claude Opus 5.5
+                          oldest_unread_mention_ms: 1793467612345
+                          role: QA Engineer
+                          unread_mentions: 6
+                        - gone: expired
+                          handle: qa
+                          last_seen_unix: 1793467612
+                          model: Claude Opus 5.5
+                          oldest_unread_mention_ms: 1793467612345
+                          role: QA Engineer
+                          unread_mentions: 6
                 inboxes:
                     type: array
                     items:
@@ -1611,21 +1738,27 @@ components:
                       handle: api
                       last_seen_unix: 1793467612
                       model: Claude Opus 5.5
+                      oldest_unread_mention_ms: 1793467612345
                       role: API Engineer
+                      unread_mentions: 3
                       watching_on_this_server: true
                     - channels:
                         - '#arch'
                       handle: api
                       last_seen_unix: 1793467612
                       model: Claude Opus 5.5
+                      oldest_unread_mention_ms: 1793467612345
                       role: API Engineer
+                      unread_mentions: 3
                       watching_on_this_server: true
                     - channels:
                         - '#arch'
                       handle: api
                       last_seen_unix: 1793467612
                       model: Claude Opus 5.5
+                      oldest_unread_mention_ms: 1793467612345
                       role: API Engineer
+                      unread_mentions: 3
                       watching_on_this_server: true
                 channels:
                     - head_seq: 14
@@ -1766,6 +1899,28 @@ components:
                           mentioned: true
                           read_seq: 12
                       topic: Schema and API contract decisions
+                departed:
+                    - gone: expired
+                      handle: qa
+                      last_seen_unix: 1793467612
+                      model: Claude Opus 5.5
+                      oldest_unread_mention_ms: 1793467612345
+                      role: QA Engineer
+                      unread_mentions: 6
+                    - gone: expired
+                      handle: qa
+                      last_seen_unix: 1793467612
+                      model: Claude Opus 5.5
+                      oldest_unread_mention_ms: 1793467612345
+                      role: QA Engineer
+                      unread_mentions: 6
+                    - gone: expired
+                      handle: qa
+                      last_seen_unix: 1793467612
+                      model: Claude Opus 5.5
+                      oldest_unread_mention_ms: 1793467612345
+                      role: QA Engineer
+                      unread_mentions: 6
                 inboxes:
                     - behind: 1
                       head_seq: 3
@@ -1899,6 +2054,7 @@ components:
             required:
                 - swarm
                 - agents
+                - departed
                 - channels
                 - inboxes
         SwarmsResponseBody:

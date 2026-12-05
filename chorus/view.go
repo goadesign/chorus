@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"goa.design/pulse/rmap"
+	"goa.design/pulse/streaming"
 
 	genview "github.com/goadesign/chorus/gen/view"
 )
@@ -247,6 +248,7 @@ func emptyView(swarm string) (*genview.SwarmView, error) {
 	res := &genview.SwarmView{
 		Swarm:    swarm,
 		Agents:   []*genview.Agent{},
+		Departed: []*genview.Departed{},
 		Channels: []*genview.Channel{},
 		Inboxes:  []*genview.Inbox{},
 	}
@@ -381,53 +383,79 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle) (*genview.Swar
 	snap := sw.state.Map()
 	now := sw.clock()
 
-	// Phase 1: live agents and their subscriptions.
+	// Phase 1: present participants with their subscriptions, and the agents
+	// that expired or left.
 	subsByAgent := sw.channelSubscriptions(snap, now)
-	agents := []*genview.Agent{}
-	for key, raw := range snap {
-		handle, ok := strings.CutPrefix(key, prefixAgent)
-		if !ok {
-			continue
-		}
-		rec, live := parseLiveAgentRecord(now, sw.onlineWindow, raw, sw.hasActiveWatch(handle))
-		if !live {
-			continue
-		}
-		channels := slices.Clone(subsByAgent[handle])
+	present, gone := sw.members(snap, now)
+	agents := make([]*genview.Agent, 0, len(present))
+	for _, member := range present {
+		channels := slices.Clone(subsByAgent[member.handle])
 		slices.Sort(channels)
 		if channels == nil {
 			channels = []string{}
 		}
 		a := &genview.Agent{
-			Handle:               handle,
-			LastSeenUnix:         rec.LastSeenUnix,
+			Handle:               member.handle,
+			LastSeenUnix:         member.lastSeen.Unix(),
 			Channels:             channels,
-			WatchingOnThisServer: sw.hasActiveWatch(handle),
+			WatchingOnThisServer: sw.hasActiveWatch(member.handle),
 		}
-		if role := snap[roleMapKey(handle)]; role != "" {
+		if role := snap[roleMapKey(member.handle)]; role != "" {
 			a.Role = &role
 		}
-		if model := snap[modelMapKey(handle)]; model != "" {
+		if model := snap[modelMapKey(member.handle)]; model != "" {
 			a.Model = &model
 		}
 		agents = append(agents, a)
 	}
-	slices.SortFunc(agents, func(a, b *genview.Agent) int { return strings.Compare(a.Handle, b.Handle) })
+	departed := make([]*genview.Departed, 0, len(gone))
+	for _, member := range gone {
+		d := &genview.Departed{
+			Handle:       member.handle,
+			Gone:         member.gone,
+			LastSeenUnix: member.lastSeen.Unix(),
+		}
+		if role := snap[roleMapKey(member.handle)]; role != "" {
+			d.Role = &role
+		}
+		if model := snap[modelMapKey(member.handle)]; model != "" {
+			d.Model = &model
+		}
+		departed = append(departed, d)
+	}
 
-	// Phase 2: channels with pins, member read positions, and history.
+	// Phase 2: channels with pins, member read positions, and history. The
+	// same pass over a channel's messages counts what each agent, present or
+	// departed, has been addressed with there and has not read.
+	readers := sw.mentionReaders(snap, slices.Concat(present, gone))
+	backlogs := make(map[string]mentionBacklog)
 	channels := []*genview.Channel{}
 	for key, topic := range snap {
 		name, ok := strings.CutPrefix(key, prefixChannel)
 		if !ok {
 			continue
 		}
-		ch, err := v.channel(ctx, sw, snap, subsByAgent, name, topic)
+		events, err := sw.snapshotTarget(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		head := parseSeq(snap[headMapKey(name)])
+		if err := addUnreadMentions(backlogs, events, snap[pinMapKey(name)], head, readers[name]); err != nil {
+			return nil, err
+		}
+		ch, err := viewChannel(snap, subsByAgent, name, topic, events)
 		if err != nil {
 			return nil, err
 		}
 		channels = append(channels, ch)
 	}
 	slices.SortFunc(channels, func(a, b *genview.Channel) int { return strings.Compare(a.Name, b.Name) })
+	for _, a := range agents {
+		a.UnreadMentions, a.OldestUnreadMentionMs = viewBacklog(backlogs[a.Handle])
+	}
+	for _, d := range departed {
+		d.UnreadMentions, d.OldestUnreadMentionMs = viewBacklog(backlogs[d.Handle])
+	}
 
 	// Phase 3: direct-message inboxes, found from live agents and from every
 	// head:@<recipient> key so messages sent before a recipient registers
@@ -444,7 +472,11 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle) (*genview.Swar
 	inboxes := []*genview.Inbox{}
 	for r := range recipients {
 		target := "@" + r
-		msgs, err := v.messages(ctx, sw, target)
+		events, err := sw.snapshotTarget(ctx, target)
+		if err != nil {
+			return nil, err
+		}
+		msgs, err := viewMessages(events)
 		if err != nil {
 			return nil, err
 		}
@@ -466,6 +498,7 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle) (*genview.Swar
 	res := &genview.SwarmView{
 		Swarm:    sw.name,
 		Agents:   agents,
+		Departed: departed,
 		Channels: channels,
 		Inboxes:  inboxes,
 	}
@@ -477,14 +510,14 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle) (*genview.Swar
 	return res, nil
 }
 
-// channel builds one channel's entry: its topic, pin, the read position and
-// mention state of each live subscribed member, and its retained messages.
-func (v *viewService) channel(
-	ctx context.Context,
-	sw *swarmHandle,
+// viewChannel builds one channel's entry: its topic, pin, the read position
+// and mention state of each present subscribed member, and events, its
+// retained messages.
+func viewChannel(
 	snap map[string]string,
 	subsByAgent map[string][]string,
 	name, topic string,
+	events []streaming.SnapshotEvent,
 ) (*genview.Channel, error) {
 	head := parseSeq(snap[headMapKey(name)])
 	ch := &genview.Channel{
@@ -524,7 +557,7 @@ func (v *viewService) channel(
 		})
 	}
 	slices.SortFunc(ch.Positions, func(a, b *genview.Position) int { return strings.Compare(a.Handle, b.Handle) })
-	msgs, err := v.messages(ctx, sw, name)
+	msgs, err := viewMessages(events)
 	if err != nil {
 		return nil, err
 	}
@@ -532,16 +565,23 @@ func (v *viewService) channel(
 	return ch, nil
 }
 
-// messages returns every retained message in target's stream, oldest first.
-// Entries whose payload is not a message are skipped. A send stores its
-// message before it advances head, so a snapshot taken during a send can list
-// a message whose seq is above head_seq; the next snapshot, taken when head
-// is written, is consistent again.
-func (v *viewService) messages(ctx context.Context, sw *swarmHandle, target string) ([]*genview.Message, error) {
-	events, err := sw.snapshotTarget(ctx, target)
-	if err != nil {
-		return nil, err
+// viewBacklog returns the two view fields for what a member has been
+// addressed with and has not read: the count, and the send time of the oldest
+// message, which is absent when the count is zero.
+func viewBacklog(backlog mentionBacklog) (unread int, oldestMs *int64) {
+	if backlog.count == 0 {
+		return 0, nil
 	}
+	return backlog.count, &backlog.oldestMs
+}
+
+// viewMessages returns the messages among events, the retained entries of one
+// channel or inbox stream, oldest first. Entries whose payload is not a
+// message are skipped. A send stores its message before it advances head, so
+// a snapshot taken during a send can list a message whose seq is above
+// head_seq; the next snapshot, taken when head is written, is consistent
+// again.
+func viewMessages(events []streaming.SnapshotEvent) ([]*genview.Message, error) {
 	msgs := make([]*genview.Message, 0, len(events))
 	for _, ev := range events {
 		var m messageEvent

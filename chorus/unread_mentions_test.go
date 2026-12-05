@@ -1,0 +1,222 @@
+package chorus_test
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/goadesign/chorus/chorus"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// TestUnreadMentionsAndDepartedMembersAreVisible follows a lead that addresses
+// four members who then stop reading: one stays present and is mentioned once,
+// one stays present and is replied to, mentioned and reached through @all in
+// two channels, one expires with two unread mentions, and one leaves. who and
+// the dashboard view must both show, for each of them, how many messages
+// addressed to it it has not read and when the oldest was sent, and list the
+// two that are gone with when they were last seen. A person is never counted
+// and never listed as departed: Chorus does not record what a person reads,
+// and a person is registered only while posting. A reply to the line that
+// announced a departure addresses nobody. The counts go away when the
+// member reads and start again from its read position, and a member that
+// returns after expiring is present again and still has its unread mentions
+// until it reads them.
+func TestUnreadMentionsAndDepartedMembersAreVisible(t *testing.T) {
+	c := newTestCluster(t, 1, []chorus.Option{chorus.WithOnlineWindow(30 * time.Minute)})
+	// Redis stamps each message with the real time, and who measures a
+	// message's age on the service clock. Start that clock at the real time,
+	// so that every message below is as old as the time the test advances
+	// the clock by.
+	c.advanceClock(time.Since(c.currentTime()))
+	joined := c.currentTime()
+	const swarm = "backlog"
+	base := c.replicas[0].httpServer.URL
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(0, swarm, "api")
+	db := c.newAgent(0, swarm, "db")
+	qa := c.newAgent(0, swarm, "qa")
+	ops := c.newAgent(0, swarm, "ops")
+	lead.call("join", map[string]any{"channels": []string{"#arch", "#ops"}, "role": "Tech Lead"})
+	api.call("join", map[string]any{"channels": []string{"#arch"}, "role": "API Engineer"})
+	db.call("join", map[string]any{"channels": []string{"#arch", "#ops"}})
+	qa.call("join", map[string]any{"channels": []string{"#arch"}, "role": "QA Engineer"})
+	ops.call("join", map[string]any{"channels": []string{"#ops"}})
+
+	postLocalMessage(t, base, swarm, "kim", "human", "#ops", "morning", "") // #ops#1
+	db.send("#arch", "schema draft is up", 0)                               // #arch#1
+	lead.send("#arch", "@qa please run the suite on the draft", 0)          // #arch#2
+	lead.send("#arch", "which tables change?", 1)                           // #arch#3 answers @db
+
+	// Twenty minutes later @ops leaves its only channel, which writes
+	// #ops#2, and everyone but @qa and the first person calls Chorus again
+	// without reading.
+	c.advanceClock(20 * time.Minute)
+	left := c.currentTime()
+	ops.call("leave", map[string]any{"channels": []string{"#ops"}})
+	for _, a := range []*emulatedAgent{api, db} {
+		a.call("who", map[string]any{})
+	}
+	lead.send("#ops", "@db is the deploy window still noon?", 0) // #ops#3
+	lead.send("#arch", "@qa any result?", 0)                     // #arch#4
+	postLocalMessage(t, base, swarm, "sam", "human", "#arch", "looks good to me", "")
+	lead.send("#arch", "@sam thanks. @api can you review the migration?", 0) // #arch#6
+	lead.send("#ops", "@all deploy at noon", 0)                              // #ops#4
+
+	// Another twenty minutes later the registrations of @qa and of the first
+	// person have run out. The who call records that and tells #arch about
+	// @qa in #arch#7, which is not a mention of anyone.
+	c.advanceClock(20*time.Minute + 30*time.Second)
+	who := lead.call("who", map[string]any{})
+	assert.Equal(t, strings.Join([]string{
+		"me: @lead (Tech Lead)",
+		"present (registered, reachable):",
+		"@api (API Engineer) [1 unread mention, 40m ago]",
+		"@db [3 unread mentions, oldest 40m ago]",
+		"@lead (Tech Lead)",
+		"human @sam",
+		"departed:",
+		"@ops [left, last seen 20m ago]",
+		"@qa [expired, last seen 40m ago, 2 unread mentions, oldest 40m ago]",
+		"channels:",
+		"#arch [sub, 1 unread, head #7]",
+		"#ops [sub, 0 unread, head #4]",
+		"dm: 0 unread",
+	}, "\n"), who)
+
+	// The view gives the same counts, and names the oldest unread mention by
+	// the time it was sent.
+	doc, _ := getView(t, base, swarm, "", 0, http.StatusOK)
+	sentAt := func(channel string, seq int) int64 {
+		t.Helper()
+		for _, ch := range doc.Channels {
+			for _, m := range ch.Messages {
+				if ch.Name == channel && m.Seq == seq {
+					return m.SentAtMs
+				}
+			}
+		}
+		t.Fatalf("no message %s#%d in the view", channel, seq)
+		return 0
+	}
+	require.Less(t, sentAt("#arch", 3), sentAt("#ops", 4), "the test needs @db's mentions sent at different times")
+	type backlog struct {
+		handle string
+		unread int
+		oldest int64
+	}
+	var present []backlog
+	for _, a := range doc.Agents {
+		b := backlog{handle: a.Handle, unread: a.UnreadMentions}
+		if a.OldestUnreadMentionMs != nil {
+			b.oldest = *a.OldestUnreadMentionMs
+		}
+		present = append(present, b)
+	}
+	assert.Equal(t, []backlog{
+		{handle: "api", unread: 1, oldest: sentAt("#arch", 6)},
+		{handle: "db", unread: 3, oldest: sentAt("#arch", 3)},
+		{handle: "lead"},
+		{handle: "sam"},
+	}, present)
+	assert.Nil(t, doc.Agents[2].OldestUnreadMentionMs, "a member with no unread mention has no oldest one")
+	qaRole, model, oldestQA := "QA Engineer", "test-model", sentAt("#arch", 2)
+	assert.Equal(t, []viewDeparted{
+		{Handle: "ops", Gone: "left", LastSeen: left.Unix()},
+		{
+			Handle: "qa", Gone: "expired", LastSeen: joined.Unix(), Role: &qaRole, Model: &model,
+			UnreadMentions: 2, OldestUnreadMentionMs: &oldestQA,
+		},
+	}, doc.Departed)
+
+	// @lead answers the line about @qa, which addresses nobody. @api reads,
+	// and @qa returns by joining the channel it never left: it is present
+	// again and still has not read the two messages addressed to it.
+	lead.send("#arch", "noted, I will reassign the suite", 7)
+	api.call("read", map[string]any{})
+	qa.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
+	who = lead.call("who", map[string]any{})
+	assert.Contains(t, who, "\n@api (API Engineer)\n@db [3 unread mentions, oldest 40m ago]\n")
+	assert.Contains(t, who, "\n@qa (QA Engineer) [2 unread mentions, oldest 40m ago]\nhuman @sam\n"+
+		"departed:\n@ops [left, last seen 20m ago]\nchannels:\n")
+	qa.call("read", map[string]any{})
+	assert.Contains(t, lead.call("who", map[string]any{}), "\n@qa (QA Engineer)\nhuman @sam\ndeparted:\n")
+
+	// A mention @qa has read is not counted again when the next one arrives.
+	lead.send("#arch", "@qa thanks for coming back", 0)
+	assert.Contains(t, lead.call("who", map[string]any{}), "\n@qa (QA Engineer) [1 unread mention, 40m ago]\n")
+}
+
+// TestUnreadMentionsCountOnlyWhatAMemberCanBeWaitingOn verifies the two kinds
+// of message that are after a member's read position and still do not count
+// as an unread mention of it: a message whose publication did not complete,
+// which no reader has been shown, and the member's own message, here an @all
+// it sent while it had more unread messages than one send returns.
+func TestUnreadMentionsCountOnlyWhatAMemberCanBeWaitingOn(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm = "countable"
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(0, swarm, "api")
+	both := map[string]any{"channels": []string{"#arch", "#busy"}}
+	lead.call("join", both)
+	api.call("join", both)
+
+	// While nobody has been addressed, who answers from what the server
+	// already holds: it does not read a channel's messages.
+	var readArch atomic.Bool
+	beforeNextRedisCommand(c, "pulse:stream:chorus:"+swarm+":chan:arch", func() { readArch.Store(true) })
+	lead.call("who", map[string]any{})
+	assert.False(t, readArch.Load(), "who read #arch although nobody had an unread mention there")
+
+	// #arch#1 is stored and recorded as addressed to @api, and then the
+	// write that publishes it fails.
+	failNextRedisCommand(c, "head:#arch")
+	lead.callExpectingError("send", map[string]any{"to": "#arch", "text": "@api ping"})
+
+	// @api falls 21 messages behind in #busy and then sends without reading
+	// first: its send returns 20 of them and leaves its read position behind
+	// its own message, #busy#22.
+	for i := range 21 {
+		lead.send("#busy", fmt.Sprintf("note %d", i+1), 0)
+	}
+	api.send("#busy", "@all I am in", 0)
+
+	assert.Equal(t, strings.Join([]string{
+		"me: @lead",
+		"present (registered, reachable):",
+		"@api",
+		"@lead [1 unread mention, 0s ago]",
+		"channels:",
+		"#arch [sub, 0 unread, head #0]",
+		"#busy [sub, 1 unread, head #22]",
+		"dm: 0 unread",
+	}, "\n"), lead.call("who", map[string]any{}))
+}
+
+// TestReplyToTrimmedPinIsAnUnreadMention verifies that a reply to the pinned
+// message counts as a mention of the pin's author after the pinned message
+// itself is no longer retained: the pin keeps its author, as it does for the
+// wake.
+func TestReplyToTrimmedPinIsAnUnreadMention(t *testing.T) {
+	c := newTestCluster(t, 1, []chorus.Option{chorus.WithStreamMaxLen(5)})
+	const swarm = "trimmed-pin"
+	lead := c.newAgent(0, swarm, "lead")
+	api := c.newAgent(0, swarm, "api")
+	arch := map[string]any{"channels": []string{"#arch"}}
+	lead.call("join", arch)
+	api.call("join", arch)
+	lead.call("send", map[string]any{"to": "#arch", "text": "Goal: ship the migration", "pin": true})
+	for i := range 5 {
+		api.send("#arch", fmt.Sprintf("progress %d", i+1), 0)
+	}
+	api.send("#arch", "the first part is done", 1)
+
+	doc, _ := getView(t, c.replicas[0].httpServer.URL, swarm, "", 0, http.StatusOK)
+	require.Len(t, doc.Channels, 1)
+	require.Equal(t, 3, doc.Channels[0].Messages[0].Seq, "the pinned message #arch#1 must be trimmed")
+	assert.Contains(t, api.call("who", map[string]any{}), "\n@lead [1 unread mention, 0s ago]\n")
+}

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -234,6 +235,61 @@ func addresses(msg messageEvent, handleLower string, authors map[int]string) boo
 	return slices.Contains(mentions, handleLower) || slices.Contains(mentions, "all")
 }
 
+// addUnreadMentions adds to backlogs (keyed by handle) the messages of one
+// channel that each of its readers has been addressed with and has not read.
+// events are the channel's retained messages, rawPin its stored pin, head its
+// latest published sequence number, and readers the read position of each
+// handle to count for. A message counts for a reader when it was sent after
+// the reader's position and is published (no later than head), another
+// participant wrote it, and it mentions the reader or "all" or replies to a
+// message the reader sent. A line Chorus wrote about a member expiring or
+// leaving addresses nobody. A message trimmed from the channel is not counted.
+func addUnreadMentions(
+	backlogs map[string]mentionBacklog,
+	events []streaming.SnapshotEvent,
+	rawPin string,
+	head int,
+	readers map[string]int,
+) error {
+	// authors maps the sequence number of each message a participant sent to
+	// its sender, to tell which replies address a reader. The pin keeps its
+	// author after the pinned message itself was trimmed.
+	authors := make(map[int]string, len(events))
+	if rawPin != "" {
+		var pin messageEvent
+		if err := json.Unmarshal([]byte(rawPin), &pin); err != nil {
+			return fmt.Errorf("decode pin: %w", err)
+		}
+		authors[pin.Seq] = pin.Sender
+	}
+	for _, ev := range events {
+		var msg messageEvent
+		if err := json.Unmarshal(ev.Payload(), &msg); err != nil || msg.Seq <= 0 || msg.Gone != "" {
+			continue
+		}
+		if msg.Seq > head {
+			break
+		}
+		for handle, read := range readers {
+			if msg.Seq <= read || msg.Sender == handle || !addresses(msg, strings.ToLower(handle), authors) {
+				continue
+			}
+			sent, err := sentAtMs(ev.ID())
+			if err != nil {
+				return err
+			}
+			backlog := backlogs[handle]
+			backlog.count++
+			if backlog.oldestMs == 0 || sent < backlog.oldestMs {
+				backlog.oldestMs = sent
+			}
+			backlogs[handle] = backlog
+		}
+		authors[msg.Seq] = msg.Sender
+	}
+	return nil
+}
+
 // swarmStateMapName returns the name of the Pulse replicated map that holds
 // the named swarm's agents, subscriptions, read positions, and pins.
 func swarmStateMapName(name string) string {
@@ -409,11 +465,91 @@ func (s *swarmHandle) declareProfile(ctx context.Context, agent, role, model str
 	return nil
 }
 
-// directory formats the swarm snapshot for a registered caller.
-func (s *swarmHandle) directory(caller string) string {
+// directory returns the who answer for a registered caller; formatDirectory
+// documents its layout. It reads the retained messages of a channel only when
+// a listed agent has been addressed there after its read position, to count
+// those messages and date the oldest.
+func (s *swarmHandle) directory(ctx context.Context, caller string) (string, error) {
+	now := s.clock()
 	snap := s.state.Map()
+	present, departed := s.members(snap, now)
+	readers := s.mentionReaders(snap, slices.Concat(present, departed))
+	backlogs := make(map[string]mentionBacklog)
+	for _, channel := range slices.Sorted(maps.Keys(readers)) {
+		events, err := s.snapshotTarget(ctx, channel)
+		if err != nil {
+			return "", err
+		}
+		head := parseSeq(snap[headMapKey(channel)])
+		if err := addUnreadMentions(backlogs, events, snap[pinMapKey(channel)], head, readers[channel]); err != nil {
+			return "", err
+		}
+	}
 	subs, _ := s.state.GetValues(subMapKey(caller))
-	return formatDirectory(caller, s.liveAgents(), snap, subs)
+	return formatDirectory(now, caller, present, departed, backlogs, snap, subs), nil
+}
+
+// members returns every handle snap holds a record for in two lists, each
+// sorted by handle: the participants that are present, and the agents that
+// are not, because their registration expired or they left. A person or a
+// local service that is no longer present is in neither list: it is
+// registered only while it posts, so its absence is not a departure.
+func (s *swarmHandle) members(
+	snap map[string]string, now time.Time,
+) (present, departed []handleState) {
+	for key := range snap {
+		handle, ok := strings.CutPrefix(key, prefixAgent)
+		if !ok {
+			continue
+		}
+		member, known := s.handleState(now, handle)
+		switch {
+		case !known:
+		case member.present:
+			present = append(present, member)
+		case member.agent:
+			departed = append(departed, member)
+		}
+	}
+	byHandle := func(a, b handleState) int { return strings.Compare(a.handle, b.handle) }
+	slices.SortFunc(present, byHandle)
+	slices.SortFunc(departed, byHandle)
+	return present, departed
+}
+
+// mentionReaders finds where unread mentions have to be counted. It returns,
+// for each channel, the read position of every agent among members that is
+// subscribed to it and has been addressed there after that position. The swarm
+// records only the latest message that addresses a handle, so this decides
+// which channels to read, not how many messages there are: addUnreadMentions
+// counts them. A person or a local service is never included: Chorus does not
+// record what it reads on the dashboard.
+func (s *swarmHandle) mentionReaders(
+	snap map[string]string, members []handleState,
+) map[string]map[string]int {
+	readers := make(map[string]map[string]int)
+	for _, member := range members {
+		if !member.agent {
+			continue
+		}
+		lower := strings.ToLower(member.handle)
+		subs, _ := s.state.GetValues(subMapKey(member.handle))
+		for _, channel := range subs {
+			read := parseSeq(snap[cursorMapKey(member.handle, channel)])
+			addressed := max(
+				parseSeq(snap[mentionMapKey(lower, channel)]),
+				parseSeq(snap[mentionMapKey("all", channel)]),
+			)
+			if addressed <= read {
+				continue
+			}
+			if readers[channel] == nil {
+				readers[channel] = make(map[string]int)
+			}
+			readers[channel][member.handle] = read
+		}
+	}
+	return readers
 }
 
 // subscribePoster gives a local sender its first subscription to a channel.

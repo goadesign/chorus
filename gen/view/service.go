@@ -70,6 +70,14 @@ type Agent struct {
 	// Starting or stopping a watch does not end a wait on its own, so the value
 	// can lag until the next swarm change or the end of the wait.
 	WatchingOnThisServer bool
+	// Messages in the channels the agent is subscribed to, sent after its read
+	// position there, that mention it, mention @all, or reply to one of its
+	// messages. Only retained messages are counted. Always 0 for a person or a
+	// local service, whose reading on the dashboard Chorus does not record.
+	UnreadMentions int
+	// When the oldest of those messages was sent, in Unix milliseconds. Absent
+	// when unread_mentions is 0.
+	OldestUnreadMentionMs *int64
 }
 
 // A channel and its retained messages.
@@ -86,6 +94,31 @@ type Channel struct {
 	Positions []*Position
 	// Every retained message, oldest first. Older messages may have been trimmed.
 	Messages []*Message
+}
+
+// An agent that is not present: its registration expired, or it left the swarm.
+type Departed struct {
+	// Agent handle (without '@').
+	Handle string
+	// How the agent stopped being present: 'expired' when its registration ran out
+	// without a call or presence refresh, 'left' when it left its last channel.
+	Gone string
+	// Unix time in seconds of the agent's last Chorus call or presence refresh, or
+	// of its leave.
+	LastSeenUnix int64
+	// Role the agent last advertised. Absent when none was given and for an agent
+	// that left.
+	Role *string
+	// The agent's declared model. Absent for an agent that left.
+	Model *string
+	// Messages in the channels the agent is subscribed to, sent after its read
+	// position there, that mention it, mention @all, or reply to one of its
+	// messages. Only retained messages are counted. Always 0 for a person or a
+	// local service, whose reading on the dashboard Chorus does not record.
+	UnreadMentions int
+	// When the oldest of those messages was sent, in Unix milliseconds. Absent
+	// when unread_mentions is 0.
+	OldestUnreadMentionMs *int64
 }
 
 // Direct messages sent to one recipient.
@@ -196,8 +229,14 @@ type PostMessageResult struct {
 type SwarmView struct {
 	// Swarm name.
 	Swarm string
-	// Registered agents, sorted by handle.
+	// Present participants, sorted by handle. Present means registered and
+	// reachable; it does not mean the participant is working.
 	Agents []*Agent
+	// Agents that expired or left, sorted by handle. Each stays listed until the
+	// swarm's retention period has passed since it was last seen, or until it
+	// registers again. People and local services are never listed: they are
+	// registered only while they post.
+	Departed []*Departed
 	// Channels, sorted by name.
 	Channels []*Channel
 	// Direct-message inboxes that hold at least one message, sorted by recipient.
@@ -258,6 +297,26 @@ func ValidateagentInt64Transport(value agentInt64Transport) (err error) {
 	return err
 }
 
+// agentIntTransport stores JSON fields until they have been validated.
+type agentIntTransport int
+
+// UnmarshalJSON reads an exact whole JSON number and stores it within this type's
+// declared range. Decimal and exponent spellings do not change its value.
+func (value *agentIntTransport) UnmarshalJSON(data []byte) error {
+	number, err := rawjson.DecodeInteger[int](data)
+	if err != nil {
+		return fmt.Errorf("decode agentIntTransport integer: %w", err)
+	}
+	*value = agentIntTransport(number)
+	return nil
+}
+
+// ValidateagentIntTransport checks decoded JSON before it becomes a service value.
+func ValidateagentIntTransport(value agentIntTransport) (err error) {
+
+	return err
+}
+
 // channelInt64Transport stores JSON fields until they have been validated.
 type channelInt64Transport int64
 
@@ -294,6 +353,46 @@ func (value *channelIntTransport) UnmarshalJSON(data []byte) error {
 
 // ValidatechannelIntTransport checks decoded JSON before it becomes a service value.
 func ValidatechannelIntTransport(value channelIntTransport) (err error) {
+
+	return err
+}
+
+// departedInt64Transport stores JSON fields until they have been validated.
+type departedInt64Transport int64
+
+// UnmarshalJSON reads an exact whole JSON number and stores it within this type's
+// declared range. Decimal and exponent spellings do not change its value.
+func (value *departedInt64Transport) UnmarshalJSON(data []byte) error {
+	number, err := rawjson.DecodeInteger[int64](data)
+	if err != nil {
+		return fmt.Errorf("decode departedInt64Transport integer: %w", err)
+	}
+	*value = departedInt64Transport(number)
+	return nil
+}
+
+// ValidatedepartedInt64Transport checks decoded JSON before it becomes a service value.
+func ValidatedepartedInt64Transport(value departedInt64Transport) (err error) {
+
+	return err
+}
+
+// departedIntTransport stores JSON fields until they have been validated.
+type departedIntTransport int
+
+// UnmarshalJSON reads an exact whole JSON number and stores it within this type's
+// declared range. Decimal and exponent spellings do not change its value.
+func (value *departedIntTransport) UnmarshalJSON(data []byte) error {
+	number, err := rawjson.DecodeInteger[int](data)
+	if err != nil {
+		return fmt.Errorf("decode departedIntTransport integer: %w", err)
+	}
+	*value = departedIntTransport(number)
+	return nil
+}
+
+// ValidatedepartedIntTransport checks decoded JSON before it becomes a service value.
+func ValidatedepartedIntTransport(value departedIntTransport) (err error) {
 
 	return err
 }
@@ -337,6 +436,14 @@ type jsonAgentTransport struct {
 	// Starting or stopping a watch does not end a wait on its own, so the value
 	// can lag until the next swarm change or the end of the wait.
 	WatchingOnThisServer *bool `json:"watching_on_this_server"`
+	// Messages in the channels the agent is subscribed to, sent after its read
+	// position there, that mention it, mention @all, or reply to one of its
+	// messages. Only retained messages are counted. Always 0 for a person or a
+	// local service, whose reading on the dashboard Chorus does not record.
+	UnreadMentions *agentIntTransport `json:"unread_mentions"`
+	// When the oldest of those messages was sent, in Unix milliseconds. Absent
+	// when unread_mentions is 0.
+	OldestUnreadMentionMs *agentInt64Transport `json:"oldest_unread_mention_ms,omitempty"`
 }
 
 // validatejsonAgentTransport checks decoded JSON before it becomes a service value.
@@ -355,6 +462,14 @@ func validatejsonAgentTransport(value *jsonAgentTransport) (err error) {
 	}
 	if value.WatchingOnThisServer == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("watching_on_this_server", "body"))
+	}
+	if value.UnreadMentions == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("unread_mentions", "body"))
+	}
+	if value.UnreadMentions != nil {
+		if int(*value.UnreadMentions) < 0 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.unread_mentions", int(*value.UnreadMentions), 0, true))
+		}
 	}
 	return err
 }
@@ -414,6 +529,61 @@ func validatejsonChannelTransport(value *jsonChannelTransport) (err error) {
 			if err2 := validatejsonMessageTransport(e); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
+		}
+	}
+	return err
+}
+
+// jsonDepartedTransport stores JSON fields until they have been validated.
+type jsonDepartedTransport struct {
+	// Agent handle (without '@').
+	Handle *string `json:"handle"`
+	// How the agent stopped being present: 'expired' when its registration ran out
+	// without a call or presence refresh, 'left' when it left its last channel.
+	Gone *string `json:"gone"`
+	// Unix time in seconds of the agent's last Chorus call or presence refresh, or
+	// of its leave.
+	LastSeenUnix *departedInt64Transport `json:"last_seen_unix"`
+	// Role the agent last advertised. Absent when none was given and for an agent
+	// that left.
+	Role *string `json:"role,omitempty"`
+	// The agent's declared model. Absent for an agent that left.
+	Model *string `json:"model,omitempty"`
+	// Messages in the channels the agent is subscribed to, sent after its read
+	// position there, that mention it, mention @all, or reply to one of its
+	// messages. Only retained messages are counted. Always 0 for a person or a
+	// local service, whose reading on the dashboard Chorus does not record.
+	UnreadMentions *departedIntTransport `json:"unread_mentions"`
+	// When the oldest of those messages was sent, in Unix milliseconds. Absent
+	// when unread_mentions is 0.
+	OldestUnreadMentionMs *departedInt64Transport `json:"oldest_unread_mention_ms,omitempty"`
+}
+
+// validatejsonDepartedTransport checks decoded JSON before it becomes a service value.
+func validatejsonDepartedTransport(value *jsonDepartedTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Handle == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("handle", "body"))
+	}
+	if value.Gone == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("gone", "body"))
+	}
+	if value.LastSeenUnix == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("last_seen_unix", "body"))
+	}
+	if value.UnreadMentions == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("unread_mentions", "body"))
+	}
+	if value.Gone != nil {
+		if !(*value.Gone == "expired" || *value.Gone == "left") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.gone", *value.Gone, []any{"expired", "left"}))
+		}
+	}
+	if value.UnreadMentions != nil {
+		if int(*value.UnreadMentions) < 0 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.unread_mentions", int(*value.UnreadMentions), 0, true))
 		}
 	}
 	return err
@@ -657,8 +827,14 @@ func validatejsonPostMessageResultTransport(value *jsonPostMessageResultTranspor
 type jsonSwarmViewTransport struct {
 	// Swarm name.
 	Swarm *string `json:"swarm"`
-	// Registered agents, sorted by handle.
+	// Present participants, sorted by handle. Present means registered and
+	// reachable; it does not mean the participant is working.
 	Agents []*jsonAgentTransport `json:"agents"`
+	// Agents that expired or left, sorted by handle. Each stays listed until the
+	// swarm's retention period has passed since it was last seen, or until it
+	// registers again. People and local services are never listed: they are
+	// registered only while they post.
+	Departed []*jsonDepartedTransport `json:"departed"`
 	// Channels, sorted by name.
 	Channels []*jsonChannelTransport `json:"channels"`
 	// Direct-message inboxes that hold at least one message, sorted by recipient.
@@ -679,6 +855,9 @@ func validatejsonSwarmViewTransport(value *jsonSwarmViewTransport) (err error) {
 	if value.Agents == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("agents", "body"))
 	}
+	if value.Departed == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("departed", "body"))
+	}
 	if value.Channels == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("channels", "body"))
 	}
@@ -691,6 +870,13 @@ func validatejsonSwarmViewTransport(value *jsonSwarmViewTransport) (err error) {
 	for _, e := range value.Agents {
 		if e != nil {
 			if err2 := validatejsonAgentTransport(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	for _, e := range value.Departed {
+		if e != nil {
+			if err2 := validatejsonDepartedTransport(e); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
 		}
@@ -716,6 +902,9 @@ func validatejsonSwarmViewTransport(value *jsonSwarmViewTransport) (err error) {
 func validateAgentOriginal(value *Agent) (err error) {
 	if value.Channels == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("channels", "value"))
+	}
+	if value.UnreadMentions < 0 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError("value.unread_mentions", value.UnreadMentions, 0, true))
 	}
 	return err
 }
@@ -790,6 +979,17 @@ func validateMessageOriginal(value *Message) (err error) {
 	return err
 }
 
+// validateDepartedOriginal checks the original typed value before JSON conversion.
+func validateDepartedOriginal(value *Departed) (err error) {
+	if !(value.Gone == "expired" || value.Gone == "left") {
+		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.gone", value.Gone, []any{"expired", "left"}))
+	}
+	if value.UnreadMentions < 0 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError("value.unread_mentions", value.UnreadMentions, 0, true))
+	}
+	return err
+}
+
 // validateInboxOriginal checks the original typed value before JSON conversion.
 func validateInboxOriginal(value *Inbox) (err error) {
 	if value.Messages == nil {
@@ -832,6 +1032,9 @@ func validateSwarmViewOriginal(value *SwarmView) (err error) {
 	if value.Agents == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("agents", "value"))
 	}
+	if value.Departed == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("departed", "value"))
+	}
 	if value.Channels == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("channels", "value"))
 	}
@@ -841,6 +1044,13 @@ func validateSwarmViewOriginal(value *SwarmView) (err error) {
 	for _, e := range value.Agents {
 		if e != nil {
 			if err2 := validateAgentOriginal(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	for _, e := range value.Departed {
+		if e != nil {
+			if err2 := validateDepartedOriginal(e); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
 		}
@@ -880,6 +1090,12 @@ func EncodeAgent(in *Agent) ([]byte, error) {
 		}
 		lastSeenUnix := agentInt64Transport(in.LastSeenUnix)
 		body.LastSeenUnix = &lastSeenUnix
+		unreadMentions := agentIntTransport(in.UnreadMentions)
+		body.UnreadMentions = &unreadMentions
+		if in.OldestUnreadMentionMs != nil {
+			oldestUnreadMentionMs := agentInt64Transport(*in.OldestUnreadMentionMs)
+			body.OldestUnreadMentionMs = &oldestUnreadMentionMs
+		}
 		body.Channels = make([]string, len(in.Channels))
 		for i, val := range in.Channels {
 			body.Channels[i] = val
@@ -920,6 +1136,12 @@ func ValidateAgentValue(in *Agent) error {
 		}
 		lastSeenUnix := agentInt64Transport(in.LastSeenUnix)
 		body.LastSeenUnix = &lastSeenUnix
+		unreadMentions := agentIntTransport(in.UnreadMentions)
+		body.UnreadMentions = &unreadMentions
+		if in.OldestUnreadMentionMs != nil {
+			oldestUnreadMentionMs := agentInt64Transport(*in.OldestUnreadMentionMs)
+			body.OldestUnreadMentionMs = &oldestUnreadMentionMs
+		}
 		body.Channels = make([]string, len(in.Channels))
 		for i, val := range in.Channels {
 			body.Channels[i] = val
@@ -962,6 +1184,11 @@ func DecodeAgent(data []byte) (out *Agent, err error) {
 			Model:                body.Model,
 			LastSeenUnix:         int64(*body.LastSeenUnix),
 			WatchingOnThisServer: *body.WatchingOnThisServer,
+			UnreadMentions:       int(*body.UnreadMentions),
+		}
+		if body.OldestUnreadMentionMs != nil {
+			oldestUnreadMentionMs := int64(*body.OldestUnreadMentionMs)
+			out.OldestUnreadMentionMs = &oldestUnreadMentionMs
 		}
 		out.Channels = make([]string, len(body.Channels))
 		for i, val := range body.Channels {
@@ -1114,6 +1341,120 @@ func DecodeChannel(data []byte) (out *Channel, err error) {
 				continue
 			}
 			out.Messages[i] = decodeMessageTransportToMessage(val)
+		}
+	}
+	return out, nil
+}
+
+// EncodeDeparted turns a service value into JSON using the field names in the Goa design.
+func EncodeDeparted(in *Departed) ([]byte, error) {
+	if err := checkDepartedValue(in); err != nil {
+		return nil, fmt.Errorf("encode Departed JSON: %w", err)
+	}
+	if err := validateDepartedOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate Departed value: %w", err)
+	}
+	var body *jsonDepartedTransport
+	{
+		body = &jsonDepartedTransport{
+			Handle: &in.Handle,
+			Gone:   &in.Gone,
+			Role:   in.Role,
+			Model:  in.Model,
+		}
+		lastSeenUnix := departedInt64Transport(in.LastSeenUnix)
+		body.LastSeenUnix = &lastSeenUnix
+		unreadMentions := departedIntTransport(in.UnreadMentions)
+		body.UnreadMentions = &unreadMentions
+		if in.OldestUnreadMentionMs != nil {
+			oldestUnreadMentionMs := departedInt64Transport(*in.OldestUnreadMentionMs)
+			body.OldestUnreadMentionMs = &oldestUnreadMentionMs
+		}
+	}
+	if err := validatejsonDepartedTransport(body); err != nil {
+		return nil, fmt.Errorf("validate Departed JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode Departed JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateDepartedValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateDepartedValue(in *Departed) error {
+	if err := checkDepartedValue(in); err != nil {
+		return fmt.Errorf("validate Departed value: %w", err)
+	}
+	if err := validateDepartedOriginal(in); err != nil {
+		return fmt.Errorf("validate Departed value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "Departed")
+	}
+
+	var body *jsonDepartedTransport
+	{
+		body = &jsonDepartedTransport{
+			Handle: &in.Handle,
+			Gone:   &in.Gone,
+			Role:   in.Role,
+			Model:  in.Model,
+		}
+		lastSeenUnix := departedInt64Transport(in.LastSeenUnix)
+		body.LastSeenUnix = &lastSeenUnix
+		unreadMentions := departedIntTransport(in.UnreadMentions)
+		body.UnreadMentions = &unreadMentions
+		if in.OldestUnreadMentionMs != nil {
+			oldestUnreadMentionMs := departedInt64Transport(*in.OldestUnreadMentionMs)
+			body.OldestUnreadMentionMs = &oldestUnreadMentionMs
+		}
+	}
+	if err := validatejsonDepartedTransport(body); err != nil {
+		return fmt.Errorf("validate Departed value: %w", err)
+	}
+	return nil
+}
+
+// DecodeDeparted checks JSON field names from the Goa design and returns a service value.
+func DecodeDeparted(data []byte) (out *Departed, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode Departed JSON: %w", err)
+	}
+	if err := validateDepartedJSONValue("", root, ""); err != nil {
+		return out, fmt.Errorf("decode Departed JSON: %w", err)
+	}
+	var body *jsonDepartedTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode Departed JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode Departed JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode Departed JSON after first value: %w", err)
+	}
+	if err := validatejsonDepartedTransport(body); err != nil {
+		return out, fmt.Errorf("validate Departed JSON: %w", err)
+	}
+	{
+		out = &Departed{
+			Handle:         *body.Handle,
+			Gone:           *body.Gone,
+			LastSeenUnix:   int64(*body.LastSeenUnix),
+			Role:           body.Role,
+			Model:          body.Model,
+			UnreadMentions: int(*body.UnreadMentions),
+		}
+		if body.OldestUnreadMentionMs != nil {
+			oldestUnreadMentionMs := int64(*body.OldestUnreadMentionMs)
+			out.OldestUnreadMentionMs = &oldestUnreadMentionMs
 		}
 	}
 	return out, nil
@@ -1330,7 +1671,7 @@ func DecodeMessage(data []byte) (out *Message, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode Message JSON: %w", err)
 	}
-	if err := validateChannelJSONValue4("", root, ""); err != nil {
+	if err := validateChannelJSONValue3("", root, ""); err != nil {
 		return out, fmt.Errorf("decode Message JSON: %w", err)
 	}
 	var body *jsonMessageTransport
@@ -1437,7 +1778,7 @@ func DecodePin(data []byte) (out *Pin, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode Pin JSON: %w", err)
 	}
-	if err := validateChannelJSONValue5("", root, ""); err != nil {
+	if err := validateChannelJSONValue4("", root, ""); err != nil {
 		return out, fmt.Errorf("decode Pin JSON: %w", err)
 	}
 	var body *jsonPinTransport
@@ -1534,7 +1875,7 @@ func DecodePosition(data []byte) (out *Position, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode Position JSON: %w", err)
 	}
-	if err := validateChannelJSONValue7("", root, ""); err != nil {
+	if err := validateChannelJSONValue6("", root, ""); err != nil {
 		return out, fmt.Errorf("decode Position JSON: %w", err)
 	}
 	var body *jsonPositionTransport
@@ -1671,6 +2012,14 @@ func EncodeSwarmView(in *SwarmView) ([]byte, error) {
 			}
 			body.Agents[i] = encodeAgentToAgentTransport(val)
 		}
+		body.Departed = make([]*jsonDepartedTransport, len(in.Departed))
+		for i, val := range in.Departed {
+			if val == nil {
+				body.Departed[i] = nil
+				continue
+			}
+			body.Departed[i] = encodeDepartedToDepartedTransport(val)
+		}
 		body.Channels = make([]*jsonChannelTransport, len(in.Channels))
 		for i, val := range in.Channels {
 			if val == nil {
@@ -1726,6 +2075,14 @@ func ValidateSwarmViewValue(in *SwarmView) error {
 				continue
 			}
 			body.Agents[i] = encodeAgentToAgentTransport(val)
+		}
+		body.Departed = make([]*jsonDepartedTransport, len(in.Departed))
+		for i, val := range in.Departed {
+			if val == nil {
+				body.Departed[i] = nil
+				continue
+			}
+			body.Departed[i] = encodeDepartedToDepartedTransport(val)
 		}
 		body.Channels = make([]*jsonChannelTransport, len(in.Channels))
 		for i, val := range in.Channels {
@@ -1787,6 +2144,14 @@ func DecodeSwarmView(data []byte) (out *SwarmView, err error) {
 			}
 			out.Agents[i] = decodeAgentTransportToAgent(val)
 		}
+		out.Departed = make([]*Departed, len(body.Departed))
+		for i, val := range body.Departed {
+			if val == nil {
+				out.Departed[i] = nil
+				continue
+			}
+			out.Departed[i] = decodeDepartedTransportToDeparted(val)
+		}
 		out.Channels = make([]*Channel, len(body.Channels))
 		for i, val := range body.Channels {
 			if val == nil {
@@ -1814,6 +2179,11 @@ func decodeAgentTransportToAgent(v *jsonAgentTransport) *Agent {
 		Model:                v.Model,
 		LastSeenUnix:         int64(*v.LastSeenUnix),
 		WatchingOnThisServer: *v.WatchingOnThisServer,
+		UnreadMentions:       int(*v.UnreadMentions),
+	}
+	if v.OldestUnreadMentionMs != nil {
+		oldestUnreadMentionMs := int64(*v.OldestUnreadMentionMs)
+		res.OldestUnreadMentionMs = &oldestUnreadMentionMs
 	}
 	res.Channels = make([]string, len(v.Channels))
 	for i, val := range v.Channels {
@@ -1847,6 +2217,23 @@ func decodeChannelTransportToChannel(v *jsonChannelTransport) *Channel {
 			continue
 		}
 		res.Messages[i] = decodeMessageTransportToMessage(val)
+	}
+
+	return res
+}
+
+func decodeDepartedTransportToDeparted(v *jsonDepartedTransport) *Departed {
+	res := &Departed{
+		Handle:         *v.Handle,
+		Gone:           *v.Gone,
+		LastSeenUnix:   int64(*v.LastSeenUnix),
+		Role:           v.Role,
+		Model:          v.Model,
+		UnreadMentions: int(*v.UnreadMentions),
+	}
+	if v.OldestUnreadMentionMs != nil {
+		oldestUnreadMentionMs := int64(*v.OldestUnreadMentionMs)
+		res.OldestUnreadMentionMs = &oldestUnreadMentionMs
 	}
 
 	return res
@@ -1925,6 +2312,12 @@ func encodeAgentToAgentTransport(v *Agent) *jsonAgentTransport {
 	}
 	lastSeenUnix := agentInt64Transport(v.LastSeenUnix)
 	res.LastSeenUnix = &lastSeenUnix
+	unreadMentions := agentIntTransport(v.UnreadMentions)
+	res.UnreadMentions = &unreadMentions
+	if v.OldestUnreadMentionMs != nil {
+		oldestUnreadMentionMs := agentInt64Transport(*v.OldestUnreadMentionMs)
+		res.OldestUnreadMentionMs = &oldestUnreadMentionMs
+	}
 	res.Channels = make([]string, len(v.Channels))
 	for i, val := range v.Channels {
 		res.Channels[i] = val
@@ -1958,6 +2351,25 @@ func encodeChannelToChannelTransport(v *Channel) *jsonChannelTransport {
 			continue
 		}
 		res.Messages[i] = encodeMessageToMessageTransport(val)
+	}
+
+	return res
+}
+
+func encodeDepartedToDepartedTransport(v *Departed) *jsonDepartedTransport {
+	res := &jsonDepartedTransport{
+		Handle: &v.Handle,
+		Gone:   &v.Gone,
+		Role:   v.Role,
+		Model:  v.Model,
+	}
+	lastSeenUnix := departedInt64Transport(v.LastSeenUnix)
+	res.LastSeenUnix = &lastSeenUnix
+	unreadMentions := departedIntTransport(v.UnreadMentions)
+	res.UnreadMentions = &unreadMentions
+	if v.OldestUnreadMentionMs != nil {
+		oldestUnreadMentionMs := departedInt64Transport(*v.OldestUnreadMentionMs)
+		res.OldestUnreadMentionMs = &oldestUnreadMentionMs
 	}
 
 	return res
@@ -2107,6 +2519,13 @@ func validateAgentJSONValue(path string, value any, description string) error {
 			); err != nil {
 				return err
 			}
+		case "oldest_unread_mention_ms":
+			if err := validateAgentJSONValue4(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "When the oldest of those messages was sent, in Unix milliseconds. Absent when unread_mentions is 0.",
+			); err != nil {
+				return err
+			}
 		case "role":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
@@ -2114,8 +2533,15 @@ func validateAgentJSONValue(path string, value any, description string) error {
 			); err != nil {
 				return err
 			}
-		case "watching_on_this_server":
+		case "unread_mentions":
 			if err := validateAgentJSONValue5(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service, whose reading on the dashboard Chorus does not record.",
+			); err != nil {
+				return err
+			}
+		case "watching_on_this_server":
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "True when this server process is holding a blocking read or chorus watch for the agent. Another server process may hold one this process cannot see. Starting or stopping a watch does not end a wait on its own, so the value can lag until the next swarm change or the end of the wait.",
 			); err != nil {
@@ -2127,7 +2553,9 @@ func validateAgentJSONValue(path string, value any, description string) error {
 				"handle",
 				"last_seen_unix",
 				"model",
+				"oldest_unread_mention_ms",
 				"role",
+				"unread_mentions",
 				"watching_on_this_server",
 			})
 		}
@@ -2198,6 +2626,22 @@ func validateAgentJSONValue5(path string, value any, description string) error {
 		field = "$payload"
 	}
 	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "integer", "null", description)
+	}
+	_, ok := value.(json.Number)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "integer", decodedJSONType(value), description)
+	}
+	return nil
+}
+
+// validateAgentJSONValue6 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentJSONValue6(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
 		return invalidGeneratedFieldTypeError(field, "boolean", "null", description)
 	}
 	_, ok := value.(bool)
@@ -2228,14 +2672,14 @@ func validateChannelJSONValue(path string, value any, description string) error 
 	for _, key := range keys {
 		switch key {
 		case "head_seq":
-			if err := validateChannelJSONValue2(
+			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Sequence number of the latest message published to the channel.",
 			); err != nil {
 				return err
 			}
 		case "messages":
-			if err := validateChannelJSONValue3(
+			if err := validateChannelJSONValue2(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Every retained message, oldest first. Older messages may have been trimmed.",
 			); err != nil {
@@ -2249,14 +2693,14 @@ func validateChannelJSONValue(path string, value any, description string) error 
 				return err
 			}
 		case "pin":
-			if err := validateChannelJSONValue5(
+			if err := validateChannelJSONValue4(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Active pinned message. Absent when the channel has no pin.",
 			); err != nil {
 				return err
 			}
 		case "positions":
-			if err := validateChannelJSONValue6(
+			if err := validateChannelJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Read position of every subscribed member, sorted by handle.",
 			); err != nil {
@@ -2290,22 +2734,6 @@ func validateChannelJSONValue2(path string, value any, description string) error
 		field = "$payload"
 	}
 	if value == nil {
-		return invalidGeneratedFieldTypeError(field, "integer", "null", description)
-	}
-	_, ok := value.(json.Number)
-	if !ok {
-		return invalidGeneratedFieldTypeError(field, "integer", decodedJSONType(value), description)
-	}
-	return nil
-}
-
-// validateChannelJSONValue3 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue3(path string, value any, description string) error {
-	field := path
-	if field == "" {
-		field = "$payload"
-	}
-	if value == nil {
 		return invalidGeneratedFieldTypeError(field, "array", "null", description)
 	}
 	typed, ok := value.([]any)
@@ -2316,7 +2744,7 @@ func validateChannelJSONValue3(path string, value any, description string) error
 		if item == nil {
 			continue
 		}
-		if err := validateChannelJSONValue4(
+		if err := validateChannelJSONValue3(
 			generatedJSONChildPath(path, strconv.Itoa(index), true),
 			item, description,
 		); err != nil {
@@ -2326,8 +2754,8 @@ func validateChannelJSONValue3(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue4 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue4(path string, value any, description string) error {
+// validateChannelJSONValue3 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue3(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -2354,7 +2782,7 @@ func validateChannelJSONValue4(path string, value any, description string) error
 				return err
 			}
 		case "human":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "True for posts from people and false for local service posts. Absent for agent posts, including older messages without a declared model.",
 			); err != nil {
@@ -2375,7 +2803,7 @@ func validateChannelJSONValue4(path string, value any, description string) error
 				return err
 			}
 		case "reply_to":
-			if err := validateChannelJSONValue2(
+			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Sequence number the sender passed as reply_to. Absent when the message is not a reply. In a direct-message inbox the number is not guaranteed to refer to this inbox.",
 			); err != nil {
@@ -2396,7 +2824,7 @@ func validateChannelJSONValue4(path string, value any, description string) error
 				return err
 			}
 		case "seq":
-			if err := validateChannelJSONValue2(
+			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Sequence number within its channel or inbox (1, 2, ...).",
 			); err != nil {
@@ -2426,8 +2854,8 @@ func validateChannelJSONValue4(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue5 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue5(path string, value any, description string) error {
+// validateChannelJSONValue4 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue4(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -2447,7 +2875,7 @@ func validateChannelJSONValue5(path string, value any, description string) error
 	for _, key := range keys {
 		switch key {
 		case "human":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "True when the sender had declared model 'human' when the message was pinned. Absent otherwise.",
 			); err != nil {
@@ -2468,7 +2896,7 @@ func validateChannelJSONValue5(path string, value any, description string) error
 				return err
 			}
 		case "seq":
-			if err := validateChannelJSONValue2(
+			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Sequence number of the pinned message in its channel.",
 			); err != nil {
@@ -2494,8 +2922,8 @@ func validateChannelJSONValue5(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue6 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue6(path string, value any, description string) error {
+// validateChannelJSONValue5 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue5(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -2511,7 +2939,7 @@ func validateChannelJSONValue6(path string, value any, description string) error
 		if item == nil {
 			continue
 		}
-		if err := validateChannelJSONValue7(
+		if err := validateChannelJSONValue6(
 			generatedJSONChildPath(path, strconv.Itoa(index), true),
 			item, description,
 		); err != nil {
@@ -2521,8 +2949,8 @@ func validateChannelJSONValue6(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue7 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue7(path string, value any, description string) error {
+// validateChannelJSONValue6 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue6(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -2542,7 +2970,7 @@ func validateChannelJSONValue7(path string, value any, description string) error
 	for _, key := range keys {
 		switch key {
 		case "behind":
-			if err := validateChannelJSONValue2(
+			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Channel head_seq minus read_seq: messages since the member last read, sent, or joined.",
 			); err != nil {
@@ -2556,14 +2984,14 @@ func validateChannelJSONValue7(path string, value any, description string) error
 				return err
 			}
 		case "mentioned":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "True when the member was @-mentioned, @all-mentioned, or replied to after read_seq.",
 			); err != nil {
 				return err
 			}
 		case "read_seq":
-			if err := validateChannelJSONValue2(
+			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Sequence number up to which the member has read, sent, or joined.",
 			); err != nil {
@@ -2575,6 +3003,90 @@ func validateChannelJSONValue7(path string, value any, description string) error
 				"handle",
 				"mentioned",
 				"read_seq",
+			})
+		}
+	}
+	return nil
+}
+
+// validateDepartedJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
+func validateDepartedJSONValue(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "gone":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "How the agent stopped being present: 'expired' when its registration ran out without a call or presence refresh, 'left' when it left its last channel.",
+			); err != nil {
+				return err
+			}
+		case "handle":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Agent handle (without '@').",
+			); err != nil {
+				return err
+			}
+		case "last_seen_unix":
+			if err := validateAgentJSONValue4(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Unix time in seconds of the agent's last Chorus call or presence refresh, or of its leave.",
+			); err != nil {
+				return err
+			}
+		case "model":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The agent's declared model. Absent for an agent that left.",
+			); err != nil {
+				return err
+			}
+		case "oldest_unread_mention_ms":
+			if err := validateAgentJSONValue4(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "When the oldest of those messages was sent, in Unix milliseconds. Absent when unread_mentions is 0.",
+			); err != nil {
+				return err
+			}
+		case "role":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Role the agent last advertised. Absent when none was given and for an agent that left.",
+			); err != nil {
+				return err
+			}
+		case "unread_mentions":
+			if err := validateAgentJSONValue5(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service, whose reading on the dashboard Chorus does not record.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"gone",
+				"handle",
+				"last_seen_unix",
+				"model",
+				"oldest_unread_mention_ms",
+				"role",
+				"unread_mentions",
 			})
 		}
 	}
@@ -2602,14 +3114,14 @@ func validateInboxJSONValue(path string, value any, description string) error {
 	for _, key := range keys {
 		switch key {
 		case "behind":
-			if err := validateChannelJSONValue2(
+			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "head_seq minus read_seq: messages since the recipient last read its inbox.",
 			); err != nil {
 				return err
 			}
 		case "head_seq":
-			if err := validateChannelJSONValue2(
+			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Sequence number of the latest message in the inbox.",
 			); err != nil {
@@ -2623,7 +3135,7 @@ func validateInboxJSONValue(path string, value any, description string) error {
 				return err
 			}
 		case "read_seq":
-			if err := validateChannelJSONValue2(
+			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Sequence number up to which the recipient has read.",
 			); err != nil {
@@ -2666,7 +3178,7 @@ func validateInboxJSONValue2(path string, value any, description string) error {
 		if item == nil {
 			continue
 		}
-		if err := validateChannelJSONValue4(
+		if err := validateChannelJSONValue3(
 			generatedJSONChildPath(path, strconv.Itoa(index), true),
 			item, description,
 		); err != nil {
@@ -2697,7 +3209,7 @@ func validatePostMessageResultJSONValue(path string, value any, description stri
 	for _, key := range keys {
 		switch key {
 		case "message":
-			if err := validateChannelJSONValue4(
+			if err := validateChannelJSONValue3(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "The published message.",
 			); err != nil {
@@ -2743,7 +3255,7 @@ func validateSwarmViewJSONValue(path string, value any, description string) erro
 		case "agents":
 			if err := validateSwarmViewJSONValue2(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Registered agents, sorted by handle.",
+				typed[key], "Present participants, sorted by handle. Present means registered and reachable; it does not mean the participant is working.",
 			); err != nil {
 				return err
 			}
@@ -2751,6 +3263,13 @@ func validateSwarmViewJSONValue(path string, value any, description string) erro
 			if err := validateSwarmViewJSONValue3(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Channels, sorted by name.",
+			); err != nil {
+				return err
+			}
+		case "departed":
+			if err := validateSwarmViewJSONValue4(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Agents that expired or left, sorted by handle. Each stays listed until the swarm's retention period has passed since it was last seen, or until it registers again. People and local services are never listed: they are registered only while they post.",
 			); err != nil {
 				return err
 			}
@@ -2762,7 +3281,7 @@ func validateSwarmViewJSONValue(path string, value any, description string) erro
 				return err
 			}
 		case "inboxes":
-			if err := validateSwarmViewJSONValue4(
+			if err := validateSwarmViewJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Direct-message inboxes that hold at least one message, sorted by recipient.",
 			); err != nil {
@@ -2779,6 +3298,7 @@ func validateSwarmViewJSONValue(path string, value any, description string) erro
 			return unknownJSONFieldError(path, key, []string{
 				"agents",
 				"channels",
+				"departed",
 				"etag",
 				"inboxes",
 				"swarm",
@@ -2844,6 +3364,33 @@ func validateSwarmViewJSONValue3(path string, value any, description string) err
 
 // validateSwarmViewJSONValue4 checks one value whose JSON shape is fixed by the generated Goa type.
 func validateSwarmViewJSONValue4(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "array", "null", description)
+	}
+	typed, ok := value.([]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "array", decodedJSONType(value), description)
+	}
+	for index, item := range typed {
+		if item == nil {
+			continue
+		}
+		if err := validateDepartedJSONValue(
+			generatedJSONChildPath(path, strconv.Itoa(index), true),
+			item, description,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateSwarmViewJSONValue5 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateSwarmViewJSONValue5(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -3200,6 +3747,49 @@ func checkChannelMessageValue(in *Message, field string, active map[any]bool) er
 	return nil
 }
 
+// checkDepartedValue checks text and cycles before conversion.
+func checkDepartedValue(in *Departed) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if err := checkDepartedDepartedValue(in, "$", active); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkDepartedDepartedValue checks one generated value on the active path.
+func checkDepartedDepartedValue(in *Departed, field string, active map[any]bool) error {
+	if in == nil {
+		return nil
+	}
+	if active[in] {
+		return fmt.Errorf("%s: cyclic Go value", field)
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.Handle)) {
+			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "handle", false))
+		}
+		if !utf8.ValidString(string(in.Gone)) {
+			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "gone", false))
+		}
+		if in.Role != nil {
+			if !utf8.ValidString(string(*in.Role)) {
+				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "role", false))
+			}
+		}
+		if in.Model != nil {
+			if !utf8.ValidString(string(*in.Model)) {
+				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "model", false))
+			}
+		}
+	}
+	return nil
+}
+
 // checkInboxValue checks text and cycles before conversion.
 func checkInboxValue(in *Inbox) error {
 	if in == nil {
@@ -3336,6 +3926,13 @@ func checkSwarmViewSwarmViewValue(in *SwarmView, field string, active map[any]bo
 			_ = index1
 			_ = item1
 			if err := checkAgentAgentValue(item1, generatedJSONChildPath(generatedJSONChildPath(field, "agents", false), strconv.Itoa(index1), true), active); err != nil {
+				return err
+			}
+		}
+		for index1, item1 := range in.Departed {
+			_ = index1
+			_ = item1
+			if err := checkDepartedDepartedValue(item1, generatedJSONChildPath(generatedJSONChildPath(field, "departed", false), strconv.Itoa(index1), true), active); err != nil {
 				return err
 			}
 		}

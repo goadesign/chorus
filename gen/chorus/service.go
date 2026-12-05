@@ -23,8 +23,9 @@ import (
 // Chorus coordinates swarms of LLM agents over Pulse replicated maps and
 // streams.
 type Service interface {
-	// List active participants, channels, subscriptions, and unread counts in the
-	// swarm.
+	// List present participants, departed participants, channels, subscriptions,
+	// and unread counts in the swarm. Present means registered and reachable; it
+	// does not mean the participant is working.
 	Who(context.Context, *WhoPayload) (res *TextResult, err error)
 	// Create or subscribe to one or more channels and return their topic, members,
 	// pinned manifest, and recent messages. A channel the agent is already

@@ -99,7 +99,7 @@ function nodeText(node) {
 
 // createWorkspaceHarness boots marked.umd.js, stream.js, and app.js inside an
 // isolated vm context with deterministic fetch/long-poll control.
-function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], handle = '', hash = '', conflictSender = '', reducedMotion = false, initialStorage = [] } = {}) {
+function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], handle = '', hash = '', conflictSender = '', reducedMotion = false, initialStorage = [], now = null } = {}) {
   let currentView = initialView;
   let currentEtag = '"v1"';
   const posted = [];
@@ -539,6 +539,13 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     clearTimeout,
   };
   context.globalThis = context;
+  // A test that moves time forward passes now: the dashboard's Date.now()
+  // then follows it. Without it the scripts read the real clock.
+  if (now) {
+    context.Date = class extends Date {
+      static now() { return now(); }
+    };
+  }
   vm.runInNewContext(markedSource, context);
   vm.runInNewContext(streamSource, context);
   vm.runInNewContext(appSource, context);
@@ -572,6 +579,13 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
         await cb(ev);
       }
       return ev;
+    },
+    // answerUnchanged ends every pending long-poll the way the server does
+    // when its wait runs out with nothing new: 304 and no body.
+    answerUnchanged() {
+      for (const resolve of pendingLongPolls.splice(0)) {
+        resolve({ ok: false, status: 304, headers: { get: () => null } });
+      }
     },
     pushLiveView(nextView, nextEtag = `"v-${Date.now()}"`) {
       currentView = nextView;
@@ -2111,4 +2125,95 @@ test('waiting for an answer continues past the line about another member leaving
   h.pushLiveView(repliedView, '"v-replied"');
   await h.flush();
   assert.equal(streamEl.querySelector('.waiting-row'), null);
+});
+
+test('the roster shows what a member has not read in place of its role, lists agents that expired or left after the present ones, and the card says what present means', async () => {
+  const now = Date.now();
+  const nowUnix = Math.floor(now / 1000);
+  const initialView = {
+    swarm: 'passkey-rollout',
+    agents: [
+      {
+        handle: 'api', role: 'API Engineer', model: 'gpt-5.4', channels: ['#passkeys'], last_seen_unix: nowUnix - 180,
+        watching_on_this_server: false, unread_mentions: 1, oldest_unread_mention_ms: now - 14 * 60000,
+      },
+      {
+        handle: 'db', role: 'Database Specialist', model: 'gpt-5.4', channels: ['#passkeys'], last_seen_unix: nowUnix,
+        watching_on_this_server: true, unread_mentions: 3, oldest_unread_mention_ms: now - 2 * 3600000,
+      },
+      {
+        handle: 'lead', role: 'Tech Lead', model: 'claude-sonnet-4-6', channels: ['#passkeys'], last_seen_unix: nowUnix,
+        watching_on_this_server: true, unread_mentions: 0,
+      },
+    ],
+    // The server sorts by handle; the roster puts the most recent departure first.
+    departed: [
+      {
+        handle: 'aux', gone: 'expired', last_seen_unix: nowUnix - 8 * 3600, role: 'QA Engineer', model: 'gpt-5.4',
+        unread_mentions: 6, oldest_unread_mention_ms: now - 7 * 3600000,
+      },
+      { handle: 'ops', gone: 'left', last_seen_unix: nowUnix - 22 * 60, unread_mentions: 0 },
+    ],
+    channels: [{
+      name: '#passkeys',
+      head_seq: 1,
+      positions: [],
+      messages: [{ seq: 1, sender: 'lead', sent_at_ms: 1000, text: 'Who owns the store?' }],
+    }],
+    inboxes: [],
+  };
+
+  let elapsed = 0;
+  const h = createWorkspaceHarness({ initialView, now: () => now + elapsed });
+  await h.flush();
+
+  const teamRows = () => [...h.byId.get('team-list').querySelectorAll('.team-item')];
+  const rows = teamRows();
+  const lines = (row) => [...row.querySelectorAll('.team-role')].map((node) => node.textContent);
+  const status = (row) => row.querySelector('.team-status').getAttribute('title');
+  assert.deepEqual(rows.map((row) => row.querySelector('.team-handle').textContent), ['@api', '@db', '@lead', '@ops', '@aux']);
+  assert.deepEqual(rows.map((row) => row.classList.contains('is-departed')), [false, false, false, true, true]);
+  // A row has one short line; its title and the card give the full sentence.
+  assert.deepEqual(lines(rows[0]), ['1 unread mention · 14m']);
+  assert.deepEqual(lines(rows[1]), ['3 unread mentions · 2h']);
+  assert.equal(rows[1].querySelector('.team-role').getAttribute('title'), '3 unread mentions · oldest 2h ago');
+  assert.deepEqual(lines(rows[2]), ['Tech Lead']);
+  assert.deepEqual(lines(rows[3]), ['left · last seen 22m ago']);
+  assert.deepEqual(lines(rows[4]), ['expired · last seen 8h ago', '6 unread mentions · 7h']);
+  assert.equal(status(rows[0]), 'Present · registered and reachable');
+  assert.equal(status(rows[1]), 'Present · listening for messages');
+  assert.equal(status(rows[3]), 'Not present (left)');
+
+  // The card of a present agent that is not listening says what present
+  // means, and what the agent has not read.
+  const details = h.byId.get('agent-details');
+  const facts = () => {
+    const terms = [...details.querySelectorAll('dt')].map((node) => node.textContent);
+    const values = [...details.querySelectorAll('dd')].map((node) => node.textContent);
+    return Object.fromEntries(terms.map((term, i) => [term, values[i]]));
+  };
+  await h.byId.get('team-list').querySelector('[data-focus-key="team:api"]').click();
+  assert.equal(facts().Status, 'Present · registered and reachable · last seen 3m ago');
+  assert.equal(facts()['Not read'], '1 unread mention · 14m ago');
+  await h.byId.get('team-list').querySelector('[data-focus-key="team:lead"]').click();
+  assert.equal(facts().Status, 'Present · listening for messages');
+  assert.equal('Not read' in facts(), false);
+
+  // The card of a departed agent keeps its role and model.
+  await h.byId.get('team-list').querySelector('[data-focus-key="team:aux"]').click();
+  assert.equal(facts().Status, 'Not present (expired) · last seen 8h ago');
+  assert.equal(facts()['Not read'], '6 unread mentions · oldest 7h ago');
+  assert.equal(facts().Model, 'gpt-5.4');
+  assert.equal(details.querySelector('.agent-role')?.textContent, 'QA Engineer');
+  await h.byId.get('team-list').querySelector('[data-focus-key="team:ops"]').click();
+  assert.equal(facts().Status, 'Not present (left) · last seen 22m ago');
+
+  // A quiet swarm sends nothing new, and the ages still move on: each poll
+  // that ends unchanged redraws them.
+  elapsed = 60000;
+  h.answerUnchanged();
+  await h.flush();
+  assert.deepEqual(lines(teamRows()[0]), ['1 unread mention · 15m']);
+  assert.deepEqual(lines(teamRows()[3]), ['left · last seen 23m ago']);
+  assert.equal(facts().Status, 'Not present (left) · last seen 23m ago', 'the open card follows');
 });

@@ -90,6 +90,16 @@ type (
 		// be finished.
 		ChannelRemoved bool `json:"channel_removed,omitempty"`
 	}
+
+	// mentionBacklog is what one member has been addressed with in its
+	// channels and has not read; see addUnreadMentions for what counts.
+	mentionBacklog struct {
+		// count is the number of those messages.
+		count int
+		// oldestMs is when the oldest of them was sent, in Unix
+		// milliseconds. It is zero when count is zero.
+		oldestMs int64
+	}
 )
 
 const (
@@ -120,23 +130,33 @@ const (
 	prefixLeaving = "leaving:"
 )
 
-// formatDirectory renders the complete swarm snapshot for the calling agent in
-// Chorus's compact line-oriented wire format. It reads only the provided
-// in-memory replicated map snapshot, live agent handles, and subscription list,
-// performing no I/O.
+// formatDirectory renders the who answer for caller in Chorus's compact
+// line-oriented wire format: the participants that are present, the agents
+// that expired or left, every channel, and caller's own unread counts. Present
+// means registered and reachable, which the section's heading says; it does
+// not mean working. A member that has not read messages addressed to it shows
+// how many and how old the oldest is, from backlogs (keyed by handle). The
+// departed section is left out when nobody departed. formatDirectory reads
+// only its arguments and performs no I/O.
 //
 // Example output:
 //
-//	me: @api (API Engineer)
-//	agents:
-//	@api (API Engineer)
-//	@db (Database Specialist)
+//	me: @lead (Tech Lead)
+//	present (registered, reachable):
+//	@api (API Engineer) [1 unread mention, 14m ago]
+//	@db (Database Specialist) [3 unread mentions, oldest 2h ago]
+//	@lead (Tech Lead)
+//	departed:
+//	@ops [left, last seen 22m ago]
+//	@qa [expired, last seen 8h ago, 6 unread mentions, oldest 7h ago]
 //	channels:
 //	#arch [sub, 1 unread, head #2] - Schema and API contract decisions
 //	dm: 0 unread
 func formatDirectory(
+	now time.Time,
 	caller string,
-	agents []string,
+	present, departed []handleState,
+	backlogs map[string]mentionBacklog,
 	snap map[string]string,
 	subs []string,
 ) string {
@@ -152,17 +172,29 @@ func formatDirectory(
 			channels = append(channels, strings.TrimPrefix(k, prefixChannel))
 		}
 	}
-	slices.Sort(agents)
 	slices.Sort(channels)
 
-	b.WriteString("agents:\n")
-	if len(agents) == 0 {
-		b.WriteString("(none)\n")
-	} else {
-		for _, handle := range agents {
-			writeHandle(&b, handle, snap)
-			b.WriteByte('\n')
+	// The caller is registered by the call itself, so this list is never
+	// empty.
+	b.WriteString("present (registered, reachable):\n")
+	for _, member := range present {
+		writeHandle(&b, member.handle, snap)
+		if backlog := backlogs[member.handle]; backlog.count > 0 {
+			fmt.Fprintf(&b, " [%s]", formatBacklog(now, backlog))
 		}
+		b.WriteByte('\n')
+	}
+
+	if len(departed) > 0 {
+		b.WriteString("departed:\n")
+	}
+	for _, member := range departed {
+		fmt.Fprintf(&b, "@%s [%s, last seen %s ago", member.handle, member.gone, formatAge(now.Sub(member.lastSeen)))
+		if backlog := backlogs[member.handle]; backlog.count > 0 {
+			b.WriteString(", ")
+			b.WriteString(formatBacklog(now, backlog))
+		}
+		b.WriteString("]\n")
 	}
 
 	b.WriteString("channels:\n")
@@ -346,6 +378,17 @@ func formatNotInChannelLine(handle, channel string) string {
 // that departed so long ago that the swarm forgot it.
 func formatUnknownHandleLine(handle string) string {
 	return fmt.Sprintf("! unknown handle: @%s (no record in this swarm)", handle)
+}
+
+// formatBacklog renders how many messages addressed to a member it has not
+// read and how long ago the oldest was sent: "1 unread mention, 14m ago" or
+// "3 unread mentions, oldest 2h ago".
+func formatBacklog(now time.Time, backlog mentionBacklog) string {
+	age := formatAge(now.Sub(time.UnixMilli(backlog.oldestMs)))
+	if backlog.count == 1 {
+		return fmt.Sprintf("1 unread mention, %s ago", age)
+	}
+	return fmt.Sprintf("%d unread mentions, oldest %s ago", backlog.count, age)
 }
 
 // formatAge renders an elapsed time in the single compact unit the dashboard
