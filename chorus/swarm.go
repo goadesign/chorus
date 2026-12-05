@@ -466,7 +466,7 @@ func (s *swarmHandle) directory(ctx context.Context, caller string) (string, err
 		if err != nil {
 			return "", err
 		}
-		msgs, err := channelMessages(events, snap[pinMapKey(channel)])
+		msgs, err := channelMessages(events, channel, snap[pinMapKey(channel)])
 		if err != nil {
 			return "", err
 		}
@@ -892,7 +892,7 @@ func (s *swarmHandle) appendDeparture(ctx context.Context, handle, channel, gone
 			return fmt.Errorf("decode pin of %s: %w", channel, err)
 		}
 	}
-	msgs, err := channelMessages(events, rawPin)
+	msgs, err := channelMessages(events, channel, rawPin)
 	if err != nil {
 		return err
 	}

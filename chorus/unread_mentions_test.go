@@ -14,6 +14,8 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"goa.design/pulse/streaming"
+	"goa.design/pulse/streaming/options"
 )
 
 // olderServer rewrites the Redis commands of a test cluster so that every
@@ -332,6 +334,66 @@ func TestRepliesStoredByAnOlderServerStillCount(t *testing.T) {
 	assert.Equal(t,
 		"#arch#2↩#1 @lead: 8443\n#arch#3↩#1 @db: and the firewall needs a rule",
 		api.call("read", map[string]any{"mentions_only": true}))
+}
+
+// TestReplyToANumberWithoutAMessageAddressesNobody covers a reply that names
+// a number the channel had not reached when the reply was sent. It addressed
+// nobody then. When a member later pins the message that takes that number,
+// the earlier reply must not become an unread mention for that member.
+func TestReplyToANumberWithoutAMessageAddressesNobody(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm = "reply-ahead"
+	api := c.newAgent(0, swarm, "api")
+	lead := c.newAgent(0, swarm, "lead")
+	for _, a := range []*emulatedAgent{api, lead} {
+		a.call("join", map[string]any{"channels": []string{"#arch"}})
+	}
+	// A send returns at most 20 waiting messages and moves the sender's read
+	// position past them only, so 20 earlier messages keep #arch#21 unread
+	// for api after it sends the pin.
+	for i := range 20 {
+		lead.send("#arch", fmt.Sprintf("status %d", i+1), 0)
+	}
+	require.Equal(t, 21, lead.send("#arch", "answer to a number we do not have", 22).seq)
+	pinned := api.call("send", map[string]any{"to": "#arch", "text": "Goal: ship", "pin": true})
+	require.Contains(t, pinned, "sent #arch#22")
+	lead.send("#arch", "@api now there is a message for you", 0)
+
+	assert.Contains(t, lead.call("who", map[string]any{}), "\n@api [1 unread mention, 0s ago]\n")
+	doc, _ := getView(t, c.replicas[0].httpServer.URL, swarm, "", 0, http.StatusOK)
+	for _, a := range doc.Agents {
+		if a.Handle == "api" {
+			assert.Equal(t, 1, a.UnreadMentions)
+		}
+	}
+}
+
+// TestDamagedStoredMessageIsReportedNotSkipped puts an entry that does not
+// decode into a channel where a member has an unread mention. who, the view
+// and a leave each decide something from every message of that channel, so
+// each must fail on the damaged entry, as a read does, rather than answer
+// without it.
+func TestDamagedStoredMessageIsReportedNotSkipped(t *testing.T) {
+	const swarm, length, ttl = "damaged-message", 8, time.Hour
+	c := newTestCluster(t, 1, []chorus.Option{
+		chorus.WithStreamMaxLen(length), chorus.WithSwarmTTL(ttl),
+	})
+	api := c.newAgent(0, swarm, "api")
+	lead := c.newAgent(0, swarm, "lead")
+	work := map[string]any{"channels": []string{"#work"}}
+	api.call("join", work)
+	lead.call("join", work)
+	lead.send("#work", "@api release notes ready", 0)
+	stream, err := streaming.NewStream("chorus:"+swarm+":chan:work", c.rdb,
+		options.WithStreamMaxLen(length), options.WithStreamSlidingTTL(ttl))
+	require.NoError(t, err)
+	_, err = stream.Add(context.Background(), "msg", []byte("{"))
+	require.NoError(t, err)
+
+	lead.callExpectingError("who", map[string]any{})
+	getView(t, c.replicas[0].httpServer.URL, swarm, "", 0, http.StatusInternalServerError)
+	api.callExpectingError("read", map[string]any{})
+	api.callExpectingError("leave", work)
 }
 
 // storeAsAnOlderServer makes c store messages as olderServer describes, from

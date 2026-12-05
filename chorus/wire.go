@@ -707,15 +707,22 @@ func semaphoreName(swarm, target string) string {
 	return fmt.Sprintf("chorus:%s:pub:%s", swarm, target)
 }
 
-// storedMessages decodes events, the retained entries of one channel or inbox
-// stream, oldest first. Entries whose payload is not a message are skipped. A
-// send stores its message before it advances the target's head, so the result
-// can end with a message that is not published yet.
-func storedMessages(events []streaming.SnapshotEvent) ([]storedMessage, error) {
+// storedMessages decodes events, the retained entries of the stream of target
+// ("#channel" or "@agent"), oldest first. Chorus stores nothing but messages
+// there, so an entry that does not decode is damaged data: it fails the call
+// with the entry and the cause, as it fails a read, because a count or a wake
+// decided without that message could be wrong. A send stores its message
+// before it advances the target's head, so the result can end with a message
+// that is not published yet.
+func storedMessages(events []streaming.SnapshotEvent, target string) ([]storedMessage, error) {
 	msgs := make([]storedMessage, 0, len(events))
 	for _, ev := range events {
 		var msg messageEvent
-		if err := json.Unmarshal(ev.Payload(), &msg); err != nil || msg.Seq <= 0 {
+		if err := json.Unmarshal(ev.Payload(), &msg); err != nil {
+			return nil, fmt.Errorf("decode message event %s in %s: %w", ev.ID(), target, err)
+		}
+		// An entry without a sequence number can never be read or listed.
+		if msg.Seq <= 0 {
 			continue
 		}
 		sent, err := sentAtMs(ev.ID())
@@ -727,20 +734,26 @@ func storedMessages(events []streaming.SnapshotEvent) ([]storedMessage, error) {
 	return msgs, nil
 }
 
-// channelMessages decodes the retained messages of one channel, oldest first,
+// channelMessages decodes the retained messages of channel, oldest first,
 // like storedMessages, and completes the replies among them that were stored
 // without ReplyToSender, which a server older than that field wrote. It looks
 // the answered message up among the retained messages and, for a pinned
 // message that was trimmed, in rawPin, the channel's stored pin, as
 // publication does now. A reply to a departure line, or to a message that is
-// neither retained nor pinned, stays addressed to nobody. This lookup can be
+// neither retained nor pinned, stays addressed to nobody. So does a reply that
+// names a number no message had yet when it was sent: the message stored
+// later under that number is not what the reply answered. This lookup can be
 // deleted once no channel can still hold a reply from such a server.
-func channelMessages(events []streaming.SnapshotEvent, rawPin string) ([]storedMessage, error) {
-	msgs, err := storedMessages(events)
+func channelMessages(
+	events []streaming.SnapshotEvent, channel, rawPin string,
+) ([]storedMessage, error) {
+	msgs, err := storedMessages(events, channel)
 	if err != nil {
 		return nil, err
 	}
-	incomplete := func(m storedMessage) bool { return m.ReplyTo > 0 && m.ReplyToSender == "" }
+	incomplete := func(m storedMessage) bool {
+		return m.ReplyTo > 0 && m.ReplyTo < m.Seq && m.ReplyToSender == ""
+	}
 	if !slices.ContainsFunc(msgs, incomplete) {
 		return msgs, nil
 	}
