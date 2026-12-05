@@ -828,7 +828,7 @@ func (s *swarmHandle) publish(
 		}
 		unread = waited
 	}
-	absent := s.absentLines(s.state.Map(), s.clock(), sender, target, sent.addressed)
+	absent := s.absentLines(s.clock(), sender, target, sent.addressed)
 	out := formatSendOutput(target, sent.event.Seq, absent, unread)
 	if waitSec > 0 || !s.hasActiveWatch(sender) {
 		out += "\n" + formatWatchHint(sender)
@@ -962,17 +962,16 @@ func (s *swarmHandle) acquireTargetLease(ctx context.Context, target string) (co
 // as handle; known is false when it holds no record of it. A record that is
 // not live and not yet marked gone counts as expired: sweep records that state
 // only later.
-func (s *swarmHandle) handleState(
-	snap map[string]string, now time.Time, handle string,
-) (st handleState, known bool) {
-	raw := snap[agentMapKey(handle)]
+func (s *swarmHandle) handleState(now time.Time, handle string) (st handleState, known bool) {
+	raw, _ := s.state.Get(agentMapKey(handle))
 	rec, valid := parseAgentRecord(raw)
 	if !valid {
 		return handleState{}, false
 	}
+	model, _ := s.state.Get(modelMapKey(handle))
 	st = handleState{
 		handle:   handle,
-		agent:    !isHTTPParticipant(snap[modelMapKey(handle)]),
+		agent:    !isHTTPParticipant(model),
 		lastSeen: time.Unix(rec.LastSeenUnix, 0),
 	}
 	_, st.present = parseLiveAgentRecord(now, s.onlineWindow, raw, s.hasActiveWatch(handle))
@@ -998,12 +997,11 @@ func (s *swarmHandle) handleState(
 // names every registered handle with that spelling whatever the letter case,
 // as the wake markers do. The sender, "all", and people and local services
 // (who read on the dashboard and are registered only while they post) get no
-// line.
-func (s *swarmHandle) absentLines(
-	snap map[string]string, now time.Time, sender, target string, addressed []string,
-) []string {
+// line. Only a channel message that addresses someone reads the member list; a
+// direct message looks up its one recipient.
+func (s *swarmHandle) absentLines(now time.Time, sender, target string, addressed []string) []string {
 	if recipient, direct := strings.CutPrefix(target, "@"); direct {
-		st, known := s.handleState(snap, now, recipient)
+		st, known := s.handleState(now, recipient)
 		switch {
 		case recipient == sender:
 		case !known:
@@ -1024,7 +1022,7 @@ func (s *swarmHandle) absentLines(
 	}
 	slices.Sort(addressed)
 	named := make(map[string][]handleState, len(addressed))
-	for k := range snap {
+	for _, k := range s.state.Keys() {
 		handle, ok := strings.CutPrefix(k, prefixAgent)
 		if !ok {
 			continue
@@ -1033,7 +1031,7 @@ func (s *swarmHandle) absentLines(
 		if !slices.Contains(addressed, lower) {
 			continue
 		}
-		if st, known := s.handleState(snap, now, handle); known {
+		if st, known := s.handleState(now, handle); known {
 			named[lower] = append(named[lower], st)
 		}
 	}
