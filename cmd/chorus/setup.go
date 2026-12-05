@@ -129,15 +129,12 @@ func runSetup(args []string, out io.Writer) error {
 	return nil
 }
 
-// setupMCPConfigs merges the Chorus MCP server entry into the project's
-// .mcp.json (plus .gemini/settings.json, .vscode/mcp.json, and
-// .codex/config.toml when their directories exist) and installs
-// .agents/skills/chorus/SKILL.md when global is false, or updates detected
-// global agent MCP config files and skill directories under homeDir (Universal
-// .agents, Cursor, Antigravity, Gemini CLI, Windsurf, Claude Code, OpenAI
-// Codex, GitHub Copilot CLI, and VS Code) when global is true. Herdr
-// installation is a separate operation called by runSetup and setupForUp, so
-// these paths always describe MCP and skill files.
+// setupMCPConfigs registers the Chorus server in the project's .mcp.json and
+// in .vscode/mcp.json and .codex/config.toml when their directories exist. It
+// also installs .agents/skills/chorus/SKILL.md in the project. With global
+// set, it updates MCP and skill files for clients detected under homeDir.
+// It returns the MCP and skill file paths. The caller installs the Herdr
+// launcher separately.
 func setupMCPConfigs(cwd, homeDir, mcpURL string, global bool) ([]string, error) {
 	var (
 		jsonTargets  []jsonMCPTarget
@@ -153,13 +150,6 @@ func setupMCPConfigs(cwd, homeDir, mcpURL string, global bool) ([]string, error)
 			serversKey: "mcpServers",
 			entry:      httpEntry(),
 		})
-		if info, err := os.Stat(filepath.Join(cwd, ".gemini")); err == nil && info.IsDir() {
-			jsonTargets = append(jsonTargets, jsonMCPTarget{
-				path:       filepath.Join(cwd, ".gemini", "settings.json"),
-				serversKey: "mcpServers",
-				entry:      map[string]any{"httpUrl": mcpURL},
-			})
-		}
 		if info, err := os.Stat(filepath.Join(cwd, ".vscode")); err == nil && info.IsDir() {
 			jsonTargets = append(jsonTargets, jsonMCPTarget{
 				path:       filepath.Join(cwd, ".vscode", "mcp.json"),
@@ -211,19 +201,6 @@ func setupMCPConfigs(cwd, homeDir, mcpURL string, global bool) ([]string, error)
 				})
 				skillTargets = append(skillTargets, c.skill)
 			}
-		}
-		// Gemini CLI shares ~/.gemini with Antigravity's ~/.gemini/config, so
-		// detect Gemini CLI specifically via settings.json, ~/.gemini/skills, or
-		// the gemini executable on PATH, and write Streamable HTTP's "httpUrl".
-		geminiSettings := filepath.Join(homeDir, ".gemini", "settings.json")
-		geminiSkillsDir := filepath.Join(homeDir, ".gemini", "skills")
-		if geminiCLIInstalled(homeDir, geminiSettings, geminiSkillsDir) {
-			jsonTargets = append(jsonTargets, jsonMCPTarget{
-				path:       geminiSettings,
-				serversKey: "mcpServers",
-				entry:      map[string]any{"httpUrl": mcpURL},
-			})
-			skillTargets = append(skillTargets, filepath.Join(geminiSkillsDir, "chorus", "SKILL.md"))
 		}
 		// Claude Code keeps user MCP servers in .claude.json and skills in
 		// skills/ under ~/.claude, or both under CLAUDE_CONFIG_DIR when set.
@@ -907,22 +884,6 @@ func claudeInstalled(homeDir, claudeDir, claudeConfig string) bool {
 		return true
 	}
 	return executableInstalled(homeDir, "claude")
-}
-
-// geminiCLIInstalled reports whether Google Gemini CLI is set up for
-// setupMCPConfigs: ~/.gemini/settings.json or ~/.gemini/skills already exists,
-// or homeDir is the real home directory and the gemini executable is on PATH.
-// Checking settings.json and skills/ rather than ~/.gemini itself avoids
-// creating Gemini CLI files on machines that only use Antigravity
-// (~/.gemini/config).
-func geminiCLIInstalled(homeDir, settingsPath, skillsDir string) bool {
-	if _, err := os.Stat(settingsPath); err == nil {
-		return true
-	}
-	if info, err := os.Stat(skillsDir); err == nil && info.IsDir() {
-		return true
-	}
-	return executableInstalled(homeDir, "gemini")
 }
 
 // copilotInstalled reports whether GitHub Copilot CLI is set up for
