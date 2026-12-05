@@ -2063,3 +2063,52 @@ test('a member that expired or left shows as one quiet line in the stream and st
   assert.equal(mapEl.querySelector('[data-focus-key="map-dot:#passkeys:3"]'), null);
   assert.equal(mapEl.querySelectorAll('.map-lane-actor').length, 3);
 });
+
+test('waiting for an answer continues past the line about another member leaving and ends on a real reply', async () => {
+  const initialView = {
+    swarm: 'passkey-rollout',
+    agents: [
+      { handle: 'codex', model: 'gpt-5.4', channels: ['#passkeys'], last_seen_unix: 100, watching_on_this_server: true },
+      { handle: 'ops', model: 'gpt-5.4', channels: ['#passkeys'], last_seen_unix: 100, watching_on_this_server: true },
+    ],
+    channels: [{
+      name: '#passkeys',
+      head_seq: 1,
+      positions: [
+        { handle: 'codex', read_seq: 1, behind: 0, mentioned: false },
+        { handle: 'ops', read_seq: 1, behind: 0, mentioned: false },
+      ],
+      pin: null,
+      messages: [{ seq: 1, sender: 'codex', sent_at_ms: 1000, text: '@you Ready for instructions?' }],
+    }],
+    inboxes: [],
+  };
+
+  const h = createWorkspaceHarness({ initialView });
+  await h.flush();
+  const textarea = h.byId.get('send-text');
+  textarea.value = '@codex keep the existing session cookie.';
+  await textarea.dispatch('input');
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  await h.flush();
+  const streamEl = h.byId.get('message-stream');
+  assert.match(streamEl.querySelector('.waiting-row')?.textContent || '', /Waiting for @codex/);
+
+  // @ops leaves the channel before @codex answers: the person is still waiting.
+  const leftView = structuredClone(initialView);
+  const sentSeq = leftView.channels[0].messages.at(-1).seq;
+  leftView.channels[0].messages.push({
+    seq: sentSeq + 1, sender: 'ops', model: 'gpt-5.4', sent_at_ms: Date.now(),
+    text: 'ops left #passkeys', gone: 'left', last_seen_unix: Math.floor(Date.now() / 1000),
+  });
+  h.pushLiveView(leftView, '"v-left"');
+  await h.flush();
+  assert.equal(streamEl.querySelector('.is-departure-event .plan-event-summary')?.textContent, 'left #passkeys');
+  assert.match(streamEl.querySelector('.waiting-row')?.textContent || '', /Waiting for @codex/);
+
+  const repliedView = structuredClone(leftView);
+  repliedView.channels[0].messages.push({ seq: sentSeq + 2, sender: 'codex', sent_at_ms: Date.now(), text: 'Keeping it.' });
+  h.pushLiveView(repliedView, '"v-replied"');
+  await h.flush();
+  assert.equal(streamEl.querySelector('.waiting-row'), null);
+});

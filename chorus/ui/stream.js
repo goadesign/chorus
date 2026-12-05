@@ -981,7 +981,8 @@
         }
       }
       for (const m of ch.messages || []) {
-        if (isMine(m) || (ch.pin && ch.pin.seq === m.seq)) continue;
+        // A departure line (m.gone) is addressed to nobody.
+        if (isMine(m) || m.gone || (ch.pin && ch.pin.seq === m.seq)) continue;
         const mentionsMe = window.ChorusUI?.mentionsHandle
           ? window.ChorusUI.mentionsHandle(m, me)
           : [...String(m.text || "").matchAll(/(^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])/g)]
@@ -2604,10 +2605,14 @@
     if (message.gone) {
       const departure = element("article", `message-row is-departure-event${isSelected ? " is-selected" : ""}`);
       departure.dataset.messageKey = key;
+      const happenedAt = element("time", "message-time", clock(message.sent_at_ms));
+      happenedAt.dateTime = new Date(message.sent_at_ms).toISOString();
+      happenedAt.title = new Date(message.sent_at_ms).toLocaleString();
       departure.append(
         element("div", "plan-event-line",
           element("span", `plan-event-author ${senderColorClass(message.sender, state, false)}`.trim(), `@${message.sender}`),
-          element("span", "plan-event-summary", departureSummary(entry)))
+          element("span", "plan-event-summary", departureSummary(entry)),
+          happenedAt)
       );
       return departure;
     }
@@ -2697,7 +2702,9 @@
   function renderWaitingRow(state, visibleEntries, me, existingRow = null) {
     const awaiting = state.awaiting;
     if (!awaiting || awaiting.swarm !== state.activeSwarm || !me) return null;
-    const newest = visibleEntries.at(-1);
+    // The wait is judged against the newest message somebody wrote: a line
+    // about a member expiring or leaving after it is not an answer.
+    const newest = visibleEntries.findLast((entry) => !entry.message.gone);
     if (!newest || coordinate(newest) !== awaiting.sentKey) return null;
     if (newest.message.sender.toLowerCase() !== me.toLowerCase()) return null;
 

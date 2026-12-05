@@ -533,7 +533,8 @@
       let chUnanswered = 0;
       let newestUnansweredMs = 0;
       for (const m of ch.messages || []) {
-        if (isMine(m)) continue;
+        // A departure line (m.gone) is addressed to nobody.
+        if (isMine(m) || m.gone) continue;
         if (ch.pin && ch.pin.seq === m.seq) continue;
         const addressed = ownSeqs.has(m.reply_to) || ALL_MENTION.test(m.text)
           || mentionsHandle(m, me);
@@ -1517,7 +1518,9 @@
     const meLower = state.awaiting.handle.toLowerCase();
     if (target.startsWith("#")) {
       const ch = (state.view.channels || []).find((c) => c.name === target);
-      if (ch && (ch.messages || []).some((m) => m.seq > sentSeq && m.sender.toLowerCase() !== meLower)) {
+      // A departure line (m.gone) is Chorus reporting that a member is gone,
+      // not an answer, so it does not end the wait.
+      if (ch && (ch.messages || []).some((m) => m.seq > sentSeq && !m.gone && m.sender.toLowerCase() !== meLower)) {
         state.awaiting = null;
       }
     } else if (target.startsWith("@")) {
