@@ -948,21 +948,18 @@
     return sidebarTargetKey(pairForHandles(position.source.slice(1), position.peer));
   }
 
-  // acknowledgeSeen saves the position from the view the person opened. A
-  // successful acknowledgement refreshes the current viewer's sidebar.
+  // acknowledgeSeen saves the position from the view the person opened. The
+  // existing view subscription delivers the count after it changes.
   async function acknowledgeSeen(swarm, viewer, position) {
     try {
-      const res = await fetch(`/swarms/${encodeURIComponent(swarm)}/seen`, {
+      await fetch(`/swarms/${encodeURIComponent(swarm)}/seen`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Chorus-Viewer": viewer },
         body: JSON.stringify({ position }),
       });
-      if (res.ok && state.activeSwarm === swarm && effectivePersonHandle() === viewer) {
-        startSwarmLoop(swarm);
-      }
     } catch {
-      // Keep the displayed count until the server confirms it changed.
-      // The person can retry through the same conversation row.
+      // The count stays visible if the request fails, so the person can
+      // retry through the same conversation row.
     }
   }
 

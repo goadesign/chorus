@@ -112,6 +112,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   let currentEtag = '"v1"';
   const posted = [];
   const acknowledged = [];
+  const viewRequests = [];
   // scrolledIntoView lists, in order, the message rows the page scrolled to:
   // the row's message key and the scroll behavior it asked for.
   const scrolledIntoView = [];
@@ -479,6 +480,13 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     };
   }
 
+  // deliverViewUpdate completes the current long polls with the saved view.
+  function deliverViewUpdate() {
+    for (const { resolve, headers } of pendingLongPolls.splice(0)) {
+      resolve(viewReply(headers));
+    }
+  }
+
   async function fetch(url, opts = {}) {
     if (url === '/swarms') {
       return { ok: true, status: 200, headers: new Map(), async json() { return { swarms }; } };
@@ -493,11 +501,16 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
         return { ok: false, status: 500 };
       }
       if (currentView.attention?.viewer === viewer) {
-        currentView.attention.conversations = currentView.attention.conversations.filter(({ position: current }) =>
+        const before = currentView.attention.conversations;
+        const after = before.filter(({ position: current }) =>
           current.source !== position.source || current.peer !== position.peer ||
           current.generation !== position.generation || current.anchor !== position.anchor ||
           current.through > position.through);
-        currentEtag = `"seen-${acknowledged.length}"`;
+        if (after.length !== before.length) {
+          currentView.attention.conversations = after;
+          currentEtag = `"seen-${acknowledged.length}"`;
+          deliverViewUpdate();
+        }
       }
       return { ok: true, status: 204 };
     }
@@ -543,7 +556,8 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
         async json() { return { target: body.to, message: { seq, sent_at_ms: serverSentAtMs } }; },
       };
     }
-    if (url.includes('/view?wait=0')) {
+    viewRequests.push(url);
+    if (url.includes('/view?wait=0') || opts.headers["If-None-Match"] !== currentEtag) {
       return viewReply(opts.headers);
     }
     // Hold long-polls until explicitly settled or aborted so tests stay deterministic.
@@ -606,6 +620,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     byId,
     posted,
     acknowledged,
+    viewRequests,
     scrolledIntoView,
     storage,
     flush,
@@ -655,9 +670,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     pushLiveView(nextView, nextEtag = `"v-${Date.now()}"`) {
       currentView = nextView;
       currentEtag = nextEtag;
-      for (const { resolve, headers } of pendingLongPolls.splice(0)) {
-        resolve(viewReply(headers));
-      }
+      deliverViewUpdate();
     },
   };
 }
@@ -1016,6 +1029,8 @@ test('an unseen count stays until the acknowledgement succeeds and is clear in a
   const row = () => h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#notes"]');
   const pill = () => row().querySelector('.attention-pill');
   await h.flush();
+  const fullViewRequests = () => h.viewRequests.filter((url) => url.endsWith('wait=0')).length;
+  const initialFullViews = fullViewRequests();
   assert.equal(pill().textContent, '2');
   assert.deepEqual(h.acknowledged, [], 'loading an open conversation alone does not mark it seen');
 
@@ -1036,6 +1051,7 @@ test('an unseen count stays until the acknowledgement succeeds and is clear in a
   accept();
   await h.flush();
   assert.equal(pill(), null);
+  assert.equal(fullViewRequests(), initialFullViews, 'the existing subscription delivers the change');
   assert.equal(h.document.activeElement, composer, 'acceptance does not move a focus that left the row');
   assert.equal(h.window.ChorusUI.state.selectedMessage?.seq, 1);
 

@@ -19,7 +19,7 @@ var _ = Design("Chorus Architecture", "Token-minimal multi-agent coordination MC
 
 	SoftwareSystem("Browser and Local Tools", "People and local applications that read swarm activity and post messages.", func() {
 		External()
-		Uses("Chorus/Chorus MCP Server", "Reads swarm activity and posts messages", "Loopback HTTP", Synchronous)
+		Uses("Chorus/Chorus MCP Server", "Reads swarm activity, posts messages, and marks displayed history seen", "Loopback HTTP", Synchronous)
 	})
 
 	SoftwareSystem("Herdr Core", "Runs local agent terminals and reports their current status.", func() {
@@ -40,15 +40,15 @@ var _ = Design("Chorus Architecture", "Token-minimal multi-agent coordination MC
 			func() {
 				URL("https://github.com/goadesign/chorus")
 				Uses("Herdr Core", "Labels terminals, verifies running agents across restarts, and wakes idle agents", "Local hc connect", Asynchronous)
-				Uses("Chorus/Swarm Control Plane", "Replicates swarm state and saves dashboard seen positions", "Redis Lua + Pub/Sub", Asynchronous)
+				Uses("Chorus/Swarm Control Plane", "Replicates swarm state, including dashboard seen positions", "Redis Lua + Pub/Sub", Asynchronous)
 				Uses("Chorus/Message Streams", "Appends messages and snapshots unread deltas when head > watermark", "Redis XADD / XRANGE", Synchronous)
-				Uses("Chorus/Publication Lock", "Serializes publication and watch confirmations for each target", "Pulse Semaphore", Synchronous)
+				Uses("Chorus/Publication Lock", "Serializes publication, watch confirmations, and dashboard acknowledgements per target", "Pulse Semaphore", Synchronous)
 			},
 		)
 
 		Container(
 			"Swarm Control Plane",
-			"Replicates agent presence, channel topics, pinned manifests, subscriptions, stream positions, and agent read positions. Stores dashboard seen positions in a separate hash.",
+			"Replicates agent presence, channel topics, pinned manifests, subscriptions, stream positions, agent read positions, and dashboard seen positions.",
 			"Redis & Pulse rmap",
 			func() {
 				Tag("Database")
