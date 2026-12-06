@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 
 	watch "github.com/goadesign/chorus/gen/watch"
 	goahttp "goa.design/goa/v3/http"
@@ -23,6 +24,9 @@ import (
 // set to call the "watch" service "collect" endpoint
 func (c *Client) BuildCollectRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: CollectWatchPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("watch", "collect", u.String(), err)
@@ -135,6 +139,9 @@ func DecodeCollectResponse(decoder func(*http.Response) goahttp.Decoder, restore
 // set to call the "watch" service "confirm" endpoint
 func (c *Client) BuildConfirmRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ConfirmWatchPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("watch", "confirm", u.String(), err)

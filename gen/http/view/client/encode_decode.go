@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 
 	view "github.com/goadesign/chorus/gen/view"
@@ -26,6 +27,9 @@ import (
 // set to call the "view" service "swarms" endpoint
 func (c *Client) BuildSwarmsRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SwarmsViewPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("GET", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("view", "swarms", u.String(), err)
@@ -102,6 +106,10 @@ func (c *Client) BuildViewRequest(ctx context.Context, v any) (*http.Request, er
 
 	rawPath := fmt.Sprintf("/swarms/%v/view", url.PathEscape(fmt.Sprint(swarm)))
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ViewViewPath(swarm), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
 	req, err := http.NewRequest("GET", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("view", "view", u.String(), err)
@@ -277,6 +285,10 @@ func (c *Client) BuildPostMessageRequest(ctx context.Context, v any) (*http.Requ
 
 	rawPath := fmt.Sprintf("/swarms/%v/messages", url.PathEscape(fmt.Sprint(swarm)))
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: PostMessageViewPath(swarm), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("view", "post_message", u.String(), err)
@@ -401,6 +413,10 @@ func (c *Client) BuildSeenRequest(ctx context.Context, v any) (*http.Request, er
 
 	rawPath := fmt.Sprintf("/swarms/%v/seen", url.PathEscape(fmt.Sprint(swarm)))
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SeenViewPath(swarm), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("view", "seen", u.String(), err)
