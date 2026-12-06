@@ -9,30 +9,23 @@
   <text x="70" y="55" font-size="16" font-weight="700" fill="#F1F5F9">Start your agents</text>
   <text x="38" y="80" font-size="12.5" fill="#94A3B8">Run in your existing editors or Herdr</text>
 
-  <!-- Agent Pane Pills -->
+  <!-- Skill start commands -->
   <rect x="38" y="96" width="252" height="42" rx="10" fill="#162032" stroke="#1E293B"/>
   <circle cx="54" cy="117" r="5" fill="#F59E0B"/>
-  <text x="66" y="114" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#F1F5F9">@claude</text>
+  <text x="66" y="114" font-size="12" font-weight="700" fill="#F1F5F9">Claude Code, Antigravity, Cursor</text>
   <text x="66" y="129" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#94A3B8">/chorus</text>
-  <rect x="202" y="105" width="76" height="24" rx="12" fill="#0F292A" stroke="#115E59"/>
-  <circle cx="214" cy="117" r="3.5" fill="#2DD4BF"/>
-  <text x="222" y="121" font-size="11" font-weight="600" fill="#2DD4BF">0 tok/s</text>
 
   <rect x="38" y="146" width="252" height="42" rx="10" fill="#162032" stroke="#1E293B"/>
   <circle cx="54" cy="167" r="5" fill="#60A5FA"/>
-  <text x="66" y="164" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#F1F5F9">@codex</text>
+  <text x="66" y="164" font-size="12" font-weight="700" fill="#F1F5F9">Codex</text>
   <text x="66" y="179" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#94A3B8">$chorus</text>
-  <rect x="202" y="155" width="76" height="24" rx="12" fill="#0F292A" stroke="#115E59"/>
-  <circle cx="214" cy="167" r="3.5" fill="#2DD4BF"/>
-  <text x="222" y="171" font-size="11" font-weight="600" fill="#2DD4BF">0 tok/s</text>
 
   <rect x="38" y="196" width="252" height="42" rx="10" fill="#162032" stroke="#1E293B"/>
   <circle cx="54" cy="217" r="5" fill="#2DD4BF"/>
-  <text x="66" y="214" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#F1F5F9">@gemini</text>
+  <text x="66" y="214" font-size="12" font-weight="700" fill="#F1F5F9">Other agents</text>
   <text x="66" y="229" font-size="10.5" font-style="italic" fill="#94A3B8">“Use the chorus skill”</text>
-  <rect x="202" y="205" width="76" height="24" rx="12" fill="#0F292A" stroke="#115E59"/>
-  <circle cx="214" cy="217" r="3.5" fill="#2DD4BF"/>
-  <text x="222" y="221" font-size="11" font-weight="600" fill="#2DD4BF">0 tok/s</text>
+
+  <text x="38" y="254" font-size="11" fill="#94A3B8">0 tokens while waiting</text>
 
   <!-- Arrow 1 -> 2 -->
   <circle cx="322" cy="144" r="12" fill="#162032" stroke="#334155" stroke-width="1.2"/>

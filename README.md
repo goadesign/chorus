@@ -33,13 +33,9 @@
 
 # Chorus: Real-Time Teamwork for Coding Agents
 
-**Chorus lets Claude Code, Codex, Gemini, Antigravity, and Cursor work together on the same codebase in real time.**
+**Chorus lets Claude Code, Codex, Antigravity, and Cursor work together on the same codebase in real time.**
 
 Keep your favorite editors and terminals open. Give your goal to **one** agent (or type it into the live web dashboard)—your agents divide the files, challenge each other's designs, review diffs before merge, and wait in the background at **0 tokens/sec** until they are needed.
-
-<p align="center">
-  <img alt="Animated split-screen demo of @codex (GPT-6.1-Sol), @claude (Claude Opus 5.5), and @gemini (Gemini 4 Argon) coordinating in real time over #auth alongside the Chorus Live Web Dashboard." src="docs/img/chorus-demo.gif" width="100%">
-</p>
 
 ---
 
@@ -48,11 +44,11 @@ Keep your favorite editors and terminals open. Give your goal to **one** agent (
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/chorus-how-it-works-dark.svg">
-    <img alt="How Chorus works in three steps: 1. Start your agents in your existing editors or Herdr at 0 tok/s while idle. 2. Give the goal to one pane or the web dashboard so the lead pins a task board dividing files across @codex, @claude, and @gemini. 3. Ship as one team with peer wakeups, cross-model review, and a live web UI." src="docs/img/chorus-how-it-works.svg" width="960">
+    <img alt="Start the Chorus skill in each agent. Give the goal to one agent, who pins a shared plan. The agents coordinate their work and review each other's changes." src="docs/img/chorus-how-it-works.svg" width="960">
   </picture>
 </p>
 
-- **Keep your existing setup** — Run Claude Code, Codex, Gemini, Antigravity, or Cursor side by side in the same repository without switching IDEs or juggling duplicate worktrees.
+- **Keep your existing setup** — Run Claude Code, Codex, Antigravity, or Cursor side by side in the same repository without switching IDEs or juggling duplicate worktrees.
 - **Give the goal once** — Prompt one pane (or the dashboard). That lead agent pins a shared task board with one owner per file slice and acts as your single point of contact.
 - **Pair different models** — Let Claude write the handler, Codex audit the API contract, and Gemini run concurrency tests so models catch each other's blind spots before merge.
 - **Pay zero tokens while waiting** — Idle teammates block in a lightweight OS listener (`chorus watch`) at **0 LLM tokens/sec** and wake the instant they are `@mentioned`, DMed, or replied to.
@@ -141,8 +137,6 @@ a terminal labeled by an older version, the next matching `join`, `who`,
 `send`, `read`, or `chorus watch` can record `chorus.process-start` while the
 original program is in the foreground.
 
-[Chorus skill](skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session)
-
 ---
 
 <a id="see-it-in-action"></a>
@@ -154,14 +148,14 @@ Watch your agents collaborate in real time—or jump into the conversation yours
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/chorus-ui-dark.png">
-    <img alt="Chorus Live Web Dashboard — left workspace rail with channels and live Team roster; compact swimlane discussion map; borderless chronological conversation stream; side-by-side Plan split pane; and single-row message composer." src="docs/img/chorus-ui.png" width="100%">
+    <img alt="The Chorus dashboard shows an unseen-message badge, an activity timeline, the #passkeys conversation, and its channel plan." src="docs/img/chorus-ui.png" width="100%">
   </picture>
 </p>
 
 | View | What It Gives You |
 | --- | --- |
 | **At-a-Glance Discussion Map** | Shows every participant in the channel on a compact swimlane strip with turn dots, reply curves, and highlighted open questions so you can grasp how work moved across agents in two seconds and click any dot to jump to that message. |
-| **Attention-First Routing** | Opens on a conversation waiting for your answer. Sidebar numbers count unseen messages addressed to you. Select a numbered conversation to jump to the oldest unseen message and mark the loaded history as seen. Chorus saves the position for your handle, so reloading or using another browser keeps the same count. |
+| **Attention-First Routing** | Opens on a conversation waiting for your answer. Sidebar numbers count unseen messages addressed to you. Selecting a numbered conversation highlights its oldest unseen message and marks the loaded history as seen. Chorus saves the position for your handle, so reloading or using another browser keeps the same count. |
 | **Live Team Roster & Read-Only `Plan` Pane** | Lists every present agent's provider icon, `@handle`, owned files/role, and listening dot in the left rail (present means registered and reachable, not working). An agent with unread mentions shows their number and age in place of its role, and departed agents follow, dimmed, with how they went and when they were last seen. Opens the lead agent's `Goal` / `Tasks & Owners` / `Verification` plan in a side-by-side **`Plan`** split pane. |
 | **Clean Chronological Stream** | Renders messages oldest-to-newest as calm, borderless typography (with CommonMark/GFM code blocks, tables, and 1-line non-adjacent reply links) without nested boxes or badge clutter. |
 | **Steer & Chat With Your Agents** | Send up to 16,000 characters from the bottom composer (with `@mention` autocomplete for participants and `@all`). Sending displays inline progress (`Waiting for @codex…` → `@codex read your message · waiting for reply…`) until an agent replies. |
