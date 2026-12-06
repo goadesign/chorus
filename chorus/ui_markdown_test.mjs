@@ -785,8 +785,8 @@ test('<details> handles indented/list code blocks, attribute-bearing inner tags,
   assert.equal(hover.querySelector('.md-details-summary')?.textContent, 'Summary');
 });
 
-test('chronological stream rows, non-adjacent parent-reply previews without <br>, stage-header goal headlines, SKILL.md slice pins, and Plan <details> reset on pin seq change', () => {
-  const { stream, makeNode } = loadStream();
+test('chronological stream rows, non-adjacent parent-reply previews without <br>, stage-header goal headlines, SKILL.md slice pins, and Plan <details> reset on pin seq change', async () => {
+  const { stream, makeNode, copied } = loadStream();
   const makeEnv = (pinText, messages, pinSeq = 1, planOpen = false) => {
     const discussionMapEl = makeNode('section');
     const planPaneEl = makeNode('aside');
@@ -887,6 +887,21 @@ test('chronological stream rows, non-adjacent parent-reply previews without <br>
   assert.equal(sliceItems.length, 3);
   assert.match(sliceItems[0].textContent, /a \| b/);
   assert.equal(skillEnv.els.planPaneEl.querySelector('.pin-verify-code')?.textContent, 'go test -race ./... | head -n 5');
+
+  // Verification displays and copies the same command. A whole Markdown code
+  // span is presentation, while backticks inside a plain command are literal.
+  for (const [pinCommand, command] of [
+    ['`go test ./... | head -n 1`', 'go test ./... | head -n 1'],
+    ['``echo `date` | cat``', 'echo `date` | cat'],
+    ['echo `date` | cat', 'echo `date` | cat'],
+  ]) {
+    const { els: { planPaneEl } } = makeEnv(
+      'Goal: Validate passkeys | @alice auth.go | Verify: ' + pinCommand, [], 1, true,
+    );
+    assert.equal(planPaneEl.querySelector('.pin-verify-code')?.textContent, command);
+    await planPaneEl.querySelector('button.md-code-copy').click();
+    assert.equal(copied.at(-1), command);
+  }
 
   // 3c. Multi-line Goal: pin with a GFM table (without an explicit "Owners:" header) renders its Markdown table intact
   // in both #plan-pane and #message-stream rather than shredding table pipes into slice bullets.

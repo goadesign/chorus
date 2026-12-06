@@ -2254,11 +2254,15 @@
           element("h3", "pin-section-label", "Tasks & Owners"),
           element("div", "pin-owner-text message-body", formattedText(clause.value, `pin:${pinKey}:owners:${idx}`, actions, openMdDetails))));
       } else if (kind === "verify") {
-        const copyBtn = copyTextButton(clause.value, `copy-verify:${idx}`, "Copy", "md-code-copy");
+        // A whole Markdown code span wraps the command for display. A partial
+        // span can be part of a plain command, such as a command substitution.
+        const [token] = mdEngine.Lexer.lexInline(clause.value, mdEngine.defaults);
+        const command = token?.type === "codespan" && token.raw === clause.value ? token.text : clause.value;
+        const copyBtn = copyTextButton(command, `copy-verify:${idx}`, "Copy", "md-code-copy");
         container.append(element("section", "pin-section",
           element("h3", "pin-section-label", "Verification"),
           element("div", "pin-verify-row",
-            element("code", "pin-verify-code", clause.value),
+            element("code", "pin-verify-code", command),
             copyBtn)));
       }
     });
