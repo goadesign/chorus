@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -233,8 +234,13 @@ func acquireLease(ctx context.Context, rdb *redis.Client, name string) (context.
 // and the sender of the message it replies to. Handles are compared without
 // regard to letter case.
 func addressed(mentions []string, replyToSender, handle string) bool {
-	return strings.EqualFold(replyToSender, handle) ||
-		slices.Contains(mentions, strings.ToLower(handle)) || slices.Contains(mentions, "all")
+	return strings.EqualFold(replyToSender, handle) || mentionsHandle(mentions, handle)
+}
+
+// mentionsHandle matches a typed mention against a handle, including @all.
+// The text parser supplies mentions in lowercase.
+func mentionsHandle(mentions []string, handle string) bool {
+	return slices.Contains(mentions, strings.ToLower(handle)) || slices.Contains(mentions, "all")
 }
 
 // addUnreadMentions adds to backlogs (keyed by handle) the messages of one
@@ -1313,11 +1319,11 @@ func (s *swarmHandle) closeLeave(ctx context.Context, agent, channel string) err
 }
 
 // purgeChannel destroys a channel's Pulse stream and deletes its metadata,
-// pinned manifest, sequence counters and mention watermarks from rmap once its
-// last present subscriber has left. It also deletes every read position and
-// subscription still held for the channel, which can only belong to members
-// whose registration expired: a later channel of the same name starts its
-// sequence numbers again, and an old position would hide its first messages.
+// pinned manifest, sequence counters, mention watermarks and dashboard
+// acknowledgements after the last present subscriber leaves. It also deletes
+// read positions and subscriptions left by expired members. A later channel of
+// the same name starts numbering messages again, and an old position would
+// hide its first messages.
 // The records of leaves in progress are marked (see leaveRecord): a channel
 // that no longer exists owes nobody a departure line, and a later channel of
 // the same name must not receive one. The caller holds the channel's lease.
@@ -1339,7 +1345,8 @@ func (s *swarmHandle) purgeChannel(ctx context.Context, channel string, snap map
 	for k := range snap {
 		switch {
 		case strings.HasSuffix(k, channelSuffix) &&
-			(strings.HasPrefix(k, prefixMention) || strings.HasPrefix(k, prefixCursor)):
+			(strings.HasPrefix(k, prefixMention) || strings.HasPrefix(k, prefixCursor) ||
+				strings.HasPrefix(k, prefixDashboardSeen)):
 			keys = append(keys, k)
 		case strings.HasSuffix(k, channelSuffix) && strings.HasPrefix(k, prefixLeaving):
 			rec := parseLeaveRecord(snap[k])
@@ -2014,6 +2021,33 @@ func (s *swarmHandle) snapshotTarget(ctx context.Context, target string) ([]stre
 		return nil, fmt.Errorf("snapshot stream %s: %w", target, err)
 	}
 	return events, nil
+}
+
+// replayTargetPosition reads a stream's current generation and a specific
+// entry without creating a missing stream. The special ID "0-0" asks for
+// just the generation. If the position is no longer available, both results
+// are empty. Callers hold the target lease while validating acknowledgements.
+func (s *swarmHandle) replayTargetPosition(ctx context.Context, target, id string) (
+	string, streaming.SnapshotEvent, error,
+) {
+	stream, err := s.openStream(target)
+	if err != nil {
+		return "", streaming.SnapshotEvent{}, err
+	}
+	reader, err := stream.NewReplayReader(ctx, id, streaming.ReplayReaderOptions{
+		MaxEvents:     1,
+		MaxBytes:      math.MaxInt64,
+		BlockDuration: time.Millisecond,
+	})
+	if errors.Is(err, streaming.ErrReplayPositionUnavailable) || errors.Is(err, streaming.ErrStreamNotFound) {
+		return "", streaming.SnapshotEvent{}, nil
+	}
+	if err != nil {
+		return "", streaming.SnapshotEvent{}, fmt.Errorf("open stream to confirm %s: %w", target, err)
+	}
+	anchor, _ := reader.Anchor()
+	reader.Close()
+	return stream.Generation(), anchor, nil
 }
 
 // openStream constructs a local Pulse stream handle configured with the swarm's

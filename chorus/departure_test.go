@@ -160,18 +160,26 @@ func TestExpiryIsRecordedBeforeItIsAnnounced(t *testing.T) {
 	api := c.newAgent(1, swarm, "api")
 	lead.call("join", map[string]any{"channels": []string{"#arch"}})
 	api.call("join", map[string]any{"channels": []string{"#arch"}})
-	registered := func() bool {
+	memberPresence := func() (present, watching bool, lastSeen int64) {
 		doc, _ := getView(t, c.replicas[1].httpServer.URL, swarm, "", 0, http.StatusOK)
 		for _, a := range doc.Agents {
 			if a.Handle == "api" {
-				return true
+				return true, a.Watching, a.LastSeen
 			}
 		}
-		return false
+		return false, false, 0
 	}
+	present, _, lastSeen := memberPresence()
+	require.True(t, present)
+	// Start the read beyond the presence refresh interval. Its new last-seen
+	// time proves the read used this clock before the test advances it again.
+	c.advanceClock(20 * time.Second)
 	reading := make(chan string, 1)
 	go func() { reading <- api.call("read", map[string]any{"wait_sec": 30}) }()
-	require.True(t, registered())
+	require.Eventually(t, func() bool {
+		_, watching, seen := memberPresence()
+		return watching && seen > lastSeen
+	}, 5*time.Second, 10*time.Millisecond, "the member's read refreshed its registration")
 
 	c.advanceClock(90 * time.Second)
 	lead.call("read", map[string]any{})
@@ -192,7 +200,8 @@ func TestExpiryIsRecordedBeforeItIsAnnounced(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the member's read did not end when its expiry was recorded")
 	}
-	assert.False(t, registered(), "the expiry is recorded while the channel cannot be written")
+	present, _, _ = memberPresence()
+	assert.False(t, present, "the expiry is recorded while the channel cannot be written")
 	select {
 	case <-checked:
 		t.Fatal("the check finished while another holder reserved #arch")

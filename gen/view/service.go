@@ -27,12 +27,19 @@ type Service interface {
 	// List swarms with at least one participant who is active within the online
 	// window or watching, sorted by name.
 	Swarms(context.Context) (res *SwarmsResult, err error)
-	// Return one swarm's agents, channels, inboxes, and retained messages. With
-	// if_none_match and wait, block until the snapshot differs or the wait ends.
+	// Return one swarm's agents, channels, inboxes, and retained messages. A local
+	// viewer can request their own unseen addressed message counts. The view omits
+	// those counts if the handle is reserved or belongs to an active agent or
+	// local service. With If-None-Match and wait, block until the snapshot differs
+	// or the wait ends.
 	View(context.Context, *ViewPayload) (res *SwarmView, err error)
 	// Publish as a person or local service and return the saved message. Posting
 	// to a channel creates it if needed and subscribes the sender.
 	PostMessage(context.Context, *PostMessagePayload) (res *PostMessageResult, err error)
+	// Save the latest position the local dashboard displayed for the named person
+	// and conversation. Repeated or superseded positions succeed without moving
+	// the saved position backward.
+	Seen(context.Context, *SeenPayload) (err error)
 }
 
 // APIName is the name of the API as defined in the design.
@@ -49,7 +56,7 @@ const ServiceName = "view"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [3]string{"swarms", "view", "post_message"}
+var MethodNames = [4]string{"swarms", "view", "post_message", "seen"}
 
 // A registered participant.
 type Agent struct {
@@ -73,7 +80,7 @@ type Agent struct {
 	// Messages in the channels the agent is subscribed to, sent after its read
 	// position there, that mention it, mention @all, or reply to one of its
 	// messages. Only retained messages are counted. Always 0 for a person or a
-	// local service, whose reading on the dashboard Chorus does not record.
+	// local service.
 	UnreadMentions int
 	// When the oldest of those messages was sent, in Unix milliseconds. Absent
 	// when unread_mentions is 0.
@@ -100,6 +107,22 @@ type Channel struct {
 	Undecoded int
 }
 
+type ConversationAttention struct {
+	// Position to send back when the person sees this conversation.
+	Position *SeenPosition
+	// Number of the oldest unseen addressed message in the source.
+	OldestSeq int
+	// Number of retained unseen addressed messages.
+	Count int
+}
+
+type DashboardAttention struct {
+	// Handle of the person who requested these counts.
+	Viewer string
+	// Conversations with unseen addressed messages, sorted by source and sender.
+	Conversations []*ConversationAttention
+}
+
 // An agent that is not present: its registration expired, or it left the swarm.
 type Departed struct {
 	// Agent handle (without '@').
@@ -118,7 +141,7 @@ type Departed struct {
 	// Messages in the channels the agent is subscribed to, sent after its read
 	// position there, that mention it, mention @all, or reply to one of its
 	// messages. Only retained messages are counted. Always 0 for a person or a
-	// local service, whose reading on the dashboard Chorus does not record.
+	// local service.
 	UnreadMentions int
 	// When the oldest of those messages was sent, in Unix milliseconds. Absent
 	// when unread_mentions is 0.
@@ -229,6 +252,31 @@ type PostMessageResult struct {
 	Message *Message
 }
 
+// SeenPayload is the payload type of the view service seen method.
+type SeenPayload struct {
+	// Swarm containing the conversation.
+	Swarm string
+	// Person's handle without '@'. Accepted from a loopback peer.
+	Viewer string
+	// Position returned in the dashboard view for this conversation.
+	Position *SeenPosition
+}
+
+type SeenPosition struct {
+	// Exact channel name or incoming inbox address.
+	Source string
+	// Exact sender handle without '@'. Required for an inbox and omitted for a
+	// channel.
+	Peer *string
+	// Stream incarnation that owns these message numbers.
+	Generation string
+	// Latest published message number shown for this conversation.
+	Through int
+	// Exact stored entry ID of the displayed message at through. Return it
+	// unchanged.
+	Anchor string
+}
+
 // SwarmView is the result type of the view service view method.
 type SwarmView struct {
 	// Swarm name.
@@ -245,6 +293,9 @@ type SwarmView struct {
 	Channels []*Channel
 	// Direct-message inboxes that hold at least one message, sorted by recipient.
 	Inboxes []*Inbox
+	// Unseen counts for the person named in Chorus-Viewer, present only on that
+	// person's local view request.
+	Attention *DashboardAttention
 	// Hash of the response body. Send it back as If-None-Match to wait for the
 	// next change.
 	Etag string
@@ -262,6 +313,8 @@ type ViewPayload struct {
 	Swarm string
 	// ETag of the snapshot the caller already has.
 	IfNoneMatch *string
+	// Person's handle without '@'. Accepted from a loopback peer.
+	Viewer *string
 	// Seconds to wait for a change when if_none_match matches the current snapshot.
 	Wait int
 }
@@ -279,6 +332,16 @@ func MakeInvalidTarget(err error) *goa.ServiceError {
 // MakeHandleInUse builds a goa.ServiceError from an error.
 func MakeHandleInUse(err error) *goa.ServiceError {
 	return goa.NewServiceError(err, "handle_in_use", false, false, false)
+}
+
+// MakeInvalidViewer builds a goa.ServiceError from an error.
+func MakeInvalidViewer(err error) *goa.ServiceError {
+	return goa.NewServiceError(err, "invalid_viewer", false, false, false)
+}
+
+// MakeInvalidPosition builds a goa.ServiceError from an error.
+func MakeInvalidPosition(err error) *goa.ServiceError {
+	return goa.NewServiceError(err, "invalid_position", false, false, false)
 }
 
 // agentInt64Transport stores JSON fields until they have been validated.
@@ -357,6 +420,26 @@ func (value *channelIntTransport) UnmarshalJSON(data []byte) error {
 
 // ValidatechannelIntTransport checks decoded JSON before it becomes a service value.
 func ValidatechannelIntTransport(value channelIntTransport) (err error) {
+
+	return err
+}
+
+// conversationAttentionIntTransport stores JSON fields until they have been validated.
+type conversationAttentionIntTransport int
+
+// UnmarshalJSON reads an exact whole JSON number and stores it within this type's
+// declared range. Decimal and exponent spellings do not change its value.
+func (value *conversationAttentionIntTransport) UnmarshalJSON(data []byte) error {
+	number, err := rawjson.DecodeInteger[int](data)
+	if err != nil {
+		return fmt.Errorf("decode conversationAttentionIntTransport integer: %w", err)
+	}
+	*value = conversationAttentionIntTransport(number)
+	return nil
+}
+
+// ValidateconversationAttentionIntTransport checks decoded JSON before it becomes a service value.
+func ValidateconversationAttentionIntTransport(value conversationAttentionIntTransport) (err error) {
 
 	return err
 }
@@ -443,7 +526,7 @@ type jsonAgentTransport struct {
 	// Messages in the channels the agent is subscribed to, sent after its read
 	// position there, that mention it, mention @all, or reply to one of its
 	// messages. Only retained messages are counted. Always 0 for a person or a
-	// local service, whose reading on the dashboard Chorus does not record.
+	// local service.
 	UnreadMentions *agentIntTransport `json:"unread_mentions"`
 	// When the oldest of those messages was sent, in Unix milliseconds. Absent
 	// when unread_mentions is 0.
@@ -550,6 +633,77 @@ func validatejsonChannelTransport(value *jsonChannelTransport) (err error) {
 	return err
 }
 
+// jsonConversationAttentionTransport stores JSON fields until they have been validated.
+type jsonConversationAttentionTransport struct {
+	// Position to send back when the person sees this conversation.
+	Position *jsonSeenPositionTransport `json:"position"`
+	// Number of the oldest unseen addressed message in the source.
+	OldestSeq *conversationAttentionIntTransport `json:"oldest_seq"`
+	// Number of retained unseen addressed messages.
+	Count *conversationAttentionIntTransport `json:"count"`
+}
+
+// validatejsonConversationAttentionTransport checks decoded JSON before it becomes a service value.
+func validatejsonConversationAttentionTransport(value *jsonConversationAttentionTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Position == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("position", "body"))
+	}
+	if value.OldestSeq == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("oldest_seq", "body"))
+	}
+	if value.Count == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("count", "body"))
+	}
+	if value.Position != nil {
+		if err2 := validatejsonSeenPositionTransport(value.Position); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	if value.OldestSeq != nil {
+		if int(*value.OldestSeq) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.oldest_seq", int(*value.OldestSeq), 1, true))
+		}
+	}
+	if value.Count != nil {
+		if int(*value.Count) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.count", int(*value.Count), 1, true))
+		}
+	}
+	return err
+}
+
+// jsonDashboardAttentionTransport stores JSON fields until they have been validated.
+type jsonDashboardAttentionTransport struct {
+	// Handle of the person who requested these counts.
+	Viewer *string `json:"viewer"`
+	// Conversations with unseen addressed messages, sorted by source and sender.
+	Conversations []*jsonConversationAttentionTransport `json:"conversations"`
+}
+
+// validatejsonDashboardAttentionTransport checks decoded JSON before it becomes a service value.
+func validatejsonDashboardAttentionTransport(value *jsonDashboardAttentionTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Viewer == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("viewer", "body"))
+	}
+	if value.Conversations == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("conversations", "body"))
+	}
+	for _, e := range value.Conversations {
+		if e != nil {
+			if err2 := validatejsonConversationAttentionTransport(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	return err
+}
+
 // jsonDepartedTransport stores JSON fields until they have been validated.
 type jsonDepartedTransport struct {
 	// Agent handle (without '@').
@@ -568,7 +722,7 @@ type jsonDepartedTransport struct {
 	// Messages in the channels the agent is subscribed to, sent after its read
 	// position there, that mention it, mention @all, or reply to one of its
 	// messages. Only retained messages are counted. Always 0 for a person or a
-	// local service, whose reading on the dashboard Chorus does not record.
+	// local service.
 	UnreadMentions *departedIntTransport `json:"unread_mentions"`
 	// When the oldest of those messages was sent, in Unix milliseconds. Absent
 	// when unread_mentions is 0.
@@ -839,6 +993,64 @@ func validatejsonPostMessageResultTransport(value *jsonPostMessageResultTranspor
 	return err
 }
 
+// jsonSeenPositionTransport stores JSON fields until they have been validated.
+type jsonSeenPositionTransport struct {
+	// Exact channel name or incoming inbox address.
+	Source *string `json:"source"`
+	// Exact sender handle without '@'. Required for an inbox and omitted for a
+	// channel.
+	Peer *string `json:"peer,omitempty"`
+	// Stream incarnation that owns these message numbers.
+	Generation *string `json:"generation"`
+	// Latest published message number shown for this conversation.
+	Through *conversationAttentionIntTransport `json:"through"`
+	// Exact stored entry ID of the displayed message at through. Return it
+	// unchanged.
+	Anchor *string `json:"anchor"`
+}
+
+// validatejsonSeenPositionTransport checks decoded JSON before it becomes a service value.
+func validatejsonSeenPositionTransport(value *jsonSeenPositionTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Source == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("source", "body"))
+	}
+	if value.Generation == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("generation", "body"))
+	}
+	if value.Through == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("through", "body"))
+	}
+	if value.Anchor == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("anchor", "body"))
+	}
+	if value.Source != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.source", *value.Source, "^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if value.Peer != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.peer", *value.Peer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if value.Generation != nil {
+		if utf8.RuneCountInString(*value.Generation) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.generation", *value.Generation, utf8.RuneCountInString(*value.Generation), 1, true))
+		}
+		if utf8.RuneCountInString(*value.Generation) > 128 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.generation", *value.Generation, utf8.RuneCountInString(*value.Generation), 128, false))
+		}
+	}
+	if value.Through != nil {
+		if int(*value.Through) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.through", int(*value.Through), 1, true))
+		}
+	}
+	if value.Anchor != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.anchor", *value.Anchor, "^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$"))
+	}
+	return err
+}
+
 // jsonSwarmViewTransport stores JSON fields until they have been validated.
 type jsonSwarmViewTransport struct {
 	// Swarm name.
@@ -855,6 +1067,9 @@ type jsonSwarmViewTransport struct {
 	Channels []*jsonChannelTransport `json:"channels"`
 	// Direct-message inboxes that hold at least one message, sorted by recipient.
 	Inboxes []*jsonInboxTransport `json:"inboxes"`
+	// Unseen counts for the person named in Chorus-Viewer, present only on that
+	// person's local view request.
+	Attention *jsonDashboardAttentionTransport `json:"attention,omitempty"`
 	// Hash of the response body. Send it back as If-None-Match to wait for the
 	// next change.
 	Etag *string `json:"etag"`
@@ -909,6 +1124,11 @@ func validatejsonSwarmViewTransport(value *jsonSwarmViewTransport) (err error) {
 			if err2 := validatejsonInboxTransport(e); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
+		}
+	}
+	if value.Attention != nil {
+		if err2 := validatejsonDashboardAttentionTransport(value.Attention); err2 != nil {
+			err = goa.MergeErrors(err, err2)
 		}
 	}
 	return err
@@ -993,6 +1213,59 @@ func validateMessageOriginal(value *Message) (err error) {
 	if value.Gone != nil {
 		if !(*value.Gone == "expired" || *value.Gone == "left") {
 			err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.gone", *value.Gone, []any{"expired", "left"}))
+		}
+	}
+	return err
+}
+
+// validateConversationAttentionOriginal checks the original typed value before JSON conversion.
+func validateConversationAttentionOriginal(value *ConversationAttention) (err error) {
+	if value.Position == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("position", "value"))
+	}
+	if value.Position != nil {
+		if err2 := validateSeenPositionOriginal(value.Position); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	if value.OldestSeq < 1 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError("value.oldest_seq", value.OldestSeq, 1, true))
+	}
+	if value.Count < 1 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError("value.count", value.Count, 1, true))
+	}
+	return err
+}
+
+// validateSeenPositionOriginal checks the original typed value before JSON conversion.
+func validateSeenPositionOriginal(value *SeenPosition) (err error) {
+	err = goa.MergeErrors(err, goa.ValidatePattern("value.source", value.Source, "^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	if value.Peer != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("value.peer", *value.Peer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if utf8.RuneCountInString(value.Generation) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.generation", value.Generation, utf8.RuneCountInString(value.Generation), 1, true))
+	}
+	if utf8.RuneCountInString(value.Generation) > 128 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.generation", value.Generation, utf8.RuneCountInString(value.Generation), 128, false))
+	}
+	if value.Through < 1 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError("value.through", value.Through, 1, true))
+	}
+	err = goa.MergeErrors(err, goa.ValidatePattern("value.anchor", value.Anchor, "^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$"))
+	return err
+}
+
+// validateDashboardAttentionOriginal checks the original typed value before JSON conversion.
+func validateDashboardAttentionOriginal(value *DashboardAttention) (err error) {
+	if value.Conversations == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("conversations", "value"))
+	}
+	for _, e := range value.Conversations {
+		if e != nil {
+			if err2 := validateConversationAttentionOriginal(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
 		}
 	}
 	return err
@@ -1086,6 +1359,11 @@ func validateSwarmViewOriginal(value *SwarmView) (err error) {
 			if err2 := validateInboxOriginal(e); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
+		}
+	}
+	if value.Attention != nil {
+		if err2 := validateDashboardAttentionOriginal(value.Attention); err2 != nil {
+			err = goa.MergeErrors(err, err2)
 		}
 	}
 	return err
@@ -1365,6 +1643,204 @@ func DecodeChannel(data []byte) (out *Channel, err error) {
 				continue
 			}
 			out.Messages[i] = decodeMessageTransportToMessage(val)
+		}
+	}
+	return out, nil
+}
+
+// EncodeConversationAttention turns a service value into JSON using the field names in the Goa design.
+func EncodeConversationAttention(in *ConversationAttention) ([]byte, error) {
+	if err := checkConversationAttentionValue(in); err != nil {
+		return nil, fmt.Errorf("encode ConversationAttention JSON: %w", err)
+	}
+	if err := validateConversationAttentionOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate ConversationAttention value: %w", err)
+	}
+	var body *jsonConversationAttentionTransport
+	{
+		body = &jsonConversationAttentionTransport{}
+		oldestSeq := conversationAttentionIntTransport(in.OldestSeq)
+		body.OldestSeq = &oldestSeq
+		count := conversationAttentionIntTransport(in.Count)
+		body.Count = &count
+		body.Position = encodeSeenPositionToSeenPositionTransport(in.Position)
+	}
+	if err := validatejsonConversationAttentionTransport(body); err != nil {
+		return nil, fmt.Errorf("validate ConversationAttention JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode ConversationAttention JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateConversationAttentionValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateConversationAttentionValue(in *ConversationAttention) error {
+	if err := checkConversationAttentionValue(in); err != nil {
+		return fmt.Errorf("validate ConversationAttention value: %w", err)
+	}
+	if err := validateConversationAttentionOriginal(in); err != nil {
+		return fmt.Errorf("validate ConversationAttention value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "ConversationAttention")
+	}
+
+	var body *jsonConversationAttentionTransport
+	{
+		body = &jsonConversationAttentionTransport{}
+		oldestSeq := conversationAttentionIntTransport(in.OldestSeq)
+		body.OldestSeq = &oldestSeq
+		count := conversationAttentionIntTransport(in.Count)
+		body.Count = &count
+		body.Position = encodeSeenPositionToSeenPositionTransport(in.Position)
+	}
+	if err := validatejsonConversationAttentionTransport(body); err != nil {
+		return fmt.Errorf("validate ConversationAttention value: %w", err)
+	}
+	return nil
+}
+
+// DecodeConversationAttention checks JSON field names from the Goa design and returns a service value.
+func DecodeConversationAttention(data []byte) (out *ConversationAttention, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode ConversationAttention JSON: %w", err)
+	}
+	if err := validateConversationAttentionJSONValue("", root, ""); err != nil {
+		return out, fmt.Errorf("decode ConversationAttention JSON: %w", err)
+	}
+	var body *jsonConversationAttentionTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode ConversationAttention JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode ConversationAttention JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode ConversationAttention JSON after first value: %w", err)
+	}
+	if err := validatejsonConversationAttentionTransport(body); err != nil {
+		return out, fmt.Errorf("validate ConversationAttention JSON: %w", err)
+	}
+	{
+		out = &ConversationAttention{
+			OldestSeq: int(*body.OldestSeq),
+			Count:     int(*body.Count),
+		}
+		out.Position = decodeSeenPositionTransportToSeenPosition(body.Position)
+	}
+	return out, nil
+}
+
+// EncodeDashboardAttention turns a service value into JSON using the field names in the Goa design.
+func EncodeDashboardAttention(in *DashboardAttention) ([]byte, error) {
+	if err := checkDashboardAttentionValue(in); err != nil {
+		return nil, fmt.Errorf("encode DashboardAttention JSON: %w", err)
+	}
+	if err := validateDashboardAttentionOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate DashboardAttention value: %w", err)
+	}
+	var body *jsonDashboardAttentionTransport
+	{
+		body = &jsonDashboardAttentionTransport{
+			Viewer: &in.Viewer,
+		}
+		body.Conversations = make([]*jsonConversationAttentionTransport, len(in.Conversations))
+		for i, val := range in.Conversations {
+			if val == nil {
+				body.Conversations[i] = nil
+				continue
+			}
+			body.Conversations[i] = encodeConversationAttentionToConversationAttentionTransport(val)
+		}
+	}
+	if err := validatejsonDashboardAttentionTransport(body); err != nil {
+		return nil, fmt.Errorf("validate DashboardAttention JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode DashboardAttention JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateDashboardAttentionValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateDashboardAttentionValue(in *DashboardAttention) error {
+	if err := checkDashboardAttentionValue(in); err != nil {
+		return fmt.Errorf("validate DashboardAttention value: %w", err)
+	}
+	if err := validateDashboardAttentionOriginal(in); err != nil {
+		return fmt.Errorf("validate DashboardAttention value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "DashboardAttention")
+	}
+
+	var body *jsonDashboardAttentionTransport
+	{
+		body = &jsonDashboardAttentionTransport{
+			Viewer: &in.Viewer,
+		}
+		body.Conversations = make([]*jsonConversationAttentionTransport, len(in.Conversations))
+		for i, val := range in.Conversations {
+			if val == nil {
+				body.Conversations[i] = nil
+				continue
+			}
+			body.Conversations[i] = encodeConversationAttentionToConversationAttentionTransport(val)
+		}
+	}
+	if err := validatejsonDashboardAttentionTransport(body); err != nil {
+		return fmt.Errorf("validate DashboardAttention value: %w", err)
+	}
+	return nil
+}
+
+// DecodeDashboardAttention checks JSON field names from the Goa design and returns a service value.
+func DecodeDashboardAttention(data []byte) (out *DashboardAttention, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode DashboardAttention JSON: %w", err)
+	}
+	if err := validateDashboardAttentionJSONValue("", root, ""); err != nil {
+		return out, fmt.Errorf("decode DashboardAttention JSON: %w", err)
+	}
+	var body *jsonDashboardAttentionTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode DashboardAttention JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode DashboardAttention JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode DashboardAttention JSON after first value: %w", err)
+	}
+	if err := validatejsonDashboardAttentionTransport(body); err != nil {
+		return out, fmt.Errorf("validate DashboardAttention JSON: %w", err)
+	}
+	{
+		out = &DashboardAttention{
+			Viewer: *body.Viewer,
+		}
+		out.Conversations = make([]*ConversationAttention, len(body.Conversations))
+		for i, val := range body.Conversations {
+			if val == nil {
+				out.Conversations[i] = nil
+				continue
+			}
+			out.Conversations[i] = decodeConversationAttentionTransportToConversationAttention(val)
 		}
 	}
 	return out, nil
@@ -2014,6 +2490,103 @@ func DecodePostMessageResult(data []byte) (out *PostMessageResult, err error) {
 	return out, nil
 }
 
+// EncodeSeenPosition turns a service value into JSON using the field names in the Goa design.
+func EncodeSeenPosition(in *SeenPosition) ([]byte, error) {
+	if err := checkSeenPositionValue(in); err != nil {
+		return nil, fmt.Errorf("encode SeenPosition JSON: %w", err)
+	}
+	if err := validateSeenPositionOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate SeenPosition value: %w", err)
+	}
+	var body *jsonSeenPositionTransport
+	{
+		body = &jsonSeenPositionTransport{
+			Source:     &in.Source,
+			Peer:       in.Peer,
+			Generation: &in.Generation,
+			Anchor:     &in.Anchor,
+		}
+		through := conversationAttentionIntTransport(in.Through)
+		body.Through = &through
+	}
+	if err := validatejsonSeenPositionTransport(body); err != nil {
+		return nil, fmt.Errorf("validate SeenPosition JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode SeenPosition JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateSeenPositionValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateSeenPositionValue(in *SeenPosition) error {
+	if err := checkSeenPositionValue(in); err != nil {
+		return fmt.Errorf("validate SeenPosition value: %w", err)
+	}
+	if err := validateSeenPositionOriginal(in); err != nil {
+		return fmt.Errorf("validate SeenPosition value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "SeenPosition")
+	}
+
+	var body *jsonSeenPositionTransport
+	{
+		body = &jsonSeenPositionTransport{
+			Source:     &in.Source,
+			Peer:       in.Peer,
+			Generation: &in.Generation,
+			Anchor:     &in.Anchor,
+		}
+		through := conversationAttentionIntTransport(in.Through)
+		body.Through = &through
+	}
+	if err := validatejsonSeenPositionTransport(body); err != nil {
+		return fmt.Errorf("validate SeenPosition value: %w", err)
+	}
+	return nil
+}
+
+// DecodeSeenPosition checks JSON field names from the Goa design and returns a service value.
+func DecodeSeenPosition(data []byte) (out *SeenPosition, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode SeenPosition JSON: %w", err)
+	}
+	if err := validateConversationAttentionJSONValue2("", root, ""); err != nil {
+		return out, fmt.Errorf("decode SeenPosition JSON: %w", err)
+	}
+	var body *jsonSeenPositionTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode SeenPosition JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode SeenPosition JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode SeenPosition JSON after first value: %w", err)
+	}
+	if err := validatejsonSeenPositionTransport(body); err != nil {
+		return out, fmt.Errorf("validate SeenPosition JSON: %w", err)
+	}
+	{
+		out = &SeenPosition{
+			Source:     *body.Source,
+			Peer:       body.Peer,
+			Generation: *body.Generation,
+			Through:    int(*body.Through),
+			Anchor:     *body.Anchor,
+		}
+	}
+	return out, nil
+}
+
 // EncodeSwarmView turns a service value into JSON using the field names in the Goa design.
 func EncodeSwarmView(in *SwarmView) ([]byte, error) {
 	if err := checkSwarmViewValue(in); err != nil {
@@ -2059,6 +2632,9 @@ func EncodeSwarmView(in *SwarmView) ([]byte, error) {
 				continue
 			}
 			body.Inboxes[i] = encodeInboxToInboxTransport(val)
+		}
+		if in.Attention != nil {
+			body.Attention = encodeDashboardAttentionToDashboardAttentionTransport(in.Attention)
 		}
 	}
 	if err := validatejsonSwarmViewTransport(body); err != nil {
@@ -2123,6 +2699,9 @@ func ValidateSwarmViewValue(in *SwarmView) error {
 				continue
 			}
 			body.Inboxes[i] = encodeInboxToInboxTransport(val)
+		}
+		if in.Attention != nil {
+			body.Attention = encodeDashboardAttentionToDashboardAttentionTransport(in.Attention)
 		}
 	}
 	if err := validatejsonSwarmViewTransport(body); err != nil {
@@ -2192,6 +2771,9 @@ func DecodeSwarmView(data []byte) (out *SwarmView, err error) {
 			}
 			out.Inboxes[i] = decodeInboxTransportToInbox(val)
 		}
+		if body.Attention != nil {
+			out.Attention = decodeDashboardAttentionTransportToDashboardAttention(body.Attention)
+		}
 	}
 	return out, nil
 }
@@ -2242,6 +2824,32 @@ func decodeChannelTransportToChannel(v *jsonChannelTransport) *Channel {
 			continue
 		}
 		res.Messages[i] = decodeMessageTransportToMessage(val)
+	}
+
+	return res
+}
+
+func decodeConversationAttentionTransportToConversationAttention(v *jsonConversationAttentionTransport) *ConversationAttention {
+	res := &ConversationAttention{
+		OldestSeq: int(*v.OldestSeq),
+		Count:     int(*v.Count),
+	}
+	res.Position = decodeSeenPositionTransportToSeenPosition(v.Position)
+
+	return res
+}
+
+func decodeDashboardAttentionTransportToDashboardAttention(v *jsonDashboardAttentionTransport) *DashboardAttention {
+	res := &DashboardAttention{
+		Viewer: *v.Viewer,
+	}
+	res.Conversations = make([]*ConversationAttention, len(v.Conversations))
+	for i, val := range v.Conversations {
+		if val == nil {
+			res.Conversations[i] = nil
+			continue
+		}
+		res.Conversations[i] = decodeConversationAttentionTransportToConversationAttention(val)
 	}
 
 	return res
@@ -2328,6 +2936,18 @@ func decodePositionTransportToPosition(v *jsonPositionTransport) *Position {
 	return res
 }
 
+func decodeSeenPositionTransportToSeenPosition(v *jsonSeenPositionTransport) *SeenPosition {
+	res := &SeenPosition{
+		Source:     *v.Source,
+		Peer:       v.Peer,
+		Generation: *v.Generation,
+		Through:    int(*v.Through),
+		Anchor:     *v.Anchor,
+	}
+
+	return res
+}
+
 func encodeAgentToAgentTransport(v *Agent) *jsonAgentTransport {
 	res := &jsonAgentTransport{
 		Handle:               &v.Handle,
@@ -2378,6 +2998,33 @@ func encodeChannelToChannelTransport(v *Channel) *jsonChannelTransport {
 			continue
 		}
 		res.Messages[i] = encodeMessageToMessageTransport(val)
+	}
+
+	return res
+}
+
+func encodeConversationAttentionToConversationAttentionTransport(v *ConversationAttention) *jsonConversationAttentionTransport {
+	res := &jsonConversationAttentionTransport{}
+	oldestSeq := conversationAttentionIntTransport(v.OldestSeq)
+	res.OldestSeq = &oldestSeq
+	count := conversationAttentionIntTransport(v.Count)
+	res.Count = &count
+	res.Position = encodeSeenPositionToSeenPositionTransport(v.Position)
+
+	return res
+}
+
+func encodeDashboardAttentionToDashboardAttentionTransport(v *DashboardAttention) *jsonDashboardAttentionTransport {
+	res := &jsonDashboardAttentionTransport{
+		Viewer: &v.Viewer,
+	}
+	res.Conversations = make([]*jsonConversationAttentionTransport, len(v.Conversations))
+	for i, val := range v.Conversations {
+		if val == nil {
+			res.Conversations[i] = nil
+			continue
+		}
+		res.Conversations[i] = encodeConversationAttentionToConversationAttentionTransport(val)
 	}
 
 	return res
@@ -2498,6 +3145,19 @@ func encodePositionToPositionTransport(v *Position) *jsonPositionTransport {
 	return res
 }
 
+func encodeSeenPositionToSeenPositionTransport(v *SeenPosition) *jsonSeenPositionTransport {
+	res := &jsonSeenPositionTransport{
+		Source:     &v.Source,
+		Peer:       v.Peer,
+		Generation: &v.Generation,
+		Anchor:     &v.Anchor,
+	}
+	through := conversationAttentionIntTransport(v.Through)
+	res.Through = &through
+
+	return res
+}
+
 // validateAgentJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
 func validateAgentJSONValue(path string, value any, description string) error {
 	field := path
@@ -2563,7 +3223,7 @@ func validateAgentJSONValue(path string, value any, description string) error {
 		case "unread_mentions":
 			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service, whose reading on the dashboard Chorus does not record.",
+				typed[key], "Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service.",
 			); err != nil {
 				return err
 			}
@@ -3044,6 +3704,197 @@ func validateChannelJSONValue6(path string, value any, description string) error
 	return nil
 }
 
+// validateConversationAttentionJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
+func validateConversationAttentionJSONValue(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "count":
+			if err := validateAgentJSONValue5(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Number of retained unseen addressed messages.",
+			); err != nil {
+				return err
+			}
+		case "oldest_seq":
+			if err := validateAgentJSONValue5(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Number of the oldest unseen addressed message in the source.",
+			); err != nil {
+				return err
+			}
+		case "position":
+			if err := validateConversationAttentionJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Position to send back when the person sees this conversation.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"count",
+				"oldest_seq",
+				"position",
+			})
+		}
+	}
+	return nil
+}
+
+// validateConversationAttentionJSONValue2 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateConversationAttentionJSONValue2(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "anchor":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Exact stored entry ID of the displayed message at through. Return it unchanged.",
+			); err != nil {
+				return err
+			}
+		case "generation":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Stream incarnation that owns these message numbers.",
+			); err != nil {
+				return err
+			}
+		case "peer":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Exact sender handle without '@'. Required for an inbox and omitted for a channel.",
+			); err != nil {
+				return err
+			}
+		case "source":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Exact channel name or incoming inbox address.",
+			); err != nil {
+				return err
+			}
+		case "through":
+			if err := validateAgentJSONValue5(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Latest published message number shown for this conversation.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"anchor",
+				"generation",
+				"peer",
+				"source",
+				"through",
+			})
+		}
+	}
+	return nil
+}
+
+// validateDashboardAttentionJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
+func validateDashboardAttentionJSONValue(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "conversations":
+			if err := validateDashboardAttentionJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Conversations with unseen addressed messages, sorted by source and sender.",
+			); err != nil {
+				return err
+			}
+		case "viewer":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Handle of the person who requested these counts.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"conversations",
+				"viewer",
+			})
+		}
+	}
+	return nil
+}
+
+// validateDashboardAttentionJSONValue2 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateDashboardAttentionJSONValue2(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "array", "null", description)
+	}
+	typed, ok := value.([]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "array", decodedJSONType(value), description)
+	}
+	for index, item := range typed {
+		if item == nil {
+			continue
+		}
+		if err := validateConversationAttentionJSONValue(
+			generatedJSONChildPath(path, strconv.Itoa(index), true),
+			item, description,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // validateDepartedJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
 func validateDepartedJSONValue(path string, value any, description string) error {
 	field := path
@@ -3109,7 +3960,7 @@ func validateDepartedJSONValue(path string, value any, description string) error
 		case "unread_mentions":
 			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service, whose reading on the dashboard Chorus does not record.",
+				typed[key], "Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service.",
 			); err != nil {
 				return err
 			}
@@ -3294,6 +4145,13 @@ func validateSwarmViewJSONValue(path string, value any, description string) erro
 			); err != nil {
 				return err
 			}
+		case "attention":
+			if err := validateDashboardAttentionJSONValue(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Unseen counts for the person named in Chorus-Viewer, present only on that person's local view request.",
+			); err != nil {
+				return err
+			}
 		case "channels":
 			if err := validateSwarmViewJSONValue3(
 				generatedJSONChildPath(path, key, false),
@@ -3332,6 +4190,7 @@ func validateSwarmViewJSONValue(path string, value any, description string) erro
 		default:
 			return unknownJSONFieldError(path, key, []string{
 				"agents",
+				"attention",
 				"channels",
 				"departed",
 				"etag",
@@ -3782,6 +4641,102 @@ func checkChannelMessageValue(in *Message, field string, active map[any]bool) er
 	return nil
 }
 
+// checkConversationAttentionValue checks text and cycles before conversion.
+func checkConversationAttentionValue(in *ConversationAttention) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if err := checkConversationAttentionConversationAttentionValue(in, "$", active); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkConversationAttentionConversationAttentionValue checks one generated value on the active path.
+func checkConversationAttentionConversationAttentionValue(in *ConversationAttention, field string, active map[any]bool) error {
+	if in == nil {
+		return nil
+	}
+	if active[in] {
+		return fmt.Errorf("%s: cyclic Go value", field)
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if err := checkConversationAttentionSeenPositionValue(in.Position, generatedJSONChildPath(field, "position", false), active); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkConversationAttentionSeenPositionValue checks one generated value on the active path.
+func checkConversationAttentionSeenPositionValue(in *SeenPosition, field string, active map[any]bool) error {
+	if in == nil {
+		return nil
+	}
+	if active[in] {
+		return fmt.Errorf("%s: cyclic Go value", field)
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.Source)) {
+			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "source", false))
+		}
+		if in.Peer != nil {
+			if !utf8.ValidString(string(*in.Peer)) {
+				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "peer", false))
+			}
+		}
+		if !utf8.ValidString(string(in.Generation)) {
+			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "generation", false))
+		}
+		if !utf8.ValidString(string(in.Anchor)) {
+			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "anchor", false))
+		}
+	}
+	return nil
+}
+
+// checkDashboardAttentionValue checks text and cycles before conversion.
+func checkDashboardAttentionValue(in *DashboardAttention) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if err := checkDashboardAttentionDashboardAttentionValue(in, "$", active); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkDashboardAttentionDashboardAttentionValue checks one generated value on the active path.
+func checkDashboardAttentionDashboardAttentionValue(in *DashboardAttention, field string, active map[any]bool) error {
+	if in == nil {
+		return nil
+	}
+	if active[in] {
+		return fmt.Errorf("%s: cyclic Go value", field)
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.Viewer)) {
+			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "viewer", false))
+		}
+		for index1, item1 := range in.Conversations {
+			_ = index1
+			_ = item1
+			if err := checkConversationAttentionConversationAttentionValue(item1, generatedJSONChildPath(generatedJSONChildPath(field, "conversations", false), strconv.Itoa(index1), true), active); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // checkDepartedValue checks text and cycles before conversion.
 func checkDepartedValue(in *Departed) error {
 	if in == nil {
@@ -3931,6 +4886,18 @@ func checkPostMessageResultPostMessageResultValue(in *PostMessageResult, field s
 	return nil
 }
 
+// checkSeenPositionValue checks text and cycles before conversion.
+func checkSeenPositionValue(in *SeenPosition) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if err := checkConversationAttentionSeenPositionValue(in, "$", active); err != nil {
+		return err
+	}
+	return nil
+}
+
 // checkSwarmViewValue checks text and cycles before conversion.
 func checkSwarmViewValue(in *SwarmView) error {
 	if in == nil {
@@ -3984,6 +4951,9 @@ func checkSwarmViewSwarmViewValue(in *SwarmView, field string, active map[any]bo
 			if err := checkInboxInboxValue(item1, generatedJSONChildPath(generatedJSONChildPath(field, "inboxes", false), strconv.Itoa(index1), true), active); err != nil {
 				return err
 			}
+		}
+		if err := checkDashboardAttentionDashboardAttentionValue(in.Attention, generatedJSONChildPath(field, "attention", false), active); err != nil {
+			return err
 		}
 		if !utf8.ValidString(string(in.Etag)) {
 			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "etag", false))

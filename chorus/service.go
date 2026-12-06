@@ -125,8 +125,8 @@ func New(rdb *redis.Client, opts ...Option) (*Service, error) {
 	return svc, nil
 }
 
-// WithSwarmTTL configures the sliding expiration applied to swarm replicated
-// maps and message streams.
+// WithSwarmTTL configures the sliding expiration for swarm state and message
+// streams. Dashboard acknowledgements are part of the swarm state.
 func WithSwarmTTL(ttl time.Duration) Option {
 	return func(s *Service) {
 		s.swarmTTL = ttl
@@ -160,8 +160,8 @@ func WithClock(clock func() time.Time) Option {
 // svc at POST /mcp, the command-line watch service, the embedded dashboard and
 // its local message API, and the GET /healthz probe. Callers serving the
 // dashboard must include its own origin (for example http://localhost:9440) in
-// origins. The dashboard API requires a loopback Host, and posting messages
-// also requires a loopback peer.
+// origins. The dashboard API requires a loopback Host. Posting messages and
+// viewing or acknowledging a person's unseen counts require a loopback peer.
 func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 	chorusEndpoints := genchorus.NewEndpoints(svc)
 	mcpAdapter := genmcpchorus.NewMCPAdapter(chorusEndpoints, nil)
@@ -198,7 +198,9 @@ func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 	)
 	viewSrv.Use(LocalOnly(origins...))
 	viewSrv.Use(uiBuildStamp)
-	viewSrv.PostMessage = localMessagePeer(viewSrv.PostMessage)
+	viewSrv.View = localDashboardView(viewSrv.View)
+	viewSrv.PostMessage = localDashboardPeer(viewSrv.PostMessage)
+	viewSrv.Seen = localDashboardPeer(viewSrv.Seen)
 	genviewsrv.Mount(mux, viewSrv)
 	mountUI(mux)
 	mux.Handle(http.MethodGet, "/healthz", func(w http.ResponseWriter, r *http.Request) {

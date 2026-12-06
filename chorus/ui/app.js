@@ -512,11 +512,8 @@
     return /\b(?:needs?\s+(?:your\s+)?(?:decision|input|approval|sign-?off|review)|blocking\s+on|blocked\s+on|please\s+(?:confirm|approve|choose|decide|advise|let\s+(?:me|us)\s+know)|waiting\s+(?:on|for)\s+@)/i.test(prose);
   }
 
-  // computeAttention summarizes unanswered questions and direct messages
-  // addressed to the person across channels and inboxes, excluding the person's
-  // own posts and active channel plan manifests. byChannel and byDMPair list,
-  // per conversation, the messages that need a reply as { target, seq } from
-  // oldest to newest; the sidebar shows how many there are and opens them.
+  // computeAttention finds the newest unanswered message per conversation to
+  // choose an initial view. It also supplies the tab count and inline reply cues.
   function computeAttention(view, me) {
     const byChannel = new Map();
     const byDMPair = new Map();
@@ -525,6 +522,7 @@
     if (!view || !me) {
       return { unansweredTotal: 0, byChannel, byDMPair, incoming, unansweredKeys };
     }
+    let unansweredTotal = 0;
     const isMine = (m) => m.sender.toLowerCase() === me.toLowerCase();
 
     for (const ch of view.channels || []) {
@@ -536,8 +534,7 @@
           ownSeqs.add(m.seq);
         }
       }
-      const waiting = [];
-      let newestUnansweredMs = 0;
+      let newestUnansweredMs;
       for (const m of ch.messages || []) {
         // A departure line (m.gone) is addressed to nobody.
         if (isMine(m) || m.gone) continue;
@@ -549,12 +546,12 @@
         incoming.push({ target: ch.name, message: m });
         if (m.seq > lastMineSeq && messageAsksForReply(ch.name, m.text)) {
           unansweredKeys.add(key);
-          waiting.push({ target: ch.name, seq: m.seq });
-          newestUnansweredMs = Math.max(newestUnansweredMs, m.sent_at_ms);
+          unansweredTotal++;
+          newestUnansweredMs = Math.max(newestUnansweredMs ?? 0, m.sent_at_ms);
         }
       }
-      if (waiting.length > 0) {
-        byChannel.set(ch.name, { waiting, newestMs: newestUnansweredMs });
+      if (newestUnansweredMs !== undefined) {
+        byChannel.set(ch.name, newestUnansweredMs);
       }
     }
 
@@ -576,19 +573,16 @@
         const repliedAt = lastMineDMByPeer.get(m.sender.toLowerCase()) || 0;
         if (m.sent_at_ms > repliedAt) {
           unansweredKeys.add(key);
+          unansweredTotal++;
           const [a, b] = m.sender <= ib.recipient ? [m.sender, ib.recipient] : [ib.recipient, m.sender];
           const pairKey = `${a}↔${b}`;
-          const entry = byDMPair.get(pairKey) || { waiting: [], newestMs: 0, a, b };
-          entry.waiting.push({ target: `@${ib.recipient}`, seq: m.seq });
+          const entry = byDMPair.get(pairKey) || { newestMs: 0, a, b };
           entry.newestMs = Math.max(entry.newestMs, m.sent_at_ms);
           byDMPair.set(pairKey, entry);
         }
       }
     }
 
-    let unansweredTotal = 0;
-    for (const v of byChannel.values()) unansweredTotal += v.waiting.length;
-    for (const v of byDMPair.values()) unansweredTotal += v.waiting.length;
     incoming.sort((a, b) => a.message.sent_at_ms - b.message.sent_at_ms || a.message.seq - b.message.seq);
     return { unansweredTotal, byChannel, byDMPair, incoming, unansweredKeys };
   }
@@ -622,13 +616,21 @@
     return { kind: "dm", pairKey: `${a}↔${b}`, a, b };
   }
 
+  // dmPeer returns the other participant's actual address. Check exact
+  // spelling first because two participants can differ only by case.
+  function dmPeer({ a, b }, handle) {
+    if (a === handle) return b;
+    if (b === handle) return a;
+    const lower = handle.toLowerCase();
+    if (a.toLowerCase() === lower) return b;
+    if (b.toLowerCase() === lower) return a;
+    return "";
+  }
+
   // isPeerOnlyDM reports whether target is an agent-to-agent DM pair that does
   // not include the active human handle.
   function isPeerOnlyDM(target) {
-    if (target?.kind !== "dm") return false;
-    const me = currentUserHandle().toLowerCase();
-    if (!me) return true;
-    return target.a.toLowerCase() !== me && target.b.toLowerCase() !== me;
+    return target?.kind === "dm" && !dmPeer(target, currentUserHandle());
   }
 
   // resolveTarget chooses the requested hash target or, when none was given,
@@ -657,9 +659,9 @@
     if (attention && attention.byChannel.size > 0) {
       let bestName = "";
       let bestMs = -1;
-      for (const [name, info] of attention.byChannel) {
-        if (info.newestMs > bestMs) {
-          bestMs = info.newestMs;
+      for (const [name, newestMs] of attention.byChannel) {
+        if (newestMs > bestMs) {
+          bestMs = newestMs;
           bestName = name;
         }
       }
@@ -749,9 +751,8 @@
       return sel.name;
     }
     if (sel?.kind === "dm") {
-      if (isPeerOnlyDM(sel)) return "";
-      const me = currentUserHandle().toLowerCase();
-      return sel.a.toLowerCase() === me ? `@${sel.b}` : `@${sel.a}`;
+      const peer = dmPeer(sel, currentUserHandle());
+      return peer ? `@${peer}` : "";
     }
     const channels = state.view?.channels || [];
     if (channels.length > 0) {
@@ -914,10 +915,46 @@
     }
   }
 
-  // waitingLabel says how many messages wait for the person's reply, for the
-  // accessible name of a sidebar row and the tooltip of its number.
-  function waitingLabel(count) {
-    return `${count} ${count === 1 ? "message" : "messages"} waiting for your reply`;
+  // unseenLabel names the sidebar count for both the row and its tooltip.
+  function unseenLabel(count) {
+    return `${count} unseen ${count === 1 ? "message" : "messages"} addressed to you`;
+  }
+
+  // viewerAttention uses only the private projection for the selected person.
+  function viewerAttention(handle) {
+    const view = state.view;
+    if (view?.swarm !== state.activeSwarm || view?.attention?.viewer !== handle) {
+      return null;
+    }
+    return view.attention;
+  }
+
+  // sidebarTargetKey names the exact channel or DM pair represented by a row.
+  function sidebarTargetKey(target) {
+    if (target?.kind === "channel") return `channel:${target.name}`;
+    if (target?.kind === "dm") return `dm:${target.pairKey}`;
+    return "";
+  }
+
+  // seenTargetKey matches a returned incoming-stream position to its row.
+  function seenTargetKey(position) {
+    if (position.source.startsWith("#")) return `channel:${position.source}`;
+    return sidebarTargetKey(pairForHandles(position.source.slice(1), position.peer));
+  }
+
+  // acknowledgeSeen saves the position from the view the person opened. The
+  // existing view subscription delivers the count after it changes.
+  async function acknowledgeSeen(swarm, viewer, position) {
+    try {
+      await fetch(`/swarms/${encodeURIComponent(swarm)}/seen`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Chorus-Viewer": viewer },
+        body: JSON.stringify({ position }),
+      });
+    } catch {
+      // The count stays visible if the request fails, so the person can
+      // retry through the same conversation row.
+    }
   }
 
   // actions exposes UI state transitions shared across sidebar, stream, and popovers.
@@ -932,20 +969,19 @@
       return changed;
     },
 
-    // showWaitingMessage opens targetObj and highlights one of waiting, the
-    // messages in it that need the person's reply, oldest first. The first
-    // call shows the oldest. While one of them is highlighted, the next call
-    // shows the one after it, and the oldest again after the newest.
-    showWaitingMessage(targetObj, waiting) {
-      const shown = state.selectedMessage;
-      const at = shown
-        ? waiting.findIndex((w) => w.target === shown.target && w.seq === shown.seq)
-        : -1;
-      const next = waiting[(at + 1) % waiting.length];
+    // openUnseenConversation reveals and acknowledges the displayed history
+    // if the selected handle still matches the one that received the count.
+    openUnseenConversation(targetObj, counter, viewer) {
+      if (viewer !== effectivePersonHandle()) {
+        actions.selectTarget(targetObj);
+        return;
+      }
+      const swarm = state.activeSwarm;
       const fromMobileNav = state.mobileNavOpen;
       openTarget(targetObj);
-      actions.revealMessage(next.target, next.seq);
+      actions.revealMessage(counter.position.source, counter.oldest_seq);
       if (fromMobileNav) focusConversation();
+      void acknowledgeSeen(swarm, viewer, counter.position);
     },
 
     // togglePlan opens or closes the channel Plan split pane (or compact/mobile sheet)
@@ -1136,8 +1172,7 @@
   }
 
   // updateUnseenAndTitle tracks unseen incoming messages and updates document.title.
-  function updateUnseenAndTitle(attention) {
-    const me = effectivePersonHandle();
+  function updateUnseenAndTitle(attention, me) {
     if (!state.activeSwarm || !state.view || !me) {
       document.title = state.activeSwarm ? `${state.activeSwarm} · Chorus` : "Chorus";
       return 0;
@@ -1147,8 +1182,8 @@
     const newestIncoming = attention.incoming.at(-1);
     const newestMs = newestIncoming?.message.sent_at_ms || 0;
 
-    // Seed seenMs on first visit so older retained history does not inflate tab badges,
-    // while unanswered questions still appear in channel and DM pills.
+    // Seed seenMs on first visit so older retained history does not inflate
+    // the tab count. Unanswered questions can still appear in the tab title.
     if (seenMs === 0 && newestMs > 0 && attention.unansweredTotal === 0) {
       seenMs = newestMs;
       localStorage.setItem(seenKey, String(seenMs));
@@ -1177,7 +1212,7 @@
 
   // renderSidebar updates the workspace header/picker, search toggle,
   // channel navigation, Direct Messages, and live Team roster.
-  function renderSidebar(attention) {
+  function renderSidebar(handle) {
     const workspaceBar = document.getElementById("sidebar-workspace-bar");
     const singleLabel = document.getElementById("swarm-single");
     const picker = document.getElementById("swarm-picker");
@@ -1188,6 +1223,10 @@
     if (state.activeSwarm) allSwarms.add(state.activeSwarm);
     const sortedSwarms = Array.from(allSwarms).sort();
     const swarmListKey = sortedSwarms.length > 0 ? sortedSwarms.join(",") : "__empty__";
+    const attention = viewerAttention(handle);
+    const unseen = new Map(
+      (attention?.conversations || []).map((counter) => [seenTargetKey(counter.position), counter])
+    );
 
     if (workspaceBar) workspaceBar.hidden = sortedSwarms.length === 0;
     if (singleLabel) {
@@ -1214,7 +1253,6 @@
     }
     renderLiveStatus();
 
-    const handle = currentUserHandle();
     const channels = state.view?.channels || [];
     const agents = state.view?.agents || [];
     const pairedDMs = state.pairedDMs || [];
@@ -1249,22 +1287,23 @@
       } else {
         replaceNavKeepingFocus(primaryNav, channels.map((ch) => {
           const isActive = state.selectedTarget?.kind === "channel" && state.selectedTarget.name === ch.name;
-          const waiting = attention.byChannel.get(ch.name)?.waiting || [];
-          const chAttn = waiting.length;
           const target = { kind: "channel", name: ch.name };
+          const navKey = sidebarTargetKey(target);
+          const counter = unseen.get(navKey);
+          const chAttn = counter?.count || 0;
           return el("button", {
             type: "button",
             className: `nav-item${isActive ? " active" : ""}${chAttn > 0 ? " has-attention" : ""}`,
-            dataset: { navKey: `channel:${ch.name}` },
-            "aria-label": chAttn > 0 ? `${ch.name}, ${waitingLabel(chAttn)}` : null,
-            onClick: () => (chAttn > 0
-              ? actions.showWaitingMessage(target, waiting)
+            dataset: { navKey },
+            "aria-label": chAttn > 0 ? `${ch.name}, ${unseenLabel(chAttn)}` : null,
+            onClick: () => (counter
+              ? actions.openUnseenConversation(target, counter, attention.viewer)
               : actions.selectTarget(target)),
           },
           svgIcon("hash", "icon icon-sm nav-icon"),
           el("span", { className: "nav-label" }, ch.name.replace(/^#/, "")),
           chAttn > 0
-            ? el("span", { className: "attention-pill", "aria-hidden": "true", title: waitingLabel(chAttn) }, String(chAttn))
+            ? el("span", { className: "attention-pill", "aria-hidden": "true", title: unseenLabel(chAttn) }, String(chAttn))
             : null);
         }));
       }
@@ -1273,7 +1312,7 @@
     // Mobile hamburger attention dot
     const mobileDot = document.getElementById("mobile-attention-dot");
     if (mobileDot) {
-      mobileDot.hidden = attention.unansweredTotal === 0;
+      mobileDot.hidden = unseen.size === 0;
     }
 
     // 2. Team roster: a quiet status dot and one line per participant, with
@@ -1312,26 +1351,24 @@
       if (displayPairs.length > 0) {
         replaceNavKeepingFocus(dmNav, displayPairs.map((pair) => {
           const isActive = state.selectedTarget?.kind === "dm" && state.selectedTarget.pairKey === pair.pairKey;
-          const waiting = attention.byDMPair.get(pair.pairKey)?.waiting || [];
-          const dmAttn = waiting.length;
           const target = { kind: "dm", pairKey: pair.pairKey, a: pair.a, b: pair.b };
-          const label = pair.a.toLowerCase() === meLower
-            ? `@${pair.b}`
-            : pair.b.toLowerCase() === meLower
-              ? `@${pair.a}`
-              : `@${pair.a} ↔ @${pair.b}`;
+          const navKey = sidebarTargetKey(target);
+          const counter = unseen.get(navKey);
+          const dmAttn = counter?.count || 0;
+          const peer = dmPeer(pair, handle);
+          const label = peer ? `@${peer}` : `@${pair.a} ↔ @${pair.b}`;
           return el("button", {
             type: "button",
             className: `nav-item dm-nav-item${isActive ? " active" : ""}${dmAttn > 0 ? " has-attention" : ""}`,
-            dataset: { navKey: `dm:${pair.pairKey}` },
-            "aria-label": dmAttn > 0 ? `${label}, ${waitingLabel(dmAttn)}` : null,
-            onClick: () => (dmAttn > 0
-              ? actions.showWaitingMessage(target, waiting)
+            dataset: { navKey },
+            "aria-label": dmAttn > 0 ? `${label}, ${unseenLabel(dmAttn)}` : null,
+            onClick: () => (counter
+              ? actions.openUnseenConversation(target, counter, attention.viewer)
               : actions.selectTarget(target)),
           },
           el("span", { className: "nav-label", title: label }, label),
           dmAttn > 0
-            ? el("span", { className: "attention-pill", "aria-hidden": "true", title: waitingLabel(dmAttn) }, String(dmAttn))
+            ? el("span", { className: "attention-pill", "aria-hidden": "true", title: unseenLabel(dmAttn) }, String(dmAttn))
             : null);
         }));
       }
@@ -1653,11 +1690,12 @@
   // renderAll reconciles state and updates sidebar, composer, stream, and modal overlays.
   function renderAll(opts = {}) {
     state.pairedDMs = buildPairedDMs(state.view?.inboxes || []);
-    const attention = computeAttention(state.view, effectivePersonHandle());
+    const handle = effectivePersonHandle();
+    const attention = computeAttention(state.view, handle);
     reconcileSelectedTarget(state.view, state.pairedDMs, attention);
     reconcileAwaiting();
-    updateUnseenAndTitle(attention);
-    renderSidebar(attention);
+    updateUnseenAndTitle(attention, handle);
+    renderSidebar(handle);
     syncComposerUI();
     window.ChorusMention?.refresh();
 
@@ -1817,6 +1855,7 @@
     }
 
     let retryDelaySec = 1;
+    let etagViewer = "";
     while (!abortCtrl.signal.aborted) {
       try {
         if (!nextSwarm) {
@@ -1845,13 +1884,15 @@
           !state.swarms.includes(nextSwarm) &&
           !(state.view.agents?.length || state.view.channels?.length || state.view.inboxes?.length)
         );
-        const waitSec = !state.etag ? 0 : (isUnbound ? 2 : 25);
+        const viewer = effectivePersonHandle();
+        const etag = viewer === etagViewer ? state.etag : "";
+        const waitSec = !etag ? 0 : (isUnbound ? 2 : 25);
         const headers = { Accept: "application/json" };
-        if (state.etag) {
-          headers["If-None-Match"] = state.etag;
-        }
+        if (viewer) headers["Chorus-Viewer"] = viewer;
+        if (etag) headers["If-None-Match"] = etag;
         const url = `/swarms/${encodeURIComponent(nextSwarm)}/view?wait=${waitSec}`;
         const res = await fetch(url, { headers, signal: abortCtrl.signal });
+        if (abortCtrl.signal.aborted) return;
         window.ChorusUpdate?.checkUIBuild(res);
 
         if (res.status === 304) {
@@ -1879,11 +1920,13 @@
 
         const newEtag = (res.headers.get("ETag") || "").trim();
         const viewData = await res.json();
+        if (abortCtrl.signal.aborted) return;
         if (!newEtag) {
           throw new Error("Missing ETag header");
         }
         const firstLoadForSwarm = !state.view;
         state.etag = newEtag;
+        etagViewer = viewer;
         state.view = viewData;
         state.connectionState = "live";
         state.retryCountdownSec = 0;
@@ -2016,6 +2059,11 @@
     const replyAtSend = state.replyTo;
     const editsAtSend = composerEdits;
     const boxAtSend = textInput.value;
+    const attentionAtSend = viewerAttention(agent);
+    const seenAtSend = attentionAtSend?.conversations?.find(({ position }) =>
+      seenTargetKey(position) === sidebarTargetKey(sentFrom)
+      && (position.peer ? `@${position.peer}` : position.source) === to
+    );
     if (!text) return;
 
     sendBtn.disabled = true;
@@ -2059,6 +2107,9 @@
         state.awaiting = { swarm, handle: usedHandle, sentKey, sentAtMs };
         syncComposerUI();
         startSwarmLoop(swarm);
+      }
+      if (seenAtSend && usedHandle === attentionAtSend.viewer) {
+        void acknowledgeSeen(swarm, usedHandle, seenAtSend.position);
       }
     } catch (err) {
       if (state.activeSwarm === swarm) {
@@ -2380,8 +2431,8 @@
 
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible" && state.view) {
-        const attention = computeAttention(state.view, effectivePersonHandle());
-        updateUnseenAndTitle(attention);
+        const handle = effectivePersonHandle();
+        updateUnseenAndTitle(computeAttention(state.view, handle), handle);
       }
     });
 

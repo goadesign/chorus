@@ -21,7 +21,7 @@ import (
 const (
 	// unreadMentionsDescription documents the count the view gives for a
 	// present agent and for a departed one.
-	unreadMentionsDescription = "Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service, whose reading on the dashboard Chorus does not record."
+	unreadMentionsDescription = "Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service."
 	// oldestUnreadMentionDescription documents the send time that goes with
 	// that count.
 	oldestUnreadMentionDescription = "When the oldest of those messages was sent, in Unix milliseconds. Absent when unread_mentions is 0."
@@ -454,6 +454,56 @@ var Inbox = Type("Inbox", func() {
 	Required("recipient", "head_seq", "read_seq", "behind", "messages")
 })
 
+// SeenPosition identifies the messages in one conversation displayed by the
+// dashboard when the viewer asks to mark them seen.
+var SeenPosition = Type("SeenPosition", func() {
+	Attribute("source", String, "Exact channel name or incoming inbox address.", func() {
+		Pattern(`^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
+		Example("#review")
+	})
+	Attribute("peer", String, "Exact sender handle without '@'. Required for an inbox and omitted for a channel.", func() {
+		Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
+		Example("api")
+	})
+	Attribute("generation", String, "Stream incarnation that owns these message numbers.", func() {
+		MinLength(1)
+		MaxLength(128)
+		Example("1")
+	})
+	Attribute("through", Int, "Latest published message number shown for this conversation.", func() {
+		Minimum(1)
+		Example(14)
+	})
+	Attribute("anchor", String, "Exact stored entry ID of the displayed message at through. Return it unchanged.", func() {
+		Pattern(`^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$`)
+		Example("1793659200000-0")
+	})
+	Required("source", "generation", "through", "anchor")
+})
+
+// ConversationAttention counts messages that address the person and remain unseen.
+var ConversationAttention = Type("ConversationAttention", func() {
+	Attribute("position", SeenPosition, "Position to send back when the person sees this conversation.")
+	Attribute("oldest_seq", Int, "Number of the oldest unseen addressed message in the source.", func() {
+		Minimum(1)
+		Example(12)
+	})
+	Attribute("count", Int, "Number of retained unseen addressed messages.", func() {
+		Minimum(1)
+		Example(2)
+	})
+	Required("position", "oldest_seq", "count")
+})
+
+// DashboardAttention contains only the requested person's unseen counts.
+var DashboardAttention = Type("DashboardAttention", func() {
+	Attribute("viewer", String, "Handle of the person who requested these counts.", func() {
+		Example("you")
+	})
+	Attribute("conversations", ArrayOf(ConversationAttention), "Conversations with unseen addressed messages, sorted by source and sender.")
+	Required("viewer", "conversations")
+})
+
 // SwarmView is the complete read-only snapshot of one swarm returned to the
 // browser dashboard.
 var SwarmView = Type("SwarmView", func() {
@@ -465,6 +515,7 @@ var SwarmView = Type("SwarmView", func() {
 	Attribute("departed", ArrayOf(Departed), "Agents that expired or left, sorted by handle. Each stays listed until the swarm's retention period has passed since it was last seen, or until it registers again. People and local services are never listed: they are registered only while they post.")
 	Attribute("channels", ArrayOf(Channel), "Channels, sorted by name.")
 	Attribute("inboxes", ArrayOf(Inbox), "Direct-message inboxes that hold at least one message, sorted by recipient.")
+	Attribute("attention", DashboardAttention, "Unseen counts for the person named in Chorus-Viewer, present only on that person's local view request.")
 	Attribute("etag", String, "Hash of the response body. Send it back as If-None-Match to wait for the next change.")
 	Required("swarm", "agents", "departed", "channels", "inboxes", "etag")
 })
@@ -494,7 +545,7 @@ var _ = Service("view", func() {
 	})
 
 	Method("view", func() {
-		Description("Return one swarm's agents, channels, inboxes, and retained messages. With if_none_match and wait, block until the snapshot differs or the wait ends.")
+		Description("Return one swarm's agents, channels, inboxes, and retained messages. A local viewer can request their own unseen addressed message counts. The view omits those counts if the handle is reserved or belongs to an active agent or local service. With If-None-Match and wait, block until the snapshot differs or the wait ends.")
 		Payload(func() {
 			Attribute("swarm", String, "Swarm name.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
@@ -502,6 +553,10 @@ var _ = Service("view", func() {
 			})
 			Attribute("if_none_match", String, "ETag of the snapshot the caller already has.", func() {
 				Example(`"3f2a9c"`)
+			})
+			Attribute("viewer", String, "Person's handle without '@'. Accepted from a loopback peer.", func() {
+				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
+				Example("you")
 			})
 			Attribute("wait", Int, "Seconds to wait for a change when if_none_match matches the current snapshot.", func() {
 				Default(0)
@@ -516,6 +571,7 @@ var _ = Service("view", func() {
 		HTTP(func() {
 			GET("/swarms/{swarm}/view")
 			Header("if_none_match:If-None-Match")
+			Header("viewer:Chorus-Viewer")
 			Param("wait")
 			Response(StatusOK, func() {
 				Header("etag:ETag")
@@ -564,6 +620,30 @@ var _ = Service("view", func() {
 			Response(StatusCreated)
 			Response("invalid_target", StatusBadRequest)
 			Response("handle_in_use", StatusConflict)
+		})
+	})
+
+	Method("seen", func() {
+		Description("Save the latest position the local dashboard displayed for the named person and conversation. Repeated or superseded positions succeed without moving the saved position backward.")
+		Payload(func() {
+			Attribute("swarm", String, "Swarm containing the conversation.", func() {
+				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+			})
+			Attribute("viewer", String, "Person's handle without '@'. Accepted from a loopback peer.", func() {
+				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
+				Example("you")
+			})
+			Attribute("position", SeenPosition, "Position returned in the dashboard view for this conversation.")
+			Required("swarm", "viewer", "position")
+		})
+		Error("invalid_viewer", ErrorResult, "The viewer handle is reserved or belongs to an active agent or local service.")
+		Error("invalid_position", ErrorResult, "The displayed entry must match the message number and conversation. An inbox position must name this viewer's inbox and the other sender. A channel position does not have a sender.")
+		HTTP(func() {
+			POST("/swarms/{swarm}/seen")
+			Header("viewer:Chorus-Viewer")
+			Response(StatusNoContent)
+			Response("invalid_viewer", StatusConflict)
+			Response("invalid_position", StatusBadRequest)
 		})
 	})
 })

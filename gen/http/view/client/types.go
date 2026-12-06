@@ -8,6 +8,8 @@
 package client
 
 import (
+	"unicode/utf8"
+
 	view "github.com/goadesign/chorus/gen/view"
 	goa "goa.design/goa/v3/pkg"
 )
@@ -29,6 +31,13 @@ type PostMessageRequestBody struct {
 	ReplyTo *int `form:"reply_to,omitempty" json:"reply_to,omitempty" xml:"reply_to,omitempty"`
 	// When true, replace the target channel's active pin.
 	Pin bool `form:"pin" json:"pin" xml:"pin"`
+}
+
+// SeenRequestBody is the type of the "view" service "seen" endpoint HTTP
+// request body.
+type SeenRequestBody struct {
+	// Position returned in the dashboard view for this conversation.
+	Position *SeenPositionRequestBody `form:"position" json:"position" xml:"position"`
 }
 
 // SwarmsResponseBody is the type of the "view" service "swarms" endpoint HTTP
@@ -55,6 +64,9 @@ type ViewResponseBody struct {
 	Channels []*ChannelResponseBody `form:"channels,omitempty" json:"channels,omitempty" xml:"channels,omitempty"`
 	// Direct-message inboxes that hold at least one message, sorted by recipient.
 	Inboxes []*InboxResponseBody `form:"inboxes,omitempty" json:"inboxes,omitempty" xml:"inboxes,omitempty"`
+	// Unseen counts for the person named in Chorus-Viewer, present only on that
+	// person's local view request.
+	Attention *DashboardAttentionResponseBody `form:"attention,omitempty" json:"attention,omitempty" xml:"attention,omitempty"`
 }
 
 // PostMessageResponseBody is the type of the "view" service "post_message"
@@ -102,6 +114,42 @@ type PostMessageHandleInUseResponseBody struct {
 	Fault *bool `form:"fault,omitempty" json:"fault,omitempty" xml:"fault,omitempty"`
 }
 
+// SeenInvalidViewerResponseBody is the type of the "view" service "seen"
+// endpoint HTTP response body for the "invalid_viewer" error.
+type SeenInvalidViewerResponseBody struct {
+	// Name is the name of this class of errors.
+	Name *string `form:"name,omitempty" json:"name,omitempty" xml:"name,omitempty"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID *string `form:"id,omitempty" json:"id,omitempty" xml:"id,omitempty"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+	// Is the error temporary?
+	Temporary *bool `form:"temporary,omitempty" json:"temporary,omitempty" xml:"temporary,omitempty"`
+	// Is the error a timeout?
+	Timeout *bool `form:"timeout,omitempty" json:"timeout,omitempty" xml:"timeout,omitempty"`
+	// Is the error a server-side fault?
+	Fault *bool `form:"fault,omitempty" json:"fault,omitempty" xml:"fault,omitempty"`
+}
+
+// SeenInvalidPositionResponseBody is the type of the "view" service "seen"
+// endpoint HTTP response body for the "invalid_position" error.
+type SeenInvalidPositionResponseBody struct {
+	// Name is the name of this class of errors.
+	Name *string `form:"name,omitempty" json:"name,omitempty" xml:"name,omitempty"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID *string `form:"id,omitempty" json:"id,omitempty" xml:"id,omitempty"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+	// Is the error temporary?
+	Temporary *bool `form:"temporary,omitempty" json:"temporary,omitempty" xml:"temporary,omitempty"`
+	// Is the error a timeout?
+	Timeout *bool `form:"timeout,omitempty" json:"timeout,omitempty" xml:"timeout,omitempty"`
+	// Is the error a server-side fault?
+	Fault *bool `form:"fault,omitempty" json:"fault,omitempty" xml:"fault,omitempty"`
+}
+
 // AgentResponseBody is used to define fields on response body types.
 type AgentResponseBody struct {
 	// Participant handle (without '@').
@@ -124,7 +172,7 @@ type AgentResponseBody struct {
 	// Messages in the channels the agent is subscribed to, sent after its read
 	// position there, that mention it, mention @all, or reply to one of its
 	// messages. Only retained messages are counted. Always 0 for a person or a
-	// local service, whose reading on the dashboard Chorus does not record.
+	// local service.
 	UnreadMentions *int `form:"unread_mentions,omitempty" json:"unread_mentions,omitempty" xml:"unread_mentions,omitempty"`
 	// When the oldest of those messages was sent, in Unix milliseconds. Absent
 	// when unread_mentions is 0.
@@ -149,7 +197,7 @@ type DepartedResponseBody struct {
 	// Messages in the channels the agent is subscribed to, sent after its read
 	// position there, that mention it, mention @all, or reply to one of its
 	// messages. Only retained messages are counted. Always 0 for a person or a
-	// local service, whose reading on the dashboard Chorus does not record.
+	// local service.
 	UnreadMentions *int `form:"unread_mentions,omitempty" json:"unread_mentions,omitempty" xml:"unread_mentions,omitempty"`
 	// When the oldest of those messages was sent, in Unix milliseconds. Absent
 	// when unread_mentions is 0.
@@ -251,6 +299,58 @@ type InboxResponseBody struct {
 	Messages []*MessageResponseBody `form:"messages,omitempty" json:"messages,omitempty" xml:"messages,omitempty"`
 }
 
+// DashboardAttentionResponseBody is used to define fields on response body
+// types.
+type DashboardAttentionResponseBody struct {
+	// Handle of the person who requested these counts.
+	Viewer *string `form:"viewer,omitempty" json:"viewer,omitempty" xml:"viewer,omitempty"`
+	// Conversations with unseen addressed messages, sorted by source and sender.
+	Conversations []*ConversationAttentionResponseBody `form:"conversations,omitempty" json:"conversations,omitempty" xml:"conversations,omitempty"`
+}
+
+// ConversationAttentionResponseBody is used to define fields on response body
+// types.
+type ConversationAttentionResponseBody struct {
+	// Position to send back when the person sees this conversation.
+	Position *SeenPositionResponseBody `form:"position,omitempty" json:"position,omitempty" xml:"position,omitempty"`
+	// Number of the oldest unseen addressed message in the source.
+	OldestSeq *int `form:"oldest_seq,omitempty" json:"oldest_seq,omitempty" xml:"oldest_seq,omitempty"`
+	// Number of retained unseen addressed messages.
+	Count *int `form:"count,omitempty" json:"count,omitempty" xml:"count,omitempty"`
+}
+
+// SeenPositionResponseBody is used to define fields on response body types.
+type SeenPositionResponseBody struct {
+	// Exact channel name or incoming inbox address.
+	Source *string `form:"source,omitempty" json:"source,omitempty" xml:"source,omitempty"`
+	// Exact sender handle without '@'. Required for an inbox and omitted for a
+	// channel.
+	Peer *string `form:"peer,omitempty" json:"peer,omitempty" xml:"peer,omitempty"`
+	// Stream incarnation that owns these message numbers.
+	Generation *string `form:"generation,omitempty" json:"generation,omitempty" xml:"generation,omitempty"`
+	// Latest published message number shown for this conversation.
+	Through *int `form:"through,omitempty" json:"through,omitempty" xml:"through,omitempty"`
+	// Exact stored entry ID of the displayed message at through. Return it
+	// unchanged.
+	Anchor *string `form:"anchor,omitempty" json:"anchor,omitempty" xml:"anchor,omitempty"`
+}
+
+// SeenPositionRequestBody is used to define fields on request body types.
+type SeenPositionRequestBody struct {
+	// Exact channel name or incoming inbox address.
+	Source string `form:"source" json:"source" xml:"source"`
+	// Exact sender handle without '@'. Required for an inbox and omitted for a
+	// channel.
+	Peer *string `form:"peer,omitempty" json:"peer,omitempty" xml:"peer,omitempty"`
+	// Stream incarnation that owns these message numbers.
+	Generation string `form:"generation" json:"generation" xml:"generation"`
+	// Latest published message number shown for this conversation.
+	Through int `form:"through" json:"through" xml:"through"`
+	// Exact stored entry ID of the displayed message at through. Return it
+	// unchanged.
+	Anchor string `form:"anchor" json:"anchor" xml:"anchor"`
+}
+
 // NewPostMessageRequestBody builds the HTTP request body from the payload of
 // the "post_message" endpoint of the "view" service.
 func NewPostMessageRequestBody(p *view.PostMessagePayload) *PostMessageRequestBody {
@@ -268,6 +368,16 @@ func NewPostMessageRequestBody(p *view.PostMessagePayload) *PostMessageRequestBo
 		if body.Pin == zero {
 			body.Pin = false
 		}
+	}
+	return body
+}
+
+// NewSeenRequestBody builds the HTTP request body from the payload of the
+// "seen" endpoint of the "view" service.
+func NewSeenRequestBody(p *view.SeenPayload) *SeenRequestBody {
+	body := &SeenRequestBody{}
+	if p.Position != nil {
+		body.Position = marshalViewSeenPositionToSeenPositionRequestBody(p.Position)
 	}
 	return body
 }
@@ -322,6 +432,9 @@ func NewViewSwarmViewOK(body *ViewResponseBody, etag string) *view.SwarmView {
 		}
 		v.Inboxes[i] = unmarshalInboxResponseBodyToViewInbox(val)
 	}
+	if body.Attention != nil {
+		v.Attention = unmarshalDashboardAttentionResponseBodyToViewDashboardAttention(body.Attention)
+	}
 	v.Etag = etag
 
 	return v
@@ -369,6 +482,36 @@ func NewPostMessageInvalidTarget(body *PostMessageInvalidTargetResponseBody) *go
 // NewPostMessageHandleInUse builds a view service post_message endpoint
 // handle_in_use error.
 func NewPostMessageHandleInUse(body *PostMessageHandleInUseResponseBody) *goa.ServiceError {
+	v := &goa.ServiceError{
+		Name:      *body.Name,
+		ID:        *body.ID,
+		Message:   *body.Message,
+		Temporary: *body.Temporary,
+		Timeout:   *body.Timeout,
+		Fault:     *body.Fault,
+	}
+
+	return v
+}
+
+// NewSeenInvalidViewer builds a view service seen endpoint invalid_viewer
+// error.
+func NewSeenInvalidViewer(body *SeenInvalidViewerResponseBody) *goa.ServiceError {
+	v := &goa.ServiceError{
+		Name:      *body.Name,
+		ID:        *body.ID,
+		Message:   *body.Message,
+		Temporary: *body.Temporary,
+		Timeout:   *body.Timeout,
+		Fault:     *body.Fault,
+	}
+
+	return v
+}
+
+// NewSeenInvalidPosition builds a view service seen endpoint invalid_position
+// error.
+func NewSeenInvalidPosition(body *SeenInvalidPositionResponseBody) *goa.ServiceError {
 	v := &goa.ServiceError{
 		Name:      *body.Name,
 		ID:        *body.ID,
@@ -434,6 +577,11 @@ func ValidateViewResponseBody(body *ViewResponseBody) (err error) {
 			}
 		}
 	}
+	if body.Attention != nil {
+		if err2 := validateDashboardAttentionResponseBody(body.Attention, "body.attention"); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
 	return
 }
 
@@ -481,6 +629,54 @@ func ValidatePostMessageInvalidTargetResponseBody(body *PostMessageInvalidTarget
 // ValidatePostMessageHandleInUseResponseBody runs the validations defined on
 // PostMessageHandleInUseResponseBody
 func ValidatePostMessageHandleInUseResponseBody(body *PostMessageHandleInUseResponseBody) (err error) {
+	if body.Name == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("name", "body"))
+	}
+	if body.ID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("id", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	if body.Temporary == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("temporary", "body"))
+	}
+	if body.Timeout == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("timeout", "body"))
+	}
+	if body.Fault == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("fault", "body"))
+	}
+	return
+}
+
+// ValidateSeenInvalidViewerResponseBody runs the validations defined on
+// SeenInvalidViewerResponseBody
+func ValidateSeenInvalidViewerResponseBody(body *SeenInvalidViewerResponseBody) (err error) {
+	if body.Name == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("name", "body"))
+	}
+	if body.ID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("id", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	if body.Temporary == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("temporary", "body"))
+	}
+	if body.Timeout == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("timeout", "body"))
+	}
+	if body.Fault == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("fault", "body"))
+	}
+	return
+}
+
+// ValidateSeenInvalidPositionResponseBody runs the validations defined on
+// SeenInvalidPositionResponseBody
+func ValidateSeenInvalidPositionResponseBody(body *SeenInvalidPositionResponseBody) (err error) {
 	if body.Name == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("name", "body"))
 	}
@@ -948,5 +1144,221 @@ func validateInboxResponseBody(body *InboxResponseBody, path string) (err error)
 			}
 		}
 	}
+	return
+}
+
+// ValidateDashboardAttentionResponseBody runs the validations defined on
+// DashboardAttention
+func ValidateDashboardAttentionResponseBody(body *DashboardAttentionResponseBody) (err error) {
+	if body.Viewer == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("viewer", "body"))
+	}
+	if body.Conversations == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("conversations", "body"))
+	}
+	for _, e := range body.Conversations {
+		if e != nil {
+			if err2 := validateConversationAttentionResponseBody(e, "body.conversations[*]"); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	return
+}
+
+// validateDashboardAttentionResponseBody checks DashboardAttention and reports
+// errors using the path supplied by its caller
+func validateDashboardAttentionResponseBody(body *DashboardAttentionResponseBody, path string) (err error) {
+	if body.Viewer == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("viewer", path))
+	}
+	if body.Conversations == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("conversations", path))
+	}
+	for _, e := range body.Conversations {
+		if e != nil {
+			if err2 := validateConversationAttentionResponseBody(e, path+".conversations[*]"); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	return
+}
+
+// ValidateConversationAttentionResponseBody runs the validations defined on
+// ConversationAttention
+func ValidateConversationAttentionResponseBody(body *ConversationAttentionResponseBody) (err error) {
+	if body.Position == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("position", "body"))
+	}
+	if body.OldestSeq == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("oldest_seq", "body"))
+	}
+	if body.Count == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("count", "body"))
+	}
+	if body.Position != nil {
+		if err2 := validateSeenPositionResponseBody(body.Position, "body.position"); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	if body.OldestSeq != nil {
+		if *body.OldestSeq < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.oldest_seq", *body.OldestSeq, 1, true))
+		}
+	}
+	if body.Count != nil {
+		if *body.Count < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.count", *body.Count, 1, true))
+		}
+	}
+	return
+}
+
+// validateConversationAttentionResponseBody checks ConversationAttention and
+// reports errors using the path supplied by its caller
+func validateConversationAttentionResponseBody(body *ConversationAttentionResponseBody, path string) (err error) {
+	if body.Position == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("position", path))
+	}
+	if body.OldestSeq == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("oldest_seq", path))
+	}
+	if body.Count == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("count", path))
+	}
+	if body.Position != nil {
+		if err2 := validateSeenPositionResponseBody(body.Position, path+".position"); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	if body.OldestSeq != nil {
+		if *body.OldestSeq < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError(path+".oldest_seq", *body.OldestSeq, 1, true))
+		}
+	}
+	if body.Count != nil {
+		if *body.Count < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError(path+".count", *body.Count, 1, true))
+		}
+	}
+	return
+}
+
+// ValidateSeenPositionResponseBody runs the validations defined on SeenPosition
+func ValidateSeenPositionResponseBody(body *SeenPositionResponseBody) (err error) {
+	if body.Source == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("source", "body"))
+	}
+	if body.Generation == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("generation", "body"))
+	}
+	if body.Through == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("through", "body"))
+	}
+	if body.Anchor == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("anchor", "body"))
+	}
+	if body.Source != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.source", *body.Source, "^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if body.Peer != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.peer", *body.Peer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if body.Generation != nil {
+		if utf8.RuneCountInString(*body.Generation) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.generation", *body.Generation, utf8.RuneCountInString(*body.Generation), 1, true))
+		}
+		if utf8.RuneCountInString(*body.Generation) > 128 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.generation", *body.Generation, utf8.RuneCountInString(*body.Generation), 128, false))
+		}
+	}
+	if body.Through != nil {
+		if *body.Through < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.through", *body.Through, 1, true))
+		}
+	}
+	if body.Anchor != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.anchor", *body.Anchor, "^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$"))
+	}
+	return
+}
+
+// validateSeenPositionResponseBody checks SeenPosition and reports errors
+// using the path supplied by its caller
+func validateSeenPositionResponseBody(body *SeenPositionResponseBody, path string) (err error) {
+	if body.Source == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("source", path))
+	}
+	if body.Generation == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("generation", path))
+	}
+	if body.Through == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("through", path))
+	}
+	if body.Anchor == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("anchor", path))
+	}
+	if body.Source != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern(path+".source", *body.Source, "^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if body.Peer != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern(path+".peer", *body.Peer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if body.Generation != nil {
+		if utf8.RuneCountInString(*body.Generation) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError(path+".generation", *body.Generation, utf8.RuneCountInString(*body.Generation), 1, true))
+		}
+		if utf8.RuneCountInString(*body.Generation) > 128 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError(path+".generation", *body.Generation, utf8.RuneCountInString(*body.Generation), 128, false))
+		}
+	}
+	if body.Through != nil {
+		if *body.Through < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError(path+".through", *body.Through, 1, true))
+		}
+	}
+	if body.Anchor != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern(path+".anchor", *body.Anchor, "^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$"))
+	}
+	return
+}
+
+// ValidateSeenPositionRequestBody runs the validations defined on SeenPosition
+func ValidateSeenPositionRequestBody(body *SeenPositionRequestBody) (err error) {
+	err = goa.MergeErrors(err, goa.ValidatePattern("body.source", body.Source, "^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	if body.Peer != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.peer", *body.Peer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if utf8.RuneCountInString(body.Generation) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("body.generation", body.Generation, utf8.RuneCountInString(body.Generation), 1, true))
+	}
+	if utf8.RuneCountInString(body.Generation) > 128 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("body.generation", body.Generation, utf8.RuneCountInString(body.Generation), 128, false))
+	}
+	if body.Through < 1 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError("body.through", body.Through, 1, true))
+	}
+	err = goa.MergeErrors(err, goa.ValidatePattern("body.anchor", body.Anchor, "^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$"))
+	return
+}
+
+// validateSeenPositionRequestBody checks SeenPosition and reports errors using
+// the path supplied by its caller
+func validateSeenPositionRequestBody(body *SeenPositionRequestBody, path string) (err error) {
+	err = goa.MergeErrors(err, goa.ValidatePattern(path+".source", body.Source, "^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	if body.Peer != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern(path+".peer", *body.Peer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if utf8.RuneCountInString(body.Generation) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError(path+".generation", body.Generation, utf8.RuneCountInString(body.Generation), 1, true))
+	}
+	if utf8.RuneCountInString(body.Generation) > 128 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError(path+".generation", body.Generation, utf8.RuneCountInString(body.Generation), 128, false))
+	}
+	if body.Through < 1 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError(path+".through", body.Through, 1, true))
+	}
+	err = goa.MergeErrors(err, goa.ValidatePattern(path+".anchor", body.Anchor, "^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$"))
 	return
 }

@@ -125,6 +125,10 @@ func EncodeViewRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.R
 			head := *p.IfNoneMatch
 			req.Header.Set("If-None-Match", head)
 		}
+		if p.Viewer != nil {
+			head := *p.Viewer
+			req.Header.Set("Chorus-Viewer", head)
+		}
 		values := req.URL.Query()
 		values.Add("wait", strconv.Itoa(p.Wait))
 		req.URL.RawQuery = values.Encode()
@@ -381,6 +385,121 @@ func DecodePostMessageResponse(decoder func(*http.Response) goahttp.Decoder, res
 	}
 }
 
+// BuildSeenRequest instantiates a HTTP request object with method and path set
+// to call the "view" service "seen" endpoint
+func (c *Client) BuildSeenRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		swarm string
+	)
+	{
+		p, ok := v.(*view.SeenPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("view", "seen", "*view.SeenPayload", v)
+		}
+		swarm = p.Swarm
+	}
+
+	rawPath := fmt.Sprintf("/swarms/%v/seen", url.PathEscape(fmt.Sprint(swarm)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SeenViewPath(swarm), RawPath: rawPath}
+	req, err := http.NewRequest("POST", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("view", "seen", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeSeenRequest returns an encoder for requests sent to the view seen
+// server.
+func EncodeSeenRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*view.SeenPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("view", "seen", "*view.SeenPayload", v)
+		}
+		{
+			head := p.Viewer
+			req.Header.Set("Chorus-Viewer", head)
+		}
+		body := NewSeenRequestBody(p)
+		if err := encoder(req).Encode(&body); err != nil {
+			return goahttp.ErrEncodingError("view", "seen", err)
+		}
+		return nil
+	}
+}
+
+// DecodeSeenResponse returns a decoder for responses returned by the view seen
+// endpoint. restoreBody controls whether the response body should be restored
+// after having been read.
+// DecodeSeenResponse may return the following errors:
+//   - "invalid_viewer" (type *goa.ServiceError): http.StatusConflict
+//   - "invalid_position" (type *goa.ServiceError): http.StatusBadRequest
+//   - error: internal error
+func DecodeSeenResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("view", "seen", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("view", "seen", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusNoContent:
+			return nil, nil
+		case http.StatusConflict:
+			var (
+				body SeenInvalidViewerResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "seen", err)
+			}
+			err = ValidateSeenInvalidViewerResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "seen", err)
+			}
+			return nil, NewSeenInvalidViewer(&body)
+		case http.StatusBadRequest:
+			var (
+				body SeenInvalidPositionResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "seen", err)
+			}
+			err = ValidateSeenInvalidPositionResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "seen", err)
+			}
+			return nil, NewSeenInvalidPosition(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "seen", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("view", "seen", resp.StatusCode, string(body))
+		}
+	}
+}
+
 // unmarshalAgentResponseBodyToViewAgent builds a value of type *view.Agent
 // from a value of type *AgentResponseBody.
 func unmarshalAgentResponseBodyToViewAgent(v *AgentResponseBody) *view.Agent {
@@ -510,6 +629,80 @@ func unmarshalInboxResponseBodyToViewInbox(v *InboxResponseBody) *view.Inbox {
 			continue
 		}
 		res.Messages[i] = unmarshalMessageResponseBodyToViewMessage(val)
+	}
+
+	return res
+}
+
+// unmarshalDashboardAttentionResponseBodyToViewDashboardAttention builds a
+// value of type *view.DashboardAttention from a value of type
+// *DashboardAttentionResponseBody.
+func unmarshalDashboardAttentionResponseBodyToViewDashboardAttention(v *DashboardAttentionResponseBody) *view.DashboardAttention {
+	res := &view.DashboardAttention{
+		Viewer: *v.Viewer,
+	}
+	res.Conversations = make([]*view.ConversationAttention, len(v.Conversations))
+	for i, val := range v.Conversations {
+		if val == nil {
+			res.Conversations[i] = nil
+			continue
+		}
+		res.Conversations[i] = unmarshalConversationAttentionResponseBodyToViewConversationAttention(val)
+	}
+
+	return res
+}
+
+// unmarshalConversationAttentionResponseBodyToViewConversationAttention builds
+// a value of type *view.ConversationAttention from a value of type
+// *ConversationAttentionResponseBody.
+func unmarshalConversationAttentionResponseBodyToViewConversationAttention(v *ConversationAttentionResponseBody) *view.ConversationAttention {
+	res := &view.ConversationAttention{
+		OldestSeq: *v.OldestSeq,
+		Count:     *v.Count,
+	}
+	res.Position = unmarshalSeenPositionResponseBodyToViewSeenPosition(v.Position)
+
+	return res
+}
+
+// unmarshalSeenPositionResponseBodyToViewSeenPosition builds a value of type
+// *view.SeenPosition from a value of type *SeenPositionResponseBody.
+func unmarshalSeenPositionResponseBodyToViewSeenPosition(v *SeenPositionResponseBody) *view.SeenPosition {
+	res := &view.SeenPosition{
+		Source:     *v.Source,
+		Peer:       v.Peer,
+		Generation: *v.Generation,
+		Through:    *v.Through,
+		Anchor:     *v.Anchor,
+	}
+
+	return res
+}
+
+// marshalViewSeenPositionToSeenPositionRequestBody builds a value of type
+// *SeenPositionRequestBody from a value of type *view.SeenPosition.
+func marshalViewSeenPositionToSeenPositionRequestBody(v *view.SeenPosition) *SeenPositionRequestBody {
+	res := &SeenPositionRequestBody{
+		Source:     v.Source,
+		Peer:       v.Peer,
+		Generation: v.Generation,
+		Through:    v.Through,
+		Anchor:     v.Anchor,
+	}
+
+	return res
+}
+
+// marshalSeenPositionRequestBodyToViewSeenPosition builds a value of type
+// *view.SeenPosition from a value of type *SeenPositionRequestBody.
+func marshalSeenPositionRequestBodyToViewSeenPosition(v *SeenPositionRequestBody) *view.SeenPosition {
+	res := &view.SeenPosition{
+		Source:     v.Source,
+		Peer:       v.Peer,
+		Generation: v.Generation,
+		Through:    v.Through,
+		Anchor:     v.Anchor,
 	}
 
 	return res

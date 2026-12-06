@@ -33,6 +33,13 @@ type PostMessageRequestBody struct {
 	Pin *bool `form:"pin,omitempty" json:"pin,omitempty" xml:"pin,omitempty"`
 }
 
+// SeenRequestBody is the type of the "view" service "seen" endpoint HTTP
+// request body.
+type SeenRequestBody struct {
+	// Position returned in the dashboard view for this conversation.
+	Position *SeenPositionRequestBody `form:"position,omitempty" json:"position,omitempty" xml:"position,omitempty"`
+}
+
 // SwarmsResponseBody is the type of the "view" service "swarms" endpoint HTTP
 // response body.
 type SwarmsResponseBody struct {
@@ -57,6 +64,9 @@ type ViewResponseBody struct {
 	Channels []*ChannelResponseBody `form:"channels" json:"channels" xml:"channels"`
 	// Direct-message inboxes that hold at least one message, sorted by recipient.
 	Inboxes []*InboxResponseBody `form:"inboxes" json:"inboxes" xml:"inboxes"`
+	// Unseen counts for the person named in Chorus-Viewer, present only on that
+	// person's local view request.
+	Attention *DashboardAttentionResponseBody `form:"attention,omitempty" json:"attention,omitempty" xml:"attention,omitempty"`
 }
 
 // PostMessageResponseBody is the type of the "view" service "post_message"
@@ -104,6 +114,42 @@ type PostMessageHandleInUseResponseBody struct {
 	Fault bool `form:"fault" json:"fault" xml:"fault"`
 }
 
+// SeenInvalidViewerResponseBody is the type of the "view" service "seen"
+// endpoint HTTP response body for the "invalid_viewer" error.
+type SeenInvalidViewerResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// SeenInvalidPositionResponseBody is the type of the "view" service "seen"
+// endpoint HTTP response body for the "invalid_position" error.
+type SeenInvalidPositionResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
 // AgentResponseBody is used to define fields on response body types.
 type AgentResponseBody struct {
 	// Participant handle (without '@').
@@ -126,7 +172,7 @@ type AgentResponseBody struct {
 	// Messages in the channels the agent is subscribed to, sent after its read
 	// position there, that mention it, mention @all, or reply to one of its
 	// messages. Only retained messages are counted. Always 0 for a person or a
-	// local service, whose reading on the dashboard Chorus does not record.
+	// local service.
 	UnreadMentions int `form:"unread_mentions" json:"unread_mentions" xml:"unread_mentions"`
 	// When the oldest of those messages was sent, in Unix milliseconds. Absent
 	// when unread_mentions is 0.
@@ -151,7 +197,7 @@ type DepartedResponseBody struct {
 	// Messages in the channels the agent is subscribed to, sent after its read
 	// position there, that mention it, mention @all, or reply to one of its
 	// messages. Only retained messages are counted. Always 0 for a person or a
-	// local service, whose reading on the dashboard Chorus does not record.
+	// local service.
 	UnreadMentions int `form:"unread_mentions" json:"unread_mentions" xml:"unread_mentions"`
 	// When the oldest of those messages was sent, in Unix milliseconds. Absent
 	// when unread_mentions is 0.
@@ -253,6 +299,58 @@ type InboxResponseBody struct {
 	Messages []*MessageResponseBody `form:"messages" json:"messages" xml:"messages"`
 }
 
+// DashboardAttentionResponseBody is used to define fields on response body
+// types.
+type DashboardAttentionResponseBody struct {
+	// Handle of the person who requested these counts.
+	Viewer string `form:"viewer" json:"viewer" xml:"viewer"`
+	// Conversations with unseen addressed messages, sorted by source and sender.
+	Conversations []*ConversationAttentionResponseBody `form:"conversations" json:"conversations" xml:"conversations"`
+}
+
+// ConversationAttentionResponseBody is used to define fields on response body
+// types.
+type ConversationAttentionResponseBody struct {
+	// Position to send back when the person sees this conversation.
+	Position *SeenPositionResponseBody `form:"position" json:"position" xml:"position"`
+	// Number of the oldest unseen addressed message in the source.
+	OldestSeq int `form:"oldest_seq" json:"oldest_seq" xml:"oldest_seq"`
+	// Number of retained unseen addressed messages.
+	Count int `form:"count" json:"count" xml:"count"`
+}
+
+// SeenPositionResponseBody is used to define fields on response body types.
+type SeenPositionResponseBody struct {
+	// Exact channel name or incoming inbox address.
+	Source string `form:"source" json:"source" xml:"source"`
+	// Exact sender handle without '@'. Required for an inbox and omitted for a
+	// channel.
+	Peer *string `form:"peer,omitempty" json:"peer,omitempty" xml:"peer,omitempty"`
+	// Stream incarnation that owns these message numbers.
+	Generation string `form:"generation" json:"generation" xml:"generation"`
+	// Latest published message number shown for this conversation.
+	Through int `form:"through" json:"through" xml:"through"`
+	// Exact stored entry ID of the displayed message at through. Return it
+	// unchanged.
+	Anchor string `form:"anchor" json:"anchor" xml:"anchor"`
+}
+
+// SeenPositionRequestBody is used to define fields on request body types.
+type SeenPositionRequestBody struct {
+	// Exact channel name or incoming inbox address.
+	Source *string `form:"source,omitempty" json:"source,omitempty" xml:"source,omitempty"`
+	// Exact sender handle without '@'. Required for an inbox and omitted for a
+	// channel.
+	Peer *string `form:"peer,omitempty" json:"peer,omitempty" xml:"peer,omitempty"`
+	// Stream incarnation that owns these message numbers.
+	Generation *string `form:"generation,omitempty" json:"generation,omitempty" xml:"generation,omitempty"`
+	// Latest published message number shown for this conversation.
+	Through *int `form:"through,omitempty" json:"through,omitempty" xml:"through,omitempty"`
+	// Exact stored entry ID of the displayed message at through. Return it
+	// unchanged.
+	Anchor *string `form:"anchor,omitempty" json:"anchor,omitempty" xml:"anchor,omitempty"`
+}
+
 // NewSwarmsResponseBody builds the HTTP response body from the result of the
 // "swarms" endpoint of the "view" service.
 func NewSwarmsResponseBody(res *view.SwarmsResult) *SwarmsResponseBody {
@@ -322,6 +420,9 @@ func NewViewResponseBody(res *view.SwarmView) *ViewResponseBody {
 	} else {
 		body.Inboxes = []*InboxResponseBody{}
 	}
+	if res.Attention != nil {
+		body.Attention = marshalViewDashboardAttentionToDashboardAttentionResponseBody(res.Attention)
+	}
 	return body
 }
 
@@ -365,12 +466,41 @@ func NewPostMessageHandleInUseResponseBody(res *goa.ServiceError) *PostMessageHa
 	return body
 }
 
+// NewSeenInvalidViewerResponseBody builds the HTTP response body from the
+// result of the "seen" endpoint of the "view" service.
+func NewSeenInvalidViewerResponseBody(res *goa.ServiceError) *SeenInvalidViewerResponseBody {
+	body := &SeenInvalidViewerResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewSeenInvalidPositionResponseBody builds the HTTP response body from the
+// result of the "seen" endpoint of the "view" service.
+func NewSeenInvalidPositionResponseBody(res *goa.ServiceError) *SeenInvalidPositionResponseBody {
+	body := &SeenInvalidPositionResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
 // NewViewPayload builds a view service view endpoint payload.
-func NewViewPayload(swarm string, wait int, ifNoneMatch *string) *view.ViewPayload {
+func NewViewPayload(swarm string, wait int, ifNoneMatch *string, viewer *string) *view.ViewPayload {
 	v := &view.ViewPayload{}
 	v.Swarm = swarm
 	v.Wait = wait
 	v.IfNoneMatch = ifNoneMatch
+	v.Viewer = viewer
 
 	return v
 }
@@ -392,6 +522,16 @@ func NewPostMessagePayload(body *PostMessageRequestBody, swarm string) *view.Pos
 		v.Pin = false
 	}
 	v.Swarm = swarm
+
+	return v
+}
+
+// NewSeenPayload builds a view service seen endpoint payload.
+func NewSeenPayload(body *SeenRequestBody, swarm string, viewer string) *view.SeenPayload {
+	v := &view.SeenPayload{}
+	v.Position = unmarshalSeenPositionRequestBodyToViewSeenPosition(body.Position)
+	v.Swarm = swarm
+	v.Viewer = viewer
 
 	return v
 }
@@ -439,6 +579,98 @@ func ValidatePostMessageRequestBody(body *PostMessageRequestBody) (err error) {
 		if *body.ReplyTo < 1 {
 			err = goa.MergeErrors(err, goa.InvalidRangeError("body.reply_to", *body.ReplyTo, 1, true))
 		}
+	}
+	return
+}
+
+// ValidateSeenRequestBody runs the validations defined on SeenRequestBody
+func ValidateSeenRequestBody(body *SeenRequestBody) (err error) {
+	if body.Position == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("position", "body"))
+	}
+	if body.Position != nil {
+		if err2 := validateSeenPositionRequestBody(body.Position, "body.position"); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	return
+}
+
+// ValidateSeenPositionRequestBody runs the validations defined on SeenPosition
+func ValidateSeenPositionRequestBody(body *SeenPositionRequestBody) (err error) {
+	if body.Source == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("source", "body"))
+	}
+	if body.Generation == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("generation", "body"))
+	}
+	if body.Through == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("through", "body"))
+	}
+	if body.Anchor == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("anchor", "body"))
+	}
+	if body.Source != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.source", *body.Source, "^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if body.Peer != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.peer", *body.Peer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if body.Generation != nil {
+		if utf8.RuneCountInString(*body.Generation) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.generation", *body.Generation, utf8.RuneCountInString(*body.Generation), 1, true))
+		}
+		if utf8.RuneCountInString(*body.Generation) > 128 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.generation", *body.Generation, utf8.RuneCountInString(*body.Generation), 128, false))
+		}
+	}
+	if body.Through != nil {
+		if *body.Through < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.through", *body.Through, 1, true))
+		}
+	}
+	if body.Anchor != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.anchor", *body.Anchor, "^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$"))
+	}
+	return
+}
+
+// validateSeenPositionRequestBody checks SeenPosition and reports errors using
+// the path supplied by its caller
+func validateSeenPositionRequestBody(body *SeenPositionRequestBody, path string) (err error) {
+	if body.Source == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("source", path))
+	}
+	if body.Generation == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("generation", path))
+	}
+	if body.Through == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("through", path))
+	}
+	if body.Anchor == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("anchor", path))
+	}
+	if body.Source != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern(path+".source", *body.Source, "^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if body.Peer != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern(path+".peer", *body.Peer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if body.Generation != nil {
+		if utf8.RuneCountInString(*body.Generation) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError(path+".generation", *body.Generation, utf8.RuneCountInString(*body.Generation), 1, true))
+		}
+		if utf8.RuneCountInString(*body.Generation) > 128 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError(path+".generation", *body.Generation, utf8.RuneCountInString(*body.Generation), 128, false))
+		}
+	}
+	if body.Through != nil {
+		if *body.Through < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError(path+".through", *body.Through, 1, true))
+		}
+	}
+	if body.Anchor != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern(path+".anchor", *body.Anchor, "^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$"))
 	}
 	return
 }

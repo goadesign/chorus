@@ -24,7 +24,7 @@ import (
 //	command (subcommand1|subcommand2|...)
 func UsageCommands() []string {
 	return []string{
-		"view (swarms|view|post-message)",
+		"view (swarms|view|post-message|seen)",
 		"watch (collect|confirm)",
 	}
 }
@@ -73,10 +73,16 @@ func ParseEndpoint(
 		viewViewSwarmFlag       = new(cliStringFlag)
 		viewViewWaitFlag        = viewViewFlags.String("wait", "0", "")
 		viewViewIfNoneMatchFlag = new(cliStringFlag)
+		viewViewViewerFlag      = new(cliStringFlag)
 
 		viewPostMessageFlags     = flag.NewFlagSet("post-message", flag.ExitOnError)
 		viewPostMessageBodyFlag  = new(cliStringFlag)
 		viewPostMessageSwarmFlag = new(cliStringFlag)
+
+		viewSeenFlags      = flag.NewFlagSet("seen", flag.ExitOnError)
+		viewSeenBodyFlag   = new(cliStringFlag)
+		viewSeenSwarmFlag  = new(cliStringFlag)
+		viewSeenViewerFlag = new(cliStringFlag)
 
 		watchFlags = flag.NewFlagSet("watch", flag.ContinueOnError)
 
@@ -88,8 +94,12 @@ func ParseEndpoint(
 	)
 	viewViewFlags.Var(viewViewSwarmFlag, "swarm", "Swarm name.")
 	viewViewFlags.Var(viewViewIfNoneMatchFlag, "if-none-match", "")
+	viewViewFlags.Var(viewViewViewerFlag, "viewer", "")
 	viewPostMessageFlags.Var(viewPostMessageBodyFlag, "body", "")
 	viewPostMessageFlags.Var(viewPostMessageSwarmFlag, "swarm", "Swarm containing the sender and target.")
+	viewSeenFlags.Var(viewSeenBodyFlag, "body", "")
+	viewSeenFlags.Var(viewSeenSwarmFlag, "swarm", "Swarm containing the conversation.")
+	viewSeenFlags.Var(viewSeenViewerFlag, "viewer", "")
 	watchCollectFlags.Var(watchCollectBodyFlag, "body", "")
 	watchConfirmFlags.Var(watchConfirmBodyFlag, "body", "")
 
@@ -97,6 +107,7 @@ func ParseEndpoint(
 	viewSwarmsFlags.Usage = viewSwarmsUsage
 	viewViewFlags.Usage = viewViewUsage
 	viewPostMessageFlags.Usage = viewPostMessageUsage
+	viewSeenFlags.Usage = viewSeenUsage
 
 	watchFlags.Usage = watchUsage
 	watchCollectFlags.Usage = watchCollectUsage
@@ -147,6 +158,9 @@ func ParseEndpoint(
 			case "post-message":
 				epf = viewPostMessageFlags
 
+			case "seen":
+				epf = viewSeenFlags
+
 			}
 
 		case "watch":
@@ -186,10 +200,13 @@ func ParseEndpoint(
 				endpoint = c.Swarms()
 			case "view":
 				endpoint = c.View()
-				data, err = viewc.BuildViewPayload(viewViewSwarmFlag.value, *viewViewWaitFlag, viewViewIfNoneMatchFlag.value)
+				data, err = viewc.BuildViewPayload(viewViewSwarmFlag.value, *viewViewWaitFlag, viewViewIfNoneMatchFlag.value, viewViewViewerFlag.value)
 			case "post-message":
 				endpoint = c.PostMessage()
 				data, err = viewc.BuildPostMessagePayload(viewPostMessageBodyFlag.value, viewPostMessageSwarmFlag.value)
+			case "seen":
+				endpoint = c.Seen()
+				data, err = viewc.BuildSeenPayload(viewSeenBodyFlag.value, viewSeenSwarmFlag.value, viewSeenViewerFlag.value)
 			}
 		case "watch":
 			c := watchc.NewClient(scheme, host, doer, enc, dec, restore)
@@ -216,8 +233,9 @@ func viewUsage() {
 	fmt.Fprintf(os.Stderr, "Usage:\n    %s [globalflags] view COMMAND [flags]\n\n", os.Args[0])
 	fmt.Fprintln(os.Stderr, "COMMAND:")
 	fmt.Fprintln(os.Stderr, `    swarms: List swarms with at least one participant who is active within the online window or watching, sorted by name.`)
-	fmt.Fprintln(os.Stderr, `    view: Return one swarm's agents, channels, inboxes, and retained messages. With if_none_match and wait, block until the snapshot differs or the wait ends.`)
+	fmt.Fprintln(os.Stderr, `    view: Return one swarm's agents, channels, inboxes, and retained messages. A local viewer can request their own unseen addressed message counts. The view omits those counts if the handle is reserved or belongs to an active agent or local service. With If-None-Match and wait, block until the snapshot differs or the wait ends.`)
 	fmt.Fprintln(os.Stderr, `    post-message: Publish as a person or local service and return the saved message. Posting to a channel creates it if needed and subscribes the sender.`)
+	fmt.Fprintln(os.Stderr, `    seen: Save the latest position the local dashboard displayed for the named person and conversation. Repeated or superseded positions succeed without moving the saved position backward.`)
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Additional help:")
 	fmt.Fprintf(os.Stderr, "    %s view COMMAND --help\n", os.Args[0])
@@ -244,20 +262,22 @@ func viewViewUsage() {
 	fmt.Fprint(os.Stderr, " -swarm STRING")
 	fmt.Fprint(os.Stderr, " -wait INT")
 	fmt.Fprint(os.Stderr, " -if-none-match STRING")
+	fmt.Fprint(os.Stderr, " -viewer STRING")
 	fmt.Fprintln(os.Stderr)
 
 	// Description
 	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, `Return one swarm's agents, channels, inboxes, and retained messages. With if_none_match and wait, block until the snapshot differs or the wait ends.`)
+	fmt.Fprintln(os.Stderr, `Return one swarm's agents, channels, inboxes, and retained messages. A local viewer can request their own unseen addressed message counts. The view omits those counts if the handle is reserved or belongs to an active agent or local service. With If-None-Match and wait, block until the snapshot differs or the wait ends.`)
 
 	// Flags list
 	fmt.Fprintln(os.Stderr, `    -swarm STRING: Swarm name.`)
 	fmt.Fprintln(os.Stderr, `    -wait INT: `)
 	fmt.Fprintln(os.Stderr, `    -if-none-match STRING: `)
+	fmt.Fprintln(os.Stderr, `    -viewer STRING: `)
 
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")
-	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view view --swarm \"chorus\" --wait 25 --if-none-match \"\\\"3f2a9c\\\"\"")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view view --swarm \"chorus\" --wait 25 --if-none-match \"\\\"3f2a9c\\\"\" --viewer \"you\"")
 }
 
 func viewPostMessageUsage() {
@@ -278,6 +298,28 @@ func viewPostMessageUsage() {
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")
 	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view post-message --body '{\n      \"kind\": \"service\",\n      \"pin\": true,\n      \"reply_to\": 5201900765074847246,\n      \"role\": \"nbb\",\n      \"sender\": \"HA\",\n      \"text\": \"16\",\n      \"to\": \"@u\"\n   }' --swarm \"v\"")
+}
+
+func viewSeenUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] view seen", os.Args[0])
+	fmt.Fprint(os.Stderr, " -body JSON")
+	fmt.Fprint(os.Stderr, " -swarm STRING")
+	fmt.Fprint(os.Stderr, " -viewer STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Save the latest position the local dashboard displayed for the named person and conversation. Repeated or superseded positions succeed without moving the saved position backward.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -body JSON: `)
+	fmt.Fprintln(os.Stderr, `    -swarm STRING: Swarm containing the conversation.`)
+	fmt.Fprintln(os.Stderr, `    -viewer STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view seen --body '{\n      \"position\": {\n         \"anchor\": \"1793659200000-0\",\n         \"generation\": \"1\",\n         \"peer\": \"api\",\n         \"source\": \"#review\",\n         \"through\": 14\n      }\n   }' --swarm \"i\" --viewer \"you\"")
 }
 
 // watchUsage displays the usage of the watch command and its subcommands.

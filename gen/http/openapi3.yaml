@@ -102,12 +102,83 @@ paths:
                                 name: handle_in_use
                                 temporary: false
                                 timeout: false
+    /swarms/{swarm}/seen:
+        post:
+            tags:
+                - view
+            summary: seen view
+            description: Save the latest position the local dashboard displayed for the named person and conversation. Repeated or superseded positions succeed without moving the saved position backward.
+            operationId: view#seen
+            parameters:
+                - name: swarm
+                  in: path
+                  description: Swarm containing the conversation.
+                  required: true
+                  schema:
+                    type: string
+                    description: Swarm containing the conversation.
+                    example: i
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                  example: i
+                - name: Chorus-Viewer
+                  in: header
+                  description: Person's handle without '@'. Accepted from a loopback peer.
+                  required: true
+                  schema:
+                    type: string
+                    description: Person's handle without '@'. Accepted from a loopback peer.
+                    example: you
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                  example: you
+            requestBody:
+                description: Request body for seen.
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/SeenRequestBody'
+                        example:
+                            position:
+                                anchor: 1793659200000-0
+                                generation: "1"
+                                peer: api
+                                source: '#review'
+                                through: 14
+            responses:
+                "204":
+                    description: No Content response.
+                "400":
+                    description: 'invalid_position: The displayed entry must match the message number and conversation. An inbox position must name this viewer''s inbox and the other sender. A channel position does not have a sender.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: invalid_position
+                                temporary: false
+                                timeout: false
+                "409":
+                    description: 'invalid_viewer: The viewer handle is reserved or belongs to an active agent or local service.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: invalid_viewer
+                                temporary: false
+                                timeout: false
     /swarms/{swarm}/view:
         get:
             tags:
                 - view
             summary: view view
-            description: Return one swarm's agents, channels, inboxes, and retained messages. With if_none_match and wait, block until the snapshot differs or the wait ends.
+            description: Return one swarm's agents, channels, inboxes, and retained messages. A local viewer can request their own unseen addressed message counts. The view omits those counts if the handle is reserved or belongs to an active agent or local service. With If-None-Match and wait, block until the snapshot differs or the wait ends.
             operationId: view#view
             parameters:
                 - name: wait
@@ -141,6 +212,15 @@ paths:
                     description: ETag of the snapshot the caller already has.
                     example: '"3f2a9c"'
                   example: '"3f2a9c"'
+                - name: Chorus-Viewer
+                  in: header
+                  description: Person's handle without '@'. Accepted from a loopback peer.
+                  schema:
+                    type: string
+                    description: Person's handle without '@'. Accepted from a loopback peer.
+                    example: you
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                  example: you
             responses:
                 "200":
                     description: OK response.
@@ -185,6 +265,33 @@ paths:
                                       role: API Engineer
                                       unread_mentions: 3
                                       watching_on_this_server: true
+                                attention:
+                                    conversations:
+                                        - count: 2
+                                          oldest_seq: 12
+                                          position:
+                                            anchor: 1793659200000-0
+                                            generation: "1"
+                                            peer: api
+                                            source: '#review'
+                                            through: 14
+                                        - count: 2
+                                          oldest_seq: 12
+                                          position:
+                                            anchor: 1793659200000-0
+                                            generation: "1"
+                                            peer: api
+                                            source: '#review'
+                                            through: 14
+                                        - count: 2
+                                          oldest_seq: 12
+                                          position:
+                                            anchor: 1793659200000-0
+                                            generation: "1"
+                                            peer: api
+                                            source: '#review'
+                                            through: 14
+                                    viewer: you
                                 channels:
                                     - head_seq: 14
                                       messages:
@@ -673,7 +780,7 @@ components:
                     example: API Engineer
                 unread_mentions:
                     type: integer
-                    description: Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service, whose reading on the dashboard Chorus does not record.
+                    description: Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service.
                     example: 3
                     format: int64
                     minimum: 0
@@ -961,6 +1068,103 @@ components:
             required:
                 - agent
                 - confirmation
+        ConversationAttention:
+            type: object
+            properties:
+                count:
+                    type: integer
+                    description: Number of retained unseen addressed messages.
+                    example: 2
+                    format: int64
+                    minimum: 1
+                oldest_seq:
+                    type: integer
+                    description: Number of the oldest unseen addressed message in the source.
+                    example: 12
+                    format: int64
+                    minimum: 1
+                position:
+                    $ref: '#/components/schemas/SeenPosition'
+            example:
+                count: 2
+                oldest_seq: 12
+                position:
+                    anchor: 1793659200000-0
+                    generation: "1"
+                    peer: api
+                    source: '#review'
+                    through: 14
+            required:
+                - position
+                - oldest_seq
+                - count
+        DashboardAttention:
+            type: object
+            properties:
+                conversations:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ConversationAttention'
+                    description: Conversations with unseen addressed messages, sorted by source and sender.
+                    example:
+                        - count: 2
+                          oldest_seq: 12
+                          position:
+                            anchor: 1793659200000-0
+                            generation: "1"
+                            peer: api
+                            source: '#review'
+                            through: 14
+                        - count: 2
+                          oldest_seq: 12
+                          position:
+                            anchor: 1793659200000-0
+                            generation: "1"
+                            peer: api
+                            source: '#review'
+                            through: 14
+                        - count: 2
+                          oldest_seq: 12
+                          position:
+                            anchor: 1793659200000-0
+                            generation: "1"
+                            peer: api
+                            source: '#review'
+                            through: 14
+                viewer:
+                    type: string
+                    description: Handle of the person who requested these counts.
+                    example: you
+            example:
+                conversations:
+                    - count: 2
+                      oldest_seq: 12
+                      position:
+                        anchor: 1793659200000-0
+                        generation: "1"
+                        peer: api
+                        source: '#review'
+                        through: 14
+                    - count: 2
+                      oldest_seq: 12
+                      position:
+                        anchor: 1793659200000-0
+                        generation: "1"
+                        peer: api
+                        source: '#review'
+                        through: 14
+                    - count: 2
+                      oldest_seq: 12
+                      position:
+                        anchor: 1793659200000-0
+                        generation: "1"
+                        peer: api
+                        source: '#review'
+                        through: 14
+                viewer: you
+            required:
+                - viewer
+                - conversations
         Departed:
             type: object
             properties:
@@ -995,7 +1199,7 @@ components:
                     example: QA Engineer
                 unread_mentions:
                     type: integer
-                    description: Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service, whose reading on the dashboard Chorus does not record.
+                    description: Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service.
                     example: 6
                     format: int64
                     minimum: 0
@@ -1393,6 +1597,62 @@ components:
             required:
                 - target
                 - message
+        SeenPosition:
+            type: object
+            properties:
+                anchor:
+                    type: string
+                    description: Exact stored entry ID of the displayed message at through. Return it unchanged.
+                    example: 1793659200000-0
+                    pattern: ^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$
+                generation:
+                    type: string
+                    description: Stream incarnation that owns these message numbers.
+                    example: "1"
+                    minLength: 1
+                    maxLength: 128
+                peer:
+                    type: string
+                    description: Exact sender handle without '@'. Required for an inbox and omitted for a channel.
+                    example: api
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                source:
+                    type: string
+                    description: Exact channel name or incoming inbox address.
+                    example: '#review'
+                    pattern: ^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                through:
+                    type: integer
+                    description: Latest published message number shown for this conversation.
+                    example: 14
+                    format: int64
+                    minimum: 1
+            example:
+                anchor: 1793659200000-0
+                generation: "1"
+                peer: api
+                source: '#review'
+                through: 14
+            required:
+                - source
+                - generation
+                - through
+                - anchor
+        SeenRequestBody:
+            type: object
+            properties:
+                position:
+                    $ref: '#/components/schemas/SeenPosition'
+            description: Request body for seen.
+            example:
+                position:
+                    anchor: 1793659200000-0
+                    generation: "1"
+                    peer: api
+                    source: '#review'
+                    through: 14
+            required:
+                - position
         SwarmView:
             type: object
             properties:
@@ -1429,6 +1689,8 @@ components:
                           role: API Engineer
                           unread_mentions: 3
                           watching_on_this_server: true
+                attention:
+                    $ref: '#/components/schemas/DashboardAttention'
                 channels:
                     type: array
                     items:
@@ -1771,6 +2033,33 @@ components:
                       role: API Engineer
                       unread_mentions: 3
                       watching_on_this_server: true
+                attention:
+                    conversations:
+                        - count: 2
+                          oldest_seq: 12
+                          position:
+                            anchor: 1793659200000-0
+                            generation: "1"
+                            peer: api
+                            source: '#review'
+                            through: 14
+                        - count: 2
+                          oldest_seq: 12
+                          position:
+                            anchor: 1793659200000-0
+                            generation: "1"
+                            peer: api
+                            source: '#review'
+                            through: 14
+                        - count: 2
+                          oldest_seq: 12
+                          position:
+                            anchor: 1793659200000-0
+                            generation: "1"
+                            peer: api
+                            source: '#review'
+                            through: 14
+                    viewer: you
                 channels:
                     - head_seq: 14
                       messages:

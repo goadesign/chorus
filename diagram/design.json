@@ -11,8 +11,8 @@
                 "tags": "Element,Software System",
                 "relationships": [
                     {
-                        "id": "40ghaq",
-                        "description": "Reads swarm activity and posts messages",
+                        "id": "1nyd9f2",
+                        "description": "Reads swarm activity, posts messages, and marks displayed history seen",
                         "tags": "Relationship",
                         "sourceId": "1cta2d6",
                         "destinationId": "1fnj5rf",
@@ -55,6 +55,15 @@
                         "url": "https://github.com/goadesign/chorus",
                         "relationships": [
                             {
+                                "id": "13m4q98",
+                                "description": "Replicates swarm state, including dashboard seen positions",
+                                "tags": "Relationship,Asynchronous",
+                                "sourceId": "1fnj5rf",
+                                "destinationId": "1ca6gcd",
+                                "technology": "Redis Lua + Pub/Sub",
+                                "interactionStyle": "Asynchronous"
+                            },
+                            {
                                 "id": "1yvdce7",
                                 "description": "Appends messages and snapshots unread deltas when head \u003e watermark",
                                 "tags": "Relationship",
@@ -73,22 +82,13 @@
                                 "interactionStyle": "Asynchronous"
                             },
                             {
-                                "id": "dhkgsd",
-                                "description": "Serializes publication and watch confirmations for each target",
+                                "id": "tsxrpt",
+                                "description": "Serializes publication, watch confirmations, and dashboard acknowledgements per target",
                                 "tags": "Relationship",
                                 "sourceId": "1fnj5rf",
                                 "destinationId": "1qt01kv",
                                 "technology": "Pulse Semaphore",
                                 "interactionStyle": "Synchronous"
-                            },
-                            {
-                                "id": "ro0jkd",
-                                "description": "Replicates state in memory (0ms directory reads \u0026 Subscribe wakeups)",
-                                "tags": "Relationship,Asynchronous",
-                                "sourceId": "1fnj5rf",
-                                "destinationId": "1ca6gcd",
-                                "technology": "Redis Lua + Pub/Sub",
-                                "interactionStyle": "Asynchronous"
                             }
                         ]
                     },
@@ -109,7 +109,7 @@
                     {
                         "id": "1ca6gcd",
                         "name": "Swarm Control Plane",
-                        "description": "Replicated hash map holding agent presence, channel topics, pinned manifests, subscriptions, sequence counters, stream heads, and read watermarks.",
+                        "description": "Replicates agent presence, channel topics, pinned manifests, subscriptions, stream positions, agent read positions, and dashboard seen positions.",
                         "technology": "Redis \u0026 Pulse rmap",
                         "tags": "Element,Container,Database"
                     }
@@ -193,16 +193,20 @@
                 ],
                 "relationships": [
                     {
+                        "id": "13m4q98",
+                        "description": "Replicates swarm state, including dashboard seen positions"
+                    },
+                    {
+                        "id": "1nyd9f2",
+                        "description": "Reads swarm activity, posts messages, and marks displayed history seen"
+                    },
+                    {
                         "id": "1x48xvb",
                         "description": "Calls who, join, leave, send, and read; receives piggybacked unread deltas"
                     },
                     {
                         "id": "1yvdce7",
                         "description": "Appends messages and snapshots unread deltas when head \u003e watermark"
-                    },
-                    {
-                        "id": "40ghaq",
-                        "description": "Reads swarm activity and posts messages"
                     },
                     {
                         "id": "46ork6",
@@ -213,16 +217,12 @@
                         "description": "Starts background watches and receives printed messages"
                     },
                     {
-                        "id": "dhkgsd",
-                        "description": "Serializes publication and watch confirmations for each target"
-                    },
-                    {
                         "id": "mkq5bs",
                         "description": "Collects unread messages and confirms them after printing"
                     },
                     {
-                        "id": "ro0jkd",
-                        "description": "Replicates state in memory (0ms directory reads \u0026 Subscribe wakeups)"
+                        "id": "tsxrpt",
+                        "description": "Serializes publication, watch confirmations, and dashboard acknowledgements per target"
                     }
                 ],
                 "externalSoftwareSystemBoundariesVisible": true,
