@@ -1039,11 +1039,14 @@ test('an unseen count stays until the acknowledgement succeeds and is clear in a
   await row().click();
   await h.flush();
   assert.equal(h.window.ChorusUI.state.selectedMessage?.seq, 1, 'an informational mention is the oldest unseen message');
+  assert.deepEqual(h.scrolledIntoView.at(-1), { key: '#notes:1', behavior: 'auto' },
+    'the already-open conversation reaches the message before a count update can redraw it');
   assert.equal(pill().textContent, '2');
   assert.equal(h.document.activeElement, row());
 
   const accept = h.holdAcknowledgements();
   await row().click();
+  const revealCount = h.scrolledIntoView.length;
   assert.equal(pill().textContent, '2', 'a pending write does not clear the count');
   assert.deepEqual(h.acknowledged.at(-1), { viewer: 'sam', position: initialView.attention.conversations[0].position });
   const composer = h.byId.get('send-text');
@@ -1054,6 +1057,7 @@ test('an unseen count stays until the acknowledgement succeeds and is clear in a
   assert.equal(fullViewRequests(), initialFullViews, 'the existing subscription delivers the change');
   assert.equal(h.document.activeElement, composer, 'acceptance does not move a focus that left the row');
   assert.equal(h.window.ChorusUI.state.selectedMessage?.seq, 1);
+  assert.equal(h.scrolledIntoView.length, revealCount, 'a count update does not jump back to the selected message');
 
   const otherBrowser = createWorkspaceHarness({ initialView, handle: 'sam' });
   await otherBrowser.flush();
@@ -1648,8 +1652,7 @@ test('auto-derives human handle without bottom-left footer, orders oldest-to-new
   assert.equal(h.window.ChorusUI.state.pinnedToBottom, true);
   assert.equal(jumpBtn.hidden, true);
 
-  // Clicking an earlier dot in #discussion-map (revealMessage) on an overflowing stream unpins
-  // pinnedToBottom immediately even before async smooth-scroll completes, so a live poll does not snap back.
+  // Revealing an earlier timeline message unpins the stream from the latest message.
   await h.byId.get('discussion-map').querySelector('[data-focus-key="map-dot:#invoices:1"]').click();
   assert.equal(h.window.ChorusUI.state.pinnedToBottom, false);
   assert.equal(jumpBtn.hidden, false);
