@@ -67,7 +67,14 @@
     departedTeamOpen: false,
     searchOpen: false,
     searchQuery: "",
-    replyTo: null, // null | { target, seq, sender, human, model, excerpt }
+    // replyTo is the message the box answers. A question from an agent to the
+    // person carries question: true, its stream key, and its full text.
+    replyTo: null, // null | { target, seq, sender, human, model, excerpt, question?, key?, text? }
+    // handledQuestions holds the keys (see questionKey) of questions the
+    // person put away with "Not now" or answered from the message box. They
+    // stay marked in the stream until answered, but do not dock again, even
+    // before the view shows the answer just sent.
+    handledQuestions: new Set(),
     awaiting: null, // null | { swarm, handle, sentKey, sentAtMs }
     pinnedToBottom: true,
     hasNewBelow: false,
@@ -685,8 +692,10 @@
   }
 
   // syncComposerUI updates the composer target, placeholder, read-only state
-  // on peer-to-peer agent DMs, and cold-start visibility.
-  function syncComposerUI() {
+  // on peer-to-peer agent DMs, and cold-start visibility. It first offers the
+  // next unanswered question to an empty box (see syncQuestionDock).
+  function syncComposerUI(attention = computeAttention(state.view, effectivePersonHandle())) {
+    const moreQuestions = syncQuestionDock(attention);
     const dest = composerTarget();
     const hiddenTarget = document.getElementById("send-target");
     if (hiddenTarget) hiddenTarget.value = dest;
@@ -726,22 +735,144 @@
 
     const textInput = document.getElementById("send-text");
     const label = document.getElementById("send-text-label");
+    const asker = state.replyTo?.question ? `@${state.replyTo.sender}` : "";
     if (textInput) {
-      const hint = dest ? `Message ${dest}… (@ to mention)` : "Write a message…";
+      const hint = asker ? `Answer ${asker}…` : dest ? `Message ${dest}… (@ to mention)` : "Write a message…";
       textInput.placeholder = hint;
-      if (label) label.textContent = dest ? `Message ${dest}` : "Message";
+      if (label) label.textContent = asker ? `Answer ${asker}` : dest ? `Message ${dest}` : "Message";
     }
     updateSendButtonState();
-    renderComposerContextBar();
+    renderComposerContextBar(moreQuestions);
+  }
+
+  // syncQuestionDock offers the oldest unanswered question in the open
+  // conversation as the reply the box writes, so answering takes no extra
+  // step: with #ops open and nothing typed, "@codex Merge now?" docks above
+  // the box and Send answers it. A question docks only into an empty box with
+  // no other reply in progress. With the box still empty, a docked question
+  // leaves once it is answered elsewhere or another conversation opens; an
+  // answer already typed stays with its question.
+  // It reports whether more questions wait behind the docked one.
+  function syncQuestionDock(attention) {
+    const pending = pendingQuestions(attention);
+    const pendingKeys = new Set(pending.map(questionKey));
+    for (const key of state.handledQuestions) {
+      if (!pendingKeys.has(key)) state.handledQuestions.delete(key);
+    }
+    const here = questionsHere(pending);
+    const empty = !(document.getElementById("send-text")?.value || "").trim();
+    if (state.replyTo?.question && empty && !here.some((entry) => questionKey(entry) === state.replyTo.key)) {
+      state.replyTo = null;
+    }
+    const waiting = here.filter((entry) => !state.handledQuestions.has(questionKey(entry)));
+    if (!state.replyTo && empty && waiting.length > 0) {
+      state.replyTo = questionReply(waiting[0]);
+    }
+    const dockedKey = state.replyTo?.question ? state.replyTo.key : "";
+    return Boolean(dockedKey) && waiting.some((entry) => questionKey(entry) !== dockedKey);
+  }
+
+  // pendingQuestions lists, oldest first, the person's unanswered questions
+  // in every conversation.
+  function pendingQuestions(attention) {
+    return attention.incoming.filter(({ target, message }) => attention.unansweredKeys.has(`${target}:${message.seq}`));
+  }
+
+  // questionsHere keeps the pending questions that belong to the open
+  // conversation. A direct conversation holds the questions of its peer's
+  // exact handle: @Codex and @codex are different agents.
+  function questionsHere(pending) {
+    const sel = state.selectedTarget;
+    const me = effectivePersonHandle();
+    const peer = sel?.kind === "dm" && me ? dmPeer(sel, me) : "";
+    return pending.filter((entry) => {
+      if (sel?.kind === "channel") return entry.target === sel.name;
+      return Boolean(peer) && entry.target.startsWith("@") && entry.message.sender === peer;
+    });
+  }
+
+  // questionKey names one stored question, "#ops:12:1796758557543": its
+  // conversation, number and storage time. The number alone is not enough: a
+  // channel removed and created again numbers its messages from 1 again.
+  function questionKey({ target, message }) {
+    return `${target}:${message.seq}:${message.sent_at_ms}`;
+  }
+
+  // questionReply builds the reply that answers a question. A channel question
+  // is answered by a reply to that message. A direct question is answered by a
+  // message to its sender: each inbox numbers its own messages, so an answer in
+  // the sender's inbox cannot point at the question's number in the person's.
+  function questionReply(entry) {
+    const { target, message } = entry;
+    return {
+      target: target.startsWith("#") ? target : `@${message.sender}`,
+      seq: message.seq,
+      sender: message.sender,
+      human: Boolean(message.human),
+      model: String(message.model || ""),
+      excerpt: String(message.text || "").trim().split(/\r?\n/)[0].slice(0, 72),
+      question: true,
+      key: questionKey(entry),
+      text: String(message.text || ""),
+      sentAtMs: message.sent_at_ms,
+    };
   }
 
   // renderComposerContextBar renders the active reply banner above #send-text.
-  function renderComposerContextBar() {
+  // A question to the person shows whole, with who asked, when, and "Not now"; a new
+  // question slides in, and a second card edge above the box says that more
+  // questions wait.
+  function renderComposerContextBar(moreQuestions = false) {
     const bar = document.getElementById("composer-context-bar");
     if (!bar) return;
 
+    document.getElementById("composer-form")?.classList.toggle("has-more-questions", moreQuestions);
+    // Rebuild only when the reply changes: view updates arrive often, and an
+    // unchanged bar keeps its nodes, its focus and its animation.
+    const shown = JSON.stringify(state.replyTo);
+    if (bar.dataset.reply === shown) return;
+    bar.dataset.reply = shown;
+
+    const question = state.replyTo?.question ? state.replyTo : null;
+    bar.classList.toggle("is-question", Boolean(question));
+    bar.classList.remove("is-arriving");
+    if (question) {
+      bar.setAttribute("role", "region");
+      bar.setAttribute("aria-label", `Question from @${question.sender}`);
+    } else {
+      bar.removeAttribute("role");
+      bar.removeAttribute("aria-label");
+    }
+    const status = document.getElementById("question-dock-status");
+    if (status) status.textContent = question ? `@${question.sender} asks you: ${questionText(question.text)}` : "";
+
     const nodes = [];
-    if (state.replyTo) {
+    if (question) {
+      void bar.offsetWidth; // restart the slide-in for the next question
+      bar.classList.add("is-arriving");
+      nodes.push(
+        el("div", { className: "question-dock-head" },
+          handleBadge(question.sender, question.model,
+            agentColorClass(question.sender, question.human ? "human" : ""), question.human),
+          el("span", { className: "question-dock-label" }, "asks you"),
+          el("time", {
+            className: "question-dock-time",
+            datetime: new Date(question.sentAtMs).toISOString(),
+            title: new Date(question.sentAtMs).toLocaleString(),
+          }, window.ChorusStream.clock(question.sentAtMs)),
+          el("button", {
+            type: "button",
+            className: "question-later-btn",
+            // A keyboard press (detail 0) moves on to the message box, since
+            // the button leaves with its card; a tap opens no keyboard.
+            onClick: (event) => {
+              actions.clearReply();
+              if (event?.detail === 0) document.getElementById("send-text")?.focus();
+            },
+          }, "Not now")),
+        el("p", { className: "question-dock-text" }, questionText(question.text)),
+      );
+    } else if (state.replyTo) {
       const reply = state.replyTo;
       nodes.push(
         el("div", { className: "reply-context-row" },
@@ -761,6 +892,17 @@
 
     bar.hidden = nodes.length === 0;
     bar.replaceChildren(...nodes);
+  }
+
+  // questionText drops the leading mention of the person, which only says
+  // whom the question is for: "@dana should we cut the release?" reads
+  // "should we cut the release?" under "@guide asks you".
+  function questionText(text) {
+    const me = effectivePersonHandle();
+    const trimmed = String(text || "").trim();
+    if (!me) return trimmed;
+    const lead = trimmed.match(/^@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])[,:]?\s*/);
+    return lead && lead[1].toLowerCase() === me.toLowerCase() ? trimmed.slice(lead[0].length) : trimmed;
   }
 
   // findViewMessage locates a retained message by target ("#channel" or "@recipient") and seq.
@@ -1026,14 +1168,19 @@
       renderAll({ forceBottom: true, smoothBottom: true, repinMapRight: true });
     },
 
-    // setReplyTo attaches a parent channel message to the composer and focuses #send-text.
-    setReplyTo(channelName, seq, sender, human = false, model = "") {
-      const parentMsg = findViewMessage(state.view, channelName, seq);
+    // setReplyTo attaches the message at target and seq to the composer and
+    // focuses #send-text. A question to the person docks with its card,
+    // including a direct one (target "@<person>"); any other message must be
+    // in a channel.
+    setReplyTo(target, seq, sender, human = false, model = "") {
+      const parentMsg = findViewMessage(state.view, target, seq);
       const rawExcerpt = parentMsg
         ? String(parentMsg.text || "").trim().split(/\r?\n/)[0].slice(0, 72)
         : "";
-      state.replyTo = {
-        target: channelName,
+      const attention = computeAttention(state.view, effectivePersonHandle());
+      const asked = pendingQuestions(attention).find((entry) => entry.target === target && entry.message.seq === seq);
+      state.replyTo = asked ? questionReply(asked) : {
+        target,
         seq,
         sender,
         human: Boolean(human),
@@ -1045,8 +1192,11 @@
       window.ChorusMention?.refresh();
     },
 
-    // clearReply detaches the active reply parent from the composer.
+    // clearReply detaches the active reply parent from the composer. For a
+    // question this is "Not now": it stays marked in the stream and the next
+    // waiting question docks.
     clearReply() {
+      if (state.replyTo?.question) state.handledQuestions.add(state.replyTo.key);
       state.replyTo = null;
       syncComposerUI();
       window.ChorusMention?.refresh();
@@ -1649,7 +1799,7 @@
     reconcileAwaiting();
     updateUnseenAndTitle(attention, handle);
     renderSidebar(handle);
-    syncComposerUI();
+    syncComposerUI(attention);
     window.ChorusMention?.refresh();
 
     const streamEl = document.getElementById("message-stream");
@@ -1807,6 +1957,7 @@
 
     if (switchedSwarm || !nextSwarm) {
       state.replyTo = null;
+      state.handledQuestions.clear();
       state.planOpen = false;
       state.terminalHandle = "";
       state.departedTeamOpen = false;
@@ -2038,7 +2189,7 @@
     setComposerFeedback("");
     try {
       const sendArgs = { agent, to, text };
-      if (state.replyTo && to === state.replyTo.target) {
+      if (state.replyTo && to === state.replyTo.target && to.startsWith("#")) {
         sendArgs.reply_to = state.replyTo.seq;
       }
       const { sender: usedHandle, sentKey, sentAtMs } = await publishHumanMessage(swarm, sendArgs);
@@ -2053,6 +2204,7 @@
           updateCharCounter(textInput);
           window.ChorusMention?.refresh();
         }
+        if (replyAtSend?.question) state.handledQuestions.add(replyAtSend.key);
         if (state.replyTo === replyAtSend) {
           state.replyTo = null;
         }
@@ -2248,6 +2400,9 @@
       updateTextareaHeight(sendText);
       updateCharCounter(sendText);
       updateSendButtonState();
+      // An emptied box shows the question waiting in this conversation now,
+      // not at the next view update.
+      if (!sendText.value.trim()) syncComposerUI();
     });
     sendText?.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {

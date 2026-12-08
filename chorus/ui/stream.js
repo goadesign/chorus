@@ -24,6 +24,7 @@
     syncPlanResizer,
     mentionSpans,
     syncMapToStream,
+    clock,
   });
 
   // GFM alert callout labels keyed by lowercase alert kind.
@@ -1111,16 +1112,25 @@
 
   // mentionsHandle reports whether message.text contains a standalone @handle mention.
   function mentionsHandle(message, handle) {
-    if (!handle || !message?.text) return false;
-    const needle = String(handle).toLowerCase();
-    return [...String(message.text).matchAll(/(^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])/g)]
-      .some((m) => m[2].toLowerCase() === needle);
+    if (!handle) return false;
+    return mentionedHandles(message?.text).has(String(handle).toLowerCase());
   }
 
-  // messageAsksForReply distinguishes blocking questions, decision requests, and
-  // direct messages from informational @mention status updates.
-  function messageAsksForReply(target, text) {
-    if (String(target || "").startsWith("@")) return true;
+  // mentionedHandles returns the lowercase handles that text mentions as
+  // standalone @handle words. "@codex, @Claude" gives {"codex", "claude"};
+  // "user@example.com" gives nothing.
+  function mentionedHandles(text) {
+    const handles = new Set();
+    for (const m of String(text || "").matchAll(/(^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])/g)) {
+      handles.add(m[2].toLowerCase());
+    }
+    return handles;
+  }
+
+  // messageAsksForReply tells a question or a request for a decision from a
+  // status update, in channels and direct messages alike: "Should I merge?"
+  // asks, "Merged." does not. Code spans and blocks do not count.
+  function messageAsksForReply(text) {
     const prose = String(text || "")
       .replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, " ")
       .replace(/`[^`\n]+`/g, " ");
@@ -1128,8 +1138,14 @@
     return /\b(?:needs?\s+(?:your\s+)?(?:decision|input|approval|sign-?off|review)|blocking\s+on|blocked\s+on|please\s+(?:confirm|approve|choose|decide|advise|let\s+(?:me|us)\s+know)|waiting\s+(?:on|for)\s+@)/i.test(prose);
   }
 
-  // computeAttention finds the newest unanswered message per conversation to
-  // choose an initial view. It also supplies the tab count and inline reply cues.
+  // computeAttention finds the questions addressed to the person that are still
+  // unanswered, and the newest one per conversation to choose an initial view.
+  // It also supplies the tab count, the inline reply cues and the question the
+  // message box offers to answer. Each question is answered on its own: in a
+  // channel, by a later reply of the person's to it, or by a later post of
+  // theirs that mentions whoever asked; in a direct conversation, by any later
+  // message of theirs to the asker, since every such message is addressed to
+  // the asker.
   function computeAttention(view, me) {
     const byChannel = new Map();
     const byDMPair = new Map();
@@ -1139,12 +1155,24 @@
       return { unansweredTotal: 0, byChannel, byDMPair, incoming, unansweredKeys };
     }
     let unansweredTotal = 0;
-    const isMine = (m) => m.sender.toLowerCase() === me.toLowerCase();
+    // Handles that differ only by case belong to different people and agents,
+    // so the person's own messages and inbox match their exact handle.
+    const isMine = (m) => m.sender === me;
 
     for (const ch of view.channels || []) {
-      let lastMineSeq = 0;
+      // The person's own posts in this channel answer the questions they reply
+      // to and every earlier question from each handle they mention.
+      const repliedSeqs = new Set();
+      const lastMentionSeq = new Map();
       for (const m of ch.messages || []) {
-        if (m.sender === me) lastMineSeq = Math.max(lastMineSeq, m.seq);
+        if (m.sender !== me) continue;
+        // A reply names an earlier message. One that names a number no
+        // message had yet answers nothing: the message stored later under
+        // that number is not what it replied to.
+        if (m.reply_to && m.reply_to < m.seq) repliedSeqs.add(m.reply_to);
+        for (const handle of mentionedHandles(m.text)) {
+          lastMentionSeq.set(handle, Math.max(lastMentionSeq.get(handle) || 0, m.seq));
+        }
       }
       let newestUnansweredMs;
       for (const m of ch.messages || []) {
@@ -1158,7 +1186,8 @@
         if (!addressed) continue;
         const key = `${ch.name}:${m.seq}`;
         incoming.push({ target: ch.name, message: m });
-        if (m.seq > lastMineSeq && messageAsksForReply(ch.name, m.text)) {
+        const answered = repliedSeqs.has(m.seq) || (lastMentionSeq.get(m.sender.toLowerCase()) || 0) > m.seq;
+        if (!answered && messageAsksForReply(m.text)) {
           unansweredKeys.add(key);
           unansweredTotal++;
           newestUnansweredMs = Math.max(newestUnansweredMs ?? 0, m.sent_at_ms);
@@ -1169,23 +1198,24 @@
       }
     }
 
+    // Handles that differ only by case are different agents, so a direct
+    // message answers only the exact handle it went to.
     const lastMineDMByPeer = new Map();
     for (const ib of view.inboxes || []) {
       for (const m of ib.messages || []) {
         if (isMine(m)) {
-          const peer = ib.recipient.toLowerCase();
-          lastMineDMByPeer.set(peer, Math.max(lastMineDMByPeer.get(peer) || 0, m.sent_at_ms));
+          lastMineDMByPeer.set(ib.recipient, Math.max(lastMineDMByPeer.get(ib.recipient) || 0, m.sent_at_ms));
         }
       }
     }
     for (const ib of view.inboxes || []) {
-      if (ib.recipient.toLowerCase() !== me.toLowerCase()) continue;
+      if (ib.recipient !== me) continue;
       for (const m of ib.messages || []) {
         if (isMine(m)) continue;
         const key = `@${ib.recipient}:${m.seq}`;
         incoming.push({ target: `@${ib.recipient}`, message: m });
-        const repliedAt = lastMineDMByPeer.get(m.sender.toLowerCase()) || 0;
-        if (m.sent_at_ms > repliedAt) {
+        const repliedAt = lastMineDMByPeer.get(m.sender) || 0;
+        if (m.sent_at_ms > repliedAt && messageAsksForReply(m.text)) {
           unansweredKeys.add(key);
           unansweredTotal++;
           const [a, b] = m.sender <= ib.recipient ? [m.sender, ib.recipient] : [ib.recipient, m.sender];
@@ -2745,7 +2775,7 @@
       const message = entry.message;
       const key = coordinate(entry);
       const fromHuman = isFromHumanMessage(message);
-      const isMine = Boolean(ctx.me) && message.sender.toLowerCase() === ctx.me.toLowerCase();
+      const isMine = Boolean(ctx.me) && message.sender === ctx.me;
       const needsReply = !isMine && ctx.unansweredKeys.has(key);
       const isSelected = selected(entry, state);
       const activePinSeq = entry.target.startsWith("#") ? (activePins.get(entry.target) || 0) : 0;
@@ -2939,7 +2969,7 @@
     const message = entry.message;
     const key = coordinate(entry);
     const fromHuman = isFromHumanMessage(message);
-    const isMine = Boolean(ctx.me) && message.sender.toLowerCase() === ctx.me.toLowerCase();
+    const isMine = Boolean(ctx.me) && message.sender === ctx.me;
     const needsReply = !isMine && ctx.unansweredKeys.has(key);
     const isSelected = selected(entry, state);
     const activePinSeq = entry.target.startsWith("#")
@@ -3009,7 +3039,9 @@
 
     const rowActions = element("div", "message-actions",
       actionButton([svgIcon("reply", "icon icon-xs"), "Reply"], `reply:${key}`, () => {
-        if (entry.target.startsWith("#")) {
+        // A question to the person docks in the message box; another direct
+        // message opens the conversation with its sender.
+        if (entry.target.startsWith("#") || needsReply) {
           actions.setReplyTo?.(entry.target, message.seq, message.sender, fromHuman, message.model);
         } else {
           actions.composeDM?.(replyPeer);
