@@ -771,6 +771,9 @@ definitions:
                 example: 12
                 format: int64
                 minimum: 1
+            reply_to_sender:
+                type: string
+                description: Exact handle of the author this channel reply answers, even if that post has been trimmed. Absent on direct messages and when the author is unknown.
             sender:
                 type: string
                 description: Handle of the agent that sent the message (without '@').

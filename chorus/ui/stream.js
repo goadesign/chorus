@@ -7,6 +7,8 @@
   // rendering entrypoints used by app.js and unit tests.
   window.ChorusStream = Object.freeze({
     render,
+    computeAttention,
+    mentionsHandle,
     syncPlanToggle,
     syncMapToggle,
     syncAgentPopover,
@@ -777,10 +779,7 @@
 
     const allEntries = retainedMessages(state.view);
     const me = personHandle(state);
-    const attention = window.ChorusUI?.computeAttention
-      ? window.ChorusUI.computeAttention(state.view, me)
-      : computeFallbackAttention(state.view, me);
-    const unansweredKeys = attention.unansweredKeys || new Set();
+    const unansweredKeys = els.unansweredKeys ?? computeAttention(state.view, me).unansweredKeys;
 
     renderStageHeader(els, state);
     renderPlanPane(els.planPaneEl, state, actions);
@@ -883,11 +882,7 @@
     const existing = mapResizeState.get(els.discussionMapEl);
     let unansweredKeys = existing?.unansweredKeys;
     if (!unansweredKeys && !state.mapCollapsed) {
-      const me = personHandle(state);
-      const attention = window.ChorusUI?.computeAttention
-        ? window.ChorusUI.computeAttention(state.view, me)
-        : computeFallbackAttention(state.view, me);
-      unansweredKeys = attention.unansweredKeys || new Set();
+      unansweredKeys = computeAttention(state.view, personHandle(state)).unansweredKeys;
     }
     renderDiscussionMap(els.discussionMapEl, state, actions, unansweredKeys || new Set());
     syncAgentPopover(els.detailsEl);
@@ -959,40 +954,63 @@
     return a.message.seq - b.message.seq;
   }
 
-  // computeFallbackAttention mirrors ChorusUI.computeAttention when stream.js
-  // runs standalone inside unit-test harnesses.
-  function computeFallbackAttention(view, me) {
+  // mentionsHandle reports whether message.text contains a standalone @handle mention.
+  function mentionsHandle(message, handle) {
+    if (!handle || !message?.text) return false;
+    const needle = String(handle).toLowerCase();
+    return [...String(message.text).matchAll(/(^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])/g)]
+      .some((m) => m[2].toLowerCase() === needle);
+  }
+
+  // messageAsksForReply distinguishes blocking questions, decision requests, and
+  // direct messages from informational @mention status updates.
+  function messageAsksForReply(target, text) {
+    if (String(target || "").startsWith("@")) return true;
+    const prose = String(text || "")
+      .replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, " ")
+      .replace(/`[^`\n]+`/g, " ");
+    if (prose.includes("?")) return true;
+    return /\b(?:needs?\s+(?:your\s+)?(?:decision|input|approval|sign-?off|review)|blocking\s+on|blocked\s+on|please\s+(?:confirm|approve|choose|decide|advise|let\s+(?:me|us)\s+know)|waiting\s+(?:on|for)\s+@)/i.test(prose);
+  }
+
+  // computeAttention finds the newest unanswered message per conversation to
+  // choose an initial view. It also supplies the tab count and inline reply cues.
+  function computeAttention(view, me) {
+    const byChannel = new Map();
+    const byDMPair = new Map();
+    const incoming = [];
     const unansweredKeys = new Set();
-    if (!me || !view) return { unansweredKeys };
+    if (!view || !me) {
+      return { unansweredTotal: 0, byChannel, byDMPair, incoming, unansweredKeys };
+    }
+    let unansweredTotal = 0;
     const isMine = (m) => m.sender.toLowerCase() === me.toLowerCase();
-    const asks = (target, text) => {
-      if (String(target || "").startsWith("@")) return true;
-      const prose = String(text || "")
-        .replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, " ")
-        .replace(/`[^`\n]+`/g, " ");
-      return prose.includes("?") || /\b(?:needs?\s+(?:your\s+)?(?:decision|input|approval|sign-?off|review)|blocking\s+on|blocked\s+on|please\s+(?:confirm|approve|choose|decide|advise|let\s+(?:me|us)\s+know)|waiting\s+(?:on|for)\s+@)/i.test(prose);
-    };
 
     for (const ch of view.channels || []) {
       let lastMineSeq = 0;
-      const ownSeqs = new Set();
       for (const m of ch.messages || []) {
-        if (isMine(m)) {
-          lastMineSeq = Math.max(lastMineSeq, m.seq);
-          ownSeqs.add(m.seq);
-        }
+        if (m.sender === me) lastMineSeq = Math.max(lastMineSeq, m.seq);
       }
+      let newestUnansweredMs;
       for (const m of ch.messages || []) {
         // A departure line (m.gone) is addressed to nobody.
-        if (isMine(m) || m.gone || (ch.pin && ch.pin.seq === m.seq)) continue;
-        const mentionsMe = window.ChorusUI?.mentionsHandle
-          ? window.ChorusUI.mentionsHandle(m, me)
-          : [...String(m.text || "").matchAll(/(^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])/g)]
-            .some((match) => match[2].toLowerCase() === me.toLowerCase());
-        if ((ownSeqs.has(m.reply_to) || ALL_MENTION.test(m.text) || mentionsMe)
-          && m.seq > lastMineSeq && asks(ch.name, m.text)) {
-          unansweredKeys.add(`${ch.name}:${m.seq}`);
+        if (m.sender === me || m.gone) continue;
+        if (ch.pin && ch.pin.seq === m.seq) continue;
+        // A reply addresses the exact author, even after the parent post is trimmed.
+        const addressed = m.reply_to
+          ? m.reply_to_sender === me
+          : ALL_MENTION.test(m.text) || mentionsHandle(m, me);
+        if (!addressed) continue;
+        const key = `${ch.name}:${m.seq}`;
+        incoming.push({ target: ch.name, message: m });
+        if (m.seq > lastMineSeq && messageAsksForReply(ch.name, m.text)) {
+          unansweredKeys.add(key);
+          unansweredTotal++;
+          newestUnansweredMs = Math.max(newestUnansweredMs ?? 0, m.sent_at_ms);
         }
+      }
+      if (newestUnansweredMs !== undefined) {
+        byChannel.set(ch.name, newestUnansweredMs);
       }
     }
 
@@ -1009,11 +1027,23 @@
       if (ib.recipient.toLowerCase() !== me.toLowerCase()) continue;
       for (const m of ib.messages || []) {
         if (isMine(m)) continue;
+        const key = `@${ib.recipient}:${m.seq}`;
+        incoming.push({ target: `@${ib.recipient}`, message: m });
         const repliedAt = lastMineDMByPeer.get(m.sender.toLowerCase()) || 0;
-        if (m.sent_at_ms > repliedAt) unansweredKeys.add(`@${ib.recipient}:${m.seq}`);
+        if (m.sent_at_ms > repliedAt) {
+          unansweredKeys.add(key);
+          unansweredTotal++;
+          const [a, b] = m.sender <= ib.recipient ? [m.sender, ib.recipient] : [ib.recipient, m.sender];
+          const pairKey = `${a}↔${b}`;
+          const entry = byDMPair.get(pairKey) || { newestMs: 0, a, b };
+          entry.newestMs = Math.max(entry.newestMs, m.sent_at_ms);
+          byDMPair.set(pairKey, entry);
+        }
       }
     }
-    return { unansweredKeys };
+
+    incoming.sort((a, b) => a.message.sent_at_ms - b.message.sent_at_ms || a.message.seq - b.message.seq);
+    return { unansweredTotal, byChannel, byDMPair, incoming, unansweredKeys };
   }
 
   // entriesInTarget filters retained entries to the selected channel or DM pair.

@@ -97,9 +97,9 @@ func (sw *swarmHandle) dashboardViewerClaimed(snap map[string]string, viewer str
 	return false
 }
 
-// channelAttention counts published posts that mention the viewer or reply to
-// their exact handle. The viewer's own posts, departure lines and active pin
-// still contribute to the last displayed position.
+// channelAttention counts top-level mentions and replies to the viewer's exact
+// handle. The viewer's own posts, departure lines and active pin still
+// contribute to the last displayed position.
 func channelAttention(
 	ctx context.Context, snap map[string]string, viewer, generation string,
 	ch *genview.Channel, messages []storedMessage,
@@ -118,7 +118,13 @@ func channelAttention(
 			msg.Sender == viewer || (ch.Pin != nil && ch.Pin.Seq == msg.Seq) {
 			continue
 		}
-		if msg.ReplyToSender == viewer || mentionsHandle(extractMentionedHandles(msg.Text), viewer) {
+		if msg.ReplyTo > 0 {
+			if msg.ReplyToSender == viewer {
+				conversation.countUnseen(msg.Seq)
+			}
+			continue
+		}
+		if mentionsHandle(extractMentionedHandles(msg.Text), viewer) {
 			conversation.countUnseen(msg.Seq)
 		}
 	}

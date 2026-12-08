@@ -99,6 +99,8 @@ type (
 		Text string `json:"text"`
 		// ReplyTo is the reply_to the sender passed, if any.
 		ReplyTo *int `json:"reply_to"`
+		// ReplyToSender is the known author of the channel post being answered.
+		ReplyToSender string `json:"reply_to_sender"`
 		// SentAtMs is the Redis storage time in Unix milliseconds.
 		SentAtMs int64 `json:"sent_at_ms"`
 		// Human is true when the sender had declared model "human" when the message was sent.

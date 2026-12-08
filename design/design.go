@@ -287,6 +287,10 @@ var MessageType = Type("Message", func() {
 		Minimum(1)
 		Example(12)
 	})
+	Attribute("reply_to_sender", String, "Exact handle of the author this channel reply answers, even if that post has been trimmed. Absent on direct messages and when the author is unknown.", func() {
+		// Message examples are shared with direct-message inboxes.
+		Meta("openapi:example", "false")
+	})
 	Attribute("sent_at_ms", Int64, "Unix time in milliseconds when Redis stored the message, taken from its stream entry ID.", func() {
 		Example(1793467612968)
 	})

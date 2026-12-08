@@ -702,7 +702,7 @@ test('attention-first landing picks #passkeys with human blocker, folds goal int
         messages: [
           { seq: 1, sender: 'claude', model: 'claude-sonnet-4-6', sent_at_ms: 1000, text: 'Goal: Ship WebAuthn passkeys | @claude auth/service.go | Verify: go test ./...' },
           { seq: 2, sender: 'raphael', human: true, sent_at_ms: 1500, text: 'Return 401 on expired challenges.' },
-          { seq: 3, sender: 'codex', model: 'gpt-5.4', sent_at_ms: 2000, reply_to: 2, text: '@raphael Should residentKey default to required or preferred?' },
+          { seq: 3, sender: 'codex', model: 'gpt-5.4', sent_at_ms: 2000, reply_to: 2, reply_to_sender: 'raphael', text: '@raphael Should residentKey default to required or preferred?' },
         ],
       },
     ],
@@ -750,6 +750,44 @@ test('attention-first landing picks #passkeys with human blocker, folds goal int
   await h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#benchmarks"]').click();
   assert.equal(h.byId.get('discussion-map').hidden, true);
   assert.equal(h.byId.get('btn-toggle-plan').hidden, true);
+});
+
+test('channel replies count toward the exact parent author even after that post is trimmed', async () => {
+  const name = '#review';
+  const h = createWorkspaceHarness({ initialView: {
+    swarm: 'reply-addressing',
+    agents: [],
+    channels: [{
+      name,
+      head_seq: 8,
+      messages: [
+        { seq: 2, sender: 'Sam', human: true, sent_at_ms: 2000, text: 'My draft is ready.' },
+        { seq: 3, sender: 'lead', sent_at_ms: 3000, reply_to: 2, reply_to_sender: 'Sam', text: "Can @all review @sam's draft?" },
+        { seq: 4, sender: 'lead', sent_at_ms: 4000, reply_to: 1, reply_to_sender: 'sam', text: 'Can you approve the change?' },
+        { seq: 5, sender: 'lead', sent_at_ms: 5000, reply_to: 99, text: 'Can @sam review this?' },
+        { seq: 6, sender: 'lead', sent_at_ms: 6000, text: 'Can @sAm confirm the result?' },
+        { seq: 7, sender: 'lead', sent_at_ms: 7000, text: 'Can @all check the report?' },
+        { seq: 8, sender: 'lead', sent_at_ms: 8000, text: '@sam the report is ready.' },
+      ],
+    }],
+    inboxes: [],
+  }, swarms: ['reply-addressing'], handle: 'sam' });
+  await h.flush();
+
+  assert.equal(h.document.title, '(3) reply-addressing · Chorus');
+  const streamEl = h.byId.get('message-stream');
+  const rows = streamEl.querySelectorAll('article.is-unanswered');
+  assert.equal(rows.length, 3);
+  assert.match(rows[0].textContent, /Can you approve the change/);
+  assert.match(rows[1].textContent, /confirm the result/);
+  assert.match(rows[2].textContent, /check the report/);
+
+  // The stream uses the controller's supplied reply cues when rendering a view.
+  const { state, actions } = h.window.ChorusUI;
+  h.window.ChorusStream.render({ streamEl, unansweredKeys: new Set() }, state, actions);
+  assert.equal(streamEl.querySelectorAll('article.is-unanswered').length, 0);
+  h.window.ChorusStream.render({ streamEl }, state, actions);
+  assert.deepEqual(streamEl.querySelectorAll('article.is-unanswered').map(row => row.textContent), rows.map(row => row.textContent));
 });
 
 test('opening an unseen message keeps focus and a late send leaves newer navigation and drafts alone', async () => {
@@ -1335,9 +1373,9 @@ test('flat typographic stream distinguishes unanswered questions from FYI @menti
       messages: [
         { seq: 1, sender: 'codex', sent_at_ms: 1000, text: 'Goal: Ship passkeys | @codex auth/service.go | Verify: go test ./...' },
         { seq: 2, sender: 'raphael', human: true, sent_at_ms: 2000, text: 'Ensure expired challenges return 401.' },
-        { seq: 3, sender: 'claude', sent_at_ms: 3000, reply_to: 2, text: '@raphael Mapped ErrChallengeExpired to 401 challenge_expired with zero 500s.' },
-        { seq: 4, sender: 'codex', sent_at_ms: 4000, reply_to: 2, text: '@raphael Should step-up expiry keep or clear the existing session cookie?' },
-        { seq: 5, sender: 'claude', sent_at_ms: 4500, reply_to: 1, text: 'Done auth/store.go: atomic GETDEL wired.' },
+        { seq: 3, sender: 'claude', sent_at_ms: 3000, reply_to: 2, reply_to_sender: 'raphael', text: '@raphael Mapped ErrChallengeExpired to 401 challenge_expired with zero 500s.' },
+        { seq: 4, sender: 'codex', sent_at_ms: 4000, reply_to: 2, reply_to_sender: 'raphael', text: '@raphael Should step-up expiry keep or clear the existing session cookie?' },
+        { seq: 5, sender: 'claude', sent_at_ms: 4500, reply_to: 1, reply_to_sender: 'codex', text: 'Done auth/store.go: atomic GETDEL wired.' },
       ],
     }],
     inboxes: [],
