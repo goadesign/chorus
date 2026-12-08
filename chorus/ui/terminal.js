@@ -2,6 +2,10 @@
 (() => {
   "use strict";
 
+  // Keep terminal text readable when a large source grid needs scrollbars.
+  const TERMINAL_FONT_SIZE = 12;
+  const MIN_TERMINAL_FONT_SIZE = 8;
+
   // All panes share the vendor asset load. A failed load can be retried.
   let terminalAssets;
   function loadTerminal() {
@@ -51,15 +55,63 @@
     let disposed = false;
     let connection;
     let terminal;
+    let followOuterScroll = true;
+    const metrics = document.createElement("canvas").getContext("2d");
+    const resizeObserver = new ResizeObserver(() => {
+      if (terminal?.element) {
+        fitFont(terminal);
+        syncLiveEdge();
+      }
+    });
+    resizeObserver.observe(screen);
 
-    jump.addEventListener("click", () => terminal.scrollToBottom());
+    screen.addEventListener("scroll", () => {
+      followOuterScroll = screen.scrollTop + screen.clientHeight >= screen.scrollHeight - 1;
+      syncLiveEdge();
+    });
+    jump.addEventListener("click", () => {
+      followOuterScroll = true;
+      terminal.scrollToBottom();
+      syncLiveEdge();
+    });
     retry.addEventListener("click", connect);
+
+    // Herdr owns the grid. Find the largest display font that fits those
+    // rows and columns into the available space, down to the reading floor.
+    function fitFont(view) {
+      if (!metrics || !screen.clientWidth || !screen.clientHeight) return;
+      const style = getComputedStyle(screen);
+      const width = screen.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const height = screen.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      const pixelRatio = window.devicePixelRatio || 1;
+      let size = TERMINAL_FONT_SIZE;
+      for (; size > MIN_TERMINAL_FONT_SIZE; size--) {
+        metrics.font = `${size}px ${view.options.fontFamily}`;
+        const cell = metrics.measureText("W");
+        const cellHeight = Math.ceil((cell.fontBoundingBoxAscent + cell.fontBoundingBoxDescent) * pixelRatio) / pixelRatio;
+        if (Math.ceil(cell.width * view.cols) <= width && cellHeight * view.rows <= height) break;
+      }
+      if (view.options.fontSize !== size) view.options.fontSize = size;
+    }
+
+    // A grid at the font floor can overflow its outer viewport. Follow its
+    // bottom only while the user is also at the live edge of xterm's history.
+    function syncLiveEdge() {
+      if (!terminal?.element) return;
+      const { viewportY, baseY } = terminal.buffer.active;
+      const live = followOuterScroll && viewportY >= baseY;
+      if (live && screen.scrollTop + screen.clientHeight < screen.scrollHeight - 1) {
+        screen.scrollTop = screen.scrollHeight - screen.clientHeight;
+      }
+      jump.hidden = live;
+    }
 
     // Connect after xterm loads. Reconnecting starts at Herdr's latest paint.
     async function connect() {
       status.textContent = "Opening terminal…";
       jump.hidden = true;
       retry.hidden = true;
+      followOuterScroll = true;
       try {
         await loadTerminal();
         if (disposed) return;
@@ -68,7 +120,7 @@
           disableStdin: true,
           cursorBlink: false,
           scrollback: 5000,
-          fontSize: 12,
+          fontSize: TERMINAL_FONT_SIZE,
           theme: { background: "#14181f", foreground: "#e8edf4" },
         });
         terminal = renderedTerminal;
@@ -86,18 +138,23 @@
           if (disposed || connection !== socket) return;
           const { kind, value } = JSON.parse(data).event;
           if (kind === "size") {
-            if (!opened) {
+            const resize = () => {
+              if (disposed || connection !== socket) return;
               renderedTerminal.resize(value.cols, value.rows);
+              fitFont(renderedTerminal);
+              syncLiveEdge();
+            };
+            if (!opened) {
+              resize();
               renderedTerminal.open(host);
-              renderedTerminal.onScroll(() => {
-                const { viewportY, baseY } = renderedTerminal.buffer.active;
-                jump.hidden = viewportY >= baseY;
-              });
+              renderedTerminal.onScroll(syncLiveEdge);
+              renderedTerminal.onRender(syncLiveEdge);
               opened = true;
               status.textContent = "";
+              syncLiveEdge();
             } else {
               // Apply a new size after xterm has drawn the preceding output.
-              renderedTerminal.write("", () => renderedTerminal.resize(value.cols, value.rows));
+              renderedTerminal.write("", resize);
             }
           } else if (kind === "output") {
             const bytes = Uint8Array.from(atob(value), (byte) => byte.charCodeAt(0));
@@ -125,6 +182,7 @@
     void connect();
     return () => {
       disposed = true;
+      resizeObserver.disconnect();
       connection?.close();
       terminal?.dispose();
     };

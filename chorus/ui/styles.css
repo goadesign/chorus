@@ -1927,8 +1927,10 @@ html, body {
 
 .terminal-screen {
   flex: 1 1 0;
+  min-inline-size: 0;
   min-block-size: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
   padding: 10px 12px;
 }
 
@@ -1942,11 +1944,16 @@ html, body {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding-inline: 12px;
+  min-block-size: 36px;
+  padding: 4px 12px;
 }
 
-.terminal-footer:has([role="status"]:not(:empty), button:not([hidden])) {
-  padding-block: 8px;
+.terminal-footer .stream-action {
+  color: inherit;
+}
+
+.terminal-footer .stream-action:hover {
+  background: rgb(255 255 255 / 12%);
 }
 
 .plan-pane:not(.is-sheet)[data-closing] {
