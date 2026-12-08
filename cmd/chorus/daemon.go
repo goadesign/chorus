@@ -290,8 +290,16 @@ func runWatch(args []string, out io.Writer) error {
 		return fmt.Errorf("parse chorus address %q: %w", addr, err)
 	}
 
+	// A broken stdout pipe still reports EPIPE. A broken HTTP connection can
+	// also send SIGPIPE and must go through the normal reconnect path.
+	if !signal.Ignored(syscall.SIGPIPE) {
+		signal.Ignore(syscall.SIGPIPE)
+		defer signal.Reset(syscall.SIGPIPE)
+	}
 	sigCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
+	watchCtx, stopOutputWatch := watchOutputContext(sigCtx, out)
+	defer stopOutputWatch()
 
 	deadline := time.Now().Add(wait)
 	var (
@@ -311,11 +319,11 @@ func runWatch(args []string, out io.Writer) error {
 			}
 		}
 
-		delivery, err := collectWatch(sigCtx, parsedURL, agent, from, chunkSec, limit, mentionsOnly)
+		delivery, err := collectWatch(watchCtx, parsedURL, agent, from, chunkSec, limit, mentionsOnly)
+		if watchCtx.Err() != nil {
+			return nil
+		}
 		if err != nil {
-			if sigCtx.Err() != nil {
-				return nil
-			}
 			if errors.Is(err, errWatchUnsupported) {
 				return err
 			}
@@ -339,7 +347,7 @@ func runWatch(args []string, out io.Writer) error {
 				return err
 			}
 			select {
-			case <-sigCtx.Done():
+			case <-watchCtx.Done():
 				return nil
 			case <-time.After(sleepDur):
 				if !time.Now().Before(retryLimit) {
@@ -356,8 +364,12 @@ func runWatch(args []string, out io.Writer) error {
 				text += "\n! watch: " + formatWatchRearmCommand(agent, from, wait, mentionsOnly)
 			}
 			if _, err := fmt.Fprintln(out, text); err != nil {
+				if errors.Is(err, syscall.EPIPE) {
+					return nil
+				}
 				return fmt.Errorf("write watch output: %w", err)
 			}
+			// Finish confirming a printed delivery even if its reader closes now.
 			if err := confirmWatch(sigCtx, parsedURL, &genwatch.ConfirmPayload{
 				Agent:        agent,
 				Confirmation: delivery.Confirmation,
