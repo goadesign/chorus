@@ -572,12 +572,17 @@ func TestUpdateHandler(t *testing.T) {
 // real servers sharing one home directory and Redis: the update of server A
 // installs the release over A's binary, shuts down only A exactly as on
 // SIGTERM, and returns A's binary for serve to exec, while server B keeps
-// answering on its own address with its own version. Nothing reads the
-// shared ~/.chorus/chorus.pid to find the server to stop. A real watch request
-// also verifies the serving process passes its Herdr bindings to Chorus.
+// answering on its own address with its own version. Neither foreground
+// server changes the process record for a different managed server. A real
+// watch request also verifies the serving process passes its Herdr bindings.
 func TestServeRestartsInPlace(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	stateDir := filepath.Join(home, ".chorus")
+	require.NoError(t, os.Mkdir(stateDir, 0o700))
+	managedRecord := filepath.Join(stateDir, "chorus.pid")
+	managed := []byte(`{"address":"127.0.0.1:9440","pid":123,"identity":"managed-test-process"}`)
+	require.NoError(t, os.WriteFile(managedRecord, managed, 0o600))
 	t.Setenv("CHORUS_FAKE_LOG", filepath.Join(t.TempDir(), "runs.log"))
 	t.Setenv("REDIS_PASSWORD", "")
 	herdrBin := t.TempDir()
@@ -636,6 +641,7 @@ func TestServeRestartsInPlace(t *testing.T) {
 	addrA, addrB := unusedAddr(t), unusedAddr(t)
 	doneA := start(addrA, exeA)
 	doneB := start(addrB, exeB)
+	assert.Equal(t, managed, mustReadFile(t, managedRecord))
 	baseURLA, err := localBaseURL(addrA)
 	require.NoError(t, err)
 	parsedURLA, err := url.Parse(baseURLA)
@@ -683,6 +689,7 @@ func TestServeRestartsInPlace(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("server B did not shut down for its restart")
 	}
+	assert.Equal(t, managed, mustReadFile(t, managedRecord))
 }
 
 // TestRestartProcessKeepsArgsAndEnvironment verifies the real process
@@ -784,7 +791,7 @@ func TestServeArgsPersistence(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(home, ".chorus", serveArgsFile), []byte(invalid), 0o644))
 		_, err = loadServeArgs(home)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "run 'chorus down' to clear them")
+		assert.ErrorContains(t, err, "repair the file to recover the managed address")
 	}
 }
 

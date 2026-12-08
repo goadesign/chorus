@@ -80,6 +80,11 @@ func runUp(args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("resolve home directory: %w", err)
 	}
+	unlock, err := lockBackgroundService(homeDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	saved, err := loadServeArgs(homeDir)
 	if err != nil {
 		return err
@@ -104,19 +109,6 @@ func runUp(args []string, out io.Writer) error {
 			writeEndpoints(out, srvVer, baseURL)
 			return nil
 		}
-		stopBackgroundService(homeDir)
-		stopped := false
-		stopDeadline := time.Now().Add(daemonReadyTimeout)
-		for time.Now().Before(stopDeadline) {
-			if up, _ := probeServer(baseURL); !up {
-				stopped = true
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-		if !stopped {
-			return fmt.Errorf("existing chorus server at %s could not be stopped; stop it before running 'chorus up'", baseURL)
-		}
 	}
 
 	exePath, err := os.Executable()
@@ -124,10 +116,45 @@ func runUp(args []string, out io.Writer) error {
 		return fmt.Errorf("resolve chorus executable path: %w", err)
 	}
 
-	if err := startBackgroundService(homeDir, serviceExecutable(exePath), cfg); err != nil {
+	// Replace the previous managed service before publishing new settings. A
+	// listener at a new address belongs to someone else until this start binds it.
+	previous, err := parseServerFlags(saved)
+	if err != nil {
 		return err
 	}
+	detached, err := readDetachedProcess(homeDir)
+	if err != nil {
+		return err
+	}
+	oldAddr := cfg.addr
+	if len(saved) > 0 {
+		oldAddr = previous.addr
+	}
+	if detached.Address != "" {
+		oldAddr = detached.Address
+	}
+	if cfg.addr != oldAddr {
+		if err := checkServiceAddress(cfg.addr); err != nil {
+			return err
+		}
+	}
+	if err := stopBackgroundService(homeDir, oldAddr, detached); err != nil {
+		// A first start can use a detached process when no user service
+		// manager is available, as long as the chosen address is free.
+		if !errors.Is(err, errSupervisorUnavailable) || len(saved) > 0 || detached.PID != 0 {
+			return err
+		}
+		if err := checkServiceAddress(oldAddr); err != nil {
+			return err
+		}
+	}
+
+	// Save the address before launch so a later down can target it even when
+	// the command is interrupted while waiting for readiness.
 	if err := saveServeArgs(homeDir, cfg); err != nil {
+		return err
+	}
+	if err := startBackgroundService(homeDir, serviceExecutable(exePath), cfg); err != nil {
 		return err
 	}
 
@@ -142,24 +169,50 @@ func runUp(args []string, out io.Writer) error {
 	return fmt.Errorf("chorus did not become healthy at %s/healthz within %s", baseURL, daemonReadyTimeout)
 }
 
-// runDown stops the background Chorus service or detached daemon and forgets
-// the server flags it was started with, so the next "chorus up" starts from
-// the defaults again.
-func runDown(args []string) error {
+// runDown stops the managed Chorus service and forgets its flags after the
+// address is free. If the owner or listener cannot be stopped, those flags
+// remain available for another attempt.
+func runDown(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("chorus down", flag.ContinueOnError)
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("resolve home directory: %w", err)
 	}
-	stopBackgroundService(homeDir)
+	unlock, err := lockBackgroundService(homeDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	detached, err := readDetachedProcess(homeDir)
+	if err != nil {
+		return err
+	}
+	addr := detached.Address
+	if addr == "" {
+		args, err := loadServeArgs(homeDir)
+		if err != nil {
+			return err
+		}
+		cfg, err := parseServerFlags(args)
+		if err != nil {
+			return fmt.Errorf("read managed Chorus address: %w", err)
+		}
+		addr = cfg.addr
+	}
+	if err := stopBackgroundService(homeDir, addr, detached); err != nil {
+		return err
+	}
 	if err := os.Remove(filepath.Join(homeDir, ".chorus", serveArgsFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove saved server flags: %w", err)
 	}
-	fmt.Println("Chorus stopped")
-	return nil
+	_, err = fmt.Fprintln(out, "Chorus stopped")
+	return err
 }
 
 // runStatus checks whether Chorus is reachable at GET /healthz and writes the
@@ -411,9 +464,9 @@ func formatWatchRearmCommand(agent, from string, wait time.Duration, mentionsOnl
 	return b.String()
 }
 
-// startBackgroundService attempts to start Chorus via the OS user service
-// manager (launchd on macOS, systemd --user on Linux) when no secret password
-// needs to be persisted on disk, falling back to a detached background process.
+// startBackgroundService uses a reachable user service manager when it can
+// start Chorus without storing a password. An unavailable manager selects
+// detached startup before any service registration is written.
 func startBackgroundService(homeDir, exePath string, cfg serverConfig) error {
 	stateDir := filepath.Join(homeDir, ".chorus")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
@@ -421,105 +474,21 @@ func startBackgroundService(homeDir, exePath string, cfg serverConfig) error {
 	}
 
 	if cfg.redisPassword == "" {
+		ctx, cancel := context.WithTimeout(context.Background(), serviceStopTimeout)
+		defer cancel()
 		switch runtime.GOOS {
 		case "darwin":
-			if err := startLaunchdService(homeDir, stateDir, exePath, cfg); err == nil {
-				return nil
+			job := fmt.Sprintf("gui/%d/%s", os.Getuid(), launchdLabel)
+			if err := exec.CommandContext(ctx, "launchctl", "print", job).Run(); err == nil || launchdAbsent(err) {
+				return startLaunchdService(ctx, homeDir, stateDir, exePath, cfg)
 			}
 		case "linux":
-			if err := startSystemdService(homeDir, exePath, cfg); err == nil {
-				return nil
+			if err := exec.CommandContext(ctx, "systemctl", "--user", "show", "--property=Version").Run(); err == nil {
+				return startSystemdService(ctx, homeDir, exePath, cfg)
 			}
 		}
 	}
-	return startDetachedProcess(homeDir, stateDir, exePath, cfg)
-}
-
-// stopBackgroundService stops any active launchd unit, systemd user unit, or
-// PID-tracked detached Chorus process, waiting for the process to terminate.
-func stopBackgroundService(homeDir string) {
-	var targetPid int
-	pidFile := filepath.Join(homeDir, ".chorus", "chorus.pid")
-	if raw, err := os.ReadFile(pidFile); err == nil {
-		if pid, parseErr := strconv.Atoi(strings.TrimSpace(string(raw))); parseErr == nil && pid > 0 && pid != os.Getpid() {
-			targetPid = pid
-		}
-	}
-
-	switch runtime.GOOS {
-	case "darwin":
-		if targetPid == 0 {
-			targetPid = parseLaunchdPID()
-		}
-		plistPath := filepath.Join(homeDir, "Library", "LaunchAgents", launchdLabel+".plist")
-		if _, err := os.Stat(plistPath); err == nil {
-			_ = exec.Command("launchctl", "unload", plistPath).Run()
-			_ = os.Remove(plistPath)
-		}
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			if err := exec.Command("launchctl", "list", launchdLabel).Run(); err != nil {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-	case "linux":
-		unitPath := filepath.Join(homeDir, ".config", "systemd", "user", systemdUnitName)
-		if _, err := os.Stat(unitPath); err == nil {
-			_ = exec.Command("systemctl", "--user", "stop", systemdUnitName).Run()
-			_ = exec.Command("systemctl", "--user", "disable", systemdUnitName).Run()
-			_ = os.Remove(unitPath)
-		}
-	}
-
-	if targetPid > 0 {
-		if proc, err := os.FindProcess(targetPid); err == nil {
-			_ = proc.Signal(syscall.SIGTERM)
-			waitForProcessExit(proc, 5*time.Second)
-		}
-		_ = os.Remove(pidFile)
-	}
-}
-
-// waitForProcessExit waits for proc to exit within timeout, falling back to
-// SIGKILL if the process fails to terminate gracefully.
-func waitForProcessExit(proc *os.Process, timeout time.Duration) {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if err := proc.Signal(syscall.Signal(0)); err != nil {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	_ = proc.Signal(syscall.SIGKILL)
-	killDeadline := time.Now().Add(time.Second)
-	for time.Now().Before(killDeadline) {
-		if err := proc.Signal(syscall.Signal(0)); err != nil {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-}
-
-// parseLaunchdPID queries launchd for the PID of the active Chorus service.
-func parseLaunchdPID() int {
-	out, err := exec.Command("launchctl", "list", launchdLabel).Output()
-	if err != nil {
-		return 0
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, `"PID"`) {
-			parts := strings.Split(trimmed, "=")
-			if len(parts) == 2 {
-				val := strings.Trim(strings.TrimSpace(parts[1]), ` ;"`)
-				if pid, err := strconv.Atoi(val); err == nil && pid > 0 {
-					return pid
-				}
-			}
-		}
-	}
-	return 0
+	return startDetachedProcess(stateDir, exePath, cfg)
 }
 
 // saveServeArgs records the flags of the server that runUp just started in
@@ -531,7 +500,7 @@ func saveServeArgs(homeDir string, cfg serverConfig) error {
 		return fmt.Errorf("encode server flags: %w", err)
 	}
 	path := filepath.Join(homeDir, ".chorus", serveArgsFile)
-	if err := os.WriteFile(path, append(raw, '\n'), 0o644); err != nil {
+	if err := writeBackgroundState(path, append(raw, '\n')); err != nil {
 		return fmt.Errorf("save server flags to %s: %w", path, err)
 	}
 	return nil
@@ -552,10 +521,10 @@ func loadServeArgs(homeDir string) ([]string, error) {
 	}
 	var args []string
 	if err := json.Unmarshal(raw, &args); err != nil {
-		return nil, fmt.Errorf("read saved server flags %s: %w (run 'chorus down' to clear them)", path, err)
+		return nil, fmt.Errorf("read saved server flags %s: %w (repair the file to recover the managed address)", path, err)
 	}
 	if args == nil {
-		return nil, fmt.Errorf("read saved server flags %s: expected an array of strings (run 'chorus down' to clear them)", path)
+		return nil, fmt.Errorf("read saved server flags %s: expected an array of strings (repair the file to recover the managed address)", path)
 	}
 	return args, nil
 }
@@ -619,11 +588,7 @@ func xmlEscape(s string) string {
 }
 
 // startLaunchdService writes and loads a macOS LaunchAgent plist for Chorus.
-func startLaunchdService(homeDir, stateDir, exePath string, cfg serverConfig) error {
-	if _, err := exec.LookPath("launchctl"); err != nil {
-		return err
-	}
-	stopBackgroundService(homeDir)
+func startLaunchdService(ctx context.Context, homeDir, stateDir, exePath string, cfg serverConfig) error {
 	agentsDir := filepath.Join(homeDir, "Library", "LaunchAgents")
 	if err := os.MkdirAll(agentsDir, 0o755); err != nil {
 		return err
@@ -666,18 +631,14 @@ func startLaunchdService(homeDir, stateDir, exePath string, cfg serverConfig) er
 	if err := os.WriteFile(plistPath, []byte(plist), 0o644); err != nil {
 		return err
 	}
-	if out, err := exec.Command("launchctl", "load", "-w", plistPath).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, "launchctl", "load", "-w", plistPath).CombinedOutput(); err != nil {
 		return fmt.Errorf("launchctl load: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
 // startSystemdService writes and enables a Linux systemd user unit for Chorus.
-func startSystemdService(homeDir, exePath string, cfg serverConfig) error {
-	if _, err := exec.LookPath("systemctl"); err != nil {
-		return err
-	}
-	stopBackgroundService(homeDir)
+func startSystemdService(ctx context.Context, homeDir, exePath string, cfg serverConfig) error {
 	unitDir := filepath.Join(homeDir, ".config", "systemd", "user")
 	if err := os.MkdirAll(unitDir, 0o755); err != nil {
 		return err
@@ -707,10 +668,10 @@ WantedBy=default.target
 	if err := os.WriteFile(unitPath, []byte(unit), 0o644); err != nil {
 		return err
 	}
-	if err := exec.Command("systemctl", "--user", "daemon-reload").Run(); err != nil {
+	if err := exec.CommandContext(ctx, "systemctl", "--user", "daemon-reload").Run(); err != nil {
 		return err
 	}
-	if err := exec.Command("systemctl", "--user", "enable", "--now", systemdUnitName).Run(); err != nil {
+	if err := exec.CommandContext(ctx, "systemctl", "--user", "enable", "--now", systemdUnitName).Run(); err != nil {
 		return err
 	}
 	return nil
@@ -718,8 +679,7 @@ WantedBy=default.target
 
 // startDetachedProcess spawns "chorus serve" in a new process group in the
 // background and records its PID in ~/.chorus/chorus.pid.
-func startDetachedProcess(homeDir, stateDir, exePath string, cfg serverConfig) error {
-	stopBackgroundService(homeDir)
+func startDetachedProcess(stateDir, exePath string, cfg serverConfig) error {
 	logPath := filepath.Join(stateDir, "chorus.log")
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
@@ -742,16 +702,26 @@ func startDetachedProcess(homeDir, stateDir, exePath string, cfg serverConfig) e
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start background chorus process: %w", err)
 	}
-	if cmd.Process == nil {
-		return errors.New("background chorus process has no PID")
+	process := detachedProcess{
+		Address:  cfg.addr,
+		PID:      cmd.Process.Pid,
+		Identity: processIdentity(cmd.Process.Pid),
 	}
-
-	pidFile := filepath.Join(stateDir, "chorus.pid")
-	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o644); err != nil {
-		return fmt.Errorf("write pid file %s: %w", pidFile, err)
+	if err := writeDetachedProcess(stateDir, process); err != nil {
+		// This command still owns the child handle. Stop the child and reap
+		// it before returning so it cannot serve without a stop record.
+		killErr := cmd.Process.Kill()
+		waitErr := cmd.Wait()
+		if errors.Is(killErr, os.ErrProcessDone) {
+			killErr = nil
+		}
+		var exited *exec.ExitError
+		if errors.As(waitErr, &exited) {
+			waitErr = nil
+		}
+		return errors.Join(err, killErr, waitErr)
 	}
-	_ = cmd.Process.Release()
-	return nil
+	return cmd.Process.Release()
 }
 
 // callMCPTool invokes a Chorus MCP tool over HTTP JSON-RPC at baseURL/mcp and

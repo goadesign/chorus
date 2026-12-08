@@ -16,7 +16,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -118,7 +117,7 @@ func dispatch(args []string, out io.Writer) error {
 			case "up":
 				return runUp(args[1:], out)
 			case "down":
-				return runDown(args[1:])
+				return runDown(args[1:], out)
 			case "status":
 				return runStatus(args[1:], out)
 			case "ui":
@@ -273,17 +272,6 @@ func runServe(args []string, releases releaseSource, exe string) (*restartTarget
 		BaseContext: func(net.Listener) context.Context {
 			return serveCtx
 		},
-	}
-
-	pidFile := filepath.Join(homeDir, ".chorus", "chorus.pid")
-	if err := os.MkdirAll(filepath.Dir(pidFile), 0o755); err == nil {
-		if err := os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644); err == nil {
-			defer func() {
-				if raw, err := os.ReadFile(pidFile); err == nil && strings.TrimSpace(string(raw)) == strconv.Itoa(os.Getpid()) {
-					_ = os.Remove(pidFile)
-				}
-			}()
-		}
 	}
 
 	errCh := make(chan error, 1)

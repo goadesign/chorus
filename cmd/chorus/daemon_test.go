@@ -10,11 +10,13 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -134,6 +136,255 @@ func TestRunUpSetsUpAgentsAndPrintsEndpoints(t *testing.T) {
 			assert.NoFileExists(t, skill)
 		})
 	}
+}
+
+// TestDownRequiresFreeAddress uses real sockets because an open TCP listener
+// may speak HTTP, answer unhealthy, or accept no requests at all. No system
+// service is loaded by these tests.
+func TestDownRequiresFreeAddress(t *testing.T) {
+	for _, name := range []string{"foreign TCP listener", "Chorus with Redis unavailable"} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("PATH", t.TempDir())
+			stateDir := filepath.Join(home, ".chorus")
+			require.NoError(t, os.Mkdir(stateDir, 0o700))
+			var addr string
+			var stop func()
+			if name == "Chorus with Redis unavailable" {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("X-Chorus-Version", genchorus.APIVersion)
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}))
+				addr, stop = srv.Listener.Addr().String(), srv.Close
+			} else {
+				listener, err := net.Listen("tcp4", "127.0.0.1:0")
+				require.NoError(t, err)
+				addr = listener.Addr().String()
+				stop = func() { assert.NoError(t, listener.Close()) }
+			}
+			t.Cleanup(func() {
+				if stop != nil {
+					stop()
+				}
+			})
+			require.NoError(t, saveServeArgs(home, serverConfig{addr: addr}))
+			settings := filepath.Join(stateDir, "chorus.args")
+			before := mustReadFile(t, settings)
+			var out bytes.Buffer
+			err := dispatch([]string{"down"}, &out)
+			require.ErrorContains(t, err, addr)
+			assert.NotContains(t, out.String(), "Chorus stopped")
+			assert.Equal(t, before, mustReadFile(t, settings))
+
+			stop()
+			stop = nil
+			require.NoError(t, dispatch([]string{"down"}, &out))
+			assert.Equal(t, "Chorus stopped\n", out.String())
+			assert.NoFileExists(t, settings)
+		})
+	}
+}
+
+// TestDownKeepsSettingsWhenManagerFails exercises an installed job without
+// calling the real service manager or changing a user registration.
+func TestDownKeepsSettingsWhenManagerFails(t *testing.T) {
+	home, commands := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", commands)
+	var manager, registration string
+	switch runtime.GOOS {
+	case "darwin":
+		manager = "launchctl"
+		registration = filepath.Join(home, "Library", "LaunchAgents", "design.goa.chorus.plist")
+	case "linux":
+		manager = "systemctl"
+		registration = filepath.Join(home, ".config", "systemd", "user", "chorus.service")
+	default:
+		t.Skip("platform has no user service manager")
+	}
+	writeExecutable(t, filepath.Join(commands, manager), []byte("#!/bin/sh\necho 'manager unavailable' >&2\nexit 1\n"))
+	require.NoError(t, os.MkdirAll(filepath.Dir(registration), 0o700))
+	require.NoError(t, os.WriteFile(registration, []byte("registered"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(home, ".chorus"), 0o700))
+	addr := unusedAddr(t)
+	require.NoError(t, saveServeArgs(home, serverConfig{addr: addr}))
+	var out bytes.Buffer
+	err := dispatch([]string{"down"}, &out)
+	require.ErrorContains(t, err, "manager unavailable")
+	assert.ErrorContains(t, err, addr)
+	assert.Empty(t, out.String())
+	assert.FileExists(t, registration)
+	assert.FileExists(t, filepath.Join(home, ".chorus", "chorus.args"))
+}
+
+// TestLaunchdStopWaitsForJobRemoval models bootout returning before the job
+// finishes draining. Its plist stays available until print reports no job.
+func TestLaunchdStopWaitsForJobRemoval(t *testing.T) {
+	commands := t.TempDir()
+	t.Setenv("PATH", commands)
+	state := filepath.Join(t.TempDir(), "polls")
+	t.Setenv("CHORUS_TEST_LAUNCHD_POLLS", state)
+	const manager = `#!/bin/sh
+case "$1" in
+bootout) printf '3\n' > "$CHORUS_TEST_LAUNCHD_POLLS" ;;
+print)
+  if [ ! -f "$CHORUS_TEST_LAUNCHD_POLLS" ]; then exit 0; fi
+  IFS= read -r polls < "$CHORUS_TEST_LAUNCHD_POLLS"
+  if [ "$polls" -eq 0 ]; then exit 113; fi
+  printf '%s\n' "$((polls - 1))" > "$CHORUS_TEST_LAUNCHD_POLLS"
+  ;;
+*) exit 1 ;;
+esac
+`
+	writeExecutable(t, filepath.Join(commands, "launchctl"), []byte(manager))
+	plist := filepath.Join(t.TempDir(), "chorus.plist")
+	require.NoError(t, os.WriteFile(plist, []byte("registered"), 0o600))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, stopLaunchd(ctx, plist, true))
+	assert.NoFileExists(t, plist)
+	assert.Equal(t, "0\n", string(mustReadFile(t, state)))
+}
+
+// TestDownRequiresDetachedProcessIdentity starts one owned child per case.
+// It checks both the stop through a listener gap and that an old PID alone
+// cannot authorize a signal, which a fake HTTP server cannot prove.
+func TestDownRequiresDetachedProcessIdentity(t *testing.T) {
+	for _, name := range []string{"verified child without a listener", "legacy PID without a listener", "legacy PID at an occupied address"} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("PATH", t.TempDir())
+			stateDir := filepath.Join(home, ".chorus")
+			require.NoError(t, os.Mkdir(stateDir, 0o700))
+			ctx, cancel := context.WithCancel(t.Context())
+			cmd := exec.CommandContext(ctx, "/bin/sleep", "60")
+			require.NoError(t, cmd.Start())
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+			t.Cleanup(func() {
+				cancel()
+				if done != nil {
+					select {
+					case <-done:
+					case <-time.After(time.Second):
+						t.Error("test child did not exit")
+					}
+				}
+			})
+			pid := cmd.Process.Pid
+			identity := processIdentity(pid)
+			require.NotEmpty(t, identity)
+			var out bytes.Buffer
+			if strings.HasPrefix(name, "legacy PID") {
+				addr := unusedAddr(t)
+				if name == "legacy PID at an occupied address" {
+					addr = fakeChorus(t, genchorus.APIVersion)
+				}
+				require.NoError(t, saveServeArgs(home, serverConfig{addr: addr}))
+				path := filepath.Join(stateDir, "chorus.pid")
+				require.NoError(t, os.WriteFile(path, fmt.Appendf(nil, "%d\n", pid), 0o600))
+				err := dispatch([]string{"down"}, &out)
+				assert.Equal(t, identity, processIdentity(pid))
+				require.ErrorContains(t, err, "without a process identity")
+				assert.ErrorContains(t, err, addr)
+				assert.ErrorContains(t, err, path)
+				assert.ErrorContains(t, err, "remove")
+				assert.Empty(t, out.String())
+				assert.FileExists(t, path)
+				return
+			}
+			// A verified process stays owned while its listener is closed for
+			// an update. Its exit is required even if the address is already free.
+			addr := unusedAddr(t)
+			child := detachedProcess{Address: addr, PID: pid, Identity: identity}
+			require.NoError(t, writeDetachedProcess(stateDir, child))
+			settings := filepath.Join(stateDir, "chorus.args")
+			require.NoError(t, os.WriteFile(settings, []byte("invalid settings"), 0o600))
+			require.NoError(t, dispatch([]string{"down"}, &out))
+			assert.Equal(t, "Chorus stopped\n", out.String())
+			select {
+			case err := <-done:
+				var exit *exec.ExitError
+				assert.ErrorAs(t, err, &exit)
+				done = nil
+			case <-time.After(time.Second):
+				t.Fatal("down succeeded while the detached process was alive")
+			}
+			assert.NoFileExists(t, filepath.Join(stateDir, "chorus.pid"))
+			assert.NoFileExists(t, settings)
+		})
+	}
+}
+
+// TestDetachedLaunchRecordsItsChild starts a stand-in with the real detached
+// launcher. The record must identify that child before the launcher returns.
+func TestDetachedLaunchRecordsItsChild(t *testing.T) {
+	if home := os.Getenv("CHORUS_TEST_DETACHED_HOME"); home != "" {
+		cfg := serverConfig{addr: os.Getenv("CHORUS_TEST_DETACHED_ADDR")}
+		require.NoError(t, startDetachedProcess(filepath.Join(home, ".chorus"), filepath.Join(home, "chorus"), cfg))
+		return
+	}
+	home := t.TempDir()
+	stateDir := filepath.Join(home, ".chorus")
+	require.NoError(t, os.Mkdir(stateDir, 0o700))
+	program := filepath.Join(home, "chorus")
+	writeExecutable(t, program, []byte("#!/bin/sh\nexec /bin/sleep 10\n"))
+	addr := unusedAddr(t)
+	// Like the real up command, the launcher exits before a different
+	// process checks the record and stops its detached child.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	launcher := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDetachedLaunchRecordsItsChild$")
+	launcher.Env = append(os.Environ(), "CHORUS_TEST_DETACHED_HOME="+home, "CHORUS_TEST_DETACHED_ADDR="+addr)
+	output, err := launcher.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	child, err := readDetachedProcess(home)
+	require.NoError(t, err)
+	require.Positive(t, child.PID)
+	t.Cleanup(func() { assert.NoError(t, stopDetachedProcess(child)) })
+	assert.Equal(t, addr, child.Address)
+	assert.NotEmpty(t, child.Identity)
+	assert.Equal(t, processIdentity(child.PID), child.Identity)
+}
+
+// TestServiceAddressRespectsIPFamily checks that a listener on one loopback
+// address does not occupy the other.
+func TestServiceAddressRespectsIPFamily(t *testing.T) {
+	ipv6, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	t.Cleanup(func() { assert.NoError(t, ipv6.Close()) })
+	_, port, err := net.SplitHostPort(ipv6.Addr().String())
+	require.NoError(t, err)
+	assert.NoError(t, checkServiceAddress(net.JoinHostPort("127.0.0.1", port)))
+	assert.ErrorContains(t, checkServiceAddress(ipv6.Addr().String()), "still in use")
+}
+
+// TestServiceAddressDetectsReachableWildcard exercises systems that allow a
+// specific bind even though an IPv6 wildcard socket accepts traffic there.
+func TestServiceAddressDetectsReachableWildcard(t *testing.T) {
+	wildcard, err := net.Listen("tcp", "[::]:0")
+	if err != nil {
+		t.Skipf("IPv6 wildcard unavailable: %v", err)
+	}
+	t.Cleanup(func() { assert.NoError(t, wildcard.Close()) })
+	_, port, err := net.SplitHostPort(wildcard.Addr().String())
+	require.NoError(t, err)
+	addr := net.JoinHostPort("127.0.0.1", port)
+	connection, err := net.DialTimeout("tcp4", addr, time.Second)
+	if err != nil {
+		t.Skipf("IPv6 wildcard does not accept IPv4 on this host: %v", err)
+	}
+	require.NoError(t, connection.Close())
+	specific, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Skipf("a wildcard listener already prevents a specific bind: %v", err)
+	}
+	require.NoError(t, specific.Close())
+	assert.ErrorContains(t, checkServiceAddress(addr), "still in use")
 }
 
 // TestRunUI verifies that "chorus ui" opens the dashboard address of a running
