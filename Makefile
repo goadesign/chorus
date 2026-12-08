@@ -7,7 +7,9 @@
 # - "gen" regenerates Goa and Goa-AI MCP server/client code from design/design.go
 # - "diagram" renders diagram/Chorus Architecture.svg and diagram/design.json via mdl
 # - "lint" runs go vet across all packages
-# - "test" runs the test suite with the race detector
+# - "test" runs the Go test suite with the race detector, then "test-ui"
+# - "test-ui" runs the dashboard's JavaScript tests (chorus/ui_*_test.mjs) with
+#   Node.js
 # - "release" regenerates code and diagrams, runs preflight checks, tags and pushes
 #   the release, builds multi-arch release archives, publishes to GitHub, and
 #   updates the Homebrew formula
@@ -28,7 +30,7 @@ GOPATH=$(shell go env GOPATH)
 GOBIN_DIR=$(GOPATH)/bin
 DIST_DIR=dist
 
-.PHONY: all depend gen diagram lint test test-release release-preflight build-release-assets update-tap warm-proxy release
+.PHONY: all depend gen diagram lint test test-ui test-release release-preflight build-release-assets update-tap warm-proxy release
 .NOTPARALLEL: release release-preflight build-release-assets update-tap warm-proxy
 
 all: gen diagram lint test
@@ -53,9 +55,14 @@ lint:
 
 test:
 	@go test -race ./...
+	@$(MAKE) --no-print-directory test-ui
+
+test-ui:
+	@node --test chorus/ui_*_test.mjs
 
 test-release:
 	@go test -count=1 -race ./...
+	@$(MAKE) --no-print-directory test-ui
 
 release-preflight: gen diagram lint test-release
 

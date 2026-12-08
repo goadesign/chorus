@@ -473,7 +473,7 @@ Chorus is built with [Goa-AI](https://goa.design/docs/2-goa-ai/) (`MCP 2026-07-2
    ```bash
    make all
    ```
-2. Follow [`AGENTS.md`](AGENTS.md) and ensure `go test -race ./...` and `go vet ./...` pass cleanly (never edit `gen/` or `diagram/*.svg` by hand).
+2. Follow [`AGENTS.md`](AGENTS.md) and ensure `make lint test` passes cleanly: it runs `go vet ./...`, `go test -race ./...`, and the dashboard tests with Node.js (never edit `gen/` or `diagram/*.svg` by hand).
 
 ---
 
