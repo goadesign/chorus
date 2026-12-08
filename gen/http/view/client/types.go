@@ -8,6 +8,8 @@
 package client
 
 import (
+	"bytes"
+	"encoding/json"
 	"unicode/utf8"
 
 	view "github.com/goadesign/chorus/gen/view"
@@ -39,6 +41,10 @@ type SeenRequestBody struct {
 	// Position returned in the dashboard view for this conversation.
 	Position *SeenPositionRequestBody `form:"position" json:"position" xml:"position"`
 }
+
+// ObserveTerminalStreamingBody is the type of the "view" service
+// "observe_terminal" endpoint HTTP request body.
+type ObserveTerminalStreamingBody TerminalCreditStreamingBody
 
 // SwarmsResponseBody is the type of the "view" service "swarms" endpoint HTTP
 // response body.
@@ -76,6 +82,12 @@ type PostMessageResponseBody struct {
 	Target *string `form:"target,omitempty" json:"target,omitempty" xml:"target,omitempty"`
 	// The published message.
 	Message *MessageResponseBody `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ObserveTerminalResponseBody is the type of the "view" service
+// "observe_terminal" endpoint HTTP response body.
+type ObserveTerminalResponseBody struct {
+	Event *EventResponseBody `form:"event,omitempty" json:"event,omitempty" xml:"event,omitempty"`
 }
 
 // PostMessageInvalidTargetResponseBody is the type of the "view" service
@@ -150,6 +162,25 @@ type SeenInvalidPositionResponseBody struct {
 	Fault *bool `form:"fault,omitempty" json:"fault,omitempty" xml:"fault,omitempty"`
 }
 
+// ObserveTerminalTerminalUnavailableResponseBody is the type of the "view"
+// service "observe_terminal" endpoint HTTP response body for the
+// "terminal_unavailable" error.
+type ObserveTerminalTerminalUnavailableResponseBody struct {
+	// Name is the name of this class of errors.
+	Name *string `form:"name,omitempty" json:"name,omitempty" xml:"name,omitempty"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID *string `form:"id,omitempty" json:"id,omitempty" xml:"id,omitempty"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+	// Is the error temporary?
+	Temporary *bool `form:"temporary,omitempty" json:"temporary,omitempty" xml:"temporary,omitempty"`
+	// Is the error a timeout?
+	Timeout *bool `form:"timeout,omitempty" json:"timeout,omitempty" xml:"timeout,omitempty"`
+	// Is the error a server-side fault?
+	Fault *bool `form:"fault,omitempty" json:"fault,omitempty" xml:"fault,omitempty"`
+}
+
 // AgentResponseBody is used to define fields on response body types.
 type AgentResponseBody struct {
 	// Participant handle (without '@').
@@ -169,6 +200,8 @@ type AgentResponseBody struct {
 	// Starting or stopping a watch does not end a wait on its own, so the value
 	// can lag until the next swarm change or the end of the wait.
 	WatchingOnThisServer *bool `form:"watching_on_this_server,omitempty" json:"watching_on_this_server,omitempty" xml:"watching_on_this_server,omitempty"`
+	// True when the dashboard can open the participant's live local Herdr terminal.
+	TerminalAvailable *bool `form:"terminal_available,omitempty" json:"terminal_available,omitempty" xml:"terminal_available,omitempty"`
 	// Messages in the channels the agent is subscribed to, sent after its read
 	// position there, that mention it, mention @all, or reply to one of its
 	// messages. Only retained messages are counted. Always 0 for a person or a
@@ -338,6 +371,14 @@ type SeenPositionResponseBody struct {
 	Anchor *string `form:"anchor,omitempty" json:"anchor,omitempty" xml:"anchor,omitempty"`
 }
 
+// TerminalSizeResponseBody is used to define fields on response body types.
+type TerminalSizeResponseBody struct {
+	// Width in character cells.
+	Cols *uint32 `form:"cols,omitempty" json:"cols,omitempty" xml:"cols,omitempty"`
+	// Height in character cells.
+	Rows *uint32 `form:"rows,omitempty" json:"rows,omitempty" xml:"rows,omitempty"`
+}
+
 // SeenPositionRequestBody is used to define fields on request body types.
 type SeenPositionRequestBody struct {
 	// Exact channel name or incoming inbox address.
@@ -352,6 +393,208 @@ type SeenPositionRequestBody struct {
 	// Exact stored entry ID of the displayed message at through. Return it
 	// unchanged.
 	Anchor string `form:"anchor" json:"anchor" xml:"anchor"`
+}
+
+// TerminalCreditStreamingBody is used to define fields on request body types.
+type TerminalCreditStreamingBody struct {
+	// Number of terminal output bytes rendered.
+	Bytes uint32 `form:"bytes" json:"bytes" xml:"bytes"`
+}
+
+// EventResponseBody holds exactly one of its branch values.
+type EventResponseBody struct {
+	kind   EventResponseBodyKind
+	size   *TerminalSizeResponseBody
+	output []byte
+	closed bool
+}
+
+// EventResponseBodyKind records which EventResponseBody branch is selected.
+type EventResponseBodyKind string
+
+const (
+	// EventResponseBodyKindSize identifies the size branch.
+	EventResponseBodyKindSize EventResponseBodyKind = "size"
+	// EventResponseBodyKindOutput identifies the output branch.
+	EventResponseBodyKindOutput EventResponseBodyKind = "output"
+	// EventResponseBodyKindClosed identifies the closed branch.
+	EventResponseBodyKindClosed EventResponseBodyKind = "closed"
+)
+
+// Kind returns the selected branch.
+func (u EventResponseBody) Kind() EventResponseBodyKind {
+	return u.kind
+}
+
+// NewEventResponseBodySize constructs EventResponseBody with the size branch set.
+func NewEventResponseBodySize(v *TerminalSizeResponseBody) EventResponseBody {
+	return EventResponseBody{
+		kind: EventResponseBodyKindSize,
+		size: v,
+	}
+}
+
+// AsSize returns the value when the size branch is selected.
+func (u EventResponseBody) AsSize() (_ *TerminalSizeResponseBody, ok bool) {
+	if u.kind != EventResponseBodyKindSize {
+		return
+	}
+	return u.size, true
+}
+
+// SetSize selects the size branch and stores v.
+func (u *EventResponseBody) SetSize(v *TerminalSizeResponseBody) {
+	*u = EventResponseBody{
+		kind: EventResponseBodyKindSize,
+		size: v,
+	}
+}
+
+// NewEventResponseBodyOutput constructs EventResponseBody with the output branch set.
+func NewEventResponseBodyOutput(v []byte) EventResponseBody {
+	return EventResponseBody{
+		kind:   EventResponseBodyKindOutput,
+		output: v,
+	}
+}
+
+// AsOutput returns the value when the output branch is selected.
+func (u EventResponseBody) AsOutput() (_ []byte, ok bool) {
+	if u.kind != EventResponseBodyKindOutput {
+		return
+	}
+	return u.output, true
+}
+
+// SetOutput selects the output branch and stores v.
+func (u *EventResponseBody) SetOutput(v []byte) {
+	*u = EventResponseBody{
+		kind:   EventResponseBodyKindOutput,
+		output: v,
+	}
+}
+
+// NewEventResponseBodyClosed constructs EventResponseBody with the closed branch set.
+func NewEventResponseBodyClosed(v bool) EventResponseBody {
+	return EventResponseBody{
+		kind:   EventResponseBodyKindClosed,
+		closed: v,
+	}
+}
+
+// AsClosed returns the value when the closed branch is selected.
+func (u EventResponseBody) AsClosed() (_ bool, ok bool) {
+	if u.kind != EventResponseBodyKindClosed {
+		return
+	}
+	return u.closed, true
+}
+
+// SetClosed selects the closed branch and stores v.
+func (u *EventResponseBody) SetClosed(v bool) {
+	*u = EventResponseBody{
+		kind:   EventResponseBodyKindClosed,
+		closed: v,
+	}
+}
+
+// Validate ensures exactly one valid branch is selected.
+func (u EventResponseBody) Validate() error {
+	_, err := u.Value()
+	return err
+}
+
+// Value returns the selected branch value, or the same selection error as Validate.
+// Go templates can read this method directly; an invalid selection stops execution.
+func (u EventResponseBody) Value() (any, error) {
+	switch u.kind {
+	case "":
+		return nil, goa.InvalidEnumValueError("kind", "", []any{
+			string(EventResponseBodyKindSize),
+			string(EventResponseBodyKindOutput),
+			string(EventResponseBodyKindClosed),
+		})
+	case EventResponseBodyKindSize:
+		if u.size == nil {
+			return nil, goa.MissingFieldError("value", "EventResponseBody")
+		}
+		return u.size, nil
+	case EventResponseBodyKindOutput:
+		if u.output == nil {
+			return nil, goa.MissingFieldError("value", "EventResponseBody")
+		}
+		return u.output, nil
+	case EventResponseBodyKindClosed:
+		return u.closed, nil
+	default:
+		return nil, goa.InvalidEnumValueError("kind", u.kind, []any{
+			string(EventResponseBodyKindSize),
+			string(EventResponseBodyKindOutput),
+			string(EventResponseBodyKindClosed),
+		})
+	}
+}
+
+// MarshalJSON marshals the union into the canonical {type,value} JSON shape.
+func (u EventResponseBody) MarshalJSON() ([]byte, error) {
+	value, err := u.Value()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{
+		Type:  string(u.kind),
+		Value: value,
+	})
+}
+
+// UnmarshalJSON unmarshals the union from the canonical {type,value} JSON shape.
+func (u *EventResponseBody) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "EventResponseBody")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(EventResponseBodyKindSize):
+		var v *TerminalSizeResponseBody
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetSize(v)
+	case string(EventResponseBodyKindOutput):
+		var v []byte
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetOutput(v)
+	case string(EventResponseBodyKindClosed):
+		var v bool
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetClosed(v)
+	default:
+		if raw.Type == "" {
+			return goa.MissingFieldError("kind", "EventResponseBody")
+		}
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{
+			string(EventResponseBodyKindSize),
+			string(EventResponseBodyKindOutput),
+			string(EventResponseBodyKindClosed),
+		})
+	}
+	return nil
 }
 
 // NewPostMessageRequestBody builds the HTTP request body from the payload of
@@ -381,6 +624,15 @@ func NewSeenRequestBody(p *view.SeenPayload) *SeenRequestBody {
 	body := &SeenRequestBody{}
 	if p.Position != nil {
 		body.Position = marshalViewSeenPositionToSeenPositionRequestBody(p.Position)
+	}
+	return body
+}
+
+// NewObserveTerminalStreamingBody builds the HTTP request body from the
+// payload of the "observe_terminal" endpoint of the "view" service.
+func NewObserveTerminalStreamingBody(p *view.TerminalCredit) *ObserveTerminalStreamingBody {
+	body := &ObserveTerminalStreamingBody{
+		Bytes: p.Bytes,
 	}
 	return body
 }
@@ -527,6 +779,57 @@ func NewSeenInvalidPosition(body *SeenInvalidPositionResponseBody) *goa.ServiceE
 	return v
 }
 
+// NewObserveTerminalTerminalEventOK builds a "view" service "observe_terminal"
+// endpoint result from a HTTP "OK" response.
+func NewObserveTerminalTerminalEventOK(body *ObserveTerminalResponseBody) *view.TerminalEvent {
+	v := &view.TerminalEvent{}
+	switch string(body.Event.Kind()) {
+	case "size":
+		actual, _ := body.Event.AsSize()
+		var obj *view.TerminalSize
+		if actual != nil {
+			obj = unmarshalTerminalSizeResponseBodyToViewTerminalSize(actual)
+		}
+		u := v.Event
+		u.SetSize((*view.TerminalSize)(obj))
+		v.Event = u
+	case "output":
+		actual, _ := body.Event.AsOutput()
+		var obj view.EventBranchOutput
+		if actual != nil {
+			obj = view.EventBranchOutput(actual)
+
+		}
+		u := v.Event
+		u.SetOutput((view.EventBranchOutput)(obj))
+		v.Event = u
+	case "closed":
+		actual, _ := body.Event.AsClosed()
+		obj := view.EventBranchClosed(actual)
+
+		u := v.Event
+		u.SetClosed((view.EventBranchClosed)(obj))
+		v.Event = u
+	}
+
+	return v
+}
+
+// NewObserveTerminalTerminalUnavailable builds a view service observe_terminal
+// endpoint terminal_unavailable error.
+func NewObserveTerminalTerminalUnavailable(body *ObserveTerminalTerminalUnavailableResponseBody) *goa.ServiceError {
+	v := &goa.ServiceError{
+		Name:      *body.Name,
+		ID:        *body.ID,
+		Message:   *body.Message,
+		Temporary: *body.Temporary,
+		Timeout:   *body.Timeout,
+		Fault:     *body.Fault,
+	}
+
+	return v
+}
+
 // ValidateSwarmsResponseBody runs the validations defined on SwarmsResponseBody
 func ValidateSwarmsResponseBody(body *SwarmsResponseBody) (err error) {
 	if body.Swarms == nil {
@@ -601,6 +904,32 @@ func ValidatePostMessageResponseBody(body *PostMessageResponseBody) (err error) 
 		if err2 := validateMessageResponseBody(body.Message, "body.message"); err2 != nil {
 			err = goa.MergeErrors(err, err2)
 		}
+	}
+	return
+}
+
+// ValidateObserveTerminalResponseBody runs the validations defined on
+// ObserveTerminalResponseBody
+func ValidateObserveTerminalResponseBody(body *ObserveTerminalResponseBody) (err error) {
+	if body.Event == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event", "body"))
+	}
+	if body.Event != nil {
+
+		if err2 := body.Event.Validate(); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		} else {
+			switch string(body.Event.Kind()) {
+			case "size":
+				actual, _ := body.Event.AsSize()
+				if actual != nil {
+					if err2 := validateTerminalSizeResponseBody(actual, "body.event.value"); err2 != nil {
+						err = goa.MergeErrors(err, err2)
+					}
+				}
+			}
+		}
+
 	}
 	return
 }
@@ -701,6 +1030,30 @@ func ValidateSeenInvalidPositionResponseBody(body *SeenInvalidPositionResponseBo
 	return
 }
 
+// ValidateObserveTerminalTerminalUnavailableResponseBody runs the validations
+// defined on ObserveTerminalTerminalUnavailableResponseBody
+func ValidateObserveTerminalTerminalUnavailableResponseBody(body *ObserveTerminalTerminalUnavailableResponseBody) (err error) {
+	if body.Name == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("name", "body"))
+	}
+	if body.ID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("id", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	if body.Temporary == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("temporary", "body"))
+	}
+	if body.Timeout == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("timeout", "body"))
+	}
+	if body.Fault == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("fault", "body"))
+	}
+	return
+}
+
 // ValidateAgentResponseBody runs the validations defined on Agent
 func ValidateAgentResponseBody(body *AgentResponseBody) (err error) {
 	if body.Handle == nil {
@@ -714,6 +1067,9 @@ func ValidateAgentResponseBody(body *AgentResponseBody) (err error) {
 	}
 	if body.WatchingOnThisServer == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("watching_on_this_server", "body"))
+	}
+	if body.TerminalAvailable == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("terminal_available", "body"))
 	}
 	if body.UnreadMentions == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("unread_mentions", "body"))
@@ -740,6 +1096,9 @@ func validateAgentResponseBody(body *AgentResponseBody, path string) (err error)
 	}
 	if body.WatchingOnThisServer == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("watching_on_this_server", path))
+	}
+	if body.TerminalAvailable == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("terminal_available", path))
 	}
 	if body.UnreadMentions == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("unread_mentions", path))
@@ -1327,6 +1686,49 @@ func validateSeenPositionResponseBody(body *SeenPositionResponseBody, path strin
 	return
 }
 
+// ValidateTerminalSizeResponseBody runs the validations defined on TerminalSize
+func ValidateTerminalSizeResponseBody(body *TerminalSizeResponseBody) (err error) {
+	if body.Cols == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("cols", "body"))
+	}
+	if body.Rows == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("rows", "body"))
+	}
+	if body.Cols != nil {
+		if *body.Cols < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.cols", *body.Cols, 1, true))
+		}
+	}
+	if body.Rows != nil {
+		if *body.Rows < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.rows", *body.Rows, 1, true))
+		}
+	}
+	return
+}
+
+// validateTerminalSizeResponseBody checks TerminalSize and reports errors
+// using the path supplied by its caller
+func validateTerminalSizeResponseBody(body *TerminalSizeResponseBody, path string) (err error) {
+	if body.Cols == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("cols", path))
+	}
+	if body.Rows == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("rows", path))
+	}
+	if body.Cols != nil {
+		if *body.Cols < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError(path+".cols", *body.Cols, 1, true))
+		}
+	}
+	if body.Rows != nil {
+		if *body.Rows < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError(path+".rows", *body.Rows, 1, true))
+		}
+	}
+	return
+}
+
 // ValidateSeenPositionRequestBody runs the validations defined on SeenPosition
 func ValidateSeenPositionRequestBody(body *SeenPositionRequestBody) (err error) {
 	err = goa.MergeErrors(err, goa.ValidatePattern("body.source", body.Source, "^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
@@ -1363,5 +1765,29 @@ func validateSeenPositionRequestBody(body *SeenPositionRequestBody, path string)
 		err = goa.MergeErrors(err, goa.InvalidRangeError(path+".through", body.Through, 1, true))
 	}
 	err = goa.MergeErrors(err, goa.ValidatePattern(path+".anchor", body.Anchor, "^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$"))
+	return
+}
+
+// ValidateTerminalCreditStreamingBody runs the validations defined on
+// TerminalCredit
+func ValidateTerminalCreditStreamingBody(body *TerminalCreditStreamingBody) (err error) {
+	if body.Bytes < 1 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError("body.bytes", body.Bytes, 1, true))
+	}
+	if body.Bytes > 262144 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError("body.bytes", body.Bytes, 262144, false))
+	}
+	return
+}
+
+// validateTerminalCreditStreamingBody checks TerminalCredit and reports errors
+// using the path supplied by its caller
+func validateTerminalCreditStreamingBody(body *TerminalCreditStreamingBody, path string) (err error) {
+	if body.Bytes < 1 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError(path+".bytes", body.Bytes, 1, true))
+	}
+	if body.Bytes > 262144 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError(path+".bytes", body.Bytes, 262144, false))
+	}
 	return
 }

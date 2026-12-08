@@ -372,6 +372,7 @@ var AgentType = Type("Agent", func() {
 		Example([]string{"#arch"})
 	})
 	Attribute("watching_on_this_server", Boolean, "True when this server process is holding a blocking read or chorus watch for the agent. Another server process may hold one this process cannot see. Starting or stopping a watch does not end a wait on its own, so the value can lag until the next swarm change or the end of the wait.")
+	Attribute("terminal_available", Boolean, "True when the dashboard can open the participant's live local Herdr terminal.")
 	Attribute("unread_mentions", Int, unreadMentionsDescription, func() {
 		Minimum(0)
 		Example(3)
@@ -379,7 +380,35 @@ var AgentType = Type("Agent", func() {
 	Attribute("oldest_unread_mention_ms", Int64, oldestUnreadMentionDescription, func() {
 		Example(1793467612345)
 	})
-	Required("handle", "last_seen_unix", "channels", "watching_on_this_server", "unread_mentions")
+	Required("handle", "last_seen_unix", "channels", "watching_on_this_server", "terminal_available", "unread_mentions")
+})
+
+// TerminalCredit tells the server how many bytes the browser has rendered.
+var TerminalCredit = Type("TerminalCredit", func() {
+	Attribute("bytes", UInt32, "Number of terminal output bytes rendered.", func() {
+		Minimum(1)
+		Maximum(256 * 1024)
+	})
+	Required("bytes")
+})
+
+// TerminalSize describes the live terminal's dimensions in character cells.
+var TerminalSize = Type("TerminalSize", func() {
+	Attribute("cols", UInt32, "Width in character cells.", func() { Minimum(1) })
+	Attribute("rows", UInt32, "Height in character cells.", func() { Minimum(1) })
+	Required("cols", "rows")
+})
+
+// TerminalEvent reports a terminal size, output bytes, or normal closure.
+var TerminalEvent = Type("TerminalEvent", func() {
+	OneOf("event", func() {
+		Meta("oneof:type:field", "kind")
+		Meta("oneof:value:field", "value")
+		Attribute("size", TerminalSize, "Dimensions for the next terminal paint.")
+		Attribute("output", Bytes, "Base64-encoded terminal bytes.")
+		Attribute("closed", Boolean, "True when the terminal ended or changed owners.")
+	})
+	Required("event")
 })
 
 // Departed is one agent that is no longer present in a swarm.
@@ -648,6 +677,27 @@ var _ = Service("view", func() {
 			Response(StatusNoContent)
 			Response("invalid_viewer", StatusConflict)
 			Response("invalid_position", StatusBadRequest)
+		})
+	})
+
+	Method("observe_terminal", func() {
+		Description("Open a read-only view of a participant's local Herdr terminal. The browser acknowledges displayed bytes and receives terminal output until it closes the pane or the terminal's binding changes.")
+		Payload(func() {
+			Attribute("swarm", String, "Swarm containing the participant.", func() {
+				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+			})
+			Attribute("handle", String, "Participant handle without '@'.", func() {
+				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
+			})
+			Required("swarm", "handle")
+		})
+		StreamingPayload(TerminalCredit)
+		StreamingResult(TerminalEvent)
+		Error("terminal_unavailable", ErrorResult, "The participant has no verified local terminal to view.")
+		HTTP(func() {
+			GET("/swarms/{swarm}/agents/{handle}/terminal")
+			Response(StatusOK)
+			Response("terminal_unavailable", StatusNotFound)
 		})
 	})
 })

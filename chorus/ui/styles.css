@@ -1901,6 +1901,54 @@ html, body {
   transition: none;
 }
 
+.terminal-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-block-end: 1px solid var(--border);
+}
+
+.terminal-heading h2 {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.terminal-pane-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+  background: #14181f;
+  color: #e8edf4;
+}
+
+.terminal-screen {
+  flex: 1 1 0;
+  min-block-size: 0;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.terminal-host {
+  inline-size: max-content;
+  min-inline-size: 100%;
+}
+
+.terminal-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-inline: 12px;
+}
+
+.terminal-footer:has([role="status"]:not(:empty), button:not([hidden])) {
+  padding-block: 8px;
+}
+
 .plan-pane:not(.is-sheet)[data-closing] {
   inline-size: 0px;
   opacity: 0;

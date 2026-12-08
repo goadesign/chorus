@@ -372,7 +372,7 @@
     });
 
     const surface = element("div", "plan-surface");
-    shell = { resizer, surface, closeToken: 0, clearAfterClose: false, cancelDrag, pinSig: "", actions: null };
+    shell = { resizer, surface, closeToken: 0, clearAfterClose: false, cancelDrag, pinSig: "", actions: null, terminal: null };
     planShells.set(root, shell);
     return shell;
   }
@@ -2381,6 +2381,38 @@
     if (!root) return;
     root.classList.toggle("is-sheet", (Number(window.innerWidth) || 1280) < 960);
     const shell = ensurePlanShell(root);
+    const terminalKey = state.terminalHandle ? `${state.activeSwarm}:${state.terminalHandle}` : "";
+    if (shell.terminal && shell.terminal.key !== terminalKey) {
+      shell.terminal.close();
+      shell.terminal = null;
+      shell.surface.replaceChildren();
+      shell.viewRef = null;
+    }
+    shell.resizer.setAttribute("aria-label", terminalKey ? "Resize terminal pane" : "Resize Channel Plan pane");
+    if (terminalKey) {
+      shell.closeToken += 1;
+      shell.clearAfterClose = false;
+      root.removeAttribute("data-closing");
+      root.hidden = false;
+      root.inert = false;
+      if (shell.surface.parentElement !== root) root.replaceChildren(shell.resizer, shell.surface);
+      syncPlanResizer(root);
+      if (!shell.terminal) {
+        delete root.dataset.pinKey;
+        delete root.dataset.pinSeq;
+        const close = iconButton("close", "Close terminal", "close-terminal", actions.closeTerminal);
+        const title = element("h2", "", `@${state.terminalHandle} terminal`);
+        title.id = "plan-pane-title";
+        const heading = element("div", "terminal-heading", title, close);
+        const body = element("div", "terminal-pane-body");
+        shell.surface.replaceChildren(heading, body);
+        shell.terminal = {
+          key: terminalKey,
+          close: window.ChorusTerminal.mount(body, state.activeSwarm, state.terminalHandle),
+        };
+      }
+      return;
+    }
     const channel = state.selectedTarget?.kind === "channel"
       ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name) || null
       : null;
@@ -3370,14 +3402,21 @@
     nodes.push(facts);
 
     const meLower = personHandle(state).toLowerCase();
+    const actionRow = element("div", "detail-actions");
+    if (agent.terminal_available) {
+      actionRow.append(actionButton("Terminal", `terminal:${agent.handle}`, () => {
+        closeAgentDrawer(root, false);
+        actions.openTerminal(agent.handle);
+      }));
+    }
     if (agent.handle.toLowerCase() !== meLower) {
-      const actionRow = element("div", "detail-actions",
+      actionRow.append(
         actionButton(["Direct message ", handleBadgeNode(agent.handle, state, "", isHuman, modelHint)], `dm:${agent.handle}`, () => {
           closeAgentDrawer(root, false);
           actions.composeDM?.(agent.handle);
         }));
-      nodes.push(actionRow);
     }
+    if (actionRow.children.length) nodes.push(actionRow);
     replaceKeepingFocus(root, nodes);
   }
 

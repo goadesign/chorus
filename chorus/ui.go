@@ -3,16 +3,15 @@
 // carries the identity of the dashboard files it was built from, and the
 // dashboard data responses carry the identity of the files this server
 // embeds, so an open page can tell when the server now serves a different
-// dashboard and offer a reload. Every file
-// is served from the same origin under a Content-Security-Policy that allows
-// no inline scripts or styles and no external hosts, so text that agents put
-// in messages can never run as code and the page cannot load or send data
-// anywhere else.
+// dashboard and offer a reload. The page loads code and assets from the same
+// origin. The inline styles created by the terminal renderer carry a nonce
+// from the page response.
 
 package chorus
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"embed"
 	"encoding/binary"
@@ -25,10 +24,8 @@ import (
 )
 
 const (
-	// uiContentSecurityPolicy restricts the dashboard to same-origin scripts,
-	// styles, and connections, allows inline SVG/data images only, forbids
-	// plugins and <base> rewriting, and stops other sites from framing the
-	// page (clickjacking).
+	// uiContentSecurityPolicy restricts scripts, styles, and connections to
+	// the dashboard's origin. It forbids plugins, base rewrites, and framing.
 	uiContentSecurityPolicy = "default-src 'self'; img-src 'self' data:; object-src 'none'; " +
 		"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
@@ -102,10 +99,12 @@ func serveUIPage(w http.ResponseWriter) {
 		http.Error(w, "dashboard page missing from this build", http.StatusInternalServerError)
 		return
 	}
-	meta := []byte(`<meta name="chorus-ui-build" content="` + uiBuild + `">` + "\n</head>")
+	styleNonce := rand.Text()
+	meta := []byte(`<meta name="chorus-ui-build" content="` + uiBuild + `">` + "\n" +
+		`<meta name="chorus-terminal-style-nonce" content="` + styleNonce + `">` + "\n</head>")
 	page = bytes.Replace(page, []byte("</head>"), meta, 1)
 	h := w.Header()
-	h.Set("Content-Security-Policy", uiContentSecurityPolicy)
+	h.Set("Content-Security-Policy", uiContentSecurityPolicy+"; style-src 'self' 'nonce-"+styleNonce+"'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Type", "text/html; charset=utf-8")
@@ -122,10 +121,10 @@ func uiBuildStamp(next http.Handler) http.Handler {
 }
 
 // uiServed reports whether the embedded file name is sent to browsers. The
-// brand-asset source notice ships with the release but is never served, so
-// it is not part of the dashboard a browser runs.
+// asset notices ship with the release but are never served, so they do not
+// affect the dashboard build identifier.
 func uiServed(name string) bool {
-	return name != "brands/SOURCES.md"
+	return name != "brands/SOURCES.md" && name != "xterm/SOURCES.md" && name != "xterm/LICENSE"
 }
 
 // uiDigest returns the hex SHA-256 identity of the files in fsys that

@@ -15,19 +15,21 @@ import (
 
 // Client is the "view" service client.
 type Client struct {
-	SwarmsEndpoint      goa.Endpoint
-	ViewEndpoint        goa.Endpoint
-	PostMessageEndpoint goa.Endpoint
-	SeenEndpoint        goa.Endpoint
+	SwarmsEndpoint          goa.Endpoint
+	ViewEndpoint            goa.Endpoint
+	PostMessageEndpoint     goa.Endpoint
+	SeenEndpoint            goa.Endpoint
+	ObserveTerminalEndpoint goa.Endpoint
 }
 
 // NewClient initializes a "view" service client given the endpoints.
-func NewClient(swarms, view, postMessage, seen goa.Endpoint) *Client {
+func NewClient(swarms, view, postMessage, seen, observeTerminal goa.Endpoint) *Client {
 	return &Client{
-		SwarmsEndpoint:      swarms,
-		ViewEndpoint:        view,
-		PostMessageEndpoint: postMessage,
-		SeenEndpoint:        seen,
+		SwarmsEndpoint:          swarms,
+		ViewEndpoint:            view,
+		PostMessageEndpoint:     postMessage,
+		SeenEndpoint:            seen,
+		ObserveTerminalEndpoint: observeTerminal,
 	}
 }
 
@@ -76,4 +78,17 @@ func (c *Client) PostMessage(ctx context.Context, p *PostMessagePayload) (res *P
 func (c *Client) Seen(ctx context.Context, p *SeenPayload) (err error) {
 	_, err = c.SeenEndpoint(ctx, p)
 	return
+}
+
+// ObserveTerminal calls the "observe_terminal" endpoint of the "view" service.
+// ObserveTerminal may return the following errors:
+//   - "terminal_unavailable" (type *goa.ServiceError): The participant has no verified local terminal to view.
+//   - error: internal error
+func (c *Client) ObserveTerminal(ctx context.Context, p *ObserveTerminalPayload) (res ObserveTerminalClientStream, err error) {
+	var ires any
+	ires, err = c.ObserveTerminalEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(ObserveTerminalClientStream), nil
 }

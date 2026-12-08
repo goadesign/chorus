@@ -8,6 +8,8 @@
 package server
 
 import (
+	"bytes"
+	"encoding/json"
 	"unicode/utf8"
 
 	view "github.com/goadesign/chorus/gen/view"
@@ -39,6 +41,10 @@ type SeenRequestBody struct {
 	// Position returned in the dashboard view for this conversation.
 	Position *SeenPositionRequestBody `form:"position,omitempty" json:"position,omitempty" xml:"position,omitempty"`
 }
+
+// ObserveTerminalStreamingBody is the type of the "view" service
+// "observe_terminal" endpoint HTTP request body.
+type ObserveTerminalStreamingBody TerminalCreditStreamingBody
 
 // SwarmsResponseBody is the type of the "view" service "swarms" endpoint HTTP
 // response body.
@@ -76,6 +82,12 @@ type PostMessageResponseBody struct {
 	Target string `form:"target" json:"target" xml:"target"`
 	// The published message.
 	Message *MessageResponseBody `form:"message" json:"message" xml:"message"`
+}
+
+// ObserveTerminalResponseBody is the type of the "view" service
+// "observe_terminal" endpoint HTTP response body.
+type ObserveTerminalResponseBody struct {
+	Event EventResponseBody `form:"event" json:"event" xml:"event"`
 }
 
 // PostMessageInvalidTargetResponseBody is the type of the "view" service
@@ -150,6 +162,25 @@ type SeenInvalidPositionResponseBody struct {
 	Fault bool `form:"fault" json:"fault" xml:"fault"`
 }
 
+// ObserveTerminalTerminalUnavailableResponseBody is the type of the "view"
+// service "observe_terminal" endpoint HTTP response body for the
+// "terminal_unavailable" error.
+type ObserveTerminalTerminalUnavailableResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
 // AgentResponseBody is used to define fields on response body types.
 type AgentResponseBody struct {
 	// Participant handle (without '@').
@@ -169,6 +200,8 @@ type AgentResponseBody struct {
 	// Starting or stopping a watch does not end a wait on its own, so the value
 	// can lag until the next swarm change or the end of the wait.
 	WatchingOnThisServer bool `form:"watching_on_this_server" json:"watching_on_this_server" xml:"watching_on_this_server"`
+	// True when the dashboard can open the participant's live local Herdr terminal.
+	TerminalAvailable bool `form:"terminal_available" json:"terminal_available" xml:"terminal_available"`
 	// Messages in the channels the agent is subscribed to, sent after its read
 	// position there, that mention it, mention @all, or reply to one of its
 	// messages. Only retained messages are counted. Always 0 for a person or a
@@ -338,6 +371,14 @@ type SeenPositionResponseBody struct {
 	Anchor string `form:"anchor" json:"anchor" xml:"anchor"`
 }
 
+// TerminalSizeResponseBody is used to define fields on response body types.
+type TerminalSizeResponseBody struct {
+	// Width in character cells.
+	Cols uint32 `form:"cols" json:"cols" xml:"cols"`
+	// Height in character cells.
+	Rows uint32 `form:"rows" json:"rows" xml:"rows"`
+}
+
 // SeenPositionRequestBody is used to define fields on request body types.
 type SeenPositionRequestBody struct {
 	// Exact channel name or incoming inbox address.
@@ -352,6 +393,208 @@ type SeenPositionRequestBody struct {
 	// Exact stored entry ID of the displayed message at through. Return it
 	// unchanged.
 	Anchor *string `form:"anchor,omitempty" json:"anchor,omitempty" xml:"anchor,omitempty"`
+}
+
+// TerminalCreditStreamingBody is used to define fields on request body types.
+type TerminalCreditStreamingBody struct {
+	// Number of terminal output bytes rendered.
+	Bytes *uint32 `form:"bytes,omitempty" json:"bytes,omitempty" xml:"bytes,omitempty"`
+}
+
+// EventResponseBody holds exactly one of its branch values.
+type EventResponseBody struct {
+	kind   EventResponseBodyKind
+	size   *TerminalSizeResponseBody
+	output []byte
+	closed bool
+}
+
+// EventResponseBodyKind records which EventResponseBody branch is selected.
+type EventResponseBodyKind string
+
+const (
+	// EventResponseBodyKindSize identifies the size branch.
+	EventResponseBodyKindSize EventResponseBodyKind = "size"
+	// EventResponseBodyKindOutput identifies the output branch.
+	EventResponseBodyKindOutput EventResponseBodyKind = "output"
+	// EventResponseBodyKindClosed identifies the closed branch.
+	EventResponseBodyKindClosed EventResponseBodyKind = "closed"
+)
+
+// Kind returns the selected branch.
+func (u EventResponseBody) Kind() EventResponseBodyKind {
+	return u.kind
+}
+
+// NewEventResponseBodySize constructs EventResponseBody with the size branch set.
+func NewEventResponseBodySize(v *TerminalSizeResponseBody) EventResponseBody {
+	return EventResponseBody{
+		kind: EventResponseBodyKindSize,
+		size: v,
+	}
+}
+
+// AsSize returns the value when the size branch is selected.
+func (u EventResponseBody) AsSize() (_ *TerminalSizeResponseBody, ok bool) {
+	if u.kind != EventResponseBodyKindSize {
+		return
+	}
+	return u.size, true
+}
+
+// SetSize selects the size branch and stores v.
+func (u *EventResponseBody) SetSize(v *TerminalSizeResponseBody) {
+	*u = EventResponseBody{
+		kind: EventResponseBodyKindSize,
+		size: v,
+	}
+}
+
+// NewEventResponseBodyOutput constructs EventResponseBody with the output branch set.
+func NewEventResponseBodyOutput(v []byte) EventResponseBody {
+	return EventResponseBody{
+		kind:   EventResponseBodyKindOutput,
+		output: v,
+	}
+}
+
+// AsOutput returns the value when the output branch is selected.
+func (u EventResponseBody) AsOutput() (_ []byte, ok bool) {
+	if u.kind != EventResponseBodyKindOutput {
+		return
+	}
+	return u.output, true
+}
+
+// SetOutput selects the output branch and stores v.
+func (u *EventResponseBody) SetOutput(v []byte) {
+	*u = EventResponseBody{
+		kind:   EventResponseBodyKindOutput,
+		output: v,
+	}
+}
+
+// NewEventResponseBodyClosed constructs EventResponseBody with the closed branch set.
+func NewEventResponseBodyClosed(v bool) EventResponseBody {
+	return EventResponseBody{
+		kind:   EventResponseBodyKindClosed,
+		closed: v,
+	}
+}
+
+// AsClosed returns the value when the closed branch is selected.
+func (u EventResponseBody) AsClosed() (_ bool, ok bool) {
+	if u.kind != EventResponseBodyKindClosed {
+		return
+	}
+	return u.closed, true
+}
+
+// SetClosed selects the closed branch and stores v.
+func (u *EventResponseBody) SetClosed(v bool) {
+	*u = EventResponseBody{
+		kind:   EventResponseBodyKindClosed,
+		closed: v,
+	}
+}
+
+// Validate ensures exactly one valid branch is selected.
+func (u EventResponseBody) Validate() error {
+	_, err := u.Value()
+	return err
+}
+
+// Value returns the selected branch value, or the same selection error as Validate.
+// Go templates can read this method directly; an invalid selection stops execution.
+func (u EventResponseBody) Value() (any, error) {
+	switch u.kind {
+	case "":
+		return nil, goa.InvalidEnumValueError("kind", "", []any{
+			string(EventResponseBodyKindSize),
+			string(EventResponseBodyKindOutput),
+			string(EventResponseBodyKindClosed),
+		})
+	case EventResponseBodyKindSize:
+		if u.size == nil {
+			return nil, goa.MissingFieldError("value", "EventResponseBody")
+		}
+		return u.size, nil
+	case EventResponseBodyKindOutput:
+		if u.output == nil {
+			return nil, goa.MissingFieldError("value", "EventResponseBody")
+		}
+		return u.output, nil
+	case EventResponseBodyKindClosed:
+		return u.closed, nil
+	default:
+		return nil, goa.InvalidEnumValueError("kind", u.kind, []any{
+			string(EventResponseBodyKindSize),
+			string(EventResponseBodyKindOutput),
+			string(EventResponseBodyKindClosed),
+		})
+	}
+}
+
+// MarshalJSON marshals the union into the canonical {type,value} JSON shape.
+func (u EventResponseBody) MarshalJSON() ([]byte, error) {
+	value, err := u.Value()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{
+		Type:  string(u.kind),
+		Value: value,
+	})
+}
+
+// UnmarshalJSON unmarshals the union from the canonical {type,value} JSON shape.
+func (u *EventResponseBody) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "EventResponseBody")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(EventResponseBodyKindSize):
+		var v *TerminalSizeResponseBody
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetSize(v)
+	case string(EventResponseBodyKindOutput):
+		var v []byte
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetOutput(v)
+	case string(EventResponseBodyKindClosed):
+		var v bool
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetClosed(v)
+	default:
+		if raw.Type == "" {
+			return goa.MissingFieldError("kind", "EventResponseBody")
+		}
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{
+			string(EventResponseBodyKindSize),
+			string(EventResponseBodyKindOutput),
+			string(EventResponseBodyKindClosed),
+		})
+	}
+	return nil
 }
 
 // NewSwarmsResponseBody builds the HTTP response body from the result of the
@@ -441,6 +684,43 @@ func NewPostMessageResponseBody(res *view.PostMessageResult) *PostMessageRespons
 	return body
 }
 
+// NewObserveTerminalResponseBody builds the HTTP response body from the result
+// of the "observe_terminal" endpoint of the "view" service.
+func NewObserveTerminalResponseBody(res *view.TerminalEvent) *ObserveTerminalResponseBody {
+	body := &ObserveTerminalResponseBody{}
+	if res.Event.Kind() != "" {
+		switch string(res.Event.Kind()) {
+		case "size":
+			actual, _ := res.Event.AsSize()
+			var obj *TerminalSizeResponseBody
+			if actual != nil {
+				obj = marshalViewTerminalSizeToTerminalSizeResponseBody(actual)
+			}
+			u := body.Event
+			u.SetSize((*TerminalSizeResponseBody)(obj))
+			body.Event = u
+		case "output":
+			actual, _ := res.Event.AsOutput()
+			var obj []byte
+			if actual != nil {
+				obj = []byte(actual)
+
+			}
+			u := body.Event
+			u.SetOutput(([]byte)(obj))
+			body.Event = u
+		case "closed":
+			actual, _ := res.Event.AsClosed()
+			obj := bool(actual)
+
+			u := body.Event
+			u.SetClosed((bool)(obj))
+			body.Event = u
+		}
+	}
+	return body
+}
+
 // NewPostMessageInvalidTargetResponseBody builds the HTTP response body from
 // the result of the "post_message" endpoint of the "view" service.
 func NewPostMessageInvalidTargetResponseBody(res *goa.ServiceError) *PostMessageInvalidTargetResponseBody {
@@ -497,6 +777,21 @@ func NewSeenInvalidPositionResponseBody(res *goa.ServiceError) *SeenInvalidPosit
 	return body
 }
 
+// NewObserveTerminalTerminalUnavailableResponseBody builds the HTTP response
+// body from the result of the "observe_terminal" endpoint of the "view"
+// service.
+func NewObserveTerminalTerminalUnavailableResponseBody(res *goa.ServiceError) *ObserveTerminalTerminalUnavailableResponseBody {
+	body := &ObserveTerminalTerminalUnavailableResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
 // NewViewPayload builds a view service view endpoint payload.
 func NewViewPayload(swarm string, wait int, ifNoneMatch *string, viewer *string) *view.ViewPayload {
 	v := &view.ViewPayload{}
@@ -535,6 +830,26 @@ func NewSeenPayload(body *SeenRequestBody, swarm string, viewer string) *view.Se
 	v.Position = unmarshalSeenPositionRequestBodyToViewSeenPosition(body.Position)
 	v.Swarm = swarm
 	v.Viewer = viewer
+
+	return v
+}
+
+// NewObserveTerminalPayload builds a view service observe_terminal endpoint
+// payload.
+func NewObserveTerminalPayload(swarm string, handle string) *view.ObserveTerminalPayload {
+	v := &view.ObserveTerminalPayload{}
+	v.Swarm = swarm
+	v.Handle = handle
+
+	return v
+}
+
+// NewObserveTerminalStreamingBody builds a view service observe_terminal
+// endpoint payload.
+func NewObserveTerminalStreamingBody(body *ObserveTerminalStreamingBody) *view.TerminalCredit {
+	v := &view.TerminalCredit{
+		Bytes: *body.Bytes,
+	}
 
 	return v
 }
@@ -594,6 +909,23 @@ func ValidateSeenRequestBody(body *SeenRequestBody) (err error) {
 	if body.Position != nil {
 		if err2 := validateSeenPositionRequestBody(body.Position, "body.position"); err2 != nil {
 			err = goa.MergeErrors(err, err2)
+		}
+	}
+	return
+}
+
+// ValidateObserveTerminalStreamingBody runs the validations defined on
+// ObserveTerminalStreamingBody
+func ValidateObserveTerminalStreamingBody(body *ObserveTerminalStreamingBody) (err error) {
+	if body.Bytes == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("bytes", "body"))
+	}
+	if body.Bytes != nil {
+		if *body.Bytes < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.bytes", *body.Bytes, 1, true))
+		}
+		if *body.Bytes > 262144 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.bytes", *body.Bytes, 262144, false))
 		}
 	}
 	return
@@ -674,6 +1006,40 @@ func validateSeenPositionRequestBody(body *SeenPositionRequestBody, path string)
 	}
 	if body.Anchor != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern(path+".anchor", *body.Anchor, "^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$"))
+	}
+	return
+}
+
+// ValidateTerminalCreditStreamingBody runs the validations defined on
+// TerminalCredit
+func ValidateTerminalCreditStreamingBody(body *TerminalCreditStreamingBody) (err error) {
+	if body.Bytes == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("bytes", "body"))
+	}
+	if body.Bytes != nil {
+		if *body.Bytes < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.bytes", *body.Bytes, 1, true))
+		}
+		if *body.Bytes > 262144 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.bytes", *body.Bytes, 262144, false))
+		}
+	}
+	return
+}
+
+// validateTerminalCreditStreamingBody checks TerminalCredit and reports errors
+// using the path supplied by its caller
+func validateTerminalCreditStreamingBody(body *TerminalCreditStreamingBody, path string) (err error) {
+	if body.Bytes == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("bytes", path))
+	}
+	if body.Bytes != nil {
+		if *body.Bytes < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError(path+".bytes", *body.Bytes, 1, true))
+		}
+		if *body.Bytes > 262144 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError(path+".bytes", *body.Bytes, 262144, false))
+		}
 	}
 	return
 }

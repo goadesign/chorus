@@ -410,6 +410,10 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle, viewer *string
 	// that expired or left.
 	subsByAgent := sw.channelSubscriptions(snap, now)
 	present, gone := sw.members(snap, now)
+	var terminals map[string]bool
+	if len(present) != 0 && v.svc.terminalObservation != nil && localTerminalRequest(ctx) {
+		terminals = v.observableHandles(ctx, sw.name)
+	}
 	agents := make([]*genview.Agent, 0, len(present))
 	for _, member := range present {
 		channels := slices.Clone(subsByAgent[member.handle])
@@ -422,6 +426,7 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle, viewer *string
 			LastSeenUnix:         member.lastSeen.Unix(),
 			Channels:             channels,
 			WatchingOnThisServer: sw.hasActiveWatch(member.handle),
+			TerminalAvailable:    member.agent && terminals[member.handle],
 		}
 		if role := snap[roleMapKey(member.handle)]; role != "" {
 			a.Role = &role

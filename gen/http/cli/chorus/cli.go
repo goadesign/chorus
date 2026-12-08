@@ -24,7 +24,7 @@ import (
 //	command (subcommand1|subcommand2|...)
 func UsageCommands() []string {
 	return []string{
-		"view (swarms|view|post-message|seen)",
+		"view (swarms|view|post-message|seen|observe-terminal)",
 		"watch (collect|confirm)",
 	}
 }
@@ -63,6 +63,8 @@ func ParseEndpoint(
 	enc func(*http.Request) goahttp.Encoder,
 	dec func(*http.Response) goahttp.Decoder,
 	restore bool,
+	dialer goahttp.Dialer,
+	viewConfigurer *viewc.ConnConfigurer,
 ) (goa.Endpoint, any, error) {
 	var (
 		viewFlags = flag.NewFlagSet("view", flag.ContinueOnError)
@@ -84,6 +86,10 @@ func ParseEndpoint(
 		viewSeenSwarmFlag  = new(cliStringFlag)
 		viewSeenViewerFlag = new(cliStringFlag)
 
+		viewObserveTerminalFlags      = flag.NewFlagSet("observe-terminal", flag.ExitOnError)
+		viewObserveTerminalSwarmFlag  = new(cliStringFlag)
+		viewObserveTerminalHandleFlag = new(cliStringFlag)
+
 		watchFlags = flag.NewFlagSet("watch", flag.ContinueOnError)
 
 		watchCollectFlags    = flag.NewFlagSet("collect", flag.ExitOnError)
@@ -100,6 +106,8 @@ func ParseEndpoint(
 	viewSeenFlags.Var(viewSeenBodyFlag, "body", "")
 	viewSeenFlags.Var(viewSeenSwarmFlag, "swarm", "Swarm containing the conversation.")
 	viewSeenFlags.Var(viewSeenViewerFlag, "viewer", "")
+	viewObserveTerminalFlags.Var(viewObserveTerminalSwarmFlag, "swarm", "Swarm containing the participant.")
+	viewObserveTerminalFlags.Var(viewObserveTerminalHandleFlag, "handle", "Participant handle without '@'.")
 	watchCollectFlags.Var(watchCollectBodyFlag, "body", "")
 	watchConfirmFlags.Var(watchConfirmBodyFlag, "body", "")
 
@@ -108,6 +116,7 @@ func ParseEndpoint(
 	viewViewFlags.Usage = viewViewUsage
 	viewPostMessageFlags.Usage = viewPostMessageUsage
 	viewSeenFlags.Usage = viewSeenUsage
+	viewObserveTerminalFlags.Usage = viewObserveTerminalUsage
 
 	watchFlags.Usage = watchUsage
 	watchCollectFlags.Usage = watchCollectUsage
@@ -161,6 +170,9 @@ func ParseEndpoint(
 			case "seen":
 				epf = viewSeenFlags
 
+			case "observe-terminal":
+				epf = viewObserveTerminalFlags
+
 			}
 
 		case "watch":
@@ -194,7 +206,7 @@ func ParseEndpoint(
 	{
 		switch svcn {
 		case "view":
-			c := viewc.NewClient(scheme, host, doer, enc, dec, restore)
+			c := viewc.NewClient(scheme, host, doer, enc, dec, restore, dialer, viewConfigurer)
 			switch epn {
 			case "swarms":
 				endpoint = c.Swarms()
@@ -207,6 +219,9 @@ func ParseEndpoint(
 			case "seen":
 				endpoint = c.Seen()
 				data, err = viewc.BuildSeenPayload(viewSeenBodyFlag.value, viewSeenSwarmFlag.value, viewSeenViewerFlag.value)
+			case "observe-terminal":
+				endpoint = c.ObserveTerminal()
+				data, err = viewc.BuildObserveTerminalPayload(viewObserveTerminalSwarmFlag.value, viewObserveTerminalHandleFlag.value)
 			}
 		case "watch":
 			c := watchc.NewClient(scheme, host, doer, enc, dec, restore)
@@ -236,6 +251,7 @@ func viewUsage() {
 	fmt.Fprintln(os.Stderr, `    view: Return one swarm's agents, channels, inboxes, and retained messages. A local viewer can request their own unseen addressed message counts. The view omits those counts if the handle is reserved or belongs to an active agent or local service. With If-None-Match and wait, block until the snapshot differs or the wait ends.`)
 	fmt.Fprintln(os.Stderr, `    post-message: Publish as a person or local service and return the saved message. Posting to a channel creates it if needed and subscribes the sender.`)
 	fmt.Fprintln(os.Stderr, `    seen: Save the latest position the local dashboard displayed for the named person and conversation. Repeated or superseded positions succeed without moving the saved position backward.`)
+	fmt.Fprintln(os.Stderr, `    observe-terminal: Open a read-only view of a participant's local Herdr terminal. The browser acknowledges displayed bytes and receives terminal output until it closes the pane or the terminal's binding changes.`)
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Additional help:")
 	fmt.Fprintf(os.Stderr, "    %s view COMMAND --help\n", os.Args[0])
@@ -320,6 +336,26 @@ func viewSeenUsage() {
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")
 	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view seen --body '{\n      \"position\": {\n         \"anchor\": \"1793659200000-0\",\n         \"generation\": \"1\",\n         \"peer\": \"api\",\n         \"source\": \"#review\",\n         \"through\": 14\n      }\n   }' --swarm \"i\" --viewer \"you\"")
+}
+
+func viewObserveTerminalUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] view observe-terminal", os.Args[0])
+	fmt.Fprint(os.Stderr, " -swarm STRING")
+	fmt.Fprint(os.Stderr, " -handle STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Open a read-only view of a participant's local Herdr terminal. The browser acknowledges displayed bytes and receives terminal output until it closes the pane or the terminal's binding changes.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -swarm STRING: Swarm containing the participant.`)
+	fmt.Fprintln(os.Stderr, `    -handle STRING: Participant handle without '@'.`)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view observe-terminal --swarm \"v\" --handle \"EMzQqKL\"")
 }
 
 // watchUsage displays the usage of the watch command and its subcommands.

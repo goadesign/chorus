@@ -675,6 +675,45 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   };
 }
 
+test('participant cards show the terminal action only for available agents and detach when the pane closes', async () => {
+  const agent = { model: 'test-model', channels: ['#ops'], last_seen_unix: 100 };
+  const h = createWorkspaceHarness({ initialView: {
+    swarm: 'passkey-rollout',
+    agents: [
+      { ...agent, handle: 'api', terminal_available: true },
+      { ...agent, handle: 'db', terminal_available: false },
+      { ...agent, handle: 'qa', terminal_available: true },
+    ],
+    channels: [{ name: '#ops', head_seq: 0, positions: [], messages: [] }],
+    inboxes: [],
+  } });
+  const activity = [];
+  h.window.ChorusTerminal = {
+    mount(_root, swarm, handle) {
+      activity.push(`open:${swarm}:${handle}`);
+      return () => activity.push(`close:${handle}`);
+    },
+  };
+  await h.flush();
+  const team = h.byId.get('team-list');
+  const card = h.byId.get('agent-details');
+  const pane = h.byId.get('plan-pane');
+  await team.querySelector('[data-focus-key="team:db"]').click();
+  assert.equal(card.querySelector('[data-focus-key="terminal:db"]'), null);
+  await team.querySelector('[data-focus-key="team:api"]').click();
+  await card.querySelector('[data-focus-key="terminal:api"]').click();
+  assert.equal(card.hidden, true);
+  assert.equal(pane.hidden, false);
+  assert.equal(h.document.activeElement, pane);
+  assert.equal(pane.querySelector('h2').textContent, '@api terminal');
+  await team.querySelector('[data-focus-key="team:qa"]').click();
+  await card.querySelector('[data-focus-key="terminal:qa"]').click();
+  assert.equal(pane.querySelector('h2').textContent, '@qa terminal');
+  await pane.querySelector('[data-focus-key="close-terminal"]').click();
+  assert.equal(pane.hidden, true);
+  assert.deepEqual(activity, ['open:passkey-rollout:api', 'close:api', 'open:passkey-rollout:qa', 'close:qa']);
+});
+
 test('attention-first landing picks #passkeys with human blocker, folds goal into #active-subtitle, and renders compact SVG discussion map', async () => {
   const initialView = {
     swarm: 'passkey-rollout',

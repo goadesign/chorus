@@ -18,11 +18,12 @@ import (
 
 // Server lists the view service endpoint HTTP handlers.
 type Server struct {
-	Mounts      []*MountPoint
-	Swarms      http.Handler
-	View        http.Handler
-	PostMessage http.Handler
-	Seen        http.Handler
+	Mounts          []*MountPoint
+	Swarms          http.Handler
+	View            http.Handler
+	PostMessage     http.Handler
+	Seen            http.Handler
+	ObserveTerminal http.Handler
 }
 
 // MountPoint holds information about the mounted endpoints.
@@ -49,18 +50,25 @@ func New(
 	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
 	errhandler func(context.Context, http.ResponseWriter, error),
 	formatter func(ctx context.Context, err error) goahttp.Statuser,
+	upgrader goahttp.Upgrader,
+	configurer *ConnConfigurer,
 ) *Server {
+	if configurer == nil {
+		configurer = &ConnConfigurer{}
+	}
 	return &Server{
 		Mounts: []*MountPoint{
 			{"Swarms", "GET", "/swarms"},
 			{"View", "GET", "/swarms/{swarm}/view"},
 			{"PostMessage", "POST", "/swarms/{swarm}/messages"},
 			{"Seen", "POST", "/swarms/{swarm}/seen"},
+			{"ObserveTerminal", "GET", "/swarms/{swarm}/agents/{handle}/terminal"},
 		},
-		Swarms:      NewSwarmsHandler(e.Swarms, mux, decoder, encoder, errhandler, formatter),
-		View:        NewViewHandler(e.View, mux, decoder, encoder, errhandler, formatter),
-		PostMessage: NewPostMessageHandler(e.PostMessage, mux, decoder, encoder, errhandler, formatter),
-		Seen:        NewSeenHandler(e.Seen, mux, decoder, encoder, errhandler, formatter),
+		Swarms:          NewSwarmsHandler(e.Swarms, mux, decoder, encoder, errhandler, formatter),
+		View:            NewViewHandler(e.View, mux, decoder, encoder, errhandler, formatter),
+		PostMessage:     NewPostMessageHandler(e.PostMessage, mux, decoder, encoder, errhandler, formatter),
+		Seen:            NewSeenHandler(e.Seen, mux, decoder, encoder, errhandler, formatter),
+		ObserveTerminal: NewObserveTerminalHandler(e.ObserveTerminal, mux, decoder, encoder, errhandler, formatter, upgrader, configurer.ObserveTerminalFn),
 	}
 }
 
@@ -73,6 +81,7 @@ func (s *Server) Use(m func(http.Handler) http.Handler) {
 	s.View = m(s.View)
 	s.PostMessage = m(s.PostMessage)
 	s.Seen = m(s.Seen)
+	s.ObserveTerminal = m(s.ObserveTerminal)
 }
 
 // MethodNames returns the methods served.
@@ -84,6 +93,7 @@ func Mount(mux goahttp.Muxer, h *Server) {
 	MountViewHandler(mux, h.View)
 	MountPostMessageHandler(mux, h.PostMessage)
 	MountSeenHandler(mux, h.Seen)
+	MountObserveTerminalHandler(mux, h.ObserveTerminal)
 }
 
 // Mount configures the mux to serve the view endpoints.
@@ -292,6 +302,80 @@ func NewSeenHandler(
 			if errhandler != nil {
 				errhandler(ctx, w, err)
 			}
+		}
+	})
+}
+
+// MountObserveTerminalHandler configures the mux to serve the "view" service
+// "observe_terminal" endpoint.
+func MountObserveTerminalHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("GET", "/swarms/{swarm}/agents/{handle}/terminal", f)
+}
+
+// NewObserveTerminalHandler creates a HTTP handler which loads the HTTP
+// request and calls the "view" service "observe_terminal" endpoint.
+func NewObserveTerminalHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+	upgrader goahttp.Upgrader,
+	configurer goahttp.ConnConfigureFunc,
+) http.Handler {
+	var (
+		decodeRequest = DecodeObserveTerminalRequest(mux, decoder)
+		encodeError   = EncodeObserveTerminalError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "observe_terminal")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "view")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		v := &view.ObserveTerminalEndpointInput{
+			Stream: &ObserveTerminalServerStream{
+				upgrader:   upgrader,
+				configurer: configurer,
+				cancel:     cancel,
+				w:          w,
+				r:          r,
+			},
+			Payload: payload,
+		}
+		_, err = endpoint(ctx, v)
+		if err != nil {
+			var stream *ObserveTerminalServerStream
+			if wrapper, ok := v.Stream.(interface{ Unwrap() any }); ok {
+				stream = wrapper.Unwrap().(*ObserveTerminalServerStream)
+			} else {
+				stream = v.Stream.(*ObserveTerminalServerStream)
+			}
+			if stream != nil && stream.conn != nil {
+				// Response writer has been hijacked, do not encode the error
+				if errhandler != nil {
+					errhandler(ctx, w, err)
+				}
+				return
+			}
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
 		}
 	})
 }

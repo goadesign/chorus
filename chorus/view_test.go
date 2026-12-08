@@ -28,12 +28,13 @@ type (
 		Swarm string `json:"swarm"`
 		// Agents lists present participants sorted by handle.
 		Agents []struct {
-			Handle   string   `json:"handle"`
-			Role     *string  `json:"role"`
-			Model    *string  `json:"model"`
-			Channels []string `json:"channels"`
-			Watching bool     `json:"watching_on_this_server"`
-			LastSeen int64    `json:"last_seen_unix"`
+			Handle            string   `json:"handle"`
+			Role              *string  `json:"role"`
+			Model             *string  `json:"model"`
+			Channels          []string `json:"channels"`
+			Watching          bool     `json:"watching_on_this_server"`
+			TerminalAvailable bool     `json:"terminal_available"`
+			LastSeen          int64    `json:"last_seen_unix"`
 			// UnreadMentions counts the channel messages addressed to the
 			// agent that it has not read; OldestUnreadMentionMs is when the
 			// oldest was sent, and nil when there is none.
@@ -760,6 +761,7 @@ func TestDashboardPageServed(t *testing.T) {
 		{name: "page", path: "/", wantStatus: http.StatusOK, wantType: "text/html; charset=utf-8", wantContent: "<html"},
 		{name: "app script", path: "/ui/app.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusUI"},
 		{name: "stream script", path: "/ui/stream.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusStream"},
+		{name: "terminal script", path: "/ui/terminal.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusTerminal"},
 		{name: "mention script", path: "/ui/mention.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusMention"},
 		{name: "update script", path: "/ui/update.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusUpdate"},
 		{name: "removed timeline script", path: "/ui/timeline.js", wantStatus: http.StatusNotFound},
@@ -788,6 +790,13 @@ func TestDashboardPageServed(t *testing.T) {
 			assert.Contains(t, csp, "frame-ancestors 'none'")
 			assert.NotContains(t, csp, "unsafe-inline")
 			assert.Contains(t, string(body), tt.wantContent)
+			if tt.path == "/" {
+				match := regexp.MustCompile(`<meta name="chorus-terminal-style-nonce" content="([A-Z2-7]+)">`).FindSubmatch(body)
+				require.Len(t, match, 2)
+				assert.Contains(t, csp, "style-src 'self' 'nonce-"+string(match[1])+"'")
+			} else {
+				assert.NotContains(t, csp, "nonce-")
+			}
 		})
 	}
 }

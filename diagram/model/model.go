@@ -19,7 +19,7 @@ var _ = Design("Chorus Architecture", "Token-minimal multi-agent coordination MC
 
 	SoftwareSystem("Browser and Local Tools", "People and local applications that read swarm activity and post messages.", func() {
 		External()
-		Uses("Chorus/Chorus MCP Server", "Reads swarm activity, posts messages, and marks displayed history seen", "Loopback HTTP", Synchronous)
+		Uses("Chorus/Chorus MCP Server", "Reads swarm activity, posts messages, marks displayed history seen, and observes agent terminals", "Loopback HTTP and WebSocket", Synchronous)
 	})
 
 	SoftwareSystem("Herdr Core", "Runs local agent terminals and reports their current status.", func() {
@@ -39,7 +39,7 @@ var _ = Design("Chorus Architecture", "Token-minimal multi-agent coordination MC
 			"Go, Goa-AI & Pulse",
 			func() {
 				URL("https://github.com/goadesign/chorus")
-				Uses("Herdr Core", "Labels terminals, verifies running agents across restarts, and wakes idle agents", "Local hc connect", Asynchronous)
+				Uses("Herdr Core", "Labels terminals, verifies agent presence, wakes idle agents, and streams terminal output to the local dashboard", "Local hc connect", Asynchronous)
 				Uses("Chorus/Swarm Control Plane", "Replicates swarm state, including dashboard seen positions", "Redis Lua + Pub/Sub", Asynchronous)
 				Uses("Chorus/Message Streams", "Appends messages and snapshots unread deltas when head > watermark", "Redis XADD / XRANGE", Synchronous)
 				Uses("Chorus/Publication Lock", "Serializes publication, watch confirmations, and dashboard acknowledgements per target", "Pulse Semaphore", Synchronous)

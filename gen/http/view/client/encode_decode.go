@@ -516,6 +516,112 @@ func DecodeSeenResponse(decoder func(*http.Response) goahttp.Decoder, restoreBod
 	}
 }
 
+// BuildObserveTerminalRequest instantiates a HTTP request object with method
+// and path set to call the "view" service "observe_terminal" endpoint
+func (c *Client) BuildObserveTerminalRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		swarm  string
+		handle string
+	)
+	{
+		p, ok := v.(*view.ObserveTerminalPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("view", "observe_terminal", "*view.ObserveTerminalPayload", v)
+		}
+		swarm = p.Swarm
+		handle = p.Handle
+	}
+	scheme := c.scheme
+	switch c.scheme {
+	case "http":
+		scheme = "ws"
+	case "https":
+		scheme = "wss"
+	}
+
+	rawPath := fmt.Sprintf("/swarms/%v/agents/%v/terminal", url.PathEscape(fmt.Sprint(swarm)), url.PathEscape(fmt.Sprint(handle)))
+	u := &url.URL{Scheme: scheme, Host: c.host, Path: ObserveTerminalViewPath(swarm, handle), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("GET", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("view", "observe_terminal", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// DecodeObserveTerminalResponse returns a decoder for responses returned by
+// the view observe_terminal endpoint. restoreBody controls whether the
+// response body should be restored after having been read.
+// DecodeObserveTerminalResponse may return the following errors:
+//   - "terminal_unavailable" (type *goa.ServiceError): http.StatusNotFound
+//   - error: internal error
+func DecodeObserveTerminalResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("view", "observe_terminal", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("view", "observe_terminal", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body ObserveTerminalResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "observe_terminal", err)
+			}
+			err = ValidateObserveTerminalResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "observe_terminal", err)
+			}
+			res := NewObserveTerminalTerminalEventOK(&body)
+			return res, nil
+		case http.StatusNotFound:
+			var (
+				body ObserveTerminalTerminalUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "observe_terminal", err)
+			}
+			err = ValidateObserveTerminalTerminalUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "observe_terminal", err)
+			}
+			return nil, NewObserveTerminalTerminalUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "observe_terminal", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("view", "observe_terminal", resp.StatusCode, string(body))
+		}
+	}
+}
+
 // unmarshalAgentResponseBodyToViewAgent builds a value of type *view.Agent
 // from a value of type *AgentResponseBody.
 func unmarshalAgentResponseBodyToViewAgent(v *AgentResponseBody) *view.Agent {
@@ -525,6 +631,7 @@ func unmarshalAgentResponseBodyToViewAgent(v *AgentResponseBody) *view.Agent {
 		Model:                 v.Model,
 		LastSeenUnix:          *v.LastSeenUnix,
 		WatchingOnThisServer:  *v.WatchingOnThisServer,
+		TerminalAvailable:     *v.TerminalAvailable,
 		UnreadMentions:        *v.UnreadMentions,
 		OldestUnreadMentionMs: v.OldestUnreadMentionMs,
 	}
@@ -720,6 +827,17 @@ func marshalSeenPositionRequestBodyToViewSeenPosition(v *SeenPositionRequestBody
 		Generation: v.Generation,
 		Through:    v.Through,
 		Anchor:     v.Anchor,
+	}
+
+	return res
+}
+
+// unmarshalTerminalSizeResponseBodyToViewTerminalSize builds a value of type
+// *view.TerminalSize from a value of type *TerminalSizeResponseBody.
+func unmarshalTerminalSizeResponseBodyToViewTerminalSize(v *TerminalSizeResponseBody) *view.TerminalSize {
+	res := &view.TerminalSize{
+		Cols: *v.Cols,
+		Rows: *v.Rows,
 	}
 
 	return res

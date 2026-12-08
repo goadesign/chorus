@@ -29,6 +29,47 @@ paths:
                             - swarms
             schemes:
                 - http
+    /swarms/{swarm}/agents/{handle}/terminal:
+        get:
+            tags:
+                - view
+            summary: observe_terminal view
+            description: Open a read-only view of a participant's local Herdr terminal. The browser acknowledges displayed bytes and receives terminal output until it closes the pane or the terminal's binding changes.
+            operationId: view#observe_terminal
+            parameters:
+                - name: swarm
+                  in: path
+                  description: Swarm containing the participant.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                - name: handle
+                  in: path
+                  description: Participant handle without '@'.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+            responses:
+                "101":
+                    description: Switching Protocols response.
+                    schema:
+                        $ref: '#/definitions/TerminalEvent'
+                        required:
+                            - event
+                "404":
+                    description: 'terminal_unavailable: The participant has no verified local terminal to view.'
+                    schema:
+                        $ref: '#/definitions/ViewObserveTerminalTerminalUnavailableResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: terminal_unavailable
+                            temporary: false
+                            timeout: false
+            schemes:
+                - ws
     /swarms/{swarm}/messages:
         post:
             tags:
@@ -335,6 +376,10 @@ definitions:
                 type: string
                 description: Role the participant advertised. Absent when none was given.
                 example: API Engineer
+            terminal_available:
+                type: boolean
+                description: True when the dashboard can open the participant's live local Herdr terminal.
+                example: false
             unread_mentions:
                 type: integer
                 description: Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service.
@@ -354,6 +399,7 @@ definitions:
             model: Claude Opus 5.5
             oldest_unread_mention_ms: 1793467612345
             role: API Engineer
+            terminal_available: false
             unread_mentions: 3
             watching_on_this_server: true
         required:
@@ -361,6 +407,7 @@ definitions:
             - last_seen_unix
             - channels
             - watching_on_this_server
+            - terminal_available
             - unread_mentions
     Channel:
         title: Channel
@@ -965,6 +1012,7 @@ definitions:
                       model: Claude Opus 5.5
                       oldest_unread_mention_ms: 1793467612345
                       role: API Engineer
+                      terminal_available: false
                       unread_mentions: 3
                       watching_on_this_server: true
                     - channels:
@@ -974,6 +1022,7 @@ definitions:
                       model: Claude Opus 5.5
                       oldest_unread_mention_ms: 1793467612345
                       role: API Engineer
+                      terminal_available: false
                       unread_mentions: 3
                       watching_on_this_server: true
                     - channels:
@@ -983,6 +1032,7 @@ definitions:
                       model: Claude Opus 5.5
                       oldest_unread_mention_ms: 1793467612345
                       role: API Engineer
+                      terminal_available: false
                       unread_mentions: 3
                       watching_on_this_server: true
             attention:
@@ -1309,6 +1359,7 @@ definitions:
                   model: Claude Opus 5.5
                   oldest_unread_mention_ms: 1793467612345
                   role: API Engineer
+                  terminal_available: false
                   unread_mentions: 3
                   watching_on_this_server: true
                 - channels:
@@ -1318,6 +1369,7 @@ definitions:
                   model: Claude Opus 5.5
                   oldest_unread_mention_ms: 1793467612345
                   role: API Engineer
+                  terminal_available: false
                   unread_mentions: 3
                   watching_on_this_server: true
                 - channels:
@@ -1327,6 +1379,7 @@ definitions:
                   model: Claude Opus 5.5
                   oldest_unread_mention_ms: 1793467612345
                   role: API Engineer
+                  terminal_available: false
                   unread_mentions: 3
                   watching_on_this_server: true
             attention:
@@ -1656,6 +1709,125 @@ definitions:
             - departed
             - channels
             - inboxes
+    TerminalEvent:
+        title: TerminalEvent
+        type: object
+        properties:
+            event:
+                type: object
+                example:
+                    kind: size
+                    value:
+                        cols: 3751443762
+                        rows: 2199033738
+                anyOf:
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - size
+                        value:
+                            $ref: '#/definitions/TerminalSize'
+                      required:
+                        - kind
+                        - value
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - output
+                        value:
+                            type: string
+                            format: byte
+                      required:
+                        - kind
+                        - value
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - closed
+                        value:
+                            type: boolean
+                      required:
+                        - kind
+                        - value
+        example:
+            event:
+                kind: size
+                value:
+                    cols: 3751443762
+                    rows: 2199033738
+        required:
+            - event
+    TerminalSize:
+        title: TerminalSize
+        type: object
+        properties:
+            cols:
+                type: integer
+                description: Width in character cells.
+                example: 3751443762
+                format: int32
+                minimum: 1
+            rows:
+                type: integer
+                description: Height in character cells.
+                example: 2199033738
+                format: int32
+                minimum: 1
+        example:
+            cols: 3751443762
+            rows: 2199033738
+        required:
+            - cols
+            - rows
+    ViewObserveTerminalTerminalUnavailableResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
     ViewPostMessageHandleInUseResponseBody:
         title: 'Mediatype identifier: application/vnd.goa.error; view=default'
         type: object

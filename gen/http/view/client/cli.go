@@ -200,3 +200,36 @@ func BuildSeenPayload(viewSeenBody *string, viewSeenSwarm *string, viewSeenViewe
 
 	return v, nil
 }
+
+// BuildObserveTerminalPayload builds the payload for the view observe_terminal
+// endpoint from CLI flags.
+func BuildObserveTerminalPayload(viewObserveTerminalSwarm *string, viewObserveTerminalHandle *string) (*view.ObserveTerminalPayload, error) {
+	var err error
+	var swarm string
+	{
+		if viewObserveTerminalSwarm == nil {
+			return nil, fmt.Errorf("missing required flag --swarm")
+		}
+		swarm = *viewObserveTerminalSwarm
+		err = goa.MergeErrors(err, goa.ValidatePattern("swarm", swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var handle string
+	{
+		if viewObserveTerminalHandle == nil {
+			return nil, fmt.Errorf("missing required flag --handle")
+		}
+		handle = *viewObserveTerminalHandle
+		err = goa.MergeErrors(err, goa.ValidatePattern("handle", handle, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	v := &view.ObserveTerminalPayload{}
+	v.Swarm = swarm
+	v.Handle = handle
+
+	return v, nil
+}
