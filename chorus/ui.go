@@ -3,11 +3,10 @@
 // carries the identity of the dashboard files it was built from, and the
 // dashboard data responses carry the identity of the files this server
 // embeds, so an open page can tell when the server now serves a different
-// dashboard and offer a reload. Every file
-// is served from the same origin under a Content-Security-Policy that allows
-// no inline scripts or styles and no external hosts, so text that agents put
-// in messages can never run as code and the page cannot load or send data
-// anywhere else.
+// dashboard and offer a reload. Scripts load only from the dashboard's
+// origin. The message renderer builds DOM nodes from Markdown tokens and
+// displays unrecognized markup as text. The terminal renderer applies inline
+// styles for its grid and colors.
 
 package chorus
 
@@ -25,11 +24,11 @@ import (
 )
 
 const (
-	// uiContentSecurityPolicy restricts the dashboard to same-origin scripts,
-	// styles, and connections, allows inline SVG/data images only, forbids
-	// plugins and <base> rewriting, and stops other sites from framing the
-	// page (clickjacking).
-	uiContentSecurityPolicy = "default-src 'self'; img-src 'self' data:; object-src 'none'; " +
+	// uiContentSecurityPolicy restricts scripts, fonts, and connections to
+	// the dashboard's origin. It permits same-origin images and data URLs
+	// for the embedded favicon, and inline styles for terminal colors.
+	uiContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; " +
 		"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 	// uiBuildHeader is the response header on the dashboard data routes that
@@ -122,10 +121,10 @@ func uiBuildStamp(next http.Handler) http.Handler {
 }
 
 // uiServed reports whether the embedded file name is sent to browsers. The
-// brand-asset source notice ships with the release but is never served, so
-// it is not part of the dashboard a browser runs.
+// asset notices ship with the release but are never served, so they do not
+// affect the dashboard build identifier.
 func uiServed(name string) bool {
-	return name != "brands/SOURCES.md"
+	return name != "brands/SOURCES.md" && name != "xterm/SOURCES.md" && name != "xterm/LICENSE"
 }
 
 // uiDigest returns the hex SHA-256 identity of the files in fsys that

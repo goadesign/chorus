@@ -329,6 +329,60 @@ func EncodeSeenError(encoder func(context.Context, http.ResponseWriter) goahttp.
 	}
 }
 
+// DecodeObserveTerminalRequest returns a decoder for requests sent to the view
+// observe_terminal endpoint.
+func DecodeObserveTerminalRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*view.ObserveTerminalPayload, error) {
+	return func(r *http.Request) (*view.ObserveTerminalPayload, error) {
+		var payload *view.ObserveTerminalPayload
+		var (
+			swarm  string
+			handle string
+			err    error
+
+			params = mux.Vars(r)
+		)
+		swarm = params["swarm"]
+		err = goa.MergeErrors(err, goa.ValidatePattern("swarm", swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
+		handle = params["handle"]
+		err = goa.MergeErrors(err, goa.ValidatePattern("handle", handle, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return payload, err
+		}
+		payload = NewObserveTerminalPayload(swarm, handle)
+
+		return payload, nil
+	}
+}
+
+// EncodeObserveTerminalError returns an encoder for errors returned by the
+// observe_terminal view endpoint.
+func EncodeObserveTerminalError(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder, formatter func(ctx context.Context, err error) goahttp.Statuser) func(context.Context, http.ResponseWriter, error) error {
+	encodeError := goahttp.ErrorEncoder(encoder, formatter)
+	return func(ctx context.Context, w http.ResponseWriter, v error) error {
+		var en goa.GoaErrorNamer
+		if !errors.As(v, &en) {
+			return encodeError(ctx, w, v)
+		}
+		switch en.GoaErrorName() {
+		case "terminal_unavailable":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewObserveTerminalTerminalUnavailableResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusNotFound)
+			return enc.Encode(body)
+		default:
+			return encodeError(ctx, w, v)
+		}
+	}
+}
+
 // marshalViewAgentToAgentResponseBody builds a value of type
 // *AgentResponseBody from a value of type *view.Agent.
 func marshalViewAgentToAgentResponseBody(v *view.Agent) *AgentResponseBody {
@@ -338,6 +392,7 @@ func marshalViewAgentToAgentResponseBody(v *view.Agent) *AgentResponseBody {
 		Model:                 v.Model,
 		LastSeenUnix:          v.LastSeenUnix,
 		WatchingOnThisServer:  v.WatchingOnThisServer,
+		TerminalAvailable:     v.TerminalAvailable,
 		UnreadMentions:        v.UnreadMentions,
 		OldestUnreadMentionMs: v.OldestUnreadMentionMs,
 	}
@@ -541,6 +596,17 @@ func unmarshalSeenPositionRequestBodyToViewSeenPosition(v *SeenPositionRequestBo
 		Generation: *v.Generation,
 		Through:    *v.Through,
 		Anchor:     *v.Anchor,
+	}
+
+	return res
+}
+
+// marshalViewTerminalSizeToTerminalSizeResponseBody builds a value of type
+// *TerminalSizeResponseBody from a value of type *view.TerminalSize.
+func marshalViewTerminalSizeToTerminalSizeResponseBody(v *view.TerminalSize) *TerminalSizeResponseBody {
+	res := &TerminalSizeResponseBody{
+		Cols: v.Cols,
+		Rows: v.Rows,
 	}
 
 	return res

@@ -28,12 +28,13 @@ type (
 		Swarm string `json:"swarm"`
 		// Agents lists present participants sorted by handle.
 		Agents []struct {
-			Handle   string   `json:"handle"`
-			Role     *string  `json:"role"`
-			Model    *string  `json:"model"`
-			Channels []string `json:"channels"`
-			Watching bool     `json:"watching_on_this_server"`
-			LastSeen int64    `json:"last_seen_unix"`
+			Handle            string   `json:"handle"`
+			Role              *string  `json:"role"`
+			Model             *string  `json:"model"`
+			Channels          []string `json:"channels"`
+			Watching          bool     `json:"watching_on_this_server"`
+			TerminalAvailable bool     `json:"terminal_available"`
+			LastSeen          int64    `json:"last_seen_unix"`
 			// UnreadMentions counts the channel messages addressed to the
 			// agent that it has not read; OldestUnreadMentionMs is when the
 			// oldest was sent, and nil when there is none.
@@ -743,9 +744,8 @@ func TestDashboardCarriesUIBuild(t *testing.T) {
 }
 
 // TestDashboardPageServed verifies that GET / serves the dashboard page and
-// GET /ui/<file> its scripts, each with a Content-Security-Policy that allows
-// only same-origin code, forbids other sites from framing the page, and
-// allows no inline scripts, and that other paths are not answered with files.
+// GET /ui/<file> its scripts. The Content-Security-Policy lets the terminal
+// apply inline colors while restricting code and connections to this origin.
 func TestDashboardPageServed(t *testing.T) {
 	cluster := newTestCluster(t, 1, nil)
 	base := cluster.replicas[0].httpServer.URL
@@ -760,6 +760,7 @@ func TestDashboardPageServed(t *testing.T) {
 		{name: "page", path: "/", wantStatus: http.StatusOK, wantType: "text/html; charset=utf-8", wantContent: "<html"},
 		{name: "app script", path: "/ui/app.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusUI"},
 		{name: "stream script", path: "/ui/stream.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusStream"},
+		{name: "terminal script", path: "/ui/terminal.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusTerminal"},
 		{name: "mention script", path: "/ui/mention.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusMention"},
 		{name: "update script", path: "/ui/update.js", wantStatus: http.StatusOK, wantType: "text/javascript; charset=utf-8", wantContent: "ChorusUpdate"},
 		{name: "removed timeline script", path: "/ui/timeline.js", wantStatus: http.StatusNotFound},
@@ -783,10 +784,15 @@ func TestDashboardPageServed(t *testing.T) {
 			assert.Equal(t, tt.wantType, resp.Header.Get("Content-Type"))
 			assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
 			assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
-			csp := resp.Header.Get("Content-Security-Policy")
-			assert.Contains(t, csp, "default-src 'self'")
-			assert.Contains(t, csp, "frame-ancestors 'none'")
-			assert.NotContains(t, csp, "unsafe-inline")
+			policy := resp.Header.Get("Content-Security-Policy")
+			directives := strings.Split(policy, "; ")
+			for _, directive := range []string{
+				"default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
+				"img-src 'self' data:", "font-src 'self'", "connect-src 'self'", "frame-ancestors 'none'",
+			} {
+				assert.Contains(t, directives, directive)
+			}
+			assert.Equal(t, 1, strings.Count(policy, "'unsafe-inline'"))
 			assert.Contains(t, string(body), tt.wantContent)
 		})
 	}

@@ -15,19 +15,31 @@ import (
 
 // Endpoints wraps the "view" service endpoints.
 type Endpoints struct {
-	Swarms      goa.Endpoint
-	View        goa.Endpoint
-	PostMessage goa.Endpoint
-	Seen        goa.Endpoint
+	Swarms          goa.Endpoint
+	View            goa.Endpoint
+	PostMessage     goa.Endpoint
+	Seen            goa.Endpoint
+	ObserveTerminal goa.Endpoint
+}
+
+// ObserveTerminalEndpointInput holds both the payload and the server stream of
+// the "observe_terminal" method.
+type ObserveTerminalEndpointInput struct {
+	// Payload is the method payload.
+	Payload *ObserveTerminalPayload
+	// Stream is the server stream used by the "observe_terminal" method to send
+	// data.
+	Stream ObserveTerminalServerStream
 }
 
 // NewEndpoints wraps the methods of the "view" service with endpoints.
 func NewEndpoints(s Service) *Endpoints {
 	return &Endpoints{
-		Swarms:      NewSwarmsEndpoint(s),
-		View:        NewViewEndpoint(s),
-		PostMessage: NewPostMessageEndpoint(s),
-		Seen:        NewSeenEndpoint(s),
+		Swarms:          NewSwarmsEndpoint(s),
+		View:            NewViewEndpoint(s),
+		PostMessage:     NewPostMessageEndpoint(s),
+		Seen:            NewSeenEndpoint(s),
+		ObserveTerminal: NewObserveTerminalEndpoint(s),
 	}
 }
 
@@ -37,6 +49,7 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.View = m(e.View)
 	e.PostMessage = m(e.PostMessage)
 	e.Seen = m(e.Seen)
+	e.ObserveTerminal = m(e.ObserveTerminal)
 }
 
 // NewSwarmsEndpoint returns an endpoint function that calls the method
@@ -71,5 +84,14 @@ func NewSeenEndpoint(s Service) goa.Endpoint {
 	return func(ctx context.Context, req any) (any, error) {
 		p := req.(*SeenPayload)
 		return nil, s.Seen(ctx, p)
+	}
+}
+
+// NewObserveTerminalEndpoint returns an endpoint function that calls the
+// method "observe_terminal" of service "view".
+func NewObserveTerminalEndpoint(s Service) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		ep := req.(*ObserveTerminalEndpointInput)
+		return nil, s.ObserveTerminal(ctx, ep.Payload, ep.Stream)
 	}
 }

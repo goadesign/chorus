@@ -208,13 +208,16 @@ func runServe(args []string, releases releaseSource, exe string) (*restartTarget
 	}
 
 	hc, bindings := localHCDriver()
-	svc, err := chorus.New(
-		rdb,
+	serviceOptions := []chorus.Option{
 		chorus.WithSwarmTTL(cfg.swarmTTL),
 		chorus.WithStreamMaxLen(cfg.streamMaxLen),
 		chorus.WithOnlineWindow(cfg.onlineWindow),
 		chorus.WithTerminalBindings(bindings),
-	)
+	}
+	if bindings != nil && chorus.IsLoopbackHost(cfg.addr) {
+		serviceOptions = append(serviceOptions, chorus.WithTerminalObservation(hc.observeConnection))
+	}
+	svc, err := chorus.New(rdb, serviceOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("create chorus service: %w", err)
 	}

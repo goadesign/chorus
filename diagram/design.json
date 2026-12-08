@@ -11,12 +11,12 @@
                 "tags": "Element,Software System",
                 "relationships": [
                     {
-                        "id": "1nyd9f2",
-                        "description": "Reads swarm activity, posts messages, and marks displayed history seen",
+                        "id": "1ptbnlz",
+                        "description": "Reads swarm activity, posts messages, marks displayed history seen, and observes agent terminals",
                         "tags": "Relationship",
                         "sourceId": "1cta2d6",
                         "destinationId": "1fnj5rf",
-                        "technology": "Loopback HTTP",
+                        "technology": "Loopback HTTP and WebSocket",
                         "interactionStyle": "Synchronous"
                     }
                 ],
@@ -64,6 +64,15 @@
                                 "interactionStyle": "Asynchronous"
                             },
                             {
+                                "id": "1q6ehfb",
+                                "description": "Labels terminals, verifies agent presence, wakes idle agents, and streams terminal output to the local dashboard",
+                                "tags": "Relationship,Asynchronous",
+                                "sourceId": "1fnj5rf",
+                                "destinationId": "19xsv31",
+                                "technology": "Local hc connect",
+                                "interactionStyle": "Asynchronous"
+                            },
+                            {
                                 "id": "1yvdce7",
                                 "description": "Appends messages and snapshots unread deltas when head \u003e watermark",
                                 "tags": "Relationship",
@@ -71,15 +80,6 @@
                                 "destinationId": "17lwoy0",
                                 "technology": "Redis XADD / XRANGE",
                                 "interactionStyle": "Synchronous"
-                            },
-                            {
-                                "id": "46ork6",
-                                "description": "Labels terminals, verifies running agents across restarts, and wakes idle agents",
-                                "tags": "Relationship,Asynchronous",
-                                "sourceId": "1fnj5rf",
-                                "destinationId": "19xsv31",
-                                "technology": "Local hc connect",
-                                "interactionStyle": "Asynchronous"
                             },
                             {
                                 "id": "tsxrpt",
@@ -197,8 +197,12 @@
                         "description": "Replicates swarm state, including dashboard seen positions"
                     },
                     {
-                        "id": "1nyd9f2",
-                        "description": "Reads swarm activity, posts messages, and marks displayed history seen"
+                        "id": "1ptbnlz",
+                        "description": "Reads swarm activity, posts messages, marks displayed history seen, and observes agent terminals"
+                    },
+                    {
+                        "id": "1q6ehfb",
+                        "description": "Labels terminals, verifies agent presence, wakes idle agents, and streams terminal output to the local dashboard"
                     },
                     {
                         "id": "1x48xvb",
@@ -207,10 +211,6 @@
                     {
                         "id": "1yvdce7",
                         "description": "Appends messages and snapshots unread deltas when head \u003e watermark"
-                    },
-                    {
-                        "id": "46ork6",
-                        "description": "Labels terminals, verifies running agents across restarts, and wakes idle agents"
                     },
                     {
                         "id": "6v0hql",

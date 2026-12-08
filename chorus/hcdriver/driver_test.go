@@ -145,13 +145,13 @@ func TestTerminalUpdatesRemoveBindings(t *testing.T) {
 			bindings := NewBindings(terminals, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
 			bus := &testBus{touches: make(chan string, 1)}
 			d := &driver{bus: bus, bindings: bindings, wakes: map[string]delivery{term.Address: {owner: terminalIdentity(term)}}}
-			tracked := map[string]Terminal{term.Address: term}
+			tracked := &terminalInventory{terminals: map[string]Terminal{term.Address: term}}
 
 			term.State, term.PID = tc.state, nil
 			terminals[term.Address] = term
 			d.applyUpdate(t.Context(), tracked, Update{Terminals: []Terminal{term}})
 			assert.Empty(t, terminals[term.Address].Labels)
-			assert.Empty(t, tracked)
+			assert.Empty(t, tracked.terminals)
 			assert.Empty(t, d.wakes)
 			assert.Empty(t, bus.touches)
 		})
@@ -177,7 +177,7 @@ func TestDriverIgnoresStaleProcessIdentity(t *testing.T) {
 			bindings := NewBindings(terminals, "zsh", func(int) bool { return true }, func(int) string { return "current-start" })
 			bus := &testBus{touches: make(chan string, 1)}
 			d := &driver{bus: bus, bindings: bindings, wakes: make(map[string]delivery)}
-			tracked := make(map[string]Terminal)
+			tracked := &terminalInventory{}
 			d.applyUpdate(t.Context(), tracked, Update{Snapshot: true, Terminals: []Terminal{term}})
 			labels := terminals.bindingTerminals[term.Address].Labels
 			assert.Zero(t, terminals.gets, "mismatched proof does not trigger a Herdr lookup")
@@ -186,7 +186,7 @@ func TestDriverIgnoresStaleProcessIdentity(t *testing.T) {
 				assert.Len(t, bus.touches, 1, "a stale proof must not stop ordinary heartbeats")
 			} else {
 				assert.Empty(t, bus.touches)
-				assert.Empty(t, tracked)
+				assert.Empty(t, tracked.terminals)
 			}
 		})
 	}
@@ -227,6 +227,32 @@ func TestDriverSharesTerminalObservation(t *testing.T) {
 	}
 	cancel()
 	assert.ErrorIs(t, <-done, context.Canceled)
+}
+
+// TestDriverDisconnectClearsObservation exercises the session's actual
+// subscription cleanup and the notification sent to a waiting dashboard.
+func TestDriverDisconnectClearsObservation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	bindings := observationBindings()
+	updates := make(chan Update, 1)
+	bus := &testBus{touches: make(chan string, 1)}
+	d := &driver{hc: &testHC{updates: updates}, bus: bus, bindings: bindings, wakes: make(map[string]delivery)}
+	done := make(chan error, 1)
+	go func() { done <- d.runSession(ctx, nil) }()
+	updates <- Update{Snapshot: true, Terminals: []Terminal{observableTerminal("t1", 73)}}
+	require.Eventually(t, func() bool { return bindings.ObservableHandles("work")["builder"] }, time.Second, time.Millisecond)
+	changed, stop := bindings.WatchObservation("work")
+	defer stop()
+	close(updates)
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, io.EOF)
+	case <-ctx.Done():
+		t.Fatal("Herdr disconnect did not end the driver session")
+	}
+	require.Len(t, changed, 1)
+	require.Empty(t, bindings.ObservableHandles("work"))
 }
 
 // TestDraftWaitDoesNotBlockOtherTerminals holds one send open like a draft in
@@ -361,7 +387,7 @@ func TestWakeStateAcrossReconnect(t *testing.T) {
 	assert.Equal(t, previous, d.wakes[term.Address])
 	newPID := *term.PID + 1
 	term.PID = &newPID
-	d.applyUpdate(ctx, map[string]Terminal{}, Update{Snapshot: true, Terminals: []Terminal{term}})
+	d.applyUpdate(ctx, &terminalInventory{}, Update{Snapshot: true, Terminals: []Terminal{term}})
 	assert.NotContains(t, d.wakes, term.Address)
 }
 

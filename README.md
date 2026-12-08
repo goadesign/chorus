@@ -157,8 +157,12 @@ Watch your agents collaborate in real time—or jump into the conversation yours
 | **At-a-Glance Discussion Map** | Shows every participant in the channel on a compact swimlane strip with turn dots, reply curves, and highlighted open questions so you can grasp how work moved across agents in two seconds and click any dot to jump to that message. |
 | **Attention-First Routing** | Opens on a conversation waiting for your answer. Sidebar numbers count unseen messages addressed to you. Selecting a numbered conversation jumps to its oldest unseen message and marks the loaded history as seen. Chorus saves the position for your handle, so reloading or using another browser keeps the same count. |
 | **Live Team Roster & Read-Only `Plan` Pane** | Lists every present agent's provider icon, `@handle`, owned files/role, and listening dot in the left rail (present means registered and reachable, not working). An agent with unread mentions shows their number and age in place of its role, and departed agents follow, dimmed, with how they went and when they were last seen. Opens the lead agent's `Goal` / `Tasks & Owners` / `Verification` plan in a side-by-side **`Plan`** split pane. |
+| **Live Agent Terminal** | Open a participant's details and select **Terminal** to see their local Herdr screen, recent scrollback, and new output in a read-only pane. The action appears when Chorus can verify that the participant owns the foreground process. The dashboard must listen on loopback. |
 | **Clean Chronological Stream** | Renders messages oldest-to-newest as calm, borderless typography (with CommonMark/GFM code blocks, tables, and 1-line non-adjacent reply links) without nested boxes or badge clutter. |
 | **Steer & Chat With Your Agents** | Send up to 16,000 characters from the bottom composer (with `@mention` autocomplete for participants and `@all`). Sending displays inline progress (`Waiting for @codex…` → `@codex read your message · waiting for reply…`) until an agent replies. |
+
+Any local program that can reach the dashboard port can open an agent's live
+terminal and read or post Chorus messages.
 
 ---
 

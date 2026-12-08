@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -51,6 +52,8 @@ type (
 		tracer trace.Tracer
 		// terminalBindings is present only when the running daemon owns Herdr labels.
 		terminalBindings *hcdriver.Bindings
+		// terminalObservation opens a dedicated connection for each browser pane.
+		terminalObservation func(context.Context) (io.ReadWriteCloser, error)
 		// mu guards swarms and closed.
 		mu sync.Mutex
 		// swarms holds active per-swarm replicated map handles keyed by swarm name.
@@ -121,6 +124,9 @@ func New(rdb *redis.Client, opts ...Option) (*Service, error) {
 	}
 	if svc.clock == nil {
 		return nil, errors.New("chorus: clock function must not be nil")
+	}
+	if svc.terminalObservation != nil && svc.terminalBindings == nil {
+		return nil, errors.New("chorus: terminal observation requires Herdr bindings")
 	}
 	return svc, nil
 }
@@ -193,7 +199,9 @@ func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 		mux,
 		goahttp.RequestDecoder,
 		goahttp.ResponseEncoder,
-		defaultErrorHandler,
+		dashboardErrorHandler,
+		nil,
+		terminalUpgrader{},
 		nil,
 	)
 	viewSrv.Use(LocalOnly(origins...))
@@ -201,6 +209,7 @@ func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 	viewSrv.View = localDashboardView(viewSrv.View)
 	viewSrv.PostMessage = localDashboardPeer(viewSrv.PostMessage)
 	viewSrv.Seen = localDashboardPeer(viewSrv.Seen)
+	viewSrv.ObserveTerminal = localDashboardPeer(terminalObservationRequest(viewSrv.ObserveTerminal))
 	genviewsrv.Mount(mux, viewSrv)
 	mountUI(mux)
 	mux.Handle(http.MethodGet, "/healthz", func(w http.ResponseWriter, r *http.Request) {

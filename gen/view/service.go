@@ -8,10 +8,10 @@
 package view
 
 import (
-	bytes "bytes"
+	"bytes"
 	"context"
-	json "encoding/json"
-	fmt "fmt"
+	"encoding/json"
+	"fmt"
 	io "io"
 	sort "sort"
 	strconv "strconv"
@@ -40,6 +40,10 @@ type Service interface {
 	// and conversation. Repeated or superseded positions succeed without moving
 	// the saved position backward.
 	Seen(context.Context, *SeenPayload) (err error)
+	// Open a read-only view of a participant's local Herdr terminal. The browser
+	// acknowledges displayed bytes and receives terminal output until it closes
+	// the pane or the terminal's binding changes.
+	ObserveTerminal(context.Context, *ObserveTerminalPayload, ObserveTerminalServerStream) (err error)
 }
 
 // APIName is the name of the API as defined in the design.
@@ -56,7 +60,39 @@ const ServiceName = "view"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [4]string{"swarms", "view", "post_message", "seen"}
+var MethodNames = [5]string{"swarms", "view", "post_message", "seen", "observe_terminal"}
+
+// ObserveTerminalServerStream allows streaming instances of *TerminalEvent to
+// the client.
+type ObserveTerminalServerStream interface {
+	// Send streams instances of "TerminalEvent".
+	Send(*TerminalEvent) error
+	// SendWithContext streams instances of "TerminalEvent" with context.
+	SendWithContext(context.Context, *TerminalEvent) error
+	// Recv reads instances of "TerminalCredit" from the stream.
+	Recv() (*TerminalCredit, error)
+	// RecvWithContext reads instances of "TerminalCredit" from the stream with
+	// context.
+	RecvWithContext(context.Context) (*TerminalCredit, error)
+	// Close closes the stream.
+	Close() error
+}
+
+// ObserveTerminalClientStream allows streaming instances of *TerminalCredit to
+// the client.
+type ObserveTerminalClientStream interface {
+	// Send streams instances of "TerminalCredit".
+	Send(*TerminalCredit) error
+	// SendWithContext streams instances of "TerminalCredit" with context.
+	SendWithContext(context.Context, *TerminalCredit) error
+	// Recv reads instances of "TerminalEvent" from the stream.
+	Recv() (*TerminalEvent, error)
+	// RecvWithContext reads instances of "TerminalEvent" from the stream with
+	// context.
+	RecvWithContext(context.Context) (*TerminalEvent, error)
+	// Close closes the stream.
+	Close() error
+}
 
 // A registered participant.
 type Agent struct {
@@ -77,6 +113,8 @@ type Agent struct {
 	// Starting or stopping a watch does not end a wait on its own, so the value
 	// can lag until the next swarm change or the end of the wait.
 	WatchingOnThisServer bool
+	// True when the dashboard can open the participant's live local Herdr terminal.
+	TerminalAvailable bool
 	// Messages in the channels the agent is subscribed to, sent after its read
 	// position there, that mention it, mention @all, or reply to one of its
 	// messages. Only retained messages are counted. Always 0 for a person or a
@@ -148,6 +186,9 @@ type Departed struct {
 	OldestUnreadMentionMs *int64
 }
 
+// Base64-encoded terminal bytes.
+type EventBranchOutput []byte
+
 // Direct messages sent to one recipient.
 type Inbox struct {
 	// Handle the messages were sent to (without '@').
@@ -194,6 +235,15 @@ type Message struct {
 	// On a departure line, the Unix time in seconds of the departed member's last
 	// call to Chorus.
 	LastSeenUnix *int64
+}
+
+// ObserveTerminalPayload is the payload type of the view service
+// observe_terminal method.
+type ObserveTerminalPayload struct {
+	// Swarm containing the participant.
+	Swarm string
+	// Participant handle without '@'.
+	Handle string
 }
 
 // The channel's active pinned message.
@@ -310,6 +360,25 @@ type SwarmsResult struct {
 	Swarms []string
 }
 
+// TerminalCredit is the streaming payload type of the view service
+// observe_terminal method.
+type TerminalCredit struct {
+	// Number of terminal output bytes rendered.
+	Bytes uint32
+}
+
+// TerminalEvent is the result type of the view service observe_terminal method.
+type TerminalEvent struct {
+	Event Event
+}
+
+type TerminalSize struct {
+	// Width in character cells.
+	Cols uint32
+	// Height in character cells.
+	Rows uint32
+}
+
 // ViewPayload is the payload type of the view service view method.
 type ViewPayload struct {
 	// Swarm name.
@@ -345,6 +414,11 @@ func MakeInvalidViewer(err error) *goa.ServiceError {
 // MakeInvalidPosition builds a goa.ServiceError from an error.
 func MakeInvalidPosition(err error) *goa.ServiceError {
 	return goa.NewServiceError(err, "invalid_position", false, false, false)
+}
+
+// MakeTerminalUnavailable builds a goa.ServiceError from an error.
+func MakeTerminalUnavailable(err error) *goa.ServiceError {
+	return goa.NewServiceError(err, "terminal_unavailable", false, false, false)
 }
 
 // agentInt64Transport stores JSON fields until they have been validated.
@@ -526,6 +600,8 @@ type jsonAgentTransport struct {
 	// Starting or stopping a watch does not end a wait on its own, so the value
 	// can lag until the next swarm change or the end of the wait.
 	WatchingOnThisServer *bool `json:"watching_on_this_server"`
+	// True when the dashboard can open the participant's live local Herdr terminal.
+	TerminalAvailable *bool `json:"terminal_available"`
 	// Messages in the channels the agent is subscribed to, sent after its read
 	// position there, that mention it, mention @all, or reply to one of its
 	// messages. Only retained messages are counted. Always 0 for a person or a
@@ -552,6 +628,9 @@ func validatejsonAgentTransport(value *jsonAgentTransport) (err error) {
 	}
 	if value.WatchingOnThisServer == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("watching_on_this_server", "body"))
+	}
+	if value.TerminalAvailable == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("terminal_available", "body"))
 	}
 	if value.UnreadMentions == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("unread_mentions", "body"))
@@ -759,6 +838,15 @@ func validatejsonDepartedTransport(value *jsonDepartedTransport) (err error) {
 			err = goa.MergeErrors(err, goa.InvalidRangeError("body.unread_mentions", int(*value.UnreadMentions), 0, true))
 		}
 	}
+	return err
+}
+
+// jsonEventBranchOutputTransport stores JSON fields until they have been validated.
+type jsonEventBranchOutputTransport []byte
+
+// validatejsonEventBranchOutputTransport checks decoded JSON before it becomes a service value.
+func validatejsonEventBranchOutputTransport(value jsonEventBranchOutputTransport) (err error) {
+
 	return err
 }
 
@@ -1140,6 +1228,136 @@ func validatejsonSwarmViewTransport(value *jsonSwarmViewTransport) (err error) {
 	return err
 }
 
+// jsonTerminalCreditTransport stores JSON fields until they have been validated.
+type jsonTerminalCreditTransport struct {
+	// Number of terminal output bytes rendered.
+	Bytes *terminalCreditUint32Transport `json:"bytes"`
+}
+
+// validatejsonTerminalCreditTransport checks decoded JSON before it becomes a service value.
+func validatejsonTerminalCreditTransport(value *jsonTerminalCreditTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Bytes == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("bytes", "body"))
+	}
+	if value.Bytes != nil {
+		if uint32(*value.Bytes) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.bytes", uint32(*value.Bytes), 1, true))
+		}
+		if uint32(*value.Bytes) > 262144 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.bytes", uint32(*value.Bytes), 262144, false))
+		}
+	}
+	return err
+}
+
+// jsonTerminalEventTransport stores JSON fields until they have been validated.
+type jsonTerminalEventTransport struct {
+	Event *jsonEventTransport `json:"event"`
+}
+
+// validatejsonTerminalEventTransport checks decoded JSON before it becomes a service value.
+func validatejsonTerminalEventTransport(value *jsonTerminalEventTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Event == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event", "body"))
+	}
+	if value.Event != nil {
+
+		if err2 := value.Event.Validate(); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		} else {
+			switch string(value.Event.Kind()) {
+			case "size":
+				actual, _ := value.Event.AsSize()
+				if actual != nil {
+					if err2 := validatejsonTerminalSizeTransport(actual); err2 != nil {
+						err = goa.MergeErrors(err, err2)
+					}
+				}
+			}
+		}
+
+	}
+	return err
+}
+
+// jsonTerminalSizeTransport stores JSON fields until they have been validated.
+type jsonTerminalSizeTransport struct {
+	// Width in character cells.
+	Cols *terminalEventUint32Transport `json:"cols"`
+	// Height in character cells.
+	Rows *terminalEventUint32Transport `json:"rows"`
+}
+
+// validatejsonTerminalSizeTransport checks decoded JSON before it becomes a service value.
+func validatejsonTerminalSizeTransport(value *jsonTerminalSizeTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Cols == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("cols", "body"))
+	}
+	if value.Rows == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("rows", "body"))
+	}
+	if value.Cols != nil {
+		if uint32(*value.Cols) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.cols", uint32(*value.Cols), 1, true))
+		}
+	}
+	if value.Rows != nil {
+		if uint32(*value.Rows) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.rows", uint32(*value.Rows), 1, true))
+		}
+	}
+	return err
+}
+
+// terminalCreditUint32Transport stores JSON fields until they have been validated.
+type terminalCreditUint32Transport uint32
+
+// UnmarshalJSON reads an exact whole JSON number and stores it within this type's
+// declared range. Decimal and exponent spellings do not change its value.
+func (value *terminalCreditUint32Transport) UnmarshalJSON(data []byte) error {
+	number, err := rawjson.DecodeInteger[uint32](data)
+	if err != nil {
+		return fmt.Errorf("decode terminalCreditUint32Transport integer: %w", err)
+	}
+	*value = terminalCreditUint32Transport(number)
+	return nil
+}
+
+// ValidateterminalCreditUint32Transport checks decoded JSON before it becomes a service value.
+func ValidateterminalCreditUint32Transport(value terminalCreditUint32Transport) (err error) {
+
+	return err
+}
+
+// terminalEventUint32Transport stores JSON fields until they have been validated.
+type terminalEventUint32Transport uint32
+
+// UnmarshalJSON reads an exact whole JSON number and stores it within this type's
+// declared range. Decimal and exponent spellings do not change its value.
+func (value *terminalEventUint32Transport) UnmarshalJSON(data []byte) error {
+	number, err := rawjson.DecodeInteger[uint32](data)
+	if err != nil {
+		return fmt.Errorf("decode terminalEventUint32Transport integer: %w", err)
+	}
+	*value = terminalEventUint32Transport(number)
+	return nil
+}
+
+// ValidateterminalEventUint32Transport checks decoded JSON before it becomes a service value.
+func ValidateterminalEventUint32Transport(value terminalEventUint32Transport) (err error) {
+
+	return err
+}
+
 // validateAgentOriginal checks the original typed value before JSON conversion.
 func validateAgentOriginal(value *Agent) (err error) {
 	if value.Channels == nil {
@@ -1375,6 +1593,197 @@ func validateSwarmViewOriginal(value *SwarmView) (err error) {
 	return err
 }
 
+// validateTerminalCreditOriginal checks the original typed value before JSON conversion.
+func validateTerminalCreditOriginal(value *TerminalCredit) (err error) {
+	if value.Bytes < 1 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError("value.bytes", value.Bytes, 1, true))
+	}
+	if value.Bytes > 262144 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError("value.bytes", value.Bytes, 262144, false))
+	}
+	return err
+}
+
+// validateTerminalEventOriginal checks the original typed value before JSON conversion.
+func validateTerminalEventOriginal(value *TerminalEvent) (err error) {
+	if value.Event.Kind() == "" {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event", "value"))
+	}
+
+	if err2 := value.Event.Validate(); err2 != nil {
+		err = goa.MergeErrors(err, err2)
+	} else {
+		switch string(value.Event.Kind()) {
+		case "size":
+			actual, _ := value.Event.AsSize()
+			if actual != nil {
+				if err2 := validateTerminalSizeOriginal(actual); err2 != nil {
+					err = goa.MergeErrors(err, err2)
+				}
+			}
+		}
+	}
+
+	return err
+}
+
+// validateTerminalSizeOriginal checks the original typed value before JSON conversion.
+func validateTerminalSizeOriginal(value *TerminalSize) (err error) {
+	if value.Cols < 1 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError("value.cols", value.Cols, 1, true))
+	}
+	if value.Rows < 1 {
+		err = goa.MergeErrors(err, goa.InvalidRangeError("value.rows", value.Rows, 1, true))
+	}
+	return err
+}
+
+// jsonEventTransport stores exactly one selected Goa OneOf branch.
+type jsonEventTransport struct {
+	kind   jsonEventTransportKind
+	Size   *jsonTerminalSizeTransport
+	Output jsonEventBranchOutputTransport
+}
+
+// jsonEventTransportKind identifies the selected branch of jsonEventTransport.
+type jsonEventTransportKind string
+
+const (
+	jsonEventTransportKindSize   jsonEventTransportKind = "size"
+	jsonEventTransportKindOutput jsonEventTransportKind = "output"
+)
+
+// Kind returns the selected branch.
+func (u jsonEventTransport) Kind() jsonEventTransportKind {
+	return u.kind
+}
+
+// newjsonEventTransportSize creates jsonEventTransport with its size branch selected.
+func newjsonEventTransportSize(value *jsonTerminalSizeTransport) jsonEventTransport {
+	return jsonEventTransport{kind: jsonEventTransportKindSize, Size: value}
+}
+
+// AsSize returns the size branch when it is selected.
+func (u jsonEventTransport) AsSize() (_ *jsonTerminalSizeTransport, ok bool) {
+	if u.kind != jsonEventTransportKindSize {
+		return
+	}
+	return u.Size, true
+}
+
+// SetSize selects the size branch.
+func (u *jsonEventTransport) SetSize(value *jsonTerminalSizeTransport) {
+	u.kind = jsonEventTransportKindSize
+	u.Size = value
+}
+
+// newjsonEventTransportOutput creates jsonEventTransport with its output branch selected.
+func newjsonEventTransportOutput(value jsonEventBranchOutputTransport) jsonEventTransport {
+	return jsonEventTransport{kind: jsonEventTransportKindOutput, Output: value}
+}
+
+// AsOutput returns the output branch when it is selected.
+func (u jsonEventTransport) AsOutput() (_ jsonEventBranchOutputTransport, ok bool) {
+	if u.kind != jsonEventTransportKindOutput {
+		return
+	}
+	return u.Output, true
+}
+
+// SetOutput selects the output branch.
+func (u *jsonEventTransport) SetOutput(value jsonEventBranchOutputTransport) {
+	u.kind = jsonEventTransportKindOutput
+	u.Output = value
+}
+
+// Validate checks that one complete branch is selected.
+func (u jsonEventTransport) Validate() error {
+	switch u.kind {
+	case jsonEventTransportKindSize:
+		if u.Size == nil {
+			return goa.MissingFieldError("value", "jsonEventTransport")
+		}
+		return nil
+	case jsonEventTransportKindOutput:
+		return nil
+	case "":
+		return goa.MissingFieldError("kind", "jsonEventTransport")
+	default:
+		return goa.InvalidEnumValueError("kind", u.kind, []any{string(jsonEventTransportKindSize), string(jsonEventTransportKindOutput)})
+	}
+}
+
+// MarshalJSON writes the selected branch name and value.
+func (u jsonEventTransport) MarshalJSON() ([]byte, error) {
+	if err := u.Validate(); err != nil {
+		return nil, err
+	}
+	var value any
+	switch u.kind {
+	case jsonEventTransportKindSize:
+		value = u.Size
+	case jsonEventTransportKindOutput:
+		value = u.Output
+	default:
+		return nil, fmt.Errorf("unexpected jsonEventTransport branch %q", u.kind)
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{Type: string(u.kind), Value: value})
+}
+
+// UnmarshalJSON reads one complete branch name and value.
+func (u *jsonEventTransport) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&raw); err != nil {
+		return err
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("decode jsonEventTransport JSON: multiple JSON values")
+		}
+		return err
+	}
+	if raw.Type == "" {
+		return goa.MissingFieldError("kind", "jsonEventTransport")
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "jsonEventTransport")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(jsonEventTransportKindSize):
+		var value *jsonTerminalSizeTransport
+		decoder := json.NewDecoder(bytes.NewReader(raw.Value))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		u.kind = jsonEventTransportKindSize
+		u.Size = value
+	case string(jsonEventTransportKindOutput):
+		var value jsonEventBranchOutputTransport
+		decoder := json.NewDecoder(bytes.NewReader(raw.Value))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		u.kind = jsonEventTransportKindOutput
+		u.Output = value
+	default:
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{string(jsonEventTransportKindSize), string(jsonEventTransportKindOutput)})
+	}
+	return u.Validate()
+}
+
 // EncodeAgent turns a service value into JSON using the field names in the Goa design.
 func EncodeAgent(in *Agent) ([]byte, error) {
 	if err := checkAgentValue(in); err != nil {
@@ -1390,6 +1799,7 @@ func EncodeAgent(in *Agent) ([]byte, error) {
 			Role:                 in.Role,
 			Model:                in.Model,
 			WatchingOnThisServer: &in.WatchingOnThisServer,
+			TerminalAvailable:    &in.TerminalAvailable,
 		}
 		lastSeenUnix := agentInt64Transport(in.LastSeenUnix)
 		body.LastSeenUnix = &lastSeenUnix
@@ -1436,6 +1846,7 @@ func ValidateAgentValue(in *Agent) error {
 			Role:                 in.Role,
 			Model:                in.Model,
 			WatchingOnThisServer: &in.WatchingOnThisServer,
+			TerminalAvailable:    &in.TerminalAvailable,
 		}
 		lastSeenUnix := agentInt64Transport(in.LastSeenUnix)
 		body.LastSeenUnix = &lastSeenUnix
@@ -1487,6 +1898,7 @@ func DecodeAgent(data []byte) (out *Agent, err error) {
 			Model:                body.Model,
 			LastSeenUnix:         int64(*body.LastSeenUnix),
 			WatchingOnThisServer: *body.WatchingOnThisServer,
+			TerminalAvailable:    *body.TerminalAvailable,
 			UnreadMentions:       int(*body.UnreadMentions),
 		}
 		if body.OldestUnreadMentionMs != nil {
@@ -2787,6 +3199,321 @@ func DecodeSwarmView(data []byte) (out *SwarmView, err error) {
 	return out, nil
 }
 
+// EncodeTerminalCredit turns a service value into JSON using the field names in the Goa design.
+func EncodeTerminalCredit(in *TerminalCredit) ([]byte, error) {
+	if err := checkTerminalCreditValue(in); err != nil {
+		return nil, fmt.Errorf("encode TerminalCredit JSON: %w", err)
+	}
+	if err := validateTerminalCreditOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate TerminalCredit value: %w", err)
+	}
+	var body *jsonTerminalCreditTransport
+	{
+		body = &jsonTerminalCreditTransport{}
+		bytes := terminalCreditUint32Transport(in.Bytes)
+		body.Bytes = &bytes
+	}
+	if err := validatejsonTerminalCreditTransport(body); err != nil {
+		return nil, fmt.Errorf("validate TerminalCredit JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode TerminalCredit JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateTerminalCreditValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateTerminalCreditValue(in *TerminalCredit) error {
+	if err := checkTerminalCreditValue(in); err != nil {
+		return fmt.Errorf("validate TerminalCredit value: %w", err)
+	}
+	if err := validateTerminalCreditOriginal(in); err != nil {
+		return fmt.Errorf("validate TerminalCredit value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "TerminalCredit")
+	}
+
+	var body *jsonTerminalCreditTransport
+	{
+		body = &jsonTerminalCreditTransport{}
+		bytes := terminalCreditUint32Transport(in.Bytes)
+		body.Bytes = &bytes
+	}
+	if err := validatejsonTerminalCreditTransport(body); err != nil {
+		return fmt.Errorf("validate TerminalCredit value: %w", err)
+	}
+	return nil
+}
+
+// DecodeTerminalCredit checks JSON field names from the Goa design and returns a service value.
+func DecodeTerminalCredit(data []byte) (out *TerminalCredit, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode TerminalCredit JSON: %w", err)
+	}
+	if err := validateTerminalCreditJSONValue("", root, ""); err != nil {
+		return out, fmt.Errorf("decode TerminalCredit JSON: %w", err)
+	}
+	var body *jsonTerminalCreditTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode TerminalCredit JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode TerminalCredit JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode TerminalCredit JSON after first value: %w", err)
+	}
+	if err := validatejsonTerminalCreditTransport(body); err != nil {
+		return out, fmt.Errorf("validate TerminalCredit JSON: %w", err)
+	}
+	{
+		out = &TerminalCredit{
+			Bytes: uint32(*body.Bytes),
+		}
+	}
+	return out, nil
+}
+
+// EncodeTerminalEvent turns a service value into JSON using the field names in the Goa design.
+func EncodeTerminalEvent(in *TerminalEvent) ([]byte, error) {
+	if err := checkTerminalEventValue(in); err != nil {
+		return nil, fmt.Errorf("encode TerminalEvent JSON: %w", err)
+	}
+	if err := validateTerminalEventOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate TerminalEvent value: %w", err)
+	}
+	var body *jsonTerminalEventTransport
+	{
+		body = &jsonTerminalEventTransport{}
+		var eventValue jsonEventTransport
+		switch string(in.Event.Kind()) {
+		case "size":
+			actual, _ := in.Event.AsSize()
+			var obj *jsonTerminalSizeTransport
+			if actual != nil {
+				obj = encodeTerminalSizeToTerminalSizeTransport(actual)
+			}
+			u := eventValue
+			u.SetSize((*jsonTerminalSizeTransport)(obj))
+			eventValue = u
+		case "output":
+			actual, _ := in.Event.AsOutput()
+			var obj jsonEventBranchOutputTransport
+			if actual != nil {
+				obj = jsonEventBranchOutputTransport(actual)
+
+			}
+			u := eventValue
+			u.SetOutput((jsonEventBranchOutputTransport)(obj))
+			eventValue = u
+		}
+		body.Event = &eventValue
+	}
+	if err := validatejsonTerminalEventTransport(body); err != nil {
+		return nil, fmt.Errorf("validate TerminalEvent JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode TerminalEvent JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateTerminalEventValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateTerminalEventValue(in *TerminalEvent) error {
+	if err := checkTerminalEventValue(in); err != nil {
+		return fmt.Errorf("validate TerminalEvent value: %w", err)
+	}
+	if err := validateTerminalEventOriginal(in); err != nil {
+		return fmt.Errorf("validate TerminalEvent value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "TerminalEvent")
+	}
+
+	var body *jsonTerminalEventTransport
+	{
+		body = &jsonTerminalEventTransport{}
+		var eventValue jsonEventTransport
+		switch string(in.Event.Kind()) {
+		case "size":
+			actual, _ := in.Event.AsSize()
+			var obj *jsonTerminalSizeTransport
+			if actual != nil {
+				obj = encodeTerminalSizeToTerminalSizeTransport(actual)
+			}
+			u := eventValue
+			u.SetSize((*jsonTerminalSizeTransport)(obj))
+			eventValue = u
+		case "output":
+			actual, _ := in.Event.AsOutput()
+			var obj jsonEventBranchOutputTransport
+			if actual != nil {
+				obj = jsonEventBranchOutputTransport(actual)
+
+			}
+			u := eventValue
+			u.SetOutput((jsonEventBranchOutputTransport)(obj))
+			eventValue = u
+		}
+		body.Event = &eventValue
+	}
+	if err := validatejsonTerminalEventTransport(body); err != nil {
+		return fmt.Errorf("validate TerminalEvent value: %w", err)
+	}
+	return nil
+}
+
+// DecodeTerminalEvent checks JSON field names from the Goa design and returns a service value.
+func DecodeTerminalEvent(data []byte) (out *TerminalEvent, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode TerminalEvent JSON: %w", err)
+	}
+	if err := validateTerminalEventJSONValue("", root, ""); err != nil {
+		return out, fmt.Errorf("decode TerminalEvent JSON: %w", err)
+	}
+	var body *jsonTerminalEventTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode TerminalEvent JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode TerminalEvent JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode TerminalEvent JSON after first value: %w", err)
+	}
+	if err := validatejsonTerminalEventTransport(body); err != nil {
+		return out, fmt.Errorf("validate TerminalEvent JSON: %w", err)
+	}
+	{
+		out = &TerminalEvent{}
+		switch string(body.Event.Kind()) {
+		case "size":
+			actual, _ := body.Event.AsSize()
+			var obj *TerminalSize
+			if actual != nil {
+				obj = decodeTerminalSizeTransportToTerminalSize(actual)
+			}
+			u := out.Event
+			u.SetSize((*TerminalSize)(obj))
+			out.Event = u
+		case "output":
+			actual, _ := body.Event.AsOutput()
+			var obj EventBranchOutput
+			if actual != nil {
+				obj = EventBranchOutput(actual)
+
+			}
+			u := out.Event
+			u.SetOutput((EventBranchOutput)(obj))
+			out.Event = u
+		}
+	}
+	return out, nil
+}
+
+// EncodeTerminalSize turns a service value into JSON using the field names in the Goa design.
+func EncodeTerminalSize(in *TerminalSize) ([]byte, error) {
+	if err := checkTerminalSizeValue(in); err != nil {
+		return nil, fmt.Errorf("encode TerminalSize JSON: %w", err)
+	}
+	if err := validateTerminalSizeOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate TerminalSize value: %w", err)
+	}
+	var body *jsonTerminalSizeTransport
+	{
+		body = &jsonTerminalSizeTransport{}
+		cols := terminalEventUint32Transport(in.Cols)
+		body.Cols = &cols
+		rows := terminalEventUint32Transport(in.Rows)
+		body.Rows = &rows
+	}
+	if err := validatejsonTerminalSizeTransport(body); err != nil {
+		return nil, fmt.Errorf("validate TerminalSize JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode TerminalSize JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateTerminalSizeValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateTerminalSizeValue(in *TerminalSize) error {
+	if err := checkTerminalSizeValue(in); err != nil {
+		return fmt.Errorf("validate TerminalSize value: %w", err)
+	}
+	if err := validateTerminalSizeOriginal(in); err != nil {
+		return fmt.Errorf("validate TerminalSize value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "TerminalSize")
+	}
+
+	var body *jsonTerminalSizeTransport
+	{
+		body = &jsonTerminalSizeTransport{}
+		cols := terminalEventUint32Transport(in.Cols)
+		body.Cols = &cols
+		rows := terminalEventUint32Transport(in.Rows)
+		body.Rows = &rows
+	}
+	if err := validatejsonTerminalSizeTransport(body); err != nil {
+		return fmt.Errorf("validate TerminalSize value: %w", err)
+	}
+	return nil
+}
+
+// DecodeTerminalSize checks JSON field names from the Goa design and returns a service value.
+func DecodeTerminalSize(data []byte) (out *TerminalSize, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode TerminalSize JSON: %w", err)
+	}
+	if err := validateTerminalEventJSONValue3("", root, ""); err != nil {
+		return out, fmt.Errorf("decode TerminalSize JSON: %w", err)
+	}
+	var body *jsonTerminalSizeTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode TerminalSize JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode TerminalSize JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode TerminalSize JSON after first value: %w", err)
+	}
+	if err := validatejsonTerminalSizeTransport(body); err != nil {
+		return out, fmt.Errorf("validate TerminalSize JSON: %w", err)
+	}
+	{
+		out = &TerminalSize{
+			Cols: uint32(*body.Cols),
+			Rows: uint32(*body.Rows),
+		}
+	}
+	return out, nil
+}
+
 func decodeAgentTransportToAgent(v *jsonAgentTransport) *Agent {
 	res := &Agent{
 		Handle:               *v.Handle,
@@ -2794,6 +3521,7 @@ func decodeAgentTransportToAgent(v *jsonAgentTransport) *Agent {
 		Model:                v.Model,
 		LastSeenUnix:         int64(*v.LastSeenUnix),
 		WatchingOnThisServer: *v.WatchingOnThisServer,
+		TerminalAvailable:    *v.TerminalAvailable,
 		UnreadMentions:       int(*v.UnreadMentions),
 	}
 	if v.OldestUnreadMentionMs != nil {
@@ -2958,12 +3686,22 @@ func decodeSeenPositionTransportToSeenPosition(v *jsonSeenPositionTransport) *Se
 	return res
 }
 
+func decodeTerminalSizeTransportToTerminalSize(v *jsonTerminalSizeTransport) *TerminalSize {
+	res := &TerminalSize{
+		Cols: uint32(*v.Cols),
+		Rows: uint32(*v.Rows),
+	}
+
+	return res
+}
+
 func encodeAgentToAgentTransport(v *Agent) *jsonAgentTransport {
 	res := &jsonAgentTransport{
 		Handle:               &v.Handle,
 		Role:                 v.Role,
 		Model:                v.Model,
 		WatchingOnThisServer: &v.WatchingOnThisServer,
+		TerminalAvailable:    &v.TerminalAvailable,
 	}
 	lastSeenUnix := agentInt64Transport(v.LastSeenUnix)
 	res.LastSeenUnix = &lastSeenUnix
@@ -3170,6 +3908,16 @@ func encodeSeenPositionToSeenPositionTransport(v *SeenPosition) *jsonSeenPositio
 	return res
 }
 
+func encodeTerminalSizeToTerminalSizeTransport(v *TerminalSize) *jsonTerminalSizeTransport {
+	res := &jsonTerminalSizeTransport{}
+	cols := terminalEventUint32Transport(v.Cols)
+	res.Cols = &cols
+	rows := terminalEventUint32Transport(v.Rows)
+	res.Rows = &rows
+
+	return res
+}
+
 // validateAgentJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
 func validateAgentJSONValue(path string, value any, description string) error {
 	field := path
@@ -3232,15 +3980,22 @@ func validateAgentJSONValue(path string, value any, description string) error {
 			); err != nil {
 				return err
 			}
-		case "unread_mentions":
+		case "terminal_available":
 			if err := validateAgentJSONValue5(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "True when the dashboard can open the participant's live local Herdr terminal.",
+			); err != nil {
+				return err
+			}
+		case "unread_mentions":
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service.",
 			); err != nil {
 				return err
 			}
 		case "watching_on_this_server":
-			if err := validateAgentJSONValue6(
+			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "True when this server process is holding a blocking read or chorus watch for the agent. Another server process may hold one this process cannot see. Starting or stopping a watch does not end a wait on its own, so the value can lag until the next swarm change or the end of the wait.",
 			); err != nil {
@@ -3254,6 +4009,7 @@ func validateAgentJSONValue(path string, value any, description string) error {
 				"model",
 				"oldest_unread_mention_ms",
 				"role",
+				"terminal_available",
 				"unread_mentions",
 				"watching_on_this_server",
 			})
@@ -3325,11 +4081,11 @@ func validateAgentJSONValue5(path string, value any, description string) error {
 		field = "$payload"
 	}
 	if value == nil {
-		return invalidGeneratedFieldTypeError(field, "integer", "null", description)
+		return invalidGeneratedFieldTypeError(field, "boolean", "null", description)
 	}
-	_, ok := value.(json.Number)
+	_, ok := value.(bool)
 	if !ok {
-		return invalidGeneratedFieldTypeError(field, "integer", decodedJSONType(value), description)
+		return invalidGeneratedFieldTypeError(field, "boolean", decodedJSONType(value), description)
 	}
 	return nil
 }
@@ -3341,11 +4097,11 @@ func validateAgentJSONValue6(path string, value any, description string) error {
 		field = "$payload"
 	}
 	if value == nil {
-		return invalidGeneratedFieldTypeError(field, "boolean", "null", description)
+		return invalidGeneratedFieldTypeError(field, "integer", "null", description)
 	}
-	_, ok := value.(bool)
+	_, ok := value.(json.Number)
 	if !ok {
-		return invalidGeneratedFieldTypeError(field, "boolean", decodedJSONType(value), description)
+		return invalidGeneratedFieldTypeError(field, "integer", decodedJSONType(value), description)
 	}
 	return nil
 }
@@ -3371,7 +4127,7 @@ func validateChannelJSONValue(path string, value any, description string) error 
 	for _, key := range keys {
 		switch key {
 		case "head_seq":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Sequence number of the latest message published to the channel.",
 			); err != nil {
@@ -3413,7 +4169,7 @@ func validateChannelJSONValue(path string, value any, description string) error 
 				return err
 			}
 		case "undecoded":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Number of stored entries of this channel that could not be decoded. They are missing from messages and have no sequence number; the dashboard says how many could not be shown.",
 			); err != nil {
@@ -3489,7 +4245,7 @@ func validateChannelJSONValue3(path string, value any, description string) error
 				return err
 			}
 		case "human":
-			if err := validateAgentJSONValue6(
+			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "True for posts from people and false for local service posts. Absent for agent posts, including older messages without a declared model.",
 			); err != nil {
@@ -3510,7 +4266,7 @@ func validateChannelJSONValue3(path string, value any, description string) error
 				return err
 			}
 		case "reply_to":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Sequence number the sender passed as reply_to. Absent when the message is not a reply. In a direct-message inbox the number is not guaranteed to refer to this inbox.",
 			); err != nil {
@@ -3538,7 +4294,7 @@ func validateChannelJSONValue3(path string, value any, description string) error
 				return err
 			}
 		case "seq":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Sequence number within its channel or inbox (1, 2, ...).",
 			); err != nil {
@@ -3590,7 +4346,7 @@ func validateChannelJSONValue4(path string, value any, description string) error
 	for _, key := range keys {
 		switch key {
 		case "human":
-			if err := validateAgentJSONValue6(
+			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "True when the sender had declared model 'human' when the message was pinned. Absent otherwise.",
 			); err != nil {
@@ -3611,7 +4367,7 @@ func validateChannelJSONValue4(path string, value any, description string) error
 				return err
 			}
 		case "seq":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Sequence number of the pinned message in its channel.",
 			); err != nil {
@@ -3685,7 +4441,7 @@ func validateChannelJSONValue6(path string, value any, description string) error
 	for _, key := range keys {
 		switch key {
 		case "behind":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Channel head_seq minus read_seq: messages since the member last read, sent, or joined.",
 			); err != nil {
@@ -3699,14 +4455,14 @@ func validateChannelJSONValue6(path string, value any, description string) error
 				return err
 			}
 		case "mentioned":
-			if err := validateAgentJSONValue6(
+			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "True when the member was @-mentioned, @all-mentioned, or replied to after read_seq.",
 			); err != nil {
 				return err
 			}
 		case "read_seq":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Sequence number up to which the member has read, sent, or joined.",
 			); err != nil {
@@ -3745,14 +4501,14 @@ func validateConversationAttentionJSONValue(path string, value any, description 
 	for _, key := range keys {
 		switch key {
 		case "count":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Number of retained unseen addressed messages.",
 			); err != nil {
 				return err
 			}
 		case "oldest_seq":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Number of the oldest unseen addressed message in the source.",
 			); err != nil {
@@ -3825,7 +4581,7 @@ func validateConversationAttentionJSONValue2(path string, value any, description
 				return err
 			}
 		case "through":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Latest published message number shown for this conversation.",
 			); err != nil {
@@ -3978,7 +4734,7 @@ func validateDepartedJSONValue(path string, value any, description string) error
 				return err
 			}
 		case "unread_mentions":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service.",
 			); err != nil {
@@ -4020,14 +4776,14 @@ func validateInboxJSONValue(path string, value any, description string) error {
 	for _, key := range keys {
 		switch key {
 		case "behind":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "head_seq minus read_seq: messages since the recipient last read its inbox.",
 			); err != nil {
 				return err
 			}
 		case "head_seq":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Sequence number of the latest message in the inbox.",
 			); err != nil {
@@ -4041,7 +4797,7 @@ func validateInboxJSONValue(path string, value any, description string) error {
 				return err
 			}
 		case "read_seq":
-			if err := validateAgentJSONValue5(
+			if err := validateAgentJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Sequence number up to which the recipient has read.",
 			); err != nil {
@@ -4326,6 +5082,190 @@ func validateSwarmViewJSONValue5(path string, value any, description string) err
 		); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// validateTerminalCreditJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
+func validateTerminalCreditJSONValue(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "bytes":
+			if err := validateTerminalCreditJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Number of terminal output bytes rendered.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"bytes",
+			})
+		}
+	}
+	return nil
+}
+
+// validateTerminalCreditJSONValue2 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateTerminalCreditJSONValue2(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "integer", "null", description)
+	}
+	_, ok := value.(json.Number)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "integer", decodedJSONType(value), description)
+	}
+	return nil
+}
+
+// validateTerminalEventJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
+func validateTerminalEventJSONValue(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "event":
+			if err := validateTerminalEventJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"event",
+			})
+		}
+	}
+	return nil
+}
+
+// validateTerminalEventJSONValue2 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateTerminalEventJSONValue2(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	for key := range typed {
+		if key != "kind" && key != "value" {
+			return unknownJSONFieldError(path, key, []string{"kind", "value"})
+		}
+	}
+	discriminator, ok := typed["kind"].(string)
+	if !ok {
+		return fmt.Errorf("%s: missing or invalid union discriminator", field)
+	}
+	branch, exists := typed["value"]
+	if !exists {
+		return fmt.Errorf("%s: missing union value", field)
+	}
+	switch discriminator {
+	case "size":
+		return validateTerminalEventJSONValue3(generatedJSONChildPath(path, "value", false), branch, "Dimensions for the next terminal paint.")
+	case "output":
+		return validateTerminalEventJSONValue4(generatedJSONChildPath(path, "value", false), branch, "Base64-encoded terminal bytes.")
+	default:
+		return fmt.Errorf("%s: unknown union discriminator %q", field, discriminator)
+	}
+}
+
+// validateTerminalEventJSONValue3 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateTerminalEventJSONValue3(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "cols":
+			if err := validateTerminalCreditJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Width in character cells.",
+			); err != nil {
+				return err
+			}
+		case "rows":
+			if err := validateTerminalCreditJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Height in character cells.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"cols",
+				"rows",
+			})
+		}
+	}
+	return nil
+}
+
+// validateTerminalEventJSONValue4 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateTerminalEventJSONValue4(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "string", "null", description)
+	}
+	_, ok := value.(string)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "string", decodedJSONType(value), description)
 	}
 	return nil
 }
@@ -4983,6 +5923,104 @@ func checkSwarmViewSwarmViewValue(in *SwarmView, field string, active map[any]bo
 		if !utf8.ValidString(string(in.Etag)) {
 			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "etag", false))
 		}
+	}
+	return nil
+}
+
+// checkTerminalCreditValue checks text and cycles before conversion.
+func checkTerminalCreditValue(in *TerminalCredit) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if err := checkTerminalCreditTerminalCreditValue(in, "$", active); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkTerminalCreditTerminalCreditValue checks one generated value on the active path.
+func checkTerminalCreditTerminalCreditValue(in *TerminalCredit, field string, active map[any]bool) error {
+	if in == nil {
+		return nil
+	}
+	if active[in] {
+		return fmt.Errorf("%s: cyclic Go value", field)
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+	}
+	return nil
+}
+
+// checkTerminalEventValue checks text and cycles before conversion.
+func checkTerminalEventValue(in *TerminalEvent) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if err := checkTerminalEventTerminalEventValue(in, "$", active); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkTerminalEventTerminalEventValue checks one generated value on the active path.
+func checkTerminalEventTerminalEventValue(in *TerminalEvent, field string, active map[any]bool) error {
+	if in == nil {
+		return nil
+	}
+	if active[in] {
+		return fmt.Errorf("%s: cyclic Go value", field)
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if branch1, ok := in.Event.AsSize(); ok {
+			_ = branch1
+			if err := checkTerminalEventTerminalSizeValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "event", false), "value", false), active); err != nil {
+				return err
+			}
+		}
+		if branch1, ok := in.Event.AsOutput(); ok {
+			_ = branch1
+			if err := checkTerminalEventeventOutputValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "event", false), "value", false), active); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// checkTerminalEventTerminalSizeValue checks one generated value on the active path.
+func checkTerminalEventTerminalSizeValue(in *TerminalSize, field string, active map[any]bool) error {
+	if in == nil {
+		return nil
+	}
+	if active[in] {
+		return fmt.Errorf("%s: cyclic Go value", field)
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+	}
+	return nil
+}
+
+// checkTerminalEventeventOutputValue checks one generated value on the active path.
+func checkTerminalEventeventOutputValue(in EventBranchOutput, field string, active map[any]bool) error {
+	return nil
+}
+
+// checkTerminalSizeValue checks text and cycles before conversion.
+func checkTerminalSizeValue(in *TerminalSize) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if err := checkTerminalEventTerminalSizeValue(in, "$", active); err != nil {
+		return err
 	}
 	return nil
 }

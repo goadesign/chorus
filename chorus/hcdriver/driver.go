@@ -201,7 +201,12 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 	ended := make(chan error, 1)
 	workers.Go(func() { d.subscribe(ctx, changes, ended) })
 
-	terminals := make(map[string]Terminal)
+	inventory := &terminalInventory{}
+	if d.bindings != nil {
+		inventory = &d.bindings.live
+	}
+	inventory.replace(make(map[string]Terminal))
+	defer inventory.replace(nil)
 	swarms := make(map[string]context.CancelFunc)
 	changed := make(chan struct{}, 1)
 	retry := time.NewTimer(retryInterval)
@@ -215,10 +220,10 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 		case err := <-ended:
 			return err
 		case update := <-changes:
-			d.applyUpdate(ctx, terminals, update)
-			d.watchSwarms(ctx, &workers, terminals, swarms, changed)
+			d.applyUpdate(ctx, inventory, update)
+			d.watchSwarms(ctx, &workers, inventory.terminals, swarms, changed)
 			for address, attempt := range inFlight {
-				if current, ok := terminals[address]; !ok || terminalIdentity(current) != attempt.current.owner {
+				if current, ok := inventory.terminals[address]; !ok || terminalIdentity(current) != attempt.current.owner {
 					attempt.retired = true
 					attempt.cancel()
 				}
@@ -235,7 +240,7 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 				continue
 			}
 			if !attempt.retired && errors.Is(result.err, ErrStatusChanged) {
-				current := terminals[attempt.terminal.Address]
+				current := inventory.terminals[attempt.terminal.Address]
 				if current.Turn == attempt.terminal.Turn && current.Status != nil &&
 					current.Status.State == attempt.terminal.Status.State {
 					continue
@@ -245,10 +250,10 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 			retrySignal = nil
 		case <-presence:
 			check := d.managedTerminalCheck()
-			for address, term := range terminals {
+			for address, term := range inventory.terminals {
 				if !d.tracked(term) {
+					inventory.remove(address)
 					d.prune(ctx, term)
-					delete(terminals, address)
 					delete(d.wakes, address)
 					if attempt := inFlight[address]; attempt != nil {
 						attempt.retired = true
@@ -258,10 +263,10 @@ func (d *driver) runSession(ctx context.Context, presence <-chan time.Time) erro
 				}
 				d.touch(ctx, term, check)
 			}
-			d.watchSwarms(ctx, &workers, terminals, swarms, changed)
+			d.watchSwarms(ctx, &workers, inventory.terminals, swarms, changed)
 		case <-changed:
 		}
-		for address, term := range terminals {
+		for address, term := range inventory.terminals {
 			if _, pending := inFlight[address]; pending {
 				continue
 			}
@@ -292,20 +297,20 @@ func (d *driver) subscribe(ctx context.Context, dst chan<- Update, ended chan<- 
 
 // applyUpdate retains only local labeled terminal sessions with a running
 // program. New registrations get a presence check immediately.
-func (d *driver) applyUpdate(ctx context.Context, terminals map[string]Terminal, update Update) {
+func (d *driver) applyUpdate(ctx context.Context, inventory *terminalInventory, update Update) {
+	target := inventory
 	if update.Snapshot {
-		clear(terminals)
+		target = &terminalInventory{terminals: make(map[string]Terminal)}
 	}
 	check := d.managedTerminalCheck()
 	for _, term := range update.Terminals {
 		if !d.tracked(term) {
+			target.remove(term.Address)
 			d.prune(ctx, term)
-			delete(terminals, term.Address)
 			delete(d.wakes, term.Address)
 			continue
 		}
-		old, existed := terminals[term.Address]
-		terminals[term.Address] = term
+		old, existed := target.put(term)
 		owner := terminalIdentity(term)
 		if last, seen := d.wakes[term.Address]; seen && last.owner != owner {
 			delete(d.wakes, term.Address)
@@ -315,8 +320,9 @@ func (d *driver) applyUpdate(ctx context.Context, terminals map[string]Terminal,
 		}
 	}
 	if update.Snapshot {
+		inventory.replace(target.terminals)
 		for address := range d.wakes {
-			if _, ok := terminals[address]; !ok {
+			if _, ok := inventory.terminals[address]; !ok {
 				delete(d.wakes, address)
 			}
 		}

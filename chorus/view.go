@@ -31,6 +31,9 @@ type (
 		// svc owns the swarm handles and configuration the view reads from.
 		svc *Service
 	}
+
+	// localTerminalViewKey marks a view request from and to a loopback socket.
+	localTerminalViewKey struct{}
 )
 
 // errNotModified is returned by viewService.View when the caller's ETag still
@@ -130,13 +133,18 @@ func LocalOnly(origins ...string) func(http.Handler) http.Handler {
 // local participant by sending a loopback Host header.
 func localDashboardPeer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil || !net.ParseIP(host).IsLoopback() {
+		if !dashboardLoopbackPeer(r) {
 			http.Error(w, "forbidden: request must come from this machine", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// dashboardLoopbackPeer checks the TCP peer instead of client-supplied headers.
+func dashboardLoopbackPeer(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	return err == nil && net.ParseIP(host).IsLoopback()
 }
 
 // localDashboardView protects the viewer's private projection and prevents
@@ -145,6 +153,9 @@ func localDashboardView(next http.Handler) http.Handler {
 	local := localDashboardPeer(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Chorus-Viewer")
+		if dashboardLoopbackPeer(r) && localTerminalRequest(r.Context()) {
+			r = r.WithContext(context.WithValue(r.Context(), localTerminalViewKey{}, true))
+		}
 		if r.Header.Get("Chorus-Viewer") != "" {
 			w.Header().Set("Cache-Control", "private, no-store")
 			local.ServeHTTP(w, r)
@@ -297,8 +308,9 @@ func (v *viewService) view(ctx context.Context, p *genview.ViewPayload) (*genvie
 	// binds the swarm meanwhile, the caller sees it on its next request, at
 	// most p.Wait seconds later.
 	var (
-		notifyCh <-chan rmap.EventKind
-		res      *genview.SwarmView
+		notifyCh   <-chan rmap.EventKind
+		terminalCh <-chan struct{}
+		res        *genview.SwarmView
 	)
 	if sw == nil {
 		res, err = emptyView(p.Swarm, p.Viewer)
@@ -307,6 +319,11 @@ func (v *viewService) view(ctx context.Context, p *genview.ViewPayload) (*genvie
 			ch := sw.state.Subscribe()
 			defer sw.state.Unsubscribe(ch)
 			notifyCh = ch
+			if v.terminalActions(ctx) {
+				changes, stop := v.svc.terminalBindings.WatchObservation(p.Swarm)
+				defer stop()
+				terminalCh = changes
+			}
 		}
 		res, err = v.build(ctx, sw, p.Viewer)
 	}
@@ -320,7 +337,7 @@ func (v *viewService) view(ctx context.Context, p *genview.ViewPayload) (*genvie
 		return nil, errNotModified
 	}
 
-	// Wait phase: rebuild on every swarm change signal until the ETag differs.
+	// Wait phase: rebuild after a swarm or local terminal change.
 	timer := time.NewTimer(time.Duration(p.Wait) * time.Second)
 	defer timer.Stop()
 	for {
@@ -333,13 +350,14 @@ func (v *viewService) view(ctx context.Context, p *genview.ViewPayload) (*genvie
 			if !ok {
 				return nil, errNotModified
 			}
-			res, err = v.build(ctx, sw, p.Viewer)
-			if err != nil {
-				return nil, err
-			}
-			if res.Etag != known {
-				return res, nil
-			}
+		case <-terminalCh:
+		}
+		res, err = v.build(ctx, sw, p.Viewer)
+		if err != nil {
+			return nil, err
+		}
+		if res.Etag != known {
+			return res, nil
 		}
 	}
 }
@@ -410,6 +428,10 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle, viewer *string
 	// that expired or left.
 	subsByAgent := sw.channelSubscriptions(snap, now)
 	present, gone := sw.members(snap, now)
+	var terminals map[string]bool
+	if len(present) != 0 && v.terminalActions(ctx) {
+		terminals = v.svc.terminalBindings.ObservableHandles(sw.name)
+	}
 	agents := make([]*genview.Agent, 0, len(present))
 	for _, member := range present {
 		channels := slices.Clone(subsByAgent[member.handle])
@@ -422,6 +444,7 @@ func (v *viewService) build(ctx context.Context, sw *swarmHandle, viewer *string
 			LastSeenUnix:         member.lastSeen.Unix(),
 			Channels:             channels,
 			WatchingOnThisServer: sw.hasActiveWatch(member.handle),
+			TerminalAvailable:    member.agent && terminals[member.handle],
 		}
 		if role := snap[roleMapKey(member.handle)]; role != "" {
 			a.Role = &role

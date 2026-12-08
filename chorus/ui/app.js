@@ -61,6 +61,7 @@
     selectedTarget: null,
     selectedMessage: null, // null | { target, seq }
     planOpen: false,
+    terminalHandle: "",
     mapCollapsed: false,
     mobileNavOpen: false,
     departedTeamOpen: false,
@@ -893,6 +894,24 @@
       void acknowledgeSeen(swarm, viewer, counter.position);
     },
 
+    // openTerminal replaces the visible Plan or terminal and moves focus into the pane.
+    openTerminal(handle) {
+      state.terminalHandle = handle;
+      state.planOpen = false;
+      state.mobileNavOpen = false;
+      window.ChorusStream.syncPlanToggle(stageEls(), state, actions);
+      syncModalOverlays();
+      document.getElementById("plan-pane")?.focus?.({ preventScroll: true });
+    },
+
+    // closeTerminal detaches the viewer and returns focus to the conversation.
+    closeTerminal() {
+      state.terminalHandle = "";
+      window.ChorusStream.syncPlanToggle(stageEls(), state, actions);
+      syncModalOverlays();
+      document.getElementById("active-title")?.focus?.({ preventScroll: true });
+    },
+
     // togglePlan opens or closes the channel Plan split pane (or compact/mobile sheet)
     // directly without re-rendering #sidebar or #message-stream, routing visible
     // button focus only on keyboard activation so pointer clicks stay clean.
@@ -905,7 +924,10 @@
       const planPane = document.getElementById("plan-pane");
       const hadFocusInPlan = Boolean(planPane && document.activeElement && planPane.contains(document.activeElement));
       state.planOpen = next;
-      if (next) state.mobileNavOpen = false;
+      if (next) {
+        state.mobileNavOpen = false;
+        state.terminalHandle = "";
+      }
       if (window.ChorusStream?.syncPlanToggle) {
         window.ChorusStream.syncPlanToggle(stageEls(), state, actions);
       } else {
@@ -959,8 +981,9 @@
     toggleMobileNav(force) {
       const next = typeof force === "boolean" ? force : !state.mobileNavOpen;
       state.mobileNavOpen = next;
-      if (next && state.planOpen) {
+      if (next && (state.planOpen || state.terminalHandle)) {
         state.planOpen = false;
+        state.terminalHandle = "";
         renderAll();
       } else {
         syncModalOverlays();
@@ -1542,7 +1565,8 @@
     const openBtn = document.getElementById("btn-open-sidebar");
 
     const mobileNavModal = isMobileNavViewport && state.mobileNavOpen;
-    const mobilePlanModal = isSheetPlanViewport && state.planOpen && Boolean(planPane && !planPane.hidden);
+    const paneOpen = Boolean(state.planOpen || state.terminalHandle);
+    const mobilePlanModal = isSheetPlanViewport && paneOpen && Boolean(planPane && !planPane.hidden);
 
     if (sidebar) {
       sidebar.classList.toggle("is-open", mobileNavModal);
@@ -1553,7 +1577,7 @@
     }
     if (planPane) {
       planPane.classList.toggle("is-sheet", isSheetPlanViewport);
-      planPane.inert = !state.planOpen || mobileNavModal;
+      planPane.inert = !paneOpen || mobileNavModal;
     }
     if (stage) {
       stage.inert = mobileNavModal || mobilePlanModal;
@@ -1784,6 +1808,7 @@
     if (switchedSwarm || !nextSwarm) {
       state.replyTo = null;
       state.planOpen = false;
+      state.terminalHandle = "";
       state.departedTeamOpen = false;
       state.awaiting = null;
       state.searchOpen = false;
@@ -2207,6 +2232,7 @@
     });
     document.getElementById("sheet-backdrop")?.addEventListener("click", () => {
       if (state.mobileNavOpen) actions.toggleMobileNav(false);
+      else if (state.terminalHandle) actions.closeTerminal();
       else if (state.planOpen) actions.togglePlan(false);
     });
 
@@ -2349,7 +2375,10 @@
           closeSearch(true);
           return;
         }
-        if (state.planOpen) {
+        if (state.terminalHandle) {
+          e.preventDefault();
+          actions.closeTerminal();
+        } else if (state.planOpen) {
           e.preventDefault();
           actions.togglePlan(false, { viaKeyboard: true });
         }

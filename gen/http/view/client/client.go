@@ -30,6 +30,10 @@ type Client struct {
 	// Seen Doer is the HTTP client used to make requests to the seen endpoint.
 	SeenDoer goahttp.Doer
 
+	// ObserveTerminal Doer is the HTTP client used to make requests to the
+	// observe_terminal endpoint.
+	ObserveTerminalDoer goahttp.Doer
+
 	// RestoreResponseBody controls whether the response bodies are reset after
 	// decoding so they can be read again.
 	RestoreResponseBody bool
@@ -41,10 +45,12 @@ type Client struct {
 	// "%252F". An empty BasePath or "/" leaves request paths unchanged.
 	BasePath string
 
-	scheme  string
-	host    string
-	encoder func(*http.Request) goahttp.Encoder
-	decoder func(*http.Response) goahttp.Decoder
+	scheme     string
+	host       string
+	encoder    func(*http.Request) goahttp.Encoder
+	decoder    func(*http.Response) goahttp.Decoder
+	dialer     goahttp.Dialer
+	configurer *ConnConfigurer
 }
 
 // NewClient instantiates HTTP clients for all the view service servers.
@@ -55,17 +61,25 @@ func NewClient(
 	enc func(*http.Request) goahttp.Encoder,
 	dec func(*http.Response) goahttp.Decoder,
 	restoreBody bool,
+	dialer goahttp.Dialer,
+	cfn *ConnConfigurer,
 ) *Client {
+	if cfn == nil {
+		cfn = &ConnConfigurer{}
+	}
 	return &Client{
 		SwarmsDoer:          doer,
 		ViewDoer:            doer,
 		PostMessageDoer:     doer,
 		SeenDoer:            doer,
+		ObserveTerminalDoer: doer,
 		RestoreResponseBody: restoreBody,
 		scheme:              scheme,
 		host:                host,
 		decoder:             dec,
 		encoder:             enc,
+		dialer:              dialer,
+		configurer:          cfn,
 	}
 }
 
@@ -157,5 +171,31 @@ func (c *Client) Seen() goa.Endpoint {
 			return nil, goahttp.ErrRequestError("view", "seen", err)
 		}
 		return decodeResponse(resp)
+	}
+}
+
+// ObserveTerminal returns an endpoint that makes HTTP requests to the view
+// service observe_terminal server.
+func (c *Client) ObserveTerminal() goa.Endpoint {
+	var (
+		decodeResponse = DecodeObserveTerminalResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildObserveTerminalRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		conn, resp, err := c.dialer.DialContext(ctx, req.URL.String(), req.Header)
+		if err != nil {
+			if resp != nil {
+				return decodeResponse(resp)
+			}
+			return nil, goahttp.ErrRequestError("view", "observe_terminal", err)
+		}
+		if c.configurer.ObserveTerminalFn != nil {
+			conn = c.configurer.ObserveTerminalFn(conn, nil)
+		}
+		stream := &ObserveTerminalClientStream{conn: conn}
+		return stream, nil
 	}
 }

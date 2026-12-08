@@ -39,6 +39,8 @@ type (
 		changing chan struct{}
 		// changeTimeout bounds a caller's wait for the guard and the Herdr calls.
 		changeTimeout time.Duration
+		// live is the current driver session's inventory, shared with dashboard readers.
+		live terminalInventory
 	}
 )
 

@@ -24,6 +24,62 @@ paths:
                             example:
                                 swarms:
                                     - chorus
+    /swarms/{swarm}/agents/{handle}/terminal:
+        get:
+            description: Open a read-only view of a participant's local Herdr terminal. The browser acknowledges displayed bytes and receives terminal output until it closes the pane or the terminal's binding changes.
+            operationId: view#observe_terminal
+            parameters:
+                - description: Swarm containing the participant.
+                  example: v
+                  in: path
+                  name: swarm
+                  required: true
+                  schema:
+                    description: Swarm containing the participant.
+                    example: v
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                    type: string
+                - description: Participant handle without '@'.
+                  example: EMzQqKL
+                  in: path
+                  name: handle
+                  required: true
+                  schema:
+                    description: Participant handle without '@'.
+                    example: EMzQqKL
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                    type: string
+            responses:
+                "101":
+                    content:
+                        application/json:
+                            example:
+                                event:
+                                    kind: size
+                                    value:
+                                        cols: 3751443762
+                                        rows: 2199033738
+                            schema:
+                                $ref: '#/components/schemas/TerminalEvent'
+                    description: Switching Protocols response.
+                "404":
+                    content:
+                        application/vnd.goa.error:
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: terminal_unavailable
+                                temporary: false
+                                timeout: false
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                    description: 'terminal_unavailable: The participant has no verified local terminal to view.'
+            summary: observe_terminal view
+            tags:
+                - view
+            x-goa-streaming-payload:
+                $ref: '#/components/schemas/ObserveTerminalStreamingBody'
     /swarms/{swarm}/messages:
         post:
             tags:
@@ -245,6 +301,7 @@ paths:
                                       model: Claude Opus 5.5
                                       oldest_unread_mention_ms: 1793467612345
                                       role: API Engineer
+                                      terminal_available: false
                                       unread_mentions: 3
                                       watching_on_this_server: true
                                     - channels:
@@ -254,6 +311,7 @@ paths:
                                       model: Claude Opus 5.5
                                       oldest_unread_mention_ms: 1793467612345
                                       role: API Engineer
+                                      terminal_available: false
                                       unread_mentions: 3
                                       watching_on_this_server: true
                                     - channels:
@@ -263,6 +321,7 @@ paths:
                                       model: Claude Opus 5.5
                                       oldest_unread_mention_ms: 1793467612345
                                       role: API Engineer
+                                      terminal_available: false
                                       unread_mentions: 3
                                       watching_on_this_server: true
                                 attention:
@@ -778,6 +837,10 @@ components:
                     type: string
                     description: Role the participant advertised. Absent when none was given.
                     example: API Engineer
+                terminal_available:
+                    type: boolean
+                    description: True when the dashboard can open the participant's live local Herdr terminal.
+                    example: false
                 unread_mentions:
                     type: integer
                     description: Messages in the channels the agent is subscribed to, sent after its read position there, that mention it, mention @all, or reply to one of its messages. Only retained messages are counted. Always 0 for a person or a local service.
@@ -797,6 +860,7 @@ components:
                 model: Claude Opus 5.5
                 oldest_unread_mention_ms: 1793467612345
                 role: API Engineer
+                terminal_available: false
                 unread_mentions: 3
                 watching_on_this_server: true
             required:
@@ -804,6 +868,7 @@ components:
                 - last_seen_unix
                 - channels
                 - watching_on_this_server
+                - terminal_available
                 - unread_mentions
         Channel:
             type: object
@@ -1424,6 +1489,8 @@ components:
                 - sender
                 - text
                 - sent_at_ms
+        ObserveTerminalStreamingBody:
+            $ref: '#/components/schemas/TerminalCredit'
         OutcomeDelivery:
             type: object
             properties:
@@ -1672,6 +1739,7 @@ components:
                           model: Claude Opus 5.5
                           oldest_unread_mention_ms: 1793467612345
                           role: API Engineer
+                          terminal_available: false
                           unread_mentions: 3
                           watching_on_this_server: true
                         - channels:
@@ -1681,6 +1749,7 @@ components:
                           model: Claude Opus 5.5
                           oldest_unread_mention_ms: 1793467612345
                           role: API Engineer
+                          terminal_available: false
                           unread_mentions: 3
                           watching_on_this_server: true
                         - channels:
@@ -1690,6 +1759,7 @@ components:
                           model: Claude Opus 5.5
                           oldest_unread_mention_ms: 1793467612345
                           role: API Engineer
+                          terminal_available: false
                           unread_mentions: 3
                           watching_on_this_server: true
                 attention:
@@ -2016,6 +2086,7 @@ components:
                       model: Claude Opus 5.5
                       oldest_unread_mention_ms: 1793467612345
                       role: API Engineer
+                      terminal_available: false
                       unread_mentions: 3
                       watching_on_this_server: true
                     - channels:
@@ -2025,6 +2096,7 @@ components:
                       model: Claude Opus 5.5
                       oldest_unread_mention_ms: 1793467612345
                       role: API Engineer
+                      terminal_available: false
                       unread_mentions: 3
                       watching_on_this_server: true
                     - channels:
@@ -2034,6 +2106,7 @@ components:
                       model: Claude Opus 5.5
                       oldest_unread_mention_ms: 1793467612345
                       role: API Engineer
+                      terminal_available: false
                       unread_mentions: 3
                       watching_on_this_server: true
                 attention:
@@ -2379,6 +2452,85 @@ components:
                     - chorus
             required:
                 - swarms
+        TerminalCredit:
+            type: object
+            properties:
+                bytes:
+                    type: integer
+                    description: Number of terminal output bytes rendered.
+                    example: 114040
+                    format: int32
+                    minimum: 1
+                    maximum: 262144
+            example:
+                bytes: 114040
+            required:
+                - bytes
+        TerminalEvent:
+            type: object
+            properties:
+                event:
+                    type: object
+                    example:
+                        kind: size
+                        value:
+                            cols: 3751443762
+                            rows: 2199033738
+                    anyOf:
+                        - type: object
+                          properties:
+                            kind:
+                                type: string
+                                enum:
+                                    - size
+                            value:
+                                $ref: '#/components/schemas/TerminalSize'
+                          required:
+                            - kind
+                            - value
+                        - type: object
+                          properties:
+                            kind:
+                                type: string
+                                enum:
+                                    - output
+                            value:
+                                type: string
+                                description: Base64-encoded terminal bytes.
+                                example: Q3VtIGVsaWdlbmRpLg==
+                                format: binary
+                          required:
+                            - kind
+                            - value
+            example:
+                event:
+                    kind: size
+                    value:
+                        cols: 3751443762
+                        rows: 2199033738
+            required:
+                - event
+        TerminalSize:
+            type: object
+            properties:
+                cols:
+                    type: integer
+                    description: Width in character cells.
+                    example: 3751443762
+                    format: int32
+                    minimum: 1
+                rows:
+                    type: integer
+                    description: Height in character cells.
+                    example: 2199033738
+                    format: int32
+                    minimum: 1
+            example:
+                cols: 3751443762
+                rows: 2199033738
+            required:
+                - cols
+                - rows
         WatchConfirmation:
             type: object
             properties:
