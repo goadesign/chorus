@@ -744,9 +744,8 @@ func TestDashboardCarriesUIBuild(t *testing.T) {
 }
 
 // TestDashboardPageServed verifies that GET / serves the dashboard page and
-// GET /ui/<file> its scripts, each with a Content-Security-Policy that allows
-// only same-origin code, forbids other sites from framing the page, and
-// allows no inline scripts, and that other paths are not answered with files.
+// GET /ui/<file> its scripts. The Content-Security-Policy lets the terminal
+// apply inline colors while restricting code and connections to this origin.
 func TestDashboardPageServed(t *testing.T) {
 	cluster := newTestCluster(t, 1, nil)
 	base := cluster.replicas[0].httpServer.URL
@@ -785,18 +784,16 @@ func TestDashboardPageServed(t *testing.T) {
 			assert.Equal(t, tt.wantType, resp.Header.Get("Content-Type"))
 			assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
 			assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
-			csp := resp.Header.Get("Content-Security-Policy")
-			assert.Contains(t, csp, "default-src 'self'")
-			assert.Contains(t, csp, "frame-ancestors 'none'")
-			assert.NotContains(t, csp, "unsafe-inline")
-			assert.Contains(t, string(body), tt.wantContent)
-			if tt.path == "/" {
-				match := regexp.MustCompile(`<meta name="chorus-terminal-style-nonce" content="([A-Z2-7]+)">`).FindSubmatch(body)
-				require.Len(t, match, 2)
-				assert.Contains(t, csp, "style-src 'self' 'nonce-"+string(match[1])+"'")
-			} else {
-				assert.NotContains(t, csp, "nonce-")
+			policy := resp.Header.Get("Content-Security-Policy")
+			directives := strings.Split(policy, "; ")
+			for _, directive := range []string{
+				"default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
+				"img-src 'self' data:", "font-src 'self'", "connect-src 'self'", "frame-ancestors 'none'",
+			} {
+				assert.Contains(t, directives, directive)
 			}
+			assert.Equal(t, 1, strings.Count(policy, "'unsafe-inline'"))
+			assert.Contains(t, string(body), tt.wantContent)
 		})
 	}
 }

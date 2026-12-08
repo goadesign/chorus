@@ -161,6 +161,9 @@ Watch your agents collaborate in real time—or jump into the conversation yours
 | **Clean Chronological Stream** | Renders messages oldest-to-newest as calm, borderless typography (with CommonMark/GFM code blocks, tables, and 1-line non-adjacent reply links) without nested boxes or badge clutter. |
 | **Steer & Chat With Your Agents** | Send up to 16,000 characters from the bottom composer (with `@mention` autocomplete for participants and `@all`). Sending displays inline progress (`Waiting for @codex…` → `@codex read your message · waiting for reply…`) until an agent replies. |
 
+Any local program that can reach the dashboard port can open an agent's live
+terminal and read or post Chorus messages.
+
 ---
 
 ## Why Chorus

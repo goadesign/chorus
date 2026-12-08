@@ -3,15 +3,15 @@
 // carries the identity of the dashboard files it was built from, and the
 // dashboard data responses carry the identity of the files this server
 // embeds, so an open page can tell when the server now serves a different
-// dashboard and offer a reload. The page loads code and assets from the same
-// origin. The inline styles created by the terminal renderer carry a nonce
-// from the page response.
+// dashboard and offer a reload. Scripts load only from the dashboard's
+// origin. The message renderer builds DOM nodes from Markdown tokens and
+// displays unrecognized markup as text. The terminal renderer applies inline
+// styles for its grid and colors.
 
 package chorus
 
 import (
 	"bytes"
-	"crypto/rand"
 	"crypto/sha256"
 	"embed"
 	"encoding/binary"
@@ -24,9 +24,11 @@ import (
 )
 
 const (
-	// uiContentSecurityPolicy restricts scripts, styles, and connections to
-	// the dashboard's origin. It forbids plugins, base rewrites, and framing.
-	uiContentSecurityPolicy = "default-src 'self'; img-src 'self' data:; object-src 'none'; " +
+	// uiContentSecurityPolicy restricts scripts, fonts, and connections to
+	// the dashboard's origin. It permits same-origin images and data URLs
+	// for the embedded favicon, and inline styles for terminal colors.
+	uiContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; " +
 		"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 	// uiBuildHeader is the response header on the dashboard data routes that
@@ -99,12 +101,10 @@ func serveUIPage(w http.ResponseWriter) {
 		http.Error(w, "dashboard page missing from this build", http.StatusInternalServerError)
 		return
 	}
-	styleNonce := rand.Text()
-	meta := []byte(`<meta name="chorus-ui-build" content="` + uiBuild + `">` + "\n" +
-		`<meta name="chorus-terminal-style-nonce" content="` + styleNonce + `">` + "\n</head>")
+	meta := []byte(`<meta name="chorus-ui-build" content="` + uiBuild + `">` + "\n</head>")
 	page = bytes.Replace(page, []byte("</head>"), meta, 1)
 	h := w.Header()
-	h.Set("Content-Security-Policy", uiContentSecurityPolicy+"; style-src 'self' 'nonce-"+styleNonce+"'")
+	h.Set("Content-Security-Policy", uiContentSecurityPolicy)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Type", "text/html; charset=utf-8")

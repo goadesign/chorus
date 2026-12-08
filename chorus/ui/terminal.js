@@ -24,23 +24,6 @@
     return terminalAssets;
   }
 
-  // The pinned renderer creates its geometry and theme styles synchronously
-  // in open(). Add the page's style nonce before those styles enter the DOM.
-  function openScreen(terminal, host) {
-    const nonce = document.querySelector('meta[name="chorus-terminal-style-nonce"]').content;
-    const createElement = document.createElement;
-    document.createElement = function (tag, options) {
-      const node = createElement.call(this, tag, options);
-      if (tag === "style") node.nonce = nonce;
-      return node;
-    };
-    try {
-      terminal.open(host);
-    } finally {
-      document.createElement = createElement;
-    }
-  }
-
   // mount owns exactly one connection until the pane closes or reconnects.
   function mount(root, swarm, handle) {
     const screen = document.createElement("div");
@@ -105,7 +88,7 @@
           if (kind === "size") {
             if (!opened) {
               renderedTerminal.resize(value.cols, value.rows);
-              openScreen(renderedTerminal, host);
+              renderedTerminal.open(host);
               renderedTerminal.onScroll(() => {
                 const { viewportY, baseY } = renderedTerminal.buffer.active;
                 jump.hidden = viewportY >= baseY;
