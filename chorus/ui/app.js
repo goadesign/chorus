@@ -1228,32 +1228,23 @@
     },
   };
 
-  // renderLiveStatus updates the sidebar connection status dot and retry countdown.
+  // renderLiveStatus announces connection changes once. Only a retry gets a
+  // visible sidebar line, and its countdown is outside the live region.
   function renderLiveStatus() {
-    const pill = document.getElementById("live-status");
+    const status = document.getElementById("live-status");
     const dot = document.getElementById("live-dot");
-    const txt = document.getElementById("live-text");
-    if (!pill || !dot || !txt) return;
-    if (state.connectionState === "error") {
-      pill.className = "live-indicator is-reconnecting";
-      dot.className = "status-dot warn";
-      const label = state.retryCountdownSec > 0 ? `Reconnecting (${state.retryCountdownSec}s)` : "Reconnecting…";
-      txt.textContent = label;
-      txt.hidden = false;
-      pill.title = label;
-    } else if (state.connectionState === "connecting") {
-      pill.className = "live-indicator is-connecting";
-      dot.className = "status-dot warn";
-      txt.textContent = "Connecting…";
-      txt.hidden = false;
-      pill.title = "Connecting…";
-    } else {
-      pill.className = "live-indicator is-live";
-      dot.className = "status-dot";
-      txt.textContent = "Live";
-      txt.hidden = true;
-      pill.title = "Live connection active";
+    const retry = document.getElementById("live-retry");
+    if (!status || !dot || !retry) return;
+    const reconnecting = state.connectionState === "error";
+    const live = state.connectionState === "live";
+    const label = reconnecting ? "Reconnecting" : live ? "Live" : "Connecting…";
+    if (status.textContent !== label) status.textContent = label;
+    retry.hidden = !reconnecting;
+    if (reconnecting) {
+      retry.textContent = state.retryCountdownSec > 0 ? `${label} (${state.retryCountdownSec}s)` : `${label}…`;
     }
+    dot.classList.toggle("warn", !live);
+    dot.title = reconnecting ? retry.textContent : live ? "Live connection active" : label;
   }
 
   // updateUnseenAndTitle tracks unseen incoming messages and updates document.title.
@@ -2010,7 +2001,8 @@
         );
         const viewer = effectivePersonHandle();
         const etag = viewer === etagViewer ? state.etag : "";
-        const waitSec = !etag ? 0 : (isUnbound ? 2 : 25);
+        // An unchanged snapshot confirms recovery without waiting for new activity.
+        const waitSec = !etag || state.connectionState === "error" ? 0 : (isUnbound ? 2 : 25);
         const headers = { Accept: "application/json" };
         if (viewer) headers["Chorus-Viewer"] = viewer;
         if (etag) headers["If-None-Match"] = etag;
