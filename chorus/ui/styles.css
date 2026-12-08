@@ -915,22 +915,44 @@ html, body {
   flex-shrink: 0;
 }
 
-.btn-tonal.map-toggle-btn {
-  background: transparent;
-  border-color: transparent;
+/* The Timeline and Plan toggles are one control: an outline of the window
+   whose pane area fills in, growing from its edge, while that pane is open.
+   aria-expanded is the only state, so the look cannot disagree with it. */
+.pane-toggle {
   color: var(--text-muted);
 }
 
-.btn-tonal.map-toggle-btn.is-collapsed {
-  border-color: var(--border);
-  background: var(--bg-subtle);
+.pane-toggle[aria-expanded="true"] {
   color: var(--text-secondary);
 }
 
-.btn-tonal.map-toggle-btn:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
+.pane-toggle:hover {
   color: var(--text-primary);
+}
+
+.pane-icon .pane-icon-fill {
+  fill: currentColor;
+  stroke: none;
+  opacity: 0;
+  transform-box: fill-box;
+  transform: scale(1, 0.3);
+  transform-origin: top;
+}
+
+.pane-icon-right .pane-icon-fill {
+  transform: scale(0.3, 1);
+  transform-origin: right;
+}
+
+.pane-toggle[aria-expanded="true"] .pane-icon-fill {
+  opacity: 0.85;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pane-icon .pane-icon-fill {
+    transition: opacity 160ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }
 
 /* Bounded, Aligned SVG Discussion Map + Timeline */
@@ -1103,6 +1125,42 @@ html, body {
   stroke-opacity: 0.55;
 }
 
+/* While the reader is scrolled back in the stream, a soft band covers the
+   dots of the messages on screen and a ring marks the newest of them. Both
+   glide as the stream scrolls and fade out back at the newest message. */
+.map-view-band {
+  fill: color-mix(in srgb, var(--accent) 8%, transparent);
+  stroke: color-mix(in srgb, var(--accent) 30%, transparent);
+  stroke-width: 1;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms ease;
+}
+
+.map-view-ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.75;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms ease;
+}
+
+.map-view-band.is-shown,
+.map-view-ring.is-shown {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .map-view-band.is-shown {
+    transition: opacity 240ms ease, x 180ms ease-out, width 180ms ease-out, height 180ms ease-out;
+  }
+
+  .map-view-ring.is-shown {
+    transition: opacity 240ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
 /* Main Chronological Stream */
 .stream-main {
   flex: 1 1 0;
@@ -1183,6 +1241,40 @@ html, body {
   background: var(--accent-soft);
   border-radius: 6px;
   padding-inline: 10px;
+}
+
+/* A new message rises into place while the stream glides down to it; a
+   message the reader was brought to glows once and settles into the
+   highlight. stream.js removes both classes when the animation ends. */
+@media (prefers-reduced-motion: no-preference) {
+  .message-row.is-arriving {
+    animation: message-arrive 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: calc(var(--arrival-index, 0) * 70ms);
+  }
+
+  .message-row.is-revealed {
+    animation: message-revealed 1400ms cubic-bezier(0.25, 1, 0.5, 1);
+  }
+}
+
+@keyframes message-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+@keyframes message-revealed {
+  from {
+    background-color: color-mix(in srgb, var(--accent) 24%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
 }
 
 /* The amber bar of a message that waits for a reply stays straight and the
@@ -1622,7 +1714,51 @@ html, body {
   padding: 7px 8px 7px 14px;
 }
 
+/* The message box and the mirror behind it share one box, font, padding,
+   line height, wrapping and scrollbar space, so the mirror's letters sit
+   exactly under the box's caret and selection. Once mention.js marks the
+   field (.has-mirror), the box's own text turns transparent and the mirror
+   shows it. */
+.composer-field {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.composer-mirror {
+  position: absolute;
+  inset: 0;
+  display: none;
+  padding: 5px 0;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 14.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+
+.composer-field.has-mirror .composer-mirror {
+  display: block;
+}
+
+.composer-field.has-mirror .composer-textarea {
+  position: relative;
+  color: transparent;
+  caret-color: var(--text-primary);
+}
+
+.composer-field.has-mirror .composer-textarea::selection {
+  color: transparent;
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
 .composer-textarea {
+  scrollbar-gutter: stable;
   field-sizing: content;
   inline-size: 100%;
   block-size: auto;
@@ -2141,20 +2277,45 @@ html, body {
   flex-shrink: 0;
 }
 
+/* A participant mention looks the same in a sent message and in the message
+   box while it is typed. The box can only paint its text from a layer behind
+   it, letter for letter, so the emphasis must not change letter widths: the
+   accent color plus a hairline outline that reads as semibold. */
+.mention-token {
+  color: var(--accent);
+  -webkit-text-stroke: 0.32px currentColor;
+}
+
 .handle-mention-btn {
   display: inline;
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 0.94em;
-  font-weight: 600;
+  font: inherit;
   cursor: pointer;
 }
 
 .handle-mention-btn:hover {
   text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* A message number (#289 or #chorus#289) that brings its message into view. */
+.message-ref {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline dotted color-mix(in srgb, currentColor 60%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.message-ref:hover {
+  text-decoration-style: solid;
 }
 
 .nav-attention-dot {

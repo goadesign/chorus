@@ -22,6 +22,8 @@
     captureScrollSnapshot,
     restoreScrollSnapshot,
     syncPlanResizer,
+    mentionSpans,
+    syncMapToStream,
   });
 
   // GFM alert callout labels keyed by lowercase alert kind.
@@ -36,6 +38,27 @@
   // ALL_MENTION matches @all as a standalone mention token.
   const ALL_MENTION = /(^|[^A-Za-z0-9_-])@all(?![A-Za-z0-9_-])/i;
 
+  // MENTION_PATTERN matches an @handle that is not part of a longer word:
+  // group 1 is the character before the @ (or nothing at the start), group 2
+  // the handle, spelled as the server accepts it.
+  const MENTION_PATTERN = /(^|[^a-zA-Z0-9_-])@([a-zA-Z0-9][a-zA-Z0-9_-]{0,31})(?![a-zA-Z0-9_-])/g;
+
+  // MESSAGE_REFERENCE_PATTERN matches "#channel#12" or a bare "#12" that is
+  // not part of a longer word, path or HTML entity: group 1 is the character
+  // before the #, group 2 the channel name when one is written, group 3 the
+  // message number.
+  const MESSAGE_REFERENCE_PATTERN = /(^|[^A-Za-z0-9_#/&-])#(?:([A-Za-z0-9][A-Za-z0-9_-]{0,31})#)?(\d{1,9})(?![A-Za-z0-9_-])/g;
+
+  // OUTSIDE_REFERENCE_WORDS matches text ending in a word that makes a bare
+  // "#12" name something outside Chorus, as in "PR #71", "issue #3" or, in
+  // Markdown source, "**PR** #71" and "PR **#71**".
+  const OUTSIDE_REFERENCE_WORDS = /\b(?:PRs?|pull\s+requests?|pulls?|issues?|tickets?|bugs?)[\s*_~]*$/i;
+
+  // INLINE_TAGS names the elements message text is formatted with inside a
+  // paragraph, list item, heading or table cell (bold, a link, a list item's
+  // text, and so on); blockTextOf looks past them to that block.
+  const INLINE_TAGS = new Set(["A", "CODE", "DEL", "EM", "KBD", "MARK", "SPAN", "STRONG", "SUB", "SUP"]);
+
   // Threshold above which a single message clamps behind "Show full message"
   // so multi-thousand-character logs never bury surrounding discussion.
   const LONG_MESSAGE_LINES = 28;
@@ -43,6 +66,17 @@
 
   // Track user-expanded long messages across live poll refreshes.
   const expandedLongMessages = new Set();
+
+  // How long a new message row takes to rise into place, how far apart rows
+  // of one batch start, and after how many rows they all start together.
+  // styles.css uses the same timing for the message-arrive animation.
+  const ARRIVAL_SETTLE_MS = 420;
+  const ARRIVAL_STAGGER_MS = 70;
+  const ARRIVAL_STAGGER_LIMIT = 4;
+
+  // How long a row brought into view keeps its glow (styles.css
+  // message-revealed animation).
+  const REVEAL_GLOW_MS = 1400;
 
   // Resizable Channel Plan split-pane bounds and localStorage key.
   const PLAN_MIN_WIDTH_PX = 352;
@@ -59,7 +93,8 @@
 
   // streamRowCaches memoizes rendered <article class="message-row"> nodes per
   // stream container so live ETag polls and read_seq heartbeats only lex newly
-  // added or modified messages.
+  // added or modified messages. It also records which conversation was drawn
+  // and its newest message, so the next render can tell which rows arrived.
   const streamRowCaches = new WeakMap();
 
   // participantRosterSig summarizes known handles and models in view so cached
@@ -722,6 +757,84 @@
     return m ? `var(--c${m[1]})` : "var(--accent)";
   }
 
+  // laneLabelLayout sizes the timeline's participant column. The column
+  // grows from its former fixed width to fit the longest "@handle", up to
+  // about a third of the timeline. A handle that still does not fit loses
+  // characters from its middle, keeping the ones that tell it apart from the
+  // others, so "@reviewer-1a2b3c4d5e6f" and "@reviewer-9f8e7d6c5b4a" never look
+  // alike. It returns the column width and the text shown for each handle.
+  function laneLabelLayout(handles, padX, width, compact) {
+    const textStart = padX + 19;
+    const endPad = 10;
+    const charW = laneLabelCharWidth();
+    const longest = Math.max(0, ...handles.map((handle) => handle.length + 1));
+    const minW = compact ? 96 : 132;
+    const maxW = Math.max(minW, Math.round(compact ? Math.min(150, width * 0.36) : Math.min(260, width * 0.3)));
+    const labelW = Math.ceil(Math.min(maxW, Math.max(minW, textStart + longest * charW + endPad)));
+    // The handle gets every character that fits after the "@"; the small
+    // tolerance keeps a column sized exactly for the longest name from
+    // shortening it.
+    const room = Math.max(4, Math.floor((labelW - textStart - endPad) / charW + 0.01) - 1);
+    const shownHandles = new Map(handles.map((handle) => [handle, shortenHandle(handle, handles, room)]));
+    return { labelW, shownHandles };
+  }
+
+  // shortenHandle returns handle unchanged when it has at most room
+  // characters, and otherwise a label of room characters made of parts of
+  // handle joined by "…", one that no other handle that is shortened too
+  // could be read as (handles that fit are shown whole, so a shortened label
+  // never matches them). It first tries a start and an end, the split
+  // nearest 45% start / 55% end first, since generated handles usually
+  // differ at the end. When every split fits another handle, as when two
+  // handles differ only in their middle, it keeps a short start and end and
+  // the first middle part that tells them apart, as in "wor…3d-x6…b0c".
+  function shortenHandle(handle, handles, room) {
+    if (handle.length <= room) return handle;
+    const others = handles.filter((other) => other !== handle && other.length > room);
+    // Handles hold only letters, digits, "-" and "_", so parts are literal
+    // in a pattern; "…" stands for one or more left-out characters.
+    const tellsApart = (parts) => {
+      const pattern = new RegExp(`^${parts.join(".+")}$`);
+      return !others.some((other) => pattern.test(other));
+    };
+    const kept = room - 1;
+    const preferred = Math.max(1, Math.round(kept * 0.45));
+    const heads = [preferred];
+    for (let step = 1; step < kept; step++) heads.push(preferred - step, preferred + step);
+    const split = (head) => [handle.slice(0, head), handle.slice(handle.length - (kept - head))];
+    for (const head of heads) {
+      if (head >= 1 && head <= kept - 1 && tellsApart(split(head))) return split(head).join("…");
+    }
+    const ends = Math.max(1, Math.floor((room - 2) / 3));
+    const middle = room - 2 - 2 * ends;
+    for (let from = ends + 1; middle > 0 && from + middle < handle.length - ends; from++) {
+      const parts = [handle.slice(0, ends), handle.slice(from, from + middle), handle.slice(handle.length - ends)];
+      if (tellsApart(parts)) return parts.join("…");
+    }
+    return split(preferred).join("…");
+  }
+
+  // laneLabelCharWidth measures one character of the timeline's participant
+  // labels (.map-lane-label: 600 weight, 11.5px, monospace, so every
+  // character has the same width). Without a canvas it uses the usual
+  // monospace advance of 0.6em.
+  function laneLabelCharWidth() {
+    if (laneLabelCharWidth.cached) return laneLabelCharWidth.cached;
+    let measured = 0;
+    try {
+      const family = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "monospace";
+      const ctx = document.createElement("canvas").getContext?.("2d");
+      if (ctx) {
+        ctx.font = `600 11.5px ${family}`;
+        measured = ctx.measureText("0123456789abcdef").width / 16;
+      }
+    } catch {
+      measured = 0;
+    }
+    laneLabelCharWidth.cached = measured > 0 ? measured : 11.5 * 0.6;
+    return laneLabelCharWidth.cached;
+  }
+
   // render updates the single-row stage header, compact SVG discussion map,
   // side-by-side Plan split pane, participant popover, and flat message stream.
   function render(els, state, actions) {
@@ -835,7 +948,7 @@
     }
     renderStageHeader(els, state);
     renderPlanPane(els.planPaneEl, state, actions);
-    const label = state.planOpen ? "Hide plan" : "View plan";
+    const label = state.planOpen ? "Hide plan" : "Show plan";
     for (const child of els.streamEl?.children || []) {
       if (child.classList?.contains("is-plan-event")) {
         const btn = child.querySelector?.(".plan-event-btn");
@@ -886,6 +999,48 @@
     }
     renderDiscussionMap(els.discussionMapEl, state, actions, unansweredKeys || new Set());
     syncAgentPopover(els.detailsEl);
+  }
+
+  // syncMapToStream tells the timeline which of the open channel's messages
+  // the stream shows, so it can mark them and keep them in view. app.js
+  // calls it once per frame while the stream scrolls and after each render.
+  // While the reader is at the newest message (state.pinnedToBottom) there
+  // is nothing to point out, and the marks fade away.
+  function syncMapToStream(els, state) {
+    const mapEl = els.discussionMapEl;
+    const streamEl = els.streamEl;
+    const obsEntry = mapEl ? mapResizeState.get(mapEl) : null;
+    if (!obsEntry?.followStream || mapEl.hidden || state.mapCollapsed) return;
+    const channel = state.selectedTarget?.kind === "channel" ? state.selectedTarget.name : "";
+    const range = channel && !state.pinnedToBottom ? visibleMessageRange(streamEl, channel) : null;
+    obsEntry.followStream(range ? range.first : null, range ? range.last : null);
+  }
+
+  // visibleMessageRange returns the numbers of the first and last messages
+  // of channel whose rows are at least partly inside the stream's visible
+  // area, or null when none is. Rows are in order, so it bisects.
+  function visibleMessageRange(streamEl, channel) {
+    const rows = [...(streamEl?.querySelectorAll?.("[data-message-key]") || [])]
+      .filter((row) => row.dataset.messageKey.startsWith(`${channel}:`));
+    if (rows.length === 0 || typeof streamEl.getBoundingClientRect !== "function") return null;
+    const view = streamEl.getBoundingClientRect();
+    const top = view.top + 8;
+    const bottom = view.bottom - 8;
+    const firstBelow = (edge, side) => {
+      let lo = 0;
+      let hi = rows.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (rows[mid].getBoundingClientRect()[side] > edge) hi = mid;
+        else lo = mid + 1;
+      }
+      return lo;
+    };
+    const first = firstBelow(top, "bottom");
+    const last = firstBelow(bottom, "top") - 1;
+    if (first >= rows.length || last < first) return null;
+    const seqOf = (row) => Number(row.dataset.messageKey.slice(channel.length + 1));
+    return { first: seqOf(rows[first]), last: seqOf(rows[last]) };
   }
 
   // targetKey builds a stable key for the selected conversation view.
@@ -1118,39 +1273,37 @@
       els.subtitleEl.textContent = subtitle;
       els.subtitleEl.classList.toggle("is-plan-summary", Boolean(activeChannel?.pin));
       els.subtitleEl.title = activeChannel?.pin
-        ? `${subtitle} — ${state.planOpen ? "Hide plan" : "View plan"}`
+        ? `${subtitle} — ${state.planOpen ? "Hide plan" : "Show plan"}`
         : subtitle;
       els.subtitleEl.hidden = !subtitle;
     }
 
-    if (els.mapToggleBtn) {
-      const hasMap = Boolean(activeChannel && (activeChannel.messages || []).length >= 2);
-      els.mapToggleBtn.hidden = !hasMap;
-      if (hasMap) {
-        const expanded = !state.mapCollapsed;
-        els.mapToggleBtn.setAttribute("aria-expanded", String(expanded));
-        els.mapToggleBtn.classList.toggle("is-collapsed", !expanded);
-        els.mapToggleBtn.title = expanded ? "Hide activity timeline" : "Show activity timeline";
-      }
-    }
+    syncPaneToggle(els.mapToggleBtn, Boolean(activeChannel && (activeChannel.messages || []).length >= 2),
+      !state.mapCollapsed, "timeline");
+    syncPaneToggle(els.planToggleBtn, Boolean(activeChannel?.pin), Boolean(state.planOpen), "plan");
+  }
 
-    if (els.planToggleBtn) {
-      if (activeChannel?.pin) {
-        els.planToggleBtn.hidden = false;
-        const open = Boolean(state.planOpen);
-        els.planToggleBtn.setAttribute("aria-expanded", String(open));
-        els.planToggleBtn.classList.toggle("active", open);
-        els.planToggleBtn.textContent = "Plan";
-      } else {
-        els.planToggleBtn.hidden = true;
-      }
-    }
+  // syncPaneToggle shows button, the Timeline or Plan toggle in the stage
+  // header, only while the open conversation has that pane (available), and
+  // states whether the pane is open: aria-expanded, which also draws the
+  // icon's filled pane, and a tooltip naming what a click does, such as
+  // "Hide plan".
+  function syncPaneToggle(button, available, open, pane) {
+    if (!button) return;
+    button.hidden = !available;
+    if (!available) return;
+    button.setAttribute("aria-expanded", String(open));
+    button.title = `${open ? "Hide" : "Show"} ${pane}`;
   }
 
   // MIN_MAP_TURN_STEP_PX is the minimum horizontal distance between adjacent
   // message dots in #discussion-map so every r="12.5" (25x25px) hit target stays
   // distinct and horizontally scrollable across hundreds of turns.
   const MIN_MAP_TURN_STEP_PX = 28;
+
+  // MAP_FOLLOW_MARGIN_PX is the room the timeline keeps between its edge
+  // and the dots of the messages the stream shows when it follows the stream.
+  const MAP_FOLLOW_MARGIN_PX = 28;
 
   // calendarDayKey formats a millisecond timestamp into a local YYYY-M-D bucket.
   function calendarDayKey(milliseconds) {
@@ -1688,7 +1841,7 @@
     obsEntry.lastWidth = measuredW || width;
     const compact = width < 520;
     const padX = compact ? 10 : 20;
-    const labelW = compact ? 96 : 132;
+    const { labelW, shownHandles } = laneLabelLayout(lanes.map((lane) => lane.handle), padX, width, compact);
     // Compute availPlotW deterministically from mapEl width minus .map-frame's
     // 2px inline border and .map-rail's fixed SVG width + 1px inline-end border
     // so initial pre-mount renders never overestimate .map-scroller width.
@@ -1769,7 +1922,13 @@
       const arcs = svgNode("g");
       const turns = svgNode("g");
       const axis = svgNode("g");
-      plotSvg.append(lines, arcs, turns, axis);
+      // The band sits behind the lane lines and the ring above the dots;
+      // neither takes clicks. placeViewMarks positions both.
+      const viewBand = svgNode("rect", { class: "map-view-band", rx: "7" });
+      const viewRing = svgNode("circle", { class: "map-view-ring", r: "8.5", cx: "0", cy: "0" });
+      viewBand.setAttribute("aria-hidden", "true");
+      viewRing.setAttribute("aria-hidden", "true");
+      plotSvg.append(viewBand, lines, arcs, turns, axis, viewRing);
 
       // The label and guide share a row position. Dots keep their chronological
       // DOM order and move to that same position when they enter the window.
@@ -1829,8 +1988,11 @@
           y: "4",
           fill: lane.isHuman ? color : "var(--text-secondary)",
         });
-        labelText.textContent = `@${lane.handle}`;
+        labelText.textContent = `@${shownHandles.get(lane.handle)}`;
         actorG.appendChild(labelText);
+        const fullHandle = svgNode("title");
+        fullHandle.textContent = `@${lane.handle}`;
+        actorG.appendChild(fullHandle);
 
         const onInspect = (ev) => {
           ev.stopPropagation();
@@ -2000,6 +2162,85 @@
       let windowLast = -1;
       let rowSignature = "";
       let yByHandle = new Map();
+      let lanesBottom = padTop;
+
+      // viewRange turns obsEntry.viewSeqs (the first and last message numbers
+      // the stream shows) into the indexes of the dots that stand for them,
+      // skipping departure lines, which have no dot; null when none does.
+      const viewRange = () => {
+        const seqs = obsEntry.viewSeqs;
+        if (!seqs) return null;
+        const first = msgs.findIndex((m) => m.seq >= seqs.first);
+        const last = msgs.findLastIndex((m) => m.seq <= seqs.last);
+        return first >= 0 && last >= first ? { first, last } : null;
+      };
+
+      // placeViewMarks draws the band over the dots of the messages the
+      // stream shows and the ring on the newest of them. Both fade out when
+      // there is no range (the reader is at the newest message) or when the
+      // newest shown message's row is outside the timeline's window.
+      const placeViewMarks = () => {
+        const range = viewRange();
+        const ringY = range ? yByHandle.get(msgs[range.last].sender) : undefined;
+        const shown = ringY !== undefined;
+        viewBand.classList.toggle("is-shown", shown);
+        viewRing.classList.toggle("is-shown", shown);
+        if (!shown) return;
+        const x0 = Math.max(2, xOf(range.first) - turnStep / 2);
+        const x1 = Math.min(svgWidth - 2, xOf(range.last) + turnStep / 2);
+        const band = { x: x0, y: padTop - 3, width: Math.max(12, x1 - x0), height: Math.max(laneH, lanesBottom - padTop + 6) };
+        for (const [name, value] of Object.entries(band)) {
+          viewBand.setAttribute(name, value.toFixed(1));
+          viewBand.style?.setProperty?.(name, `${value.toFixed(1)}px`);
+        }
+        viewRing.style?.setProperty?.("transform", `translate(${xOf(range.last).toFixed(1)}px, ${ringY.toFixed(1)}px)`);
+      };
+
+      // followStream receives the numbers of the first and last messages the
+      // stream shows (null while the reader is at the newest message) and
+      // moves the band and ring to their dots. Only when those messages
+      // change, because the reader scrolled the stream or jumped to a
+      // message, does it also scroll the timeline: as far as needed to keep
+      // them in view, the newest one first when the band is wider than the
+      // timeline, or back to its newest end when the reader returns to the
+      // newest message. A live update or a redraw that keeps the same
+      // messages on screen leaves the timeline where the reader put it, and a
+      // drag in the timeline always wins.
+      obsEntry.followStream = (firstSeq, lastSeq) => {
+        const before = obsEntry.viewSeqs;
+        const seqs = firstSeq === null || lastSeq === null ? null : { first: firstSeq, last: lastSeq };
+        const moved = before === undefined || before?.first !== seqs?.first || before?.last !== seqs?.last;
+        obsEntry.viewSeqs = seqs;
+        const range = viewRange();
+        const scroller = obsEntry.scrollerEl;
+        if (moved && (range || !seqs) && mapEl.classList.contains("is-scrollable") && !scroller.classList.contains("is-dragging")) {
+          const plotW = scroller.clientWidth || availPlotW;
+          const left = scroller.scrollLeft || 0;
+          const maxLeft = mapScrollLimit(scroller);
+          let desired = maxLeft;
+          if (range) {
+            const lo = xOf(range.first) - MAP_FOLLOW_MARGIN_PX;
+            const hi = xOf(range.last) + MAP_FOLLOW_MARGIN_PX;
+            desired = left;
+            if (hi - lo > plotW || hi > left + plotW) desired = hi - plotW;
+            else if (lo < left) desired = lo;
+          }
+          desired = Math.max(0, Math.min(maxLeft, desired));
+          if (Math.abs(desired - left) > 1) {
+            obsEntry.pinnedRight = maxLeft - desired <= 24;
+            const far = Math.abs(desired - left) > plotW / 2;
+            const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+            if (far && !reducedMotion && typeof scroller.scrollTo === "function") {
+              scroller.scrollTo({ left: desired, behavior: "smooth" });
+            } else {
+              scroller.scrollLeft = desired;
+            }
+          }
+        }
+        obsEntry.syncWindow();
+        placeViewMarks();
+      };
+
       obsEntry.syncWindow = () => {
         const scroller = obsEntry.scrollerEl;
         const visibleWidth = scroller.clientWidth || Number(scroller.dataset.plotWidth);
@@ -2054,7 +2295,7 @@
             const controls = ya === yb ? `${xa} ${ya - 10} ${xb} ${yb - 10}` : `${mid} ${ya} ${mid} ${yb}`;
             path.setAttribute("d", `M${xa} ${ya} C${controls} ${xb} ${yb}`);
           }
-          const lanesBottom = padTop + visibleLanes.length * laneH;
+          lanesBottom = padTop + visibleLanes.length * laneH;
           const height = lanesBottom + timelineH;
           axis.setAttribute("transform", `translate(0 ${lanesBottom + 2})`);
           clipRect.setAttribute("height", String(height));
@@ -2071,6 +2312,7 @@
           dot.removeAttribute("hidden");
           dot.setAttribute("transform", `translate(0 ${yByHandle.get(msgs[idx].sender)})`);
         }
+        placeViewMarks();
         if ((focused?.getAttribute("hidden") === "" && (railSvg.contains(focused) || scroller.contains(focused)))
           || (focusedInDetails && details.hidden)) {
           dotEls[rovingIdx].focus?.({ preventScroll: true });
@@ -2503,6 +2745,12 @@
         expandedLongMessages.has(clampKey) ? "E1" : "E0",
         String(message.sent_at_ms || 0),
         rawText,
+        // A message number becomes a button only while its message is
+        // retained, so the row is rebuilt when that changes.
+        rawText.includes("#")
+          ? messageReferenceSpans(rawText, { refTarget: entry.target, byTarget: ctx.byTarget })
+            .map((span) => `${span.channel}#${span.seq}`).join(",")
+          : "",
         // An expiry row shows how long ago the member was last seen, so it
         // is rebuilt when that age moves to another minute.
         message.gone === "expired" ? `gone:${message.last_seen_unix}:${Math.floor(Date.now() / 60000)}` : (message.gone || ""),
@@ -2520,7 +2768,21 @@
       nodes.push(rowNode);
     });
 
-    streamRowCaches.set(root, { actions, targetKind, rosterSig, rows: nextRows });
+    // A live message is one that comes after, in conversation order
+    // (compareEntries), the newest message this conversation had at the
+    // previous render, whether or not retention has since dropped that one.
+    // Its row is marked before it is placed, so it rises into place however
+    // the rows below are put on the page.
+    const conversation = `${state.activeSwarm || ""}:${targetKey(state.selectedTarget)}`;
+    if (prevCache?.conversation === conversation) {
+      const seen = targetEntries.findLastIndex((entry) => compareEntries(entry, prevCache.newest) <= 0);
+      markArrivals(targetEntries.slice(seen + 1)
+        .map((entry) => nextRows.get(coordinate(entry))?.node)
+        .filter(Boolean));
+    }
+    streamRowCaches.set(root, {
+      actions, targetKind, rosterSig, conversation, newest: targetEntries.at(-1), rows: nextRows,
+    });
 
     const waiting = renderWaitingRow(state, entries, ctx.me, existingWaiting);
     if (waiting) nodes.push(waiting);
@@ -2659,7 +2921,7 @@
     if (isPinned && state.selectedTarget?.kind === "channel" && pinClauses(rawText).length > 0) {
       const planArticle = element("article", `message-row is-plan-event${isSelected ? " is-selected" : ""}`);
       planArticle.dataset.messageKey = key;
-      const openBtn = element("button", "plan-event-btn", state.planOpen ? "Hide plan" : "View plan");
+      const openBtn = element("button", "plan-event-btn", state.planOpen ? "Hide plan" : "Show plan");
       openBtn.type = "button";
       openBtn.dataset.focusKey = `open-plan-event:${key}`;
       openBtn.addEventListener("click", (ev) => actions.togglePlan?.(undefined, { viaKeyboard: ev?.detail === 0 }));
@@ -2744,7 +3006,7 @@
       : "Show full message";
 
     const bodyEl = element("div", `message-body${isLong && !isExpanded ? " is-clamped" : ""}`,
-      formattedText(rawText, `msg:${key}`, actions, openMdDetails));
+      formattedText(rawText, `msg:${key}`, actions, openMdDetails, { target: entry.target, byTarget: ctx.byTarget }));
     main.append(bodyEl);
 
     if (isLong) {
@@ -3098,7 +3360,7 @@
     ];
     if (agent.role) {
       const roleP = element("p", "agent-role");
-      appendTextWithMentions(roleP, agent.role, {
+      appendInlineText(roleP, agent.role, {
         prefix: `agent-role:${agent.handle}`,
         count: 0,
         onInspect: (h, el) => actions?.inspectAgent?.(h, el),
@@ -3194,6 +3456,15 @@
       .find((item) => item.dataset.messageKey === key);
     if (node && typeof node.scrollIntoView === "function") {
       node.scrollIntoView({ block: "center", behavior: "auto" });
+    }
+    // A brief glow tells the reader which row they were brought to. The
+    // class is removed when the glow ends, so a later redraw that moves the
+    // cached row does not replay it.
+    if (node?.classList) {
+      node.classList.remove("is-revealed");
+      void node.offsetWidth;
+      node.classList.add("is-revealed");
+      settleClass(node, "is-revealed", REVEAL_GLOW_MS);
     }
   }
 
@@ -3357,12 +3628,18 @@
     return { tokens, footnotes, orderedFootnotes };
   }
 
-  // formattedText renders interactive Markdown with focus-restoring keys and @mention buttons.
-  function formattedText(text, focusPrefix = "md", actions = null, openDetails = null) {
+  // formattedText renders interactive Markdown with focus-restoring keys and
+  // @mention buttons. When refs is given ({ target, byTarget }: the message's
+  // own conversation and every conversation's retained entries by number),
+  // message numbers that name a retained message become buttons too.
+  function formattedText(text, focusPrefix = "md", actions = null, openDetails = null, refs = null) {
     return renderMessageText(text, {
       allowLinks: true,
       focusPrefix,
       openDetails,
+      actions,
+      refTarget: refs?.target || "",
+      byTarget: refs?.byTarget || null,
       onInspect: (h, el) => (actions || window.ChorusUI?.actions)?.inspectAgent?.(h, el),
     });
   }
@@ -3379,6 +3656,9 @@
       detailsCount: 0,
       openDetails: opts.openDetails instanceof Map ? opts.openDetails : null,
       onInspect: opts.onInspect || ((h, el) => window.ChorusUI?.actions?.inspectAgent?.(h, el)),
+      actions: opts.actions || null,
+      refTarget: opts.refTarget || "",
+      byTarget: opts.byTarget || null,
     };
     const mdCtx = {
       footnotes,
@@ -3510,7 +3790,7 @@
           if (Array.isArray(tok.rawTokens) && tok.rawTokens.length > 0) {
             renderInlineTokens(p, tok.rawTokens, allowLinks, linkCtx, mdCtx);
           } else {
-            appendTextWithMentions(p, decodeEntities(String(tok.raw || "").trim()), allowLinks ? linkCtx : null);
+            appendInlineText(p, decodeEntities(String(tok.raw || "").trim()), allowLinks ? linkCtx : null);
           }
           target.append(p);
           break;
@@ -3632,7 +3912,7 @@
           if (Array.isArray(tok.tokens)) {
             renderInlineTokens(p, tok.tokens, allowLinks, linkCtx, mdCtx);
           } else {
-            appendTextWithMentions(p, decodeEntities(tok.raw ?? tok.text ?? ""), allowLinks ? linkCtx : null);
+            appendInlineText(p, decodeEntities(tok.raw ?? tok.text ?? ""), allowLinks ? linkCtx : null);
           }
           target.append(p);
           break;
@@ -3663,7 +3943,7 @@
         if (Array.isArray(child.tokens)) {
           renderInlineTokens(inlineSpan, child.tokens, allowLinks, linkCtx, mdCtx);
         } else {
-          appendTextWithMentions(inlineSpan, decodeEntities(child.raw ?? child.text ?? ""), allowLinks ? linkCtx : null);
+          appendInlineText(inlineSpan, decodeEntities(child.raw ?? child.text ?? ""), allowLinks ? linkCtx : null);
         }
       } else {
         inlineSpan = null;
@@ -3685,6 +3965,9 @@
   }
 
   // renderInlineTokens appends DOM nodes for inline Marked tokens into target.
+  // An inline element is put in place before its content is drawn, so a
+  // message number inside it sees the words written before it in the same
+  // block (see blockTextOf).
   function renderInlineTokens(target, tokens, allowLinks, linkCtx, mdCtx = null) {
     for (const tok of tokens || []) {
       switch (tok.type) {
@@ -3693,20 +3976,20 @@
           break;
         case "strong": {
           const strong = document.createElement("strong");
-          renderInlineTokens(strong, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           target.append(strong);
+          renderInlineTokens(strong, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           break;
         }
         case "em": {
           const em = document.createElement("em");
-          renderInlineTokens(em, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           target.append(em);
+          renderInlineTokens(em, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           break;
         }
         case "del": {
           const del = document.createElement("del");
-          renderInlineTokens(del, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           target.append(del);
+          renderInlineTokens(del, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           break;
         }
         case "kbd":
@@ -3714,8 +3997,8 @@
         case "sub":
         case "mark": {
           const el = element(tok.type, `md-${tok.type}`);
-          renderInlineTokens(el, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           target.append(el);
+          renderInlineTokens(el, tok.tokens || [], allowLinks, linkCtx, mdCtx);
           break;
         }
         case "br":
@@ -3734,7 +4017,7 @@
             if (def.title) sup.title = def.title;
             target.append(sup);
           } else {
-            appendTextWithMentions(target, tok.raw ?? `[^${tok.id}]`, allowLinks ? linkCtx : null);
+            appendInlineText(target, tok.raw ?? `[^${tok.id}]`, allowLinks ? linkCtx : null);
           }
           break;
         }
@@ -3760,7 +4043,7 @@
           } else if (Array.isArray(tok.tokens) && tok.tokens.length > 0) {
             renderInlineTokens(target, tok.tokens, false, linkCtx, mdCtx);
           } else {
-            appendTextWithMentions(target, decodeEntities(tok.text ?? ""), allowLinks ? linkCtx : null);
+            appendInlineText(target, decodeEntities(tok.text ?? ""), allowLinks ? linkCtx : null);
           }
           break;
         }
@@ -3779,7 +4062,7 @@
             a.append(document.createTextNode(label || href));
             target.append(a);
           } else {
-            appendTextWithMentions(target, label || decodeEntities(tok.raw || ""), allowLinks ? linkCtx : null);
+            appendInlineText(target, label || decodeEntities(tok.raw || ""), allowLinks ? linkCtx : null);
           }
           break;
         }
@@ -3788,7 +4071,7 @@
           if (Array.isArray(tok.tokens) && tok.tokens.length > 0) {
             renderInlineTokens(target, tok.tokens, allowLinks, linkCtx, mdCtx);
           } else {
-            appendTextWithMentions(target, decodeEntities(tok.raw ?? tok.text ?? ""), allowLinks ? linkCtx : null);
+            appendInlineText(target, decodeEntities(tok.raw ?? tok.text ?? ""), allowLinks ? linkCtx : null);
           }
           break;
       }
@@ -3969,46 +4252,141 @@
     return out;
   }
 
-  // appendTextWithMentions converts @handle tokens in prose into clean,
-  // pill-free colored links (no repeated inline logos or boxes).
-  function appendTextWithMentions(target, text, linkCtx = null) {
-    const pattern = /(^|[^a-zA-Z0-9_-])@([a-zA-Z0-9][a-zA-Z0-9_-]{0,31})(?![a-zA-Z0-9_-])/g;
-    let lastIndex = 0;
-    for (const match of text.matchAll(pattern)) {
-      const prefix = match[1] || "";
+  // mentionSpans finds every @handle in text, in order. Each span gives the
+  // offsets of the "@handle" characters and whether the dashboard draws it as
+  // a participant mention: the handle belongs to a known participant and is
+  // not the everyone mention. Message bodies and the message box both use
+  // this, so a mention looks the same while it is typed and once it is sent.
+  function mentionSpans(text) {
+    const spans = [];
+    for (const match of String(text).matchAll(MENTION_PATTERN)) {
       const handle = match[2];
-      const matchStart = match.index + prefix.length;
-      if (matchStart > lastIndex) target.append(document.createTextNode(text.slice(lastIndex, matchStart)));
+      const start = match.index + match[1].length;
       const identity = window.ChorusUI?.resolveIdentity ? window.ChorusUI.resolveIdentity(handle) : null;
-      const isKnown = Boolean(identity?.iconUrl || identity?.known);
-      let occurrence = 0;
-      if (linkCtx) {
-        linkCtx.mentions ??= new Map();
-        const lower = handle.toLowerCase();
-        occurrence = linkCtx.mentions.get(lower) || 0;
-        linkCtx.mentions.set(lower, occurrence + 1);
-      }
-      if (linkCtx && isKnown && handle.toLowerCase() !== "all") {
-        const btn = element("button", "handle-mention-btn", `@${handle}`);
-        btn.type = "button";
-        btn.dataset.inspectHandle = handle;
-        btn.dataset.focusKey = `${linkCtx.prefix || "md"}:mention:${handle.toLowerCase()}:${occurrence}`;
-        btn.setAttribute("aria-label", `Participant @${handle}`);
-        btn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          if (typeof linkCtx.onInspect === "function") {
-            linkCtx.onInspect(handle, ev.currentTarget);
-          } else {
-            window.ChorusUI?.actions?.inspectAgent?.(handle, ev.currentTarget);
-          }
-        });
-        target.append(btn);
+      const known = Boolean(identity?.iconUrl || identity?.known);
+      spans.push({
+        kind: "mention",
+        start,
+        end: start + 1 + handle.length,
+        handle,
+        drawn: known && handle.toLowerCase() !== "all",
+      });
+    }
+    return spans;
+  }
+
+  // messageReferenceSpans finds the message numbers in text that name a
+  // retained channel message: "#chorus#289" anywhere, or a bare "#289" in a
+  // channel message, meaning that channel's message 289. A bare number right
+  // after "PR", "pull request", "issue" or "ticket" names something outside
+  // Chorus and stays plain text, as does a number whose message was trimmed
+  // or never existed. linkCtx.refTarget is the conversation the text belongs
+  // to and linkCtx.byTarget maps each conversation to its retained entries;
+  // before is the text written ahead of text in the same block, so "PR" in
+  // bold still marks the number after it as outside Chorus.
+  function messageReferenceSpans(text, linkCtx, before = "") {
+    const byTarget = linkCtx?.byTarget;
+    if (!byTarget) return [];
+    const home = String(linkCtx.refTarget || "");
+    const spans = [];
+    for (const match of String(text).matchAll(MESSAGE_REFERENCE_PATTERN)) {
+      const start = match.index + match[1].length;
+      const channel = match[2] ? `#${match[2]}` : home;
+      if (!channel.startsWith("#")) continue;
+      if (!match[2] && OUTSIDE_REFERENCE_WORDS.test(before + text.slice(0, start))) continue;
+      const seq = Number(match[3]);
+      const entry = byTarget.get(channel)?.get(seq);
+      if (!entry || entry.message.gone) continue;
+      spans.push({ kind: "reference", start, end: start + match[0].length - match[1].length, channel, seq, entry });
+    }
+    return spans;
+  }
+
+  // appendInlineText appends prose to target, drawing participant mentions
+  // as buttons that open the participant's details and message references
+  // as buttons that bring that message into view. Without linkCtx (inside a
+  // link, or text that cannot be interactive) everything stays plain text.
+  function appendInlineText(target, text, linkCtx = null) {
+    const before = linkCtx?.byTarget && text.includes("#") ? blockTextOf(target).slice(-40) : "";
+    const spans = [...mentionSpans(text), ...messageReferenceSpans(text, linkCtx, before)]
+      .sort((a, b) => a.start - b.start);
+    let lastIndex = 0;
+    for (const span of spans) {
+      if (span.start < lastIndex) continue;
+      if (span.start > lastIndex) target.append(document.createTextNode(text.slice(lastIndex, span.start)));
+      const written = text.slice(span.start, span.end);
+      const occurrence = linkCtx
+        ? nextOccurrence(linkCtx, span.kind === "mention" ? `mention:${span.handle.toLowerCase()}` : `ref:${span.channel}#${span.seq}`)
+        : 0;
+      if (span.kind === "mention" && linkCtx && span.drawn) {
+        target.append(mentionButton(span.handle, linkCtx, occurrence));
+      } else if (span.kind === "reference") {
+        target.append(messageReferenceButton(written, span, linkCtx, occurrence));
       } else {
-        target.append(document.createTextNode(`@${handle}`));
+        target.append(document.createTextNode(written));
       }
-      lastIndex = matchStart + 1 + handle.length;
+      lastIndex = span.end;
     }
     if (lastIndex < text.length) target.append(document.createTextNode(text.slice(lastIndex)));
+  }
+
+  // blockTextOf returns the text already shown in the block target belongs
+  // to: target itself, or its nearest ancestor that is not inline formatting
+  // (INLINE_TAGS). A message is drawn in reading order, so this is the text
+  // written before whatever is appended to target next.
+  function blockTextOf(target) {
+    let block = target;
+    while (INLINE_TAGS.has(block.tagName) && block.parentElement) block = block.parentElement;
+    return block.textContent || "";
+  }
+
+  // nextOccurrence counts how many times the same participant or message
+  // (key, as the focus key names it) was written earlier in this message, so
+  // each copy keeps its own focus key across renders, even when one message
+  // is written both as "#12" and "#ops#12".
+  function nextOccurrence(linkCtx, key) {
+    linkCtx.occurrences ??= new Map();
+    const occurrence = linkCtx.occurrences.get(key) || 0;
+    linkCtx.occurrences.set(key, occurrence + 1);
+    return occurrence;
+  }
+
+  // mentionButton draws one participant mention; activating it opens that
+  // participant's details next to it.
+  function mentionButton(handle, linkCtx, occurrence) {
+    const btn = element("button", "handle-mention-btn mention-token", `@${handle}`);
+    btn.type = "button";
+    btn.dataset.inspectHandle = handle;
+    btn.dataset.focusKey = `${linkCtx.prefix || "md"}:mention:${handle.toLowerCase()}:${occurrence}`;
+    btn.setAttribute("aria-label", `Participant @${handle}`);
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (typeof linkCtx.onInspect === "function") {
+        linkCtx.onInspect(handle, ev.currentTarget);
+      } else {
+        window.ChorusUI?.actions?.inspectAgent?.(handle, ev.currentTarget);
+      }
+    });
+    return btn;
+  }
+
+  // messageReferenceButton draws a message number as written ("#289" or
+  // "#chorus#289"). Its tooltip names the sender and opening words of the
+  // message it points to, so a wrong match shows before it is followed, and
+  // activating it opens that conversation and brings the message into view.
+  function messageReferenceButton(written, span, linkCtx, occurrence) {
+    const { channel, seq, entry } = span;
+    const btn = element("button", "message-ref", written);
+    btn.type = "button";
+    btn.dataset.focusKey = `${linkCtx.prefix || "md"}:ref:${channel}:${seq}:${occurrence}`;
+    const opening = stripInlineMarkdown(entry.message.text).replace(/\s+/g, " ").trim();
+    btn.title = `@${entry.message.sender}: ${opening.length > 90 ? `${opening.slice(0, 89)}…` : opening}`;
+    btn.setAttribute("aria-label", `${written}, message by @${entry.message.sender}`);
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      (linkCtx.actions || window.ChorusUI?.actions)?.revealMessage?.(channel, seq);
+    });
+    return btn;
   }
 
   // coordinate formats a message entry's canonical "target:seq" identifier.
@@ -4087,6 +4465,30 @@
     button.addEventListener("click", action);
     return button;
   }
+
+  // markArrivals lets rows, the rows of new messages in order, rise into
+  // place as they are put on the page. Rows of one batch follow each other a
+  // beat apart, up to ARRIVAL_STAGGER_LIMIT rows, so a burst settles quickly.
+  function markArrivals(rows) {
+    rows.forEach((row, index) => {
+      row.style?.setProperty?.("--arrival-index", String(Math.min(index, ARRIVAL_STAGGER_LIMIT)));
+      row.classList.add("is-arriving");
+      settleClass(row, "is-arriving", ARRIVAL_SETTLE_MS + ARRIVAL_STAGGER_LIMIT * ARRIVAL_STAGGER_MS);
+    });
+  }
+
+  // settleClass removes className from node when its animation ends, or after
+  // ms when no animation runs (reduced motion, or a node taken out of the
+  // page first), so a cached node put back later does not replay it.
+  function settleClass(node, className, ms) {
+    const settle = () => {
+      node.classList.remove(className);
+      node.removeEventListener?.("animationend", settle);
+    };
+    node.addEventListener?.("animationend", settle, { once: true });
+    setTimeout(settle, ms);
+  }
+
   // element builds a DOM element with className and text/Node children.
   function element(tag, className, ...children) {
     const node = document.createElement(tag);
