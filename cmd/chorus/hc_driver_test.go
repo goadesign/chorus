@@ -17,6 +17,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// hcTestWait bounds each wait on a stand-in Herdr helper: long enough for a
+// process to start while every package runs with -race on a busy machine, and
+// far shorter than the 60 seconds the cancellation helpers hold their pipes.
+const hcTestWait = 10 * time.Second
+
 // serveBindingProbe answers the daemon's Herdr requests for one live local
 // terminal and records what the running server asks Herdr to label.
 const serveBindingProbe = `#!/bin/sh
@@ -125,13 +130,14 @@ func TestHCSendDistinguishesLostReply(t *testing.T) {
 }
 
 // TestHCCancellationClosesInheritedOutput runs a real child process because
-// an inherited pipe stays open even after the direct child is killed.
+// an inherited pipe stays open even after the direct child is killed. The
+// call must return while that child still holds the output open.
 func TestHCCancellationClosesInheritedOutput(t *testing.T) {
 	root := t.TempDir()
 	program, pidFile := filepath.Join(root, "hc"), filepath.Join(root, "child-pid")
 	const script = `#!/bin/sh
 IFS= read -r request || exit 1
-/bin/sleep 3 &
+/bin/sleep 60 &
 printf '%s\n' "$!" > "$CHORUS_TEST_HC_CHILD_PID"
 wait
 `
@@ -154,37 +160,37 @@ wait
 		}
 		select {
 		case <-done:
-		case <-time.After(time.Second):
+		case <-time.After(hcTestWait):
 			t.Error("the cancelled Herdr request did not stop")
 		}
 	})
-	require.Eventually(t, func() bool {
-		raw, err := os.ReadFile(pidFile)
-		if err != nil {
-			return false
-		}
-		pid, err = strconv.Atoi(strings.TrimSpace(string(raw)))
-		return err == nil && pid > 0
-	}, time.Second, 5*time.Millisecond, "the subprocess must inherit stdout before cancellation")
+	raw := awaitHelperMarker(t, pidFile, done, func() error { return callErr })
+	pid, err := strconv.Atoi(raw)
+	require.NoError(t, err)
 	cancel()
 	select {
 	case <-done:
 		assert.ErrorIs(t, callErr, context.Canceled)
-	case <-time.After(500 * time.Millisecond):
+		assert.NoError(t, syscall.Kill(pid, 0), "the child holding the output must outlive the call")
+	case <-time.After(hcTestWait):
 		t.Fatal("cancellation waited for the inherited pipe's holder")
 	}
 }
 
-// TestHCCancelledWriteReturnsContextError fills the helper's input pipe while
-// its process is still starting and checks what the caller can classify.
+// TestHCCancelledWriteReturnsContextError cancels while the request is still
+// being written to a helper that stopped reading after its first byte, and
+// checks what the caller can classify. The helper holds its input open far
+// longer than the test waits, so a write that returns in time was stopped by
+// the cancellation, not by the helper exiting.
 func TestHCCancelledWriteReturnsContextError(t *testing.T) {
 	root := t.TempDir()
-	program, started := filepath.Join(root, "hc"), filepath.Join(root, "started")
+	program, ready := filepath.Join(root, "hc"), filepath.Join(root, "read-first-byte")
 	const script = `#!/bin/sh
-: > "$CHORUS_TEST_HC_STARTED"
-exec /bin/sleep 3
+dd bs=1 count=1 of=/dev/null 2>/dev/null || exit 1
+echo ready > "$CHORUS_TEST_HC_READY"
+exec /bin/sleep 60
 `
-	t.Setenv("CHORUS_TEST_HC_STARTED", started)
+	t.Setenv("CHORUS_TEST_HC_READY", ready)
 	require.NoError(t, os.WriteFile(program, []byte(script), 0o755))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -195,17 +201,35 @@ exec /bin/sleep 3
 		submitted, writeErr = (hcConnect{binary: program}).exchange(ctx, "terminal.list", strings.Repeat("x", 1<<20), nil)
 		close(done)
 	}()
-	require.Eventually(t, func() bool {
-		_, err := os.Stat(started)
-		return err == nil
-	}, time.Second, 5*time.Millisecond, "the helper must start without reading its input")
+	awaitHelperMarker(t, ready, done, func() error { return writeErr })
 	cancel()
 	select {
 	case <-done:
 		assert.False(t, submitted)
 		assert.ErrorIs(t, writeErr, context.Canceled)
-	case <-time.After(time.Second):
+	case <-time.After(hcTestWait):
 		t.Fatal("the cancelled write did not return")
+	}
+}
+
+// awaitHelperMarker waits for a stand-in Herdr helper to write a complete line
+// to marker and returns the line. If the call under test returns first, the
+// test fails with that call's own error, which says more than a timeout.
+// callErr is read only after done is closed.
+func awaitHelperMarker(t *testing.T, marker string, done <-chan struct{}, callErr func() error) string {
+	t.Helper()
+	deadline := time.After(hcTestWait)
+	for {
+		if raw, err := os.ReadFile(marker); err == nil && strings.HasSuffix(string(raw), "\n") {
+			return strings.TrimSpace(string(raw))
+		}
+		select {
+		case <-done:
+			t.Fatalf("the Herdr call returned before its helper wrote %s: %v", filepath.Base(marker), callErr())
+		case <-deadline:
+			t.Fatalf("the helper did not write %s", filepath.Base(marker))
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 }
 
