@@ -170,8 +170,8 @@ func TestObserveTerminal(t *testing.T) {
 	}
 }
 
-// TestTerminalAvailabilityWakesView changes only Herdr's foreground report.
-// The existing HTTP long poll must exit without a swarm message or timer.
+// TestTerminalAvailabilityWakesView changes Herdr's terminal records. The
+// existing HTTP long poll must exit without a swarm message or timer.
 func TestTerminalAvailabilityWakesView(t *testing.T) {
 	cluster := newTestCluster(t, 0, nil)
 	labels := &observationLabels{updates: make(chan hcdriver.Update, 2)}
@@ -244,37 +244,56 @@ func TestTerminalAvailabilityWakesView(t *testing.T) {
 		})
 	}
 
-	pollCtx, stopPoll := context.WithTimeout(t.Context(), 3*time.Second)
-	defer stopPoll()
-	req, err := http.NewRequestWithContext(pollCtx, http.MethodGet, srv.URL+"/swarms/work/view?wait=20", nil)
-	require.NoError(t, err)
-	req.Header.Set("If-None-Match", etag)
-	armProbe.Store(true)
-	type pollResult struct {
-		resp *http.Response
-		err  error
+	for _, scenario := range []struct {
+		name   string
+		change func(*hcdriver.Terminal)
+	}{
+		{name: "foreground changed", change: func(term *hcdriver.Terminal) { term.Foreground.PID = 74 }},
+		{name: "terminal finished", change: func(term *hcdriver.Terminal) { term.State, term.PID = "finished", nil }},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			// Restore a verified terminal before running the next transition.
+			if !bindings.ObservableHandles("work")["builder"] {
+				labels.updates <- hcdriver.Update{Snapshot: true, Terminals: []hcdriver.Terminal{labels.record()}}
+				require.Eventually(t, func() bool { return bindings.ObservableHandles("work")["builder"] }, 2*time.Second, 2*time.Millisecond)
+				view, etag = getView(t, srv.URL, "work", "", 0, http.StatusOK)
+				require.True(t, view.Agents[0].TerminalAvailable)
+				initialListings = labels.listings.Load()
+			}
+			pollCtx, stopPoll := context.WithTimeout(t.Context(), 3*time.Second)
+			defer stopPoll()
+			req, err := http.NewRequestWithContext(pollCtx, http.MethodGet, srv.URL+"/swarms/work/view?wait=20", nil)
+			require.NoError(t, err)
+			req.Header.Set("If-None-Match", etag)
+			armProbe.Store(true)
+			type pollResult struct {
+				resp *http.Response
+				err  error
+			}
+			reply := make(chan pollResult, 1)
+			go func() {
+				resp, err := srv.Client().Do(req)
+				reply <- pollResult{resp, err}
+			}()
+			select {
+			case <-buildStarted:
+			case <-pollCtx.Done():
+				t.Fatal("dashboard did not start building the waiting view")
+			}
+			armProbe.Store(false)
+			term := labels.record()
+			scenario.change(&term)
+			labels.updates <- hcdriver.Update{Terminals: []hcdriver.Terminal{term}}
+			got := <-reply
+			require.NoError(t, got.err, "waiting view must wake on the terminal update")
+			defer got.resp.Body.Close()
+			require.Equal(t, http.StatusOK, got.resp.StatusCode)
+			require.NotEqual(t, etag, got.resp.Header.Get("ETag"))
+			require.NoError(t, json.NewDecoder(got.resp.Body).Decode(&view))
+			require.False(t, view.Agents[0].TerminalAvailable)
+			require.Equal(t, initialListings, labels.listings.Load(), "view rebuilds must reuse the existing inventory")
+		})
 	}
-	reply := make(chan pollResult, 1)
-	go func() {
-		resp, err := srv.Client().Do(req)
-		reply <- pollResult{resp, err}
-	}()
-	select {
-	case <-buildStarted:
-	case <-pollCtx.Done():
-		t.Fatal("dashboard did not start building the waiting view")
-	}
-	armProbe.Store(false)
-	labels.foreground.Store(74)
-	labels.updates <- hcdriver.Update{Terminals: []hcdriver.Terminal{labels.record()}}
-	got := <-reply
-	require.NoError(t, got.err, "waiting view must wake on the foreground update")
-	defer got.resp.Body.Close()
-	require.Equal(t, http.StatusOK, got.resp.StatusCode)
-	require.NotEqual(t, etag, got.resp.Header.Get("ETag"))
-	require.NoError(t, json.NewDecoder(got.resp.Body).Decode(&view))
-	require.False(t, view.Agents[0].TerminalAvailable)
-	require.Equal(t, initialListings, labels.listings.Load(), "view rebuilds must reuse the existing inventory")
 }
 
 // Terminals supplies Herdr's inventory to registration recovery.

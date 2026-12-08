@@ -30,8 +30,6 @@ type (
 		// events and output name the negotiated channels for each stream.
 		events uint32
 		output uint32
-		// eventSeq is the most recent Herdr event covered by our owner proof.
-		eventSeq uint64
 		// terminal records the verified owner from the subscription response.
 		terminal Terminal
 		// partial holds the one event line that spans multiple Herdr frames.
@@ -111,7 +109,6 @@ func (b *Bindings) Observe(
 	// Obtain the first matching inventory and its continued changes atomically.
 	var sub struct {
 		Channel   uint32
-		Seq       uint64
 		Terminals []Terminal
 	}
 	filter := map[string]any{"labels": map[string]string{swarmLabel: swarm, handleLabel: handle}}
@@ -127,7 +124,6 @@ func (b *Bindings) Observe(
 		return nil, TerminalPaint{}, errors.New("Herdr did not open an event channel")
 	}
 	o.events = sub.Channel
-	o.eventSeq = sub.Seq
 	if early.channel != 0 {
 		if early.channel != o.events {
 			return nil, TerminalPaint{}, errors.New("Herdr sent early events on an unexpected channel")
@@ -247,8 +243,8 @@ func (o *Observation) Credit(n uint32) error {
 }
 
 // call sends one framed JSON-RPC request. During subscribe, keep early events in
-// the unacknowledged Herdr credit window until the reply names their channel and
-// snapshot sequence. After subscribe, apply events while waiting for attach.
+// the unacknowledged Herdr credit window until the reply names their channel.
+// After subscribe, apply events while waiting for attach.
 func (o *Observation) call(id int, method string, params, result any) (observationFrame, error) {
 	var early observationFrame
 	req, err := json.Marshal(map[string]any{
@@ -321,7 +317,6 @@ func (o *Observation) checkEvent(line []byte) error {
 		Params struct {
 			Type     string
 			Terminal string
-			Seq      uint64
 			Data     json.RawMessage
 		}
 	}
@@ -330,9 +325,6 @@ func (o *Observation) checkEvent(line []byte) error {
 	}
 	switch notice.Method {
 	case "missed":
-		if notice.Params.Seq <= o.eventSeq {
-			return nil
-		}
 		return io.EOF
 	case "heartbeat":
 		return nil
@@ -340,10 +332,6 @@ func (o *Observation) checkEvent(line []byte) error {
 	default:
 		return errors.New("Herdr returned an unknown terminal notification")
 	}
-	if notice.Params.Seq <= o.eventSeq {
-		return nil
-	}
-	o.eventSeq = notice.Params.Seq
 	if strings.Contains(notice.Params.Terminal, "/") {
 		return nil
 	}

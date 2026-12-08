@@ -44,7 +44,7 @@ func TestObserveVerifiesAttachOwner(t *testing.T) {
 	}{
 		{name: "unchanged attach owner", foreground: 73},
 		{name: "foreground changed between subscribe and attach", foreground: 74, want: ErrTerminalUnavailable},
-		{name: "early event already reflected in snapshot", foreground: 73, early: `{"seq":9,"terminal":"t1","type":"foreground","data":{"pid":74}}`},
+		{name: "early status event", foreground: 73, early: `{"seq":10,"terminal":"t1","type":"status"}`},
 		{name: "early invalidating event", foreground: 73, early: `{"seq":10,"terminal":"t1","type":"foreground","data":{"pid":74}}`, want: ErrTerminalUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,7 +89,7 @@ func TestObservationStopsAtOwnershipChanges(t *testing.T) {
 		close bool
 	}{
 		{name: "status update", event: `"method":"event","params":{"seq":10,"terminal":"t1","type":"status"}`},
-		{name: "bound label removed", event: `"method":"event","params":{"seq":10,"terminal":"t1","type":"labels","data":{"labels":{}}}`, close: true},
+		{name: "bound label removed", event: `"method":"event","params":{"terminal":"t1","type":"labels","data":{"labels":{}}}`, close: true},
 		{name: "missed events", event: `"method":"missed","params":{"seq":10,"terminals":[]}`, close: true},
 		{name: "new same-label terminal", event: `"method":"event","params":{"seq":10,"terminal":"t2","type":"created"}`, close: true},
 	} {
@@ -103,7 +103,7 @@ func TestObservationStopsAtOwnershipChanges(t *testing.T) {
 				io.Writer
 			}{Reader: &wire, Writer: io.Discard}
 			observation := &Observation{
-				conn: conn, reader: bufio.NewReader(conn), events: 5, output: 6, eventSeq: 9,
+				conn: conn, reader: bufio.NewReader(conn), events: 5, output: 6,
 				terminal: observableTerminal("t1", 73),
 			}
 			paint, err := observation.Next()
@@ -146,6 +146,27 @@ func TestObservationInventorySignalsChanges(t *testing.T) {
 	require.Len(t, local, 1)
 	require.Empty(t, b.ObservableHandles("work"))
 	require.Empty(t, other)
+}
+
+// TestObservationInventorySignalsLabelMove wakes both the prior swarm, which
+// loses the terminal, and the destination, which can now offer it.
+func TestObservationInventorySignalsLabelMove(t *testing.T) {
+	b := observationBindings()
+	term := observableTerminal("t1", 73)
+	b.live.replace(map[string]Terminal{term.Address: term})
+	previous, stopPrevious := b.WatchObservation("work")
+	defer stopPrevious()
+	destination, stopDestination := b.WatchObservation("other")
+	defer stopDestination()
+
+	// Herdr sends a new record when it changes labels.
+	moved := observableTerminal("t1", 73)
+	moved.Labels[swarmLabel] = "other"
+	b.live.put(moved)
+	require.Len(t, previous, 1)
+	require.Len(t, destination, 1)
+	require.Empty(t, b.ObservableHandles("work"))
+	require.True(t, b.ObservableHandles("other")["builder"])
 }
 
 // observationBindings recognizes the one process lifetime used by the fixtures.

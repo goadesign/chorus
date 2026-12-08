@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -52,7 +51,8 @@ var errTerminalClientEnded = errors.New("terminal viewer ended")
 
 // WithTerminalObservation enables the participant terminal action and supplies
 // its local Herdr connection opener. Use it only for loopback listeners and
-// supply WithTerminalBindings for that same Herdr instance.
+// supply WithTerminalBindings for that same Herdr instance. The dashboard
+// shows the action while hcdriver.Run supplies live records to those Bindings.
 func WithTerminalObservation(open func(context.Context) (io.ReadWriteCloser, error)) Option {
 	return func(s *Service) { s.terminalObservation = open }
 }
@@ -120,14 +120,16 @@ func (v *viewService) ObserveTerminal(
 		}
 		return fmt.Errorf("connect to Herdr terminal: %w", err)
 	}
-	closeConnection := sync.OnceValue(conn.Close)
+	// Cancellation closes the upstream connection and unblocks frame reads.
+	// The handler waits for the close to finish before ending its span.
+	closedConnection := make(chan error, 1)
+	context.AfterFunc(ctx, func() { closedConnection <- conn.Close() })
 	defer func() {
-		if err := closeConnection(); err != nil && result == nil {
-			result = fmt.Errorf("close Herdr terminal: %w", err)
+		cancel(nil)
+		if err := <-closedConnection; err != nil {
+			result = errors.Join(result, fmt.Errorf("close Herdr terminal: %w", err))
 		}
 	}()
-	stopConnection := context.AfterFunc(ctx, func() { closeConnection() })
-	defer stopConnection()
 	observation, size, err := v.svc.terminalBindings.Observe(conn, p.Swarm, p.Handle)
 	timer.Stop()
 	if cause := context.Cause(ctx); cause != nil {
@@ -143,8 +145,11 @@ func (v *viewService) ObserveTerminal(
 	// The first frame upgrades the connection. Close it directly even when
 	// the generated close frame cannot be written to a disconnected browser.
 	defer func() {
-		if socket.conn != nil {
-			socket.conn.Close()
+		if socket.conn == nil {
+			return
+		}
+		if err := terminalBrowserError(socket.conn.Close()); err != nil && !errors.Is(err, errTerminalClientEnded) {
+			result = errors.Join(result, fmt.Errorf("close terminal browser connection: %w", err))
 		}
 	}()
 	if err := sendTerminalPaint(socket, stream, size); err != nil {
@@ -196,8 +201,7 @@ func (terminalUpgrader) Upgrade(
 	}
 	conn.SetReadLimit(terminalCreditMessageLimit)
 	if err := conn.SetWriteDeadline(time.Now().Add(terminalWriteTimeout)); err != nil {
-		conn.Close()
-		return nil, err
+		return nil, errors.Join(err, conn.Close())
 	}
 	socket.conn = conn
 	return conn, nil

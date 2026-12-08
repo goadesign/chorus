@@ -229,6 +229,32 @@ func TestDriverSharesTerminalObservation(t *testing.T) {
 	assert.ErrorIs(t, <-done, context.Canceled)
 }
 
+// TestDriverDisconnectClearsObservation exercises the session's actual
+// subscription cleanup and the notification sent to a waiting dashboard.
+func TestDriverDisconnectClearsObservation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	bindings := observationBindings()
+	updates := make(chan Update, 1)
+	bus := &testBus{touches: make(chan string, 1)}
+	d := &driver{hc: &testHC{updates: updates}, bus: bus, bindings: bindings, wakes: make(map[string]delivery)}
+	done := make(chan error, 1)
+	go func() { done <- d.runSession(ctx, nil) }()
+	updates <- Update{Snapshot: true, Terminals: []Terminal{observableTerminal("t1", 73)}}
+	require.Eventually(t, func() bool { return bindings.ObservableHandles("work")["builder"] }, time.Second, time.Millisecond)
+	changed, stop := bindings.WatchObservation("work")
+	defer stop()
+	close(updates)
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, io.EOF)
+	case <-ctx.Done():
+		t.Fatal("Herdr disconnect did not end the driver session")
+	}
+	require.Len(t, changed, 1)
+	require.Empty(t, bindings.ObservableHandles("work"))
+}
+
 // TestDraftWaitDoesNotBlockOtherTerminals holds one send open like a draft in
 // hc. Two terminals can submit and both keep refreshing their presence.
 func TestDraftWaitDoesNotBlockOtherTerminals(t *testing.T) {

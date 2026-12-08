@@ -3,11 +3,14 @@ package chorus
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/goadesign/chorus/chorus/hcdriver"
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/codes"
@@ -35,6 +38,27 @@ type (
 		err error
 	}
 )
+
+// TestTerminalBrowserEndings distinguishes expected browser disconnects from
+// a failed server operation so a closed pane does not produce an error span.
+func TestTerminalBrowserEndings(t *testing.T) {
+	outage := errors.New("failed to encode terminal output")
+	for _, tc := range []struct {
+		name string
+		err  error
+		want error
+	}{
+		{name: "normal close", err: &websocket.CloseError{Code: websocket.CloseNormalClosure}, want: errTerminalClientEnded},
+		{name: "closed tab", err: &websocket.CloseError{Code: websocket.CloseAbnormalClosure}, want: errTerminalClientEnded},
+		{name: "browser stopped reading", err: &net.OpError{Op: "write", Err: net.ErrClosed}, want: errTerminalClientEnded},
+		{name: "incomplete browser read", err: io.ErrUnexpectedEOF, want: errTerminalClientEnded},
+		{name: "server failure", err: outage, want: outage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.ErrorIs(t, terminalBrowserError(tc.err), tc.want)
+		})
+	}
+}
 
 // TestTerminalRequestAcceptsOnlyLoopback verifies the watch and MCP routes
 // only accept a single local terminal address from a loopback peer.
