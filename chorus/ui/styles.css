@@ -693,6 +693,17 @@ html, body {
   background: var(--bg-hover);
 }
 
+.team-departed-toggle {
+  min-block-size: 32px;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.team-departed-toggle[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
 .team-avatar,
 .agent-avatar {
   inline-size: 28px;
