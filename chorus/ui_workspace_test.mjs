@@ -359,7 +359,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     makeId('select', 'swarm-select'),
     makeId('span', 'live-status'),
     makeId('span', 'live-dot'),
-    makeId('span', 'live-text'),
+    makeId('div', 'live-retry', { hidden: true }),
     makeId('button', 'btn-toggle-search', { hidden: true }),
     makeId('button', 'btn-close-sidebar'),
   );
@@ -686,6 +686,59 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     },
   };
 }
+
+test('connection status announces transitions once and keeps retry ticks outside the live region', async () => {
+  const initialView = {
+    channels: [{ name: '#ops', messages: [{ seq: 1, sender: 'api', text: 'Sync started.', sent_at_ms: 1000 }] }],
+    agents: [],
+    inboxes: [],
+  };
+  const h = createWorkspaceHarness({ initialView });
+  const releaseViews = h.holdViews();
+  const status = h.byId.get('live-status');
+  const retry = h.byId.get('live-retry');
+  const dot = h.byId.get('live-dot');
+  const ui = h.window.ChorusUI;
+
+  try {
+    await h.flush();
+    assert.equal(status.textContent, 'Connecting…');
+    assert.equal(dot.title, 'Connecting…');
+    assert.equal(retry.hidden, true);
+
+    releaseViews();
+    await h.flush();
+    assert.equal(status.textContent, 'Live');
+    assert.equal(retry.hidden, true);
+
+    // A response without the required tag enters the next retry.
+    h.pushLiveView(initialView, '');
+    await h.flush();
+    assert.equal(status.textContent, 'Reconnecting');
+    assert.equal(retry.hidden, false);
+    assert.equal(retry.textContent, 'Reconnecting (1s)');
+    const announcement = status.firstChild;
+
+    // Changes to the retry countdown redraw the visible line without
+    // replacing the text node in the polite live region.
+    ui.state.retryCountdownSec = 12;
+    await ui.actions.revealMessage('#ops', 1);
+    assert.equal(retry.textContent, 'Reconnecting (12s)');
+    assert.equal(status.firstChild, announcement);
+
+    ui.state.connectionState = 'live';
+    await ui.actions.revealMessage('#ops', 1);
+    assert.equal(retry.hidden, true);
+    assert.equal(status.textContent, 'Live');
+    assert.notEqual(status.firstChild, announcement);
+    const recovered = status.firstChild;
+    await ui.actions.revealMessage('#ops', 1);
+    assert.equal(status.firstChild, recovered);
+  } finally {
+    ui.state.pollAbort?.abort();
+    releaseViews();
+  }
+});
 
 test('participant cards show the terminal action only for available agents and detach when the pane closes', async () => {
   const agent = { model: 'test-model', channels: ['#ops'], last_seen_unix: 100 };

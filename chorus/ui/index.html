@@ -34,10 +34,7 @@
           </span>
         </div>
 
-        <span class="live-indicator" id="live-status" role="status" aria-live="polite" title="Connecting…">
-          <span class="status-dot warn" id="live-dot"></span>
-          <span class="live-label" id="live-text">Connecting…</span>
-        </span>
+        <span class="status-dot warn" id="live-dot" aria-hidden="true" title="Connecting…"></span>
 
         <button type="button" id="btn-toggle-search" class="icon-btn icon-btn-sm" aria-label="Filter messages (/)" title="Filter messages (/)" aria-controls="sidebar-search" aria-expanded="false" hidden>
           <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
@@ -55,6 +52,9 @@
           </svg>
         </button>
       </div>
+
+      <span class="visually-hidden" id="live-status" role="status" aria-live="polite">Connecting…</span>
+      <div class="sidebar-retry" id="live-retry" aria-hidden="true" hidden></div>
 
       <div class="sidebar-workspace-bar" id="sidebar-workspace-bar">
         <div id="swarm-single" class="swarm-single-label" hidden></div>
