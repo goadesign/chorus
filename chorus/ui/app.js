@@ -319,40 +319,43 @@
       && !isClaimedByNonHuman(view, handle);
   }
 
-  // handleAppearsInView reports whether handle participates in or is mentioned in view.
+  // handleAppearsInView reports whether handle participates in or is mentioned
+  // in view. A participant, sender, or inbox must match handle exactly, because
+  // Sam and sam are different people; a mention in text matches in any case,
+  // as Chorus delivers it.
   function handleAppearsInView(view, handle) {
     if (!view || !handle) return false;
-    const lower = handle.toLowerCase();
-    if ((view.agents || []).some((a) => a.handle.toLowerCase() === lower)) return true;
+    if ((view.agents || []).some((a) => a.handle === handle)) return true;
     for (const ch of view.channels || []) {
       for (const m of ch.messages || []) {
-        if (m.sender.toLowerCase() === lower || mentionsHandle(m, handle)) return true;
+        if (m.sender === handle || mentionsHandle(m, handle)) return true;
       }
     }
     for (const ib of view.inboxes || []) {
-      if (ib.recipient.toLowerCase() === lower) return true;
+      if (ib.recipient === handle) return true;
       for (const m of ib.messages || []) {
-        if (m.sender.toLowerCase() === lower || mentionsHandle(m, handle)) return true;
+        if (m.sender === handle || mentionsHandle(m, handle)) return true;
       }
     }
     return false;
   }
 
-  // discoverViewHumanHandle finds the single or most-recent human participant in view.
+  // discoverViewHumanHandle finds the single or most-recent human participant
+  // in view. Handles that differ only by case count as two people.
   function discoverViewHumanHandle(view) {
     if (!view) return { count: 0, handle: "" };
     const seen = new Map();
     for (const a of view.agents || []) {
       if (a.model === "human" && isValidHumanCandidate(view, a.handle)) {
-        seen.set(a.handle.toLowerCase(), { handle: a.handle, ts: (a.last_seen_unix || 0) * 1000 });
+        seen.set(a.handle, { handle: a.handle, ts: (a.last_seen_unix || 0) * 1000 });
       }
     }
     for (const ch of view.channels || []) {
       for (const m of ch.messages || []) {
         if (m.human === true && isValidHumanCandidate(view, m.sender)) {
-          const prev = seen.get(m.sender.toLowerCase());
+          const prev = seen.get(m.sender);
           if (!prev || (m.sent_at_ms || 0) >= prev.ts) {
-            seen.set(m.sender.toLowerCase(), { handle: m.sender, ts: m.sent_at_ms || 0 });
+            seen.set(m.sender, { handle: m.sender, ts: m.sent_at_ms || 0 });
           }
         }
       }
@@ -360,9 +363,9 @@
     for (const ib of view.inboxes || []) {
       for (const m of ib.messages || []) {
         if (m.human === true && isValidHumanCandidate(view, m.sender)) {
-          const prev = seen.get(m.sender.toLowerCase());
+          const prev = seen.get(m.sender);
           if (!prev || (m.sent_at_ms || 0) >= prev.ts) {
-            seen.set(m.sender.toLowerCase(), { handle: m.sender, ts: m.sent_at_ms || 0 });
+            seen.set(m.sender, { handle: m.sender, ts: m.sent_at_ms || 0 });
           }
         }
       }
@@ -535,19 +538,18 @@
     return { kind: "dm", pairKey: `${a}↔${b}`, a, b };
   }
 
-  // dmPeer returns the other participant's actual address. Check exact
-  // spelling first because two participants can differ only by case.
+  // dmPeer returns the other participant's address when handle takes part in
+  // the conversation, and "" when it does not. Only the exact spelling takes
+  // part: as sam, the peer in Sam ↔ sam is Sam, and Sam ↔ codex is not sam's
+  // conversation.
   function dmPeer({ a, b }, handle) {
     if (a === handle) return b;
     if (b === handle) return a;
-    const lower = handle.toLowerCase();
-    if (a.toLowerCase() === lower) return b;
-    if (b.toLowerCase() === lower) return a;
     return "";
   }
 
-  // isPeerOnlyDM reports whether target is an agent-to-agent DM pair that does
-  // not include the active human handle.
+  // isPeerOnlyDM reports whether target is a direct conversation between two
+  // other participants, which the person can read but not write to.
   function isPeerOnlyDM(target) {
     return target?.kind === "dm" && !dmPeer(target, currentUserHandle());
   }
@@ -700,9 +702,9 @@
     const hiddenTarget = document.getElementById("send-target");
     if (hiddenTarget) hiddenTarget.value = dest;
 
-    const meLower = currentUserHandle().toLowerCase();
+    const me = currentUserHandle();
     const nonHumanAgents = (state.view?.agents || []).filter(
-      (a) => a.model !== "human" && a.handle.toLowerCase() !== meLower
+      (a) => a.model !== "human" && a.handle !== me
     );
     const hideDockForColdStart = !state.replyTo && (
       (!state.view && !state.activeSwarm)
@@ -1400,8 +1402,8 @@
 
     // 2. Team roster: present participants and departed agents with unread mentions.
     const teamList = document.getElementById("team-list");
-    const meLower = handle.toLowerCase();
-    const rosterAgents = agents.filter((a) => !(a.model === "human" && a.handle.toLowerCase() === meLower));
+    // Only the person's exact handle is left out: Sam is someone else to sam.
+    const rosterAgents = agents.filter((a) => !(a.model === "human" && a.handle === handle));
     const departed = [...(state.view?.departed || [])].sort((a, b) => b.last_seen_unix - a.last_seen_unix);
     if (teamList) renderTeam(teamList, rosterAgents, departed);
 
@@ -1747,19 +1749,22 @@
     }
     const [target, seqStr] = state.awaiting.sentKey.split(":");
     const sentSeq = Number(seqStr) || 0;
-    const meLower = state.awaiting.handle.toLowerCase();
+    // Handles that differ only by case belong to different people and
+    // agents: a post from Sam answers sam, and only Codex answers a direct
+    // message to Codex.
+    const me = state.awaiting.handle;
     if (target.startsWith("#")) {
       const ch = (state.view.channels || []).find((c) => c.name === target);
       // A departure line (m.gone) is Chorus reporting that a member is gone,
       // not an answer, so it does not end the wait.
-      if (ch && (ch.messages || []).some((m) => m.seq > sentSeq && !m.gone && m.sender.toLowerCase() !== meLower)) {
+      if (ch && (ch.messages || []).some((m) => m.seq > sentSeq && !m.gone && m.sender !== me)) {
         state.awaiting = null;
       }
     } else if (target.startsWith("@")) {
-      const peer = target.slice(1).toLowerCase();
+      const peer = target.slice(1);
       const answered = (state.view.inboxes || []).some((ib) =>
-        ib.recipient.toLowerCase() === meLower
-        && (ib.messages || []).some((m) => m.sender.toLowerCase() === peer && m.sent_at_ms >= (state.awaiting.sentAtMs || 0))
+        ib.recipient === me
+        && (ib.messages || []).some((m) => m.sender === peer && m.sent_at_ms >= (state.awaiting.sentAtMs || 0))
       );
       if (answered) state.awaiting = null;
     }
@@ -2596,6 +2601,7 @@
     matchesSearch,
     composerTarget,
     currentUserHandle,
+    dmPeer,
     scrollStreamToBottom,
   };
 

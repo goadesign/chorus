@@ -2917,6 +2917,106 @@ test('a member that expired or left shows as one quiet line in the stream and st
   assert.equal(mapEl.querySelectorAll('.map-lane-actor').length, 3);
 });
 
+test('handles that differ only by case are different people everywhere the dashboard decides who someone is', async () => {
+  const initialView = {
+    swarm: 'passkey-rollout',
+    agents: [
+      { handle: 'Sam', model: 'human', role: 'release manager', channels: ['#notes'], last_seen_unix: 100 },
+      { handle: 'sam', model: 'human', channels: ['#notes'], last_seen_unix: 90 },
+      { handle: 'Codex', model: 'gpt-5.4', channels: ['#notes'], last_seen_unix: 100, watching_on_this_server: true },
+      { handle: 'codex', model: 'gpt-5.4', role: 'reviewer', channels: ['#notes'], last_seen_unix: 100, watching_on_this_server: true },
+    ],
+    channels: [{
+      name: '#notes', head_seq: 1, pin: null,
+      positions: ['Codex', 'Sam', 'codex', 'sam'].map((handle) => ({ handle, read_seq: 1, behind: 0, mentioned: false })),
+      messages: [{ seq: 1, sender: 'Sam', human: true, sent_at_ms: 1000, text: 'The release notes are ready for review.' }],
+    }],
+    inboxes: [{ recipient: 'codex', head_seq: 1, read_seq: 1, messages: [
+      { seq: 1, sender: 'Sam', human: true, sent_at_ms: 2000, text: 'Ship the notes once sam approves.' },
+    ] }],
+  };
+  const h = createWorkspaceHarness({ initialView: structuredClone(initialView), handle: 'sam' });
+  await h.flush();
+  const streamEl = h.byId.get('message-stream');
+  const waiting = () => streamEl.querySelector('.waiting-row');
+  const textarea = h.byId.get('send-text');
+  const send = async (text) => {
+    textarea.value = text;
+    await textarea.dispatch('input');
+    await textarea.dispatch('keydown', { key: 'Enter' });
+    await h.flush();
+  };
+
+  // The roster lists Sam, another person, whose details offer a direct message.
+  await h.byId.get('team-list').querySelector('[data-focus-key="team:Sam"]').click();
+  assert.ok(h.byId.get('agent-details').querySelector('[data-focus-key="dm:Sam"]'));
+
+  // Sam's conversation with codex is not sam's: it is read-only.
+  await h.byId.get('dm-nav').querySelector('[data-nav-key="dm:Sam↔codex"]').click();
+  await h.flush();
+  assert.match(nodeText(h.byId.get('dm-nav').querySelector('[data-nav-key="dm:Sam↔codex"]')), /@Sam ↔ @codex/);
+  assert.equal(h.byId.get('active-subtitle').textContent, 'You are not in this conversation');
+  assert.equal(h.byId.get('composer-row').hidden, true);
+
+  // sam's direct conversation with Sam names Sam's role.
+  await h.window.ChorusUI.actions.composeDM('Sam');
+  await h.flush();
+  assert.equal(h.byId.get('active-subtitle').textContent, 'release manager');
+
+  // A reply to Sam's post waits for Sam.
+  await h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#notes"]').click();
+  await h.flush();
+  await streamEl.querySelector('[data-focus-key="reply:#notes:1"]').click();
+  await send('Approved.');
+  assert.equal(h.posted.at(-1).reply_to, 1);
+  assert.match(waiting()?.textContent || '', /Waiting for @Sam/);
+
+  // A direct message to Codex waits for Codex: codex is another agent.
+  await h.window.ChorusUI.actions.composeDM('Codex');
+  await send('Can you rebase?');
+  assert.equal(h.posted.at(-1).to, '@Codex');
+  const other = structuredClone(h.window.ChorusUI.state.view);
+  other.inboxes.push({ recipient: 'sam', head_seq: 1, read_seq: 0, messages: [
+    { seq: 1, sender: 'codex', sent_at_ms: 60000, text: 'Not mine.' },
+  ] });
+  h.pushLiveView(other, '"codex-replied"');
+  await h.flush();
+  assert.match(waiting()?.textContent || '', /Waiting for @Codex/);
+  const replied = structuredClone(other);
+  replied.inboxes.find((ib) => ib.recipient === 'sam').messages.push({ seq: 2, sender: 'Codex', sent_at_ms: 61000, text: 'Rebased.' });
+  h.pushLiveView(replied, '"Codex-replied"');
+  await h.flush();
+  assert.equal(waiting(), null);
+  h.window.ChorusUI.state.pollAbort?.abort();
+
+  // Two people, Sam and sam, are in the swarm, so a browser that uses alex
+  // elsewhere keeps alex instead of taking over one of them.
+  const visitor = createWorkspaceHarness({ initialView: structuredClone(initialView), handle: 'alex' });
+  await visitor.flush();
+  await visitor.byId.get('primary-nav').querySelector('[data-nav-key="channel:#notes"]').click();
+  visitor.byId.get('send-text').value = 'Hello from alex.';
+  await visitor.byId.get('send-text').dispatch('input');
+  await visitor.byId.get('send-text').dispatch('keydown', { key: 'Enter' });
+  await visitor.flush();
+  assert.equal(visitor.posted.at(-1).sender, 'alex');
+  visitor.window.ChorusUI.state.pollAbort?.abort();
+
+  // A browser that uses sam elsewhere, in a swarm whose only person is Sam,
+  // continues as Sam, as it would for any other single person there.
+  const onlySam = structuredClone(initialView);
+  onlySam.agents = onlySam.agents.filter((a) => a.handle !== 'sam');
+  onlySam.channels[0].positions = onlySam.channels[0].positions.filter((p) => p.handle !== 'sam');
+  const returning = createWorkspaceHarness({ initialView: onlySam, handle: 'sam' });
+  await returning.flush();
+  await returning.byId.get('primary-nav').querySelector('[data-nav-key="channel:#notes"]').click();
+  returning.byId.get('send-text').value = 'Back again.';
+  await returning.byId.get('send-text').dispatch('input');
+  await returning.byId.get('send-text').dispatch('keydown', { key: 'Enter' });
+  await returning.flush();
+  assert.equal(returning.posted.at(-1).sender, 'Sam');
+  returning.window.ChorusUI.state.pollAbort?.abort();
+});
+
 test('waiting for an answer continues past the line about another member leaving and ends on a real reply', async () => {
   const initialView = {
     swarm: 'passkey-rollout',

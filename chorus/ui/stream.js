@@ -1282,18 +1282,19 @@
       }
     } else if (target?.kind === "dm") {
       title = `@${target.a} ↔ @${target.b}`;
-      const meLower = personHandle(state).toLowerCase();
-      if (target.a.toLowerCase() !== meLower && target.b.toLowerCase() !== meLower) {
-        subtitle = "Agent-to-agent direct messages";
+      // The dashboard's dmPeer finds the other participant: in Sam ↔ sam,
+      // sam's peer is Sam.
+      const peerHandle = window.ChorusUI?.dmPeer?.(target, personHandle(state)) || "";
+      if (!peerHandle) {
+        subtitle = "You are not in this conversation";
       } else {
-        const peerHandle = target.a.toLowerCase() === meLower ? target.b : target.a;
         const peer = (state.view.agents || []).find((a) => a.handle === peerHandle);
         subtitle = peer?.role || peer?.model || "Direct messages";
       }
     } else {
-      const meLower = personHandle(state).toLowerCase();
+      const me = personHandle(state);
       const liveAgents = (state.view.agents || []).filter(
-        (a) => a.model !== "human" && a.handle.toLowerCase() !== meLower
+        (a) => a.model !== "human" && a.handle !== me
       );
       subtitle = liveAgents.length > 0 ? "Ready to start" : "New workspace";
     }
@@ -2919,9 +2920,9 @@
   // renderColdStart renders a single actionable kickoff card showing live
   // connected agents (or a workspace-aware /chorus connection hint when none are joined).
   function renderColdStart(state, actions) {
-    const me = personHandle(state).toLowerCase();
+    const me = personHandle(state);
     const liveAgents = (state.view?.agents || []).filter(
-      (a) => a.model !== "human" && a.handle.toLowerCase() !== me
+      (a) => a.model !== "human" && a.handle !== me
     );
     const card = element("div", "cold-start-card");
 
@@ -3104,10 +3105,12 @@
     // about a member expiring or leaving after it is not an answer.
     const newest = visibleEntries.findLast((entry) => !entry.message.gone);
     if (!newest || coordinate(newest) !== awaiting.sentKey) return null;
-    if (newest.message.sender.toLowerCase() !== me.toLowerCase()) return null;
+    // Handles that differ only by case are different people: when sam
+    // replies to Sam, the wait is for Sam.
+    if (newest.message.sender !== me) return null;
 
     const view = state.view;
-    const notMe = (h) => h.toLowerCase() !== me.toLowerCase();
+    const notMe = (h) => h !== me;
     let expected = [];
     let read = false;
 
@@ -3433,7 +3436,7 @@
     }
     nodes.push(facts);
 
-    const meLower = personHandle(state).toLowerCase();
+    const me = personHandle(state);
     const actionRow = element("div", "detail-actions");
     if (agent.terminal_available) {
       actionRow.append(actionButton("Terminal", `terminal:${agent.handle}`, () => {
@@ -3441,7 +3444,8 @@
         actions.openTerminal(agent.handle);
       }));
     }
-    if (agent.handle.toLowerCase() !== meLower) {
+    // Sam can message sam: only the person's exact handle has no action.
+    if (agent.handle !== me) {
       actionRow.append(
         actionButton(["Direct message ", handleBadgeNode(agent.handle, state, "", isHuman, modelHint)], `dm:${agent.handle}`, () => {
           closeAgentDrawer(root, false);
