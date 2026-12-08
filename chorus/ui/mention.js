@@ -56,15 +56,15 @@
     return String(document.getElementById("send-target")?.value || "").trim();
   }
 
-  // activeHandle reads the person's handle without a leading "@".
+  // activeHandle reads the person's handle without a leading "@", keeping its
+  // case: Sam is someone else to sam.
   function activeHandle() {
     const raw = typeof window.ChorusUI?.currentUserHandle === "function"
       ? window.ChorusUI.currentUserHandle()
       : "";
     return String(raw || "")
       .trim()
-      .replace(/^@/, "")
-      .toLowerCase();
+      .replace(/^@/, "");
   }
 
   // refresh opens, updates, or closes the list to match the text before the
@@ -121,8 +121,7 @@
     const position = (handle) => handle.toLowerCase().indexOf(wanted);
     const handles = (view.agents || [])
       .filter((agent) => {
-        const lower = agent.handle.toLowerCase();
-        return lower !== me && lower !== "all" && position(agent.handle) >= 0;
+        return agent.handle !== me && agent.handle.toLowerCase() !== "all" && position(agent.handle) >= 0;
       })
       .sort((a, b) => (position(a.handle) > 0) - (position(b.handle) > 0)
         || (!reachesTarget(a, target) - !reachesTarget(b, target))

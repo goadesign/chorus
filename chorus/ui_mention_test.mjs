@@ -266,6 +266,17 @@ test('ranks channel members and exact-case DM recipients first, puts wake/visibi
   assert.deepEqual(wrongCaseDirect.rows.map((r) => ({ handle: r.handle, note: r.note })), [
     { handle: 'codex-c', note: 'only @Codex-c sees this · arn:aws:bedrock:us-east-1:123456789012:inference-profile/gpt' },
   ]);
+  // Only the person's exact handle is left out: Sam is someone else to sam.
+  const lookalike = harness({
+    agents: [
+      { handle: 'Sam', model: 'human', channels: ['#build'] },
+      { handle: 'sam', model: 'human', channels: ['#build'] },
+      { handle: 'Samantha', model: 'Claude', channels: ['#build'] },
+    ],
+    me: 'sam',
+  });
+  lookalike.type('ask @Sa');
+  assert.deepEqual(lookalike.listed, ['Sam', 'Samantha']);
 });
 
 test('Arrow keys update highlight and polite status without rebuilding DOM or overriding textbox role, Tab/Enter pick, and close clears combobox ARIA', () => {
