@@ -377,6 +377,68 @@ html, body {
   display: block;
 }
 
+/* The release that served the page sits in small type under the name, so it
+   adds no width to a header that is already full. Its line is reserved before
+   the deferred script fills it, so the name never shifts after first paint. */
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.brand-version {
+  align-self: flex-start;
+  min-block-size: 1.15em;
+  border-radius: 3px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  text-decoration: none;
+}
+
+.brand-version:hover,
+.brand.is-new .brand-version {
+  color: var(--accent);
+}
+
+.brand-version:hover {
+  text-decoration: underline;
+}
+
+.brand-version:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* When a newer release arrives, the logo's three bars sing once. */
+@media (prefers-reduced-motion: no-preference) {
+  .brand-version {
+    transition: color 160ms ease;
+  }
+
+  .brand.is-new .brand-bar {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: brand-sing 720ms cubic-bezier(0.34, 1.4, 0.64, 1) both;
+  }
+
+  .brand.is-new .brand-bar:nth-of-type(2) {
+    animation-delay: 90ms;
+  }
+
+  .brand.is-new .brand-bar:nth-of-type(3) {
+    animation-delay: 180ms;
+  }
+}
+
+@keyframes brand-sing {
+  0%, 100% { transform: scaleY(1); }
+  35% { transform: scaleY(1.45); }
+  65% { transform: scaleY(0.75); }
+}
+
 .sidebar-workspace-bar {
   padding: 10px 10px 0;
   flex-shrink: 0;
