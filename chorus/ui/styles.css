@@ -1707,6 +1707,106 @@ html, body {
   margin-inline-start: auto;
 }
 
+/* An agent's question docked in the message box: the reply bar grows into a
+   card that shows the whole question, who asked, and "Not now". A second
+   card edge above the box says that more questions wait; there is no count. */
+.composer-context-bar.is-question {
+  padding: 10px 10px 10px 14px;
+  background: var(--bg-hover);
+  border-start-start-radius: 11px;
+  border-start-end-radius: 11px;
+}
+
+/* On a narrow screen the head wraps and a long handle breaks, so "Not now"
+   stays on screen: a 32-character handle alone is wider than a phone's card. */
+.question-dock-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-inline-size: 0;
+  font-size: 12.5px;
+}
+
+.question-dock-head .handle-with-logo {
+  min-inline-size: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.question-dock-label,
+.question-dock-time {
+  color: var(--text-secondary);
+}
+
+.question-dock-time {
+  font-size: 11.5px;
+}
+
+.question-later-btn {
+  margin-inline-start: auto;
+  min-block-size: 32px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.question-later-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.question-later-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.question-dock-text {
+  margin: 4px 0 2px;
+  max-block-size: 7.5em;
+  overflow-y: auto;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.composer-card.has-more-questions::before {
+  content: "";
+  position: absolute;
+  inset-inline: 16px;
+  inset-block-start: -7px;
+  block-size: 6px;
+  border: 1px solid var(--border-strong);
+  border-block-end: 0;
+  border-start-start-radius: 9px;
+  border-start-end-radius: 9px;
+  background: var(--bg-subtle);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .composer-context-bar.is-arriving {
+    animation: question-dock-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+}
+
+@keyframes question-dock-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .composer-row {
   display: flex;
   align-items: flex-end;

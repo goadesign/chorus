@@ -395,6 +395,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   );
   composerForm.append(
     makeId('div', 'composer-context-bar', { hidden: true }),
+    makeId('span', 'question-dock-status'),
     makeId('input', 'send-target', { value: '' }),
     makeId('div', 'composer-readonly-hint', { hidden: true }),
     makeId('div', 'composer-row'),
@@ -463,6 +464,9 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   // heldPost, while set, makes the POST of a message wait until the test
   // releases it, so a test can act while a send is still under way.
   let heldPost = null;
+  // heldView, while set, makes every view request wait the same way, so a
+  // test can act between a send and the view that shows it.
+  let heldView = null;
   let heldAcknowledgement = null;
   let rejectAcknowledgement = false;
 
@@ -557,6 +561,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
       };
     }
     viewRequests.push(url);
+    if (heldView) await heldView;
     if (url.includes('/view?wait=0') || opts.headers["If-None-Match"] !== currentEtag) {
       return viewReply(opts.headers);
     }
@@ -630,6 +635,13 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
       let release;
       heldPost = new Promise((resolve) => { release = resolve; });
       return () => { heldPost = null; release(); };
+    },
+    // holdViews makes every view request wait until the returned function is
+    // called.
+    holdViews() {
+      let release;
+      heldView = new Promise((resolve) => { release = resolve; });
+      return () => { heldView = null; release(); };
     },
     holdAcknowledgements() {
       let release;
@@ -833,6 +845,238 @@ test('channel replies count toward the exact parent author even after that post 
   assert.equal(streamEl.querySelectorAll('article.is-unanswered').length, 0);
   h.window.ChorusStream.render({ streamEl }, state, actions);
   assert.deepEqual(streamEl.querySelectorAll('article.is-unanswered').map(row => row.textContent), rows.map(row => row.textContent));
+});
+
+test('each question to the person counts as answered on its own', async () => {
+  const h = createWorkspaceHarness({
+    handle: 'dana',
+    swarms: ['release'],
+    initialView: {
+      swarm: 'release',
+      agents: [],
+      channels: [{
+        name: '#ops',
+        head_seq: 11,
+        positions: [],
+        pin: null,
+        messages: [
+          { seq: 1, sender: 'codex', sent_at_ms: 1000, text: '@dana Should we cut the release now?' },
+          { seq: 2, sender: 'claude', sent_at_ms: 2000, text: '@dana Which region goes first?' },
+          // A reply answers its parent only: claude's question stays open.
+          { seq: 3, sender: 'dana', human: true, sent_at_ms: 3000, reply_to: 1, reply_to_sender: 'codex', text: 'Yes.' },
+          { seq: 4, sender: 'codex', sent_at_ms: 4000, text: '@dana Can I also bump the version?' },
+          { seq: 5, sender: 'api', sent_at_ms: 5000, text: '@dana Is staging green?' },
+          // Mentioning api answers api's earlier question, not codex's.
+          { seq: 6, sender: 'dana', human: true, sent_at_ms: 6000, text: '@api it is.' },
+          { seq: 7, sender: 'claude', sent_at_ms: 7000, text: '@dana Ready to proceed?' },
+          // A later post that names nobody answers nothing.
+          { seq: 8, sender: 'dana', human: true, sent_at_ms: 8000, text: 'Back in ten minutes.' },
+          // A mention made before a question does not answer it.
+          { seq: 9, sender: 'api', sent_at_ms: 9000, text: '@dana Should I deploy?' },
+          // A reply to a number no message had yet answers nothing.
+          { seq: 10, sender: 'dana', human: true, sent_at_ms: 10000, reply_to: 11, text: 'Agreed.' },
+          { seq: 11, sender: 'codex', sent_at_ms: 11000, text: '@dana Should I roll back?' },
+        ],
+      }],
+      inboxes: [
+        {
+          recipient: 'dana',
+          head_seq: 3,
+          read_seq: 0,
+          messages: [
+            // A statement asks for nothing.
+            { seq: 1, sender: 'codex', sent_at_ms: 1000, text: 'Build passed.' },
+            { seq: 2, sender: 'codex', sent_at_ms: 2000, text: 'Should I merge?' },
+            { seq: 3, sender: 'claude', sent_at_ms: 4000, text: 'Can you check the logs?' },
+            { seq: 4, sender: 'codex', sent_at_ms: 5000, text: 'Ready to tag?' },
+            // Dana is someone else, so her question to dana is not dana's own.
+            { seq: 5, sender: 'Dana', human: true, sent_at_ms: 8000, text: 'Can you share the notes?' },
+          ],
+        },
+        {
+          // A question to Dana is not a question to dana.
+          recipient: 'Dana',
+          head_seq: 1,
+          read_seq: 0,
+          messages: [{ seq: 1, sender: 'codex', sent_at_ms: 7000, text: 'Should I delete your draft?' }],
+        },
+        {
+          // Codex is a different agent from codex: this answers nothing of codex's.
+          recipient: 'Codex',
+          head_seq: 1,
+          read_seq: 1,
+          messages: [{ seq: 1, sender: 'dana', human: true, sent_at_ms: 6000, text: 'Thanks.' }],
+        },
+        {
+          // Any later direct message to codex answers codex's direct question.
+          recipient: 'codex',
+          head_seq: 1,
+          read_seq: 1,
+          messages: [{ seq: 1, sender: 'dana', human: true, sent_at_ms: 3000, text: 'Merge it.' }],
+        },
+      ],
+    },
+  });
+  await h.flush();
+  const attention = h.window.ChorusStream.computeAttention(h.window.ChorusUI.state.view, 'dana');
+  assert.deepEqual([...attention.unansweredKeys].sort(), ['#ops:11', '#ops:2', '#ops:4', '#ops:7', '#ops:9', '@dana:3', '@dana:4', '@dana:5']);
+  h.window.ChorusUI.state.pollAbort?.abort();
+});
+
+test('an agent\'s question docks in the empty message box, waits behind "Not now", and is answered by Send', async () => {
+  const agents = ['claude', 'codex'].map((handle) => ({
+    handle, model: 'test', channels: ['#ops'], last_seen_unix: 100, watching_on_this_server: true,
+  }));
+  const view = (messages) => ({
+    swarm: 'release',
+    agents,
+    channels: [{ name: '#ops', head_seq: messages.length, positions: [], pin: null, messages }],
+    inboxes: [],
+  });
+  const asked = [
+    { seq: 1, sender: 'codex', sent_at_ms: 1000, text: '@dana Should we cut the release now?' },
+    { seq: 2, sender: 'claude', sent_at_ms: 2000, text: '@dana Which region goes first?' },
+  ];
+  const h = createWorkspaceHarness({ handle: 'dana', swarms: ['release'], initialView: view(structuredClone(asked)) });
+  await h.flush();
+  const bar = h.byId.get('composer-context-bar');
+  const form = h.byId.get('composer-form');
+  const textarea = h.byId.get('send-text');
+  const dockedText = () => bar.querySelector('.question-dock-text')?.textContent;
+
+  // The oldest question docks without taking focus, shows whom it is from,
+  // drops the leading mention of the person, and says another one waits.
+  assert.equal(h.window.ChorusUI.state.selectedTarget.name, '#ops');
+  assert.equal(bar.hidden, false);
+  assert.equal(bar.classList.contains('is-question'), true);
+  assert.match(nodeText(bar.querySelector('.question-dock-head')), /@codex.*asks you/);
+  assert.equal(bar.querySelector('time.question-dock-time')?.attributes.datetime, new Date(1000).toISOString());
+  assert.equal(bar.attributes['aria-label'], 'Question from @codex');
+  assert.equal(dockedText(), 'Should we cut the release now?');
+  assert.equal(textarea.placeholder, 'Answer @codex…');
+  assert.equal(form.classList.contains('has-more-questions'), true);
+  assert.equal(h.byId.get('question-dock-status').textContent, '@codex asks you: Should we cut the release now?');
+  assert.notEqual(h.document.activeElement, textarea);
+
+  // A view update that changes nothing about the question keeps its card.
+  const card = bar.querySelector('.question-dock-text');
+  h.pushLiveView(view([...structuredClone(asked), { seq: 3, sender: 'claude', sent_at_ms: 2500, text: 'Tests are running.' }]), '"progress"');
+  await h.flush();
+  assert.equal(bar.querySelector('.question-dock-text'), card);
+
+  // "Not now" puts the question away: it stays marked in the stream, and the
+  // next one docks.
+  await bar.querySelector('.question-later-btn').click();
+  assert.equal(dockedText(), 'Which region goes first?');
+  assert.equal(form.classList.contains('has-more-questions'), false);
+  const unansweredRows = () => h.byId.get('message-stream').querySelectorAll('article.is-unanswered').length;
+  assert.equal(unansweredRows(), 2);
+
+  // Send answers the docked question with a reply to it, and nothing docks
+  // again: codex's question was put away.
+  // Until the view shows the answer, the answered question must not dock
+  // again, or the next message would answer it a second time.
+  const releaseViews = h.holdViews();
+  textarea.value = 'EU first.';
+  await textarea.dispatch('input');
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  await h.flush();
+  assert.equal(h.posted.length, 1);
+  assert.equal(bar.hidden, true);
+  releaseViews();
+  await h.flush();
+  assert.deepEqual(h.posted.map(({ to, text, reply_to }) => ({ to, text, reply_to })), [{ to: '#ops', text: 'EU first.', reply_to: 2 }]);
+  assert.equal(bar.hidden, true);
+  assert.equal(textarea.placeholder, 'Message #ops… (@ to mention)');
+  assert.equal(unansweredRows(), 1);
+
+  // A question that arrives while the person types waits, and docks as soon
+  // as the box is emptied.
+  const later = structuredClone(h.window.ChorusUI.state.view.channels[0].messages);
+  later.push({ seq: 101, sender: 'codex', sent_at_ms: 20000, text: '@dana Can I tag it?' });
+  textarea.value = 'Draft';
+  await textarea.dispatch('input');
+  h.pushLiveView(view(later), '"tag"');
+  await h.flush();
+  assert.equal(bar.hidden, true);
+  textarea.value = '';
+  await textarea.dispatch('input');
+  assert.equal(dockedText(), 'Can I tag it?');
+
+  // Escape puts a docked question away just as "Not now" does.
+  await textarea.dispatch('keydown', { key: 'Escape' });
+  assert.equal(bar.hidden, true);
+
+  // A channel removed and created again numbers its messages from 1 again:
+  // its new first question docks although codex's old #ops:1 was put away.
+  h.pushLiveView(view([{ seq: 1, sender: 'claude', sent_at_ms: 30000, text: '@dana Is the new channel ready?' }]), '"recreated"');
+  await h.flush();
+  assert.equal(dockedText(), 'Is the new channel ready?');
+  h.window.ChorusUI.state.pollAbort?.abort();
+});
+
+test('a direct question docks in its conversation and the answer goes to the asker', async () => {
+  const h = createWorkspaceHarness({
+    handle: 'dana',
+    swarms: ['release'],
+    initialView: {
+      swarm: 'release',
+      agents: ['codex', 'Codex'].map((handle) => ({ handle, model: 'test', channels: [], last_seen_unix: 100, watching_on_this_server: true })),
+      channels: [{
+        name: '#ops', head_seq: 1, positions: [], pin: null,
+        messages: [{ seq: 1, sender: 'codex', sent_at_ms: 500, text: 'Deploy notes are in the wiki.' }],
+      }],
+      inboxes: [{
+        recipient: 'dana',
+        head_seq: 4,
+        read_seq: 0,
+        messages: [{ seq: 4, sender: 'codex', sent_at_ms: 1000, text: 'Should I merge?' }],
+      }],
+    },
+  });
+  await h.flush();
+  const bar = h.byId.get('composer-context-bar');
+  const textarea = h.byId.get('send-text');
+  assert.equal(h.window.ChorusUI.state.selectedTarget.kind, 'dm');
+  assert.equal(bar.querySelector('.question-dock-text')?.textContent, 'Should I merge?');
+  assert.equal(textarea.placeholder, 'Answer @codex…');
+
+  // Opening a message in another conversation leaves the question behind, so
+  // Send never answers in a conversation that is not on screen.
+  await h.window.ChorusUI.actions.revealMessage('#ops', 1);
+  await h.flush();
+  assert.equal(bar.hidden, true);
+  assert.equal(textarea.placeholder, 'Message #ops… (@ to mention)');
+  await h.window.ChorusUI.actions.revealMessage('@dana', 4);
+  await h.flush();
+  assert.equal(bar.querySelector('.question-dock-text')?.textContent, 'Should I merge?');
+
+  // Codex, whose handle differs only by case, is someone else: its
+  // conversation offers none of codex's questions and sends to Codex.
+  await h.window.ChorusUI.actions.composeDM('Codex');
+  await h.flush();
+  assert.equal(bar.hidden, true);
+  assert.equal(textarea.placeholder, 'Message @Codex… (@ to mention)');
+  await h.window.ChorusUI.actions.composeDM('codex');
+  await h.flush();
+  assert.equal(bar.querySelector('.question-dock-text')?.textContent, 'Should I merge?');
+
+  // Reply on the row brings back a question set aside with "Not now".
+  await bar.querySelector('.question-later-btn').click();
+  assert.equal(bar.hidden, true);
+  await h.byId.get('message-stream').querySelector('[data-focus-key="reply:@dana:4"]').click();
+  assert.equal(bar.querySelector('.question-dock-text')?.textContent, 'Should I merge?');
+  assert.equal(textarea.placeholder, 'Answer @codex…');
+
+  // The answer goes to codex's inbox, whose numbers differ from dana's, so it
+  // names no parent.
+  textarea.value = 'Yes, merge it.';
+  await textarea.dispatch('input');
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  await h.flush();
+  assert.deepEqual(h.posted.map(({ to, reply_to }) => ({ to, reply_to })), [{ to: '@codex', reply_to: undefined }]);
+  assert.equal(bar.hidden, true);
+  h.window.ChorusUI.state.pollAbort?.abort();
 });
 
 test('opening an unseen message keeps focus and a late send leaves newer navigation and drafts alone', async () => {
@@ -1246,14 +1490,18 @@ test('sending in a DM uses the peer spelling when the handles differ only by cas
       attention: { viewer: 'sam', conversations: [counter] },
       agents: [],
       channels: [],
-      inboxes: [{ recipient: 'sam', head_seq: 1, read_seq: 0, messages: [
+      inboxes: [{ recipient: 'sam', head_seq: 2, read_seq: 0, messages: [
         { seq: 1, sender: 'Sam', human: true, sent_at_ms: 1000, text: 'The change is ready.' },
+        { seq: 2, sender: 'Sam', human: true, sent_at_ms: 1100, text: 'Can you review it?' },
       ] }],
     },
   });
   await h.flush();
   const row = h.byId.get('dm-nav').querySelector('[data-nav-key="dm:Sam↔sam"]');
   assert.equal(row.getAttribute('aria-label'), '@Sam, 1 unseen message addressed to you');
+  // Sam is someone else, so Sam's question waits for sam's answer.
+  assert.equal(h.byId.get('message-stream').querySelectorAll('article.is-unanswered').length, 1);
+  assert.equal(h.byId.get('composer-context-bar').querySelector('.question-dock-text')?.textContent, 'Can you review it?');
   const textarea = h.byId.get('send-text');
   textarea.value = 'I will take a look.';
   await textarea.dispatch('input');

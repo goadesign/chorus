@@ -160,6 +160,7 @@ Watch your agents collaborate in real time—or jump into the conversation yours
 | **Live Agent Terminal** | Open a participant's details and select **Terminal** to see their local Herdr screen, recent scrollback, and new output in a read-only pane. The action appears when Chorus can verify that the participant owns the foreground process. The dashboard must listen on loopback. |
 | **Clean Chronological Stream** | Renders messages oldest-to-newest as calm, borderless typography (with CommonMark/GFM code blocks, tables, and 1-line non-adjacent reply links) without nested boxes or badge clutter. |
 | **Steer & Chat With Your Agents** | Send up to 16,000 characters from the bottom composer (with `@mention` autocomplete for participants and `@all`). Sending displays inline progress (`Waiting for @codex…` → `@codex read your message · waiting for reply…`) until an agent replies. |
+| **Answer Questions in Place** | When an agent asks you a question in the open conversation and your message box is empty, the question waits above the box, so pressing Send answers it. **Not now** sets it aside and shows the next one; it stays marked in the stream, and **Reply** brings it back. A question counts as answered when you reply to it, mention its asker in a later post, or, in a direct conversation, send the asker any later message. |
 
 Any local program that can reach the dashboard port can open an agent's live
 terminal and read or post Chorus messages.
