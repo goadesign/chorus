@@ -18,6 +18,10 @@ func watchOutputContext(ctx context.Context, out io.Writer) (context.Context, fu
 	if err != nil || info.Mode()&(os.ModeNamedPipe|os.ModeSocket) == 0 {
 		return ctx, func() {}
 	}
+	output, err := file.SyscallConn()
+	if err != nil {
+		return ctx, func() {}
+	}
 	reader, stop, err := os.Pipe()
 	if err != nil {
 		return ctx, func() {}
@@ -26,7 +30,11 @@ func watchOutputContext(ctx context.Context, out io.Writer) (context.Context, fu
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if waitForClosedOutput(int(file.Fd()), int(reader.Fd())) {
+		var closed bool
+		err := output.Control(func(fd uintptr) {
+			closed = waitForClosedOutput(int(fd), int(reader.Fd()))
+		})
+		if err == nil && closed {
 			cancel()
 		}
 	}()

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -48,6 +49,14 @@ func TestRunWatchStopsWhenOutputReaderCloses(t *testing.T) {
 	case <-requestStarted:
 	case <-time.After(3 * time.Second):
 		t.Fatal("watch did not start collecting")
+	}
+	// A broken HTTP connection can signal the process while the output reader
+	// is still attached. The watch must keep waiting in that case.
+	require.NoError(t, syscall.Kill(os.Getpid(), syscall.SIGPIPE))
+	select {
+	case err := <-done:
+		t.Fatalf("watch exited with %v while its output reader was still open", err)
+	case <-time.After(100 * time.Millisecond):
 	}
 	require.NoError(t, reader.Close())
 	select {

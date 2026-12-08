@@ -290,9 +290,13 @@ func runWatch(args []string, out io.Writer) error {
 		return fmt.Errorf("parse chorus address %q: %w", addr, err)
 	}
 
-	// The reader can close between collecting and printing. Handle that write
-	// failure here rather than letting SIGPIPE terminate the process.
-	sigCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGPIPE)
+	// A broken stdout pipe still reports EPIPE. A broken HTTP connection can
+	// also send SIGPIPE and must go through the normal reconnect path.
+	if !signal.Ignored(syscall.SIGPIPE) {
+		signal.Ignore(syscall.SIGPIPE)
+		defer signal.Reset(syscall.SIGPIPE)
+	}
+	sigCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	watchCtx, stopOutputWatch := watchOutputContext(sigCtx, out)
 	defer stopOutputWatch()
