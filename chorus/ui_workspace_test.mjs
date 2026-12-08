@@ -689,7 +689,10 @@ test('participant cards show the terminal action only for available agents and d
   } });
   const activity = [];
   h.window.ChorusTerminal = {
-    mount(_root, swarm, handle) {
+    mount(root, swarm, handle) {
+      const screen = h.document.createElement('textarea');
+      screen.className = 'xterm-helper-textarea';
+      root.append(screen);
       activity.push(`open:${swarm}:${handle}`);
       return () => activity.push(`close:${handle}`);
     },
@@ -709,7 +712,10 @@ test('participant cards show the terminal action only for available agents and d
   await team.querySelector('[data-focus-key="team:qa"]').click();
   await card.querySelector('[data-focus-key="terminal:qa"]').click();
   assert.equal(pane.querySelector('h2').textContent, '@qa terminal');
-  await pane.querySelector('[data-focus-key="close-terminal"]').click();
+  const screen = pane.querySelector('.xterm-helper-textarea');
+  screen.focus();
+  const escape = await h.dispatchDocument('keydown', { key: 'Escape', target: screen });
+  assert.equal(escape.defaultPrevented, true);
   assert.equal(pane.hidden, true);
   assert.deepEqual(activity, ['open:passkey-rollout:api', 'close:api', 'open:passkey-rollout:qa', 'close:qa']);
 });

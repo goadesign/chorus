@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"sync"
 )
 
 type (
@@ -45,17 +44,22 @@ func (hc hcConnect) observeConnection(ctx context.Context) (io.ReadWriteCloser, 
 	return &hcObservationConnection{
 		Reader: stdout,
 		Writer: stdin,
-		close: sync.OnceValue(func() error {
+		close: func() error {
 			cancel()
 			err := errors.Join(stdin.Close(), stdout.Close())
-			// Cancellation intentionally terminates the helper when the pane closes.
-			_ = cmd.Wait()
+			// Closing the pane intentionally terminates the helper. A wait
+			// failure apart from the process's exit still matters to cleanup.
+			waitErr := cmd.Wait()
+			var exitErr *exec.ExitError
+			if !errors.As(waitErr, &exitErr) {
+				err = errors.Join(err, waitErr)
+			}
 			return err
-		}),
+		},
 	}, nil
 }
 
-// Close terminates the helper and is safe to call from request cancellation.
+// Close terminates the helper and waits for it to exit.
 func (c *hcObservationConnection) Close() error {
 	return c.close()
 }

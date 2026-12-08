@@ -145,13 +145,13 @@ func TestTerminalUpdatesRemoveBindings(t *testing.T) {
 			bindings := NewBindings(terminals, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
 			bus := &testBus{touches: make(chan string, 1)}
 			d := &driver{bus: bus, bindings: bindings, wakes: map[string]delivery{term.Address: {owner: terminalIdentity(term)}}}
-			tracked := map[string]Terminal{term.Address: term}
+			tracked := &terminalInventory{terminals: map[string]Terminal{term.Address: term}}
 
 			term.State, term.PID = tc.state, nil
 			terminals[term.Address] = term
 			d.applyUpdate(t.Context(), tracked, Update{Terminals: []Terminal{term}})
 			assert.Empty(t, terminals[term.Address].Labels)
-			assert.Empty(t, tracked)
+			assert.Empty(t, tracked.terminals)
 			assert.Empty(t, d.wakes)
 			assert.Empty(t, bus.touches)
 		})
@@ -177,7 +177,7 @@ func TestDriverIgnoresStaleProcessIdentity(t *testing.T) {
 			bindings := NewBindings(terminals, "zsh", func(int) bool { return true }, func(int) string { return "current-start" })
 			bus := &testBus{touches: make(chan string, 1)}
 			d := &driver{bus: bus, bindings: bindings, wakes: make(map[string]delivery)}
-			tracked := make(map[string]Terminal)
+			tracked := &terminalInventory{}
 			d.applyUpdate(t.Context(), tracked, Update{Snapshot: true, Terminals: []Terminal{term}})
 			labels := terminals.bindingTerminals[term.Address].Labels
 			assert.Zero(t, terminals.gets, "mismatched proof does not trigger a Herdr lookup")
@@ -186,7 +186,7 @@ func TestDriverIgnoresStaleProcessIdentity(t *testing.T) {
 				assert.Len(t, bus.touches, 1, "a stale proof must not stop ordinary heartbeats")
 			} else {
 				assert.Empty(t, bus.touches)
-				assert.Empty(t, tracked)
+				assert.Empty(t, tracked.terminals)
 			}
 		})
 	}
@@ -361,7 +361,7 @@ func TestWakeStateAcrossReconnect(t *testing.T) {
 	assert.Equal(t, previous, d.wakes[term.Address])
 	newPID := *term.PID + 1
 	term.PID = &newPID
-	d.applyUpdate(ctx, map[string]Terminal{}, Update{Snapshot: true, Terminals: []Terminal{term}})
+	d.applyUpdate(ctx, &terminalInventory{}, Update{Snapshot: true, Terminals: []Terminal{term}})
 	assert.NotContains(t, d.wakes, term.Address)
 }
 

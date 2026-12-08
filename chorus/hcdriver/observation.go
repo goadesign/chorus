@@ -5,12 +5,13 @@ package hcdriver
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"iter"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -20,11 +21,17 @@ type (
 	// participant owns the terminal. One reader calls Next. Credit may be
 	// granted from another goroutine.
 	Observation struct {
-		conn   io.ReadWriter
+		// conn exchanges frames with the local Herdr core.
+		conn io.ReadWriter
+		// reader preserves bytes received between the plain hello and framed mode.
 		reader *bufio.Reader
-		write  sync.Mutex
+		// write serializes protocol messages from the output and credit readers.
+		write sync.Mutex
+		// events and output name the negotiated channels for each stream.
 		events uint32
 		output uint32
+		// eventSeq is the most recent Herdr event covered by our owner proof.
+		eventSeq uint64
 		// terminal records the verified owner from the subscription response.
 		terminal Terminal
 		// partial holds the one event line that spans multiple Herdr frames.
@@ -50,9 +57,12 @@ type (
 
 	// observationFrame is a Herdr packet after the framed hello.
 	observationFrame struct {
+		// channel identifies the control, event, or terminal output stream.
 		channel uint32
-		kind    byte
-		body    []byte
+		// kind tells the peer how to interpret body.
+		kind byte
+		// body is the payload after the nine-byte header.
+		body []byte
 	}
 )
 
@@ -66,28 +76,13 @@ const (
 	// Herdr allows 16 MiB per framed message and 4 MiB of event backlog.
 	observationFrameLimit = 16 << 20
 	observationEventLimit = 4 << 20
+	// Herdr can send this many event bytes before the receiver grants credit.
+	observationInitialCredit = 256 << 10
 )
 
 // ErrTerminalUnavailable means a browser cannot verify a live participant
 // binding. It also signals a binding lost before the first paint.
 var ErrTerminalUnavailable = errors.New("participant has no verified local terminal")
-
-// ObservableHandles reads one local Herdr inventory for the dashboard view.
-// Every available handle has exactly one live, verified foreground owner.
-func (b *Bindings) ObservableHandles(ctx context.Context, swarm string) (map[string]bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, b.changeTimeout)
-	defer cancel()
-	terms, err := b.hc.Terminals(ctx, false)
-	if err != nil {
-		return nil, err
-	}
-	owners := b.observationOwners(terms, swarm)
-	available := make(map[string]bool, len(owners))
-	for handle, term := range owners {
-		available[handle] = term.Address != ""
-	}
-	return available, nil
-}
 
 // Observe establishes the caller-owned connection in framed mode and checks
 // the participant before asking Herdr for output. The caller closes conn when
@@ -116,13 +111,15 @@ func (b *Bindings) Observe(
 	// Obtain the first matching inventory and its continued changes atomically.
 	var sub struct {
 		Channel   uint32
+		Seq       uint64
 		Terminals []Terminal
 	}
 	filter := map[string]any{"labels": map[string]string{swarmLabel: swarm, handleLabel: handle}}
-	if err := o.call(2, "events.subscribe", filter, &sub); err != nil {
+	early, err := o.call(2, "events.subscribe", filter, &sub)
+	if err != nil {
 		return nil, TerminalPaint{}, fmt.Errorf("subscribe to Herdr terminal: %w", err)
 	}
-	o.terminal = b.observationOwners(sub.Terminals, swarm)[handle]
+	o.terminal = b.observationOwners(slices.Values(sub.Terminals), swarm)[handle]
 	if o.terminal.Address == "" {
 		return nil, TerminalPaint{}, ErrTerminalUnavailable
 	}
@@ -130,6 +127,18 @@ func (b *Bindings) Observe(
 		return nil, TerminalPaint{}, errors.New("Herdr did not open an event channel")
 	}
 	o.events = sub.Channel
+	o.eventSeq = sub.Seq
+	if early.channel != 0 {
+		if early.channel != o.events {
+			return nil, TerminalPaint{}, errors.New("Herdr sent early events on an unexpected channel")
+		}
+		if err := o.checkEventFrame(early); err != nil {
+			if err == io.EOF {
+				return nil, TerminalPaint{}, ErrTerminalUnavailable
+			}
+			return nil, TerminalPaint{}, err
+		}
+	}
 
 	// Recheck the terminal identity and owner returned by attach before sending
 	// its size or initial paint to the dashboard.
@@ -144,7 +153,7 @@ func (b *Bindings) Observe(
 		"terminal": o.terminal.Address, "observe": true, "history": 200,
 		"resize_notifications": true, "cols": 80, "rows": 24,
 	}
-	if err := o.call(3, "terminal.attach", params, &attached); err != nil {
+	if _, err := o.call(3, "terminal.attach", params, &attached); err != nil {
 		if err == io.EOF {
 			return nil, TerminalPaint{}, ErrTerminalUnavailable
 		}
@@ -165,9 +174,9 @@ func (b *Bindings) Observe(
 
 // observationOwners uses the same foreground proof for the roster and the
 // stream. A second live terminal with the same labels defeats uniqueness.
-func (b *Bindings) observationOwners(terms []Terminal, swarm string) map[string]Terminal {
+func (b *Bindings) observationOwners(terms iter.Seq[Terminal], swarm string) map[string]Terminal {
 	owners := make(map[string]Terminal)
-	for _, term := range terms {
+	for term := range terms {
 		handle := term.Labels[handleLabel]
 		if term.Labels[swarmLabel] != swarm || !handleName.MatchString(handle) {
 			continue
@@ -237,31 +246,42 @@ func (o *Observation) Credit(n uint32) error {
 	return o.grant(o.output, n)
 }
 
-// call sends one framed JSON-RPC request. The event subscription can deliver
-// ownership changes while the attach reply is still on its way.
-func (o *Observation) call(id int, method string, params any, result any) error {
+// call sends one framed JSON-RPC request. During subscribe, keep early events in
+// the unacknowledged Herdr credit window until the reply names their channel and
+// snapshot sequence. After subscribe, apply events while waiting for attach.
+func (o *Observation) call(id int, method string, params, result any) (observationFrame, error) {
+	var early observationFrame
 	req, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": id, "method": method, "params": params,
 	})
 	if err != nil {
-		return err
+		return early, err
 	}
 	if err := o.writeFrame(0, observationData, req); err != nil {
-		return err
+		return early, err
 	}
 	for {
 		frame, err := o.readFrame()
 		if err != nil {
-			return err
+			return early, err
 		}
 		if frame.channel == 0 && frame.kind == observationData {
-			return decodeObservationReply(frame.body, id, result)
+			return early, decodeObservationReply(frame.body, id, result)
 		}
-		if o.events == 0 || frame.channel != o.events {
-			return errors.New("Herdr sent a reply on an unexpected channel")
+		if o.events == 0 && frame.channel != 0 {
+			if early.channel != 0 && early.channel != frame.channel ||
+				frame.kind != observationData || len(early.body)+len(frame.body) > observationInitialCredit {
+				return early, errors.New("Herdr sent invalid early terminal events")
+			}
+			early.channel = frame.channel
+			early.body = append(early.body, frame.body...)
+			continue
+		}
+		if frame.channel != o.events {
+			return early, errors.New("Herdr sent a reply on an unexpected channel")
 		}
 		if err := o.checkEventFrame(frame); err != nil {
-			return err
+			return early, err
 		}
 	}
 }
@@ -301,6 +321,7 @@ func (o *Observation) checkEvent(line []byte) error {
 		Params struct {
 			Type     string
 			Terminal string
+			Seq      uint64
 			Data     json.RawMessage
 		}
 	}
@@ -309,6 +330,9 @@ func (o *Observation) checkEvent(line []byte) error {
 	}
 	switch notice.Method {
 	case "missed":
+		if notice.Params.Seq <= o.eventSeq {
+			return nil
+		}
 		return io.EOF
 	case "heartbeat":
 		return nil
@@ -316,6 +340,10 @@ func (o *Observation) checkEvent(line []byte) error {
 	default:
 		return errors.New("Herdr returned an unknown terminal notification")
 	}
+	if notice.Params.Seq <= o.eventSeq {
+		return nil
+	}
+	o.eventSeq = notice.Params.Seq
 	if strings.Contains(notice.Params.Terminal, "/") {
 		return nil
 	}

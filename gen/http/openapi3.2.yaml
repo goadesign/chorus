@@ -1321,10 +1321,6 @@ components:
                 - temporary
                 - timeout
                 - fault
-        EventClosed:
-            type: boolean
-            description: True when the terminal ended or changed owners.
-            example: true
         EventOutput:
             type: string
             description: Base64-encoded terminal bytes.
@@ -2508,17 +2504,6 @@ components:
                                     - output
                             value:
                                 $ref: '#/components/schemas/EventOutput'
-                          required:
-                            - kind
-                            - value
-                        - type: object
-                          properties:
-                            kind:
-                                type: string
-                                enum:
-                                    - closed
-                            value:
-                                $ref: '#/components/schemas/EventClosed'
                           required:
                             - kind
                             - value

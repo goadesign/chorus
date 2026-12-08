@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -45,6 +46,10 @@ const (
 	terminalCreditMessageLimit = 128
 )
 
+// errTerminalClientEnded stops the upstream observer when the browser closes
+// the pane or sends a malformed or excessive byte acknowledgement.
+var errTerminalClientEnded = errors.New("terminal viewer ended")
+
 // WithTerminalObservation enables the participant terminal action and supplies
 // its local Herdr connection opener. Use it only for loopback listeners and
 // supply WithTerminalBindings for that same Herdr instance.
@@ -64,15 +69,22 @@ func (v *viewService) ObserveTerminal(
 	))
 	defer func() {
 		var unavailable *goa.ServiceError
-		if errors.As(result, &unavailable) && unavailable.Name == "terminal_unavailable" {
+		switch {
+		case errors.As(result, &unavailable) && unavailable.Name == "terminal_unavailable":
 			span.End()
-			return
+		case errors.Is(result, errTerminalClientEnded):
+			span.End()
+		default:
+			finishSpan(span, result)
 		}
-		finishSpan(span, result)
 	}()
 
 	if v.svc.terminalObservation == nil {
 		return genview.MakeTerminalUnavailable(hcdriver.ErrTerminalUnavailable)
+	}
+	socket, ok := ctx.Value(terminalSocketKey{}).(*terminalSocket)
+	if !ok {
+		return errors.New("terminal route lacks its WebSocket request middleware")
 	}
 	bound, err := agentBinding(ctx, v.svc.rdb, p.Handle)
 	if err != nil {
@@ -103,14 +115,23 @@ func (v *viewService) ObserveTerminal(
 	defer timer.Stop()
 	conn, err := v.svc.terminalObservation(ctx)
 	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
 		return fmt.Errorf("connect to Herdr terminal: %w", err)
 	}
-	defer conn.Close()
-	stopConnection := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	closeConnection := sync.OnceValue(conn.Close)
+	defer func() {
+		if err := closeConnection(); err != nil && result == nil {
+			result = fmt.Errorf("close Herdr terminal: %w", err)
+		}
+	}()
+	stopConnection := context.AfterFunc(ctx, func() { closeConnection() })
 	defer stopConnection()
 	observation, size, err := v.svc.terminalBindings.Observe(conn, p.Swarm, p.Handle)
-	if !timer.Stop() {
-		return context.DeadlineExceeded
+	timer.Stop()
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
 	}
 	if errors.Is(err, hcdriver.ErrTerminalUnavailable) || !ownerPresent() {
 		return genview.MakeTerminalUnavailable(hcdriver.ErrTerminalUnavailable)
@@ -121,10 +142,9 @@ func (v *viewService) ObserveTerminal(
 
 	// The first frame upgrades the connection. Close it directly even when
 	// the generated close frame cannot be written to a disconnected browser.
-	socket := ctx.Value(terminalSocketKey{}).(*terminalSocket)
 	defer func() {
 		if socket.conn != nil {
-			_ = socket.conn.Close()
+			socket.conn.Close()
 		}
 	}()
 	if err := sendTerminalPaint(socket, stream, size); err != nil {
@@ -137,14 +157,10 @@ func (v *viewService) ObserveTerminal(
 		paint, err := observation.Next()
 		cause := context.Cause(ctx)
 		if err == io.EOF || errors.Is(cause, hcdriver.ErrTerminalUnavailable) {
-			_ = socket.conn.SetWriteDeadline(time.Now().Add(terminalWriteTimeout))
-			if err := stream.Send(&genview.TerminalEvent{Event: genview.NewEventClosed(true)}); err != nil {
-				return err
-			}
-			return stream.Close()
+			return terminalBrowserError(stream.Close())
 		}
 		if cause != nil {
-			if errors.Is(cause, io.EOF) || errors.Is(cause, context.Canceled) {
+			if errors.Is(cause, errTerminalClientEnded) || errors.Is(cause, context.Canceled) {
 				return nil
 			}
 			return cause
@@ -164,6 +180,10 @@ func (v *viewService) ObserveTerminal(
 func (terminalUpgrader) Upgrade(
 	w http.ResponseWriter, r *http.Request, header http.Header,
 ) (*websocket.Conn, error) {
+	socket, ok := r.Context().Value(terminalSocketKey{}).(*terminalSocket)
+	if !ok {
+		return nil, errors.New("terminal route lacks its WebSocket request middleware")
+	}
 	header = header.Clone()
 	if header == nil {
 		header = make(http.Header)
@@ -175,8 +195,11 @@ func (terminalUpgrader) Upgrade(
 		return nil, err
 	}
 	conn.SetReadLimit(terminalCreditMessageLimit)
-	_ = conn.SetWriteDeadline(time.Now().Add(terminalWriteTimeout))
-	r.Context().Value(terminalSocketKey{}).(*terminalSocket).conn = conn
+	if err := conn.SetWriteDeadline(time.Now().Add(terminalWriteTimeout)); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	socket.conn = conn
 	return conn, nil
 }
 
@@ -222,13 +245,11 @@ func localTerminalRequest(ctx context.Context) bool {
 	return ok && addr.IP.IsLoopback()
 }
 
-// observableHandles isolates Herdr failures from the message dashboard. A
-// failed observation is recorded and supplies no terminal actions.
-func (v *viewService) observableHandles(ctx context.Context, swarm string) map[string]bool {
-	ctx, span := v.svc.tracer.Start(ctx, "chorus.view.terminal_availability")
-	available, err := v.svc.terminalBindings.ObservableHandles(ctx, swarm)
-	finishSpan(span, err)
-	return available
+// terminalActions limits availability and its notifications to local views
+// on a server that serves terminal connections.
+func (v *viewService) terminalActions(ctx context.Context) bool {
+	local, _ := ctx.Value(localTerminalViewKey{}).(bool)
+	return local && v.svc.terminalObservation != nil
 }
 
 // sendTerminalPaint sends one size or output event to the browser.
@@ -241,10 +262,23 @@ func sendTerminalPaint(
 		}
 	}
 	if paint.Output != nil {
-		return stream.Send(&genview.TerminalEvent{Event: genview.NewEventOutput(paint.Output)})
+		return terminalBrowserError(stream.Send(&genview.TerminalEvent{Event: genview.NewEventOutput(paint.Output)}))
 	}
 	size := &genview.TerminalSize{Cols: uint32(paint.Cols), Rows: uint32(paint.Rows)}
-	return stream.Send(&genview.TerminalEvent{Event: genview.NewEventSize(size)})
+	return terminalBrowserError(stream.Send(&genview.TerminalEvent{Event: genview.NewEventSize(size)}))
+}
+
+// terminalBrowserError identifies client transport endings without suppressing
+// errors from the Herdr connection.
+func terminalBrowserError(err error) error {
+	var socketError *net.OpError
+	var handshakeError websocket.HandshakeError
+	var closed *websocket.CloseError
+	if errors.As(err, &socketError) || errors.As(err, &handshakeError) ||
+		errors.As(err, &closed) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
+		return errTerminalClientEnded
+	}
+	return err
 }
 
 // receiveTerminalCredit confirms that every credit byte came from earlier
@@ -256,17 +290,15 @@ func receiveTerminalCredit(
 	for ctx.Err() == nil {
 		credit, err := stream.Recv()
 		if err != nil {
-			var closed *websocket.CloseError
-			if errors.As(err, &closed) {
-				err = io.EOF
-			}
-			cancel(err)
+			// Recv only reads the browser's credit messages. A disconnected
+			// reader and an invalid acknowledgement both end this viewer.
+			cancel(errTerminalClientEnded)
 			return
 		}
 		// Only this goroutine subtracts credit. The sender adds bytes before
 		// they can arrive in the browser.
 		if credit.Bytes > outstanding.Load() {
-			cancel(errors.New("terminal credit exceeds bytes sent"))
+			cancel(errTerminalClientEnded)
 			return
 		}
 		outstanding.Add(-credit.Bytes)

@@ -406,7 +406,6 @@ type EventResponseBody struct {
 	kind   EventResponseBodyKind
 	size   *TerminalSizeResponseBody
 	output []byte
-	closed bool
 }
 
 // EventResponseBodyKind records which EventResponseBody branch is selected.
@@ -417,8 +416,6 @@ const (
 	EventResponseBodyKindSize EventResponseBodyKind = "size"
 	// EventResponseBodyKindOutput identifies the output branch.
 	EventResponseBodyKindOutput EventResponseBodyKind = "output"
-	// EventResponseBodyKindClosed identifies the closed branch.
-	EventResponseBodyKindClosed EventResponseBodyKind = "closed"
 )
 
 // Kind returns the selected branch.
@@ -474,30 +471,6 @@ func (u *EventResponseBody) SetOutput(v []byte) {
 	}
 }
 
-// NewEventResponseBodyClosed constructs EventResponseBody with the closed branch set.
-func NewEventResponseBodyClosed(v bool) EventResponseBody {
-	return EventResponseBody{
-		kind:   EventResponseBodyKindClosed,
-		closed: v,
-	}
-}
-
-// AsClosed returns the value when the closed branch is selected.
-func (u EventResponseBody) AsClosed() (_ bool, ok bool) {
-	if u.kind != EventResponseBodyKindClosed {
-		return
-	}
-	return u.closed, true
-}
-
-// SetClosed selects the closed branch and stores v.
-func (u *EventResponseBody) SetClosed(v bool) {
-	*u = EventResponseBody{
-		kind:   EventResponseBodyKindClosed,
-		closed: v,
-	}
-}
-
 // Validate ensures exactly one valid branch is selected.
 func (u EventResponseBody) Validate() error {
 	_, err := u.Value()
@@ -512,7 +485,6 @@ func (u EventResponseBody) Value() (any, error) {
 		return nil, goa.InvalidEnumValueError("kind", "", []any{
 			string(EventResponseBodyKindSize),
 			string(EventResponseBodyKindOutput),
-			string(EventResponseBodyKindClosed),
 		})
 	case EventResponseBodyKindSize:
 		if u.size == nil {
@@ -524,13 +496,10 @@ func (u EventResponseBody) Value() (any, error) {
 			return nil, goa.MissingFieldError("value", "EventResponseBody")
 		}
 		return u.output, nil
-	case EventResponseBodyKindClosed:
-		return u.closed, nil
 	default:
 		return nil, goa.InvalidEnumValueError("kind", u.kind, []any{
 			string(EventResponseBodyKindSize),
 			string(EventResponseBodyKindOutput),
-			string(EventResponseBodyKindClosed),
 		})
 	}
 }
@@ -578,12 +547,6 @@ func (u *EventResponseBody) UnmarshalJSON(data []byte) error {
 			return err
 		}
 		u.SetOutput(v)
-	case string(EventResponseBodyKindClosed):
-		var v bool
-		if err := json.Unmarshal(raw.Value, &v); err != nil {
-			return err
-		}
-		u.SetClosed(v)
 	default:
 		if raw.Type == "" {
 			return goa.MissingFieldError("kind", "EventResponseBody")
@@ -591,7 +554,6 @@ func (u *EventResponseBody) UnmarshalJSON(data []byte) error {
 		return goa.InvalidEnumValueError("kind", raw.Type, []any{
 			string(EventResponseBodyKindSize),
 			string(EventResponseBodyKindOutput),
-			string(EventResponseBodyKindClosed),
 		})
 	}
 	return nil
@@ -708,13 +670,6 @@ func NewObserveTerminalResponseBody(res *view.TerminalEvent) *ObserveTerminalRes
 			}
 			u := body.Event
 			u.SetOutput(([]byte)(obj))
-			body.Event = u
-		case "closed":
-			actual, _ := res.Event.AsClosed()
-			obj := bool(actual)
-
-			u := body.Event
-			u.SetClosed((bool)(obj))
 			body.Event = u
 		}
 	}

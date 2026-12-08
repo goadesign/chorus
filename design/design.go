@@ -399,14 +399,13 @@ var TerminalSize = Type("TerminalSize", func() {
 	Required("cols", "rows")
 })
 
-// TerminalEvent reports a terminal size, output bytes, or normal closure.
+// TerminalEvent reports terminal dimensions or output bytes.
 var TerminalEvent = Type("TerminalEvent", func() {
 	OneOf("event", func() {
 		Meta("oneof:type:field", "kind")
 		Meta("oneof:value:field", "value")
 		Attribute("size", TerminalSize, "Dimensions for the next terminal paint.")
 		Attribute("output", Bytes, "Base64-encoded terminal bytes.")
-		Attribute("closed", Boolean, "True when the terminal ended or changed owners.")
 	})
 	Required("event")
 })

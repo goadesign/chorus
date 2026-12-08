@@ -2502,19 +2502,6 @@ components:
                           required:
                             - kind
                             - value
-                        - type: object
-                          properties:
-                            kind:
-                                type: string
-                                enum:
-                                    - closed
-                            value:
-                                type: boolean
-                                description: True when the terminal ended or changed owners.
-                                example: true
-                          required:
-                            - kind
-                            - value
             example:
                 event:
                     kind: size

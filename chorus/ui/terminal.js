@@ -68,7 +68,6 @@
     let disposed = false;
     let connection;
     let terminal;
-    let closed = false;
 
     jump.addEventListener("click", () => terminal.scrollToBottom());
     retry.addEventListener("click", connect);
@@ -78,7 +77,6 @@
       status.textContent = "Opening terminal…";
       jump.hidden = true;
       retry.hidden = true;
-      closed = false;
       try {
         await loadTerminal();
         if (disposed) return;
@@ -91,6 +89,8 @@
           theme: { background: "#14181f", foreground: "#e8edf4" },
         });
         terminal = renderedTerminal;
+        // Leave Tab and Escape to the dashboard and the browser.
+        renderedTerminal.attachCustomKeyEventHandler(() => false);
         // OSC 52 can ask a local terminal to change the system clipboard.
         renderedTerminal.parser.registerOscHandler(52, () => true);
         renderedTerminal.parser.registerOscHandler(8, () => true);
@@ -100,7 +100,7 @@
         connection = socket;
         let opened = false;
         socket.addEventListener("message", ({ data }) => {
-          if (disposed || connection !== socket || closed) return;
+          if (disposed || connection !== socket) return;
           const { kind, value } = JSON.parse(data).event;
           if (kind === "size") {
             if (!opened) {
@@ -123,13 +123,10 @@
                 socket.send(JSON.stringify({ bytes: bytes.length }));
               }
             });
-          } else if (kind === "closed") {
-            closed = true;
-            status.textContent = "Terminal closed.";
           }
         });
-        socket.addEventListener("close", () => {
-          if (!disposed && connection === socket && !closed) showReconnect();
+        socket.addEventListener("close", (event) => {
+          if (!disposed && connection === socket) showReconnect(event.code === 1000);
         });
       } catch {
         if (!disposed) showReconnect();
@@ -137,8 +134,8 @@
     }
 
     // The rendered output remains visible if the connection is lost.
-    function showReconnect() {
-      status.textContent = "Terminal connection lost.";
+    function showReconnect(ended = false) {
+      status.textContent = ended ? "Terminal closed." : "Terminal connection lost.";
       retry.hidden = false;
     }
 

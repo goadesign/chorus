@@ -1744,17 +1744,6 @@ definitions:
                       required:
                         - kind
                         - value
-                    - type: object
-                      properties:
-                        kind:
-                            type: string
-                            enum:
-                                - closed
-                        value:
-                            type: boolean
-                      required:
-                        - kind
-                        - value
         example:
             event:
                 kind: size

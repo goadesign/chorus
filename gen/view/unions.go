@@ -19,7 +19,6 @@ type Event struct {
 	kind   EventKind
 	size   *TerminalSize
 	output EventBranchOutput
-	closed EventBranchClosed
 }
 
 // EventKind records which Event branch is selected.
@@ -30,8 +29,6 @@ const (
 	EventKindSize EventKind = "size"
 	// EventKindOutput identifies the output branch.
 	EventKindOutput EventKind = "output"
-	// EventKindClosed identifies the closed branch.
-	EventKindClosed EventKind = "closed"
 )
 
 // Kind returns the selected branch.
@@ -87,30 +84,6 @@ func (u *Event) SetOutput(v EventBranchOutput) {
 	}
 }
 
-// NewEventClosed constructs Event with the closed branch set.
-func NewEventClosed(v EventBranchClosed) Event {
-	return Event{
-		kind:   EventKindClosed,
-		closed: v,
-	}
-}
-
-// AsClosed returns the value when the closed branch is selected.
-func (u Event) AsClosed() (_ EventBranchClosed, ok bool) {
-	if u.kind != EventKindClosed {
-		return
-	}
-	return u.closed, true
-}
-
-// SetClosed selects the closed branch and stores v.
-func (u *Event) SetClosed(v EventBranchClosed) {
-	*u = Event{
-		kind:   EventKindClosed,
-		closed: v,
-	}
-}
-
 // Validate ensures exactly one valid branch is selected.
 func (u Event) Validate() error {
 	_, err := u.Value()
@@ -125,7 +98,6 @@ func (u Event) Value() (any, error) {
 		return nil, goa.InvalidEnumValueError("kind", "", []any{
 			string(EventKindSize),
 			string(EventKindOutput),
-			string(EventKindClosed),
 		})
 	case EventKindSize:
 		if u.size == nil {
@@ -137,13 +109,10 @@ func (u Event) Value() (any, error) {
 			return nil, goa.MissingFieldError("value", "Event")
 		}
 		return u.output, nil
-	case EventKindClosed:
-		return u.closed, nil
 	default:
 		return nil, goa.InvalidEnumValueError("kind", u.kind, []any{
 			string(EventKindSize),
 			string(EventKindOutput),
-			string(EventKindClosed),
 		})
 	}
 }
@@ -191,12 +160,6 @@ func (u *Event) UnmarshalJSON(data []byte) error {
 			return err
 		}
 		u.SetOutput(v)
-	case string(EventKindClosed):
-		var v EventBranchClosed
-		if err := json.Unmarshal(raw.Value, &v); err != nil {
-			return err
-		}
-		u.SetClosed(v)
 	default:
 		if raw.Type == "" {
 			return goa.MissingFieldError("kind", "Event")
@@ -204,7 +167,6 @@ func (u *Event) UnmarshalJSON(data []byte) error {
 		return goa.InvalidEnumValueError("kind", raw.Type, []any{
 			string(EventKindSize),
 			string(EventKindOutput),
-			string(EventKindClosed),
 		})
 	}
 	return nil

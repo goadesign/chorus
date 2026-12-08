@@ -186,9 +186,6 @@ type Departed struct {
 	OldestUnreadMentionMs *int64
 }
 
-// True when the terminal ended or changed owners.
-type EventBranchClosed bool
-
 // Base64-encoded terminal bytes.
 type EventBranchOutput []byte
 
@@ -841,15 +838,6 @@ func validatejsonDepartedTransport(value *jsonDepartedTransport) (err error) {
 			err = goa.MergeErrors(err, goa.InvalidRangeError("body.unread_mentions", int(*value.UnreadMentions), 0, true))
 		}
 	}
-	return err
-}
-
-// jsonEventBranchClosedTransport stores JSON fields until they have been validated.
-type jsonEventBranchClosedTransport bool
-
-// validatejsonEventBranchClosedTransport checks decoded JSON before it becomes a service value.
-func validatejsonEventBranchClosedTransport(value jsonEventBranchClosedTransport) (err error) {
-
 	return err
 }
 
@@ -1655,7 +1643,6 @@ type jsonEventTransport struct {
 	kind   jsonEventTransportKind
 	Size   *jsonTerminalSizeTransport
 	Output jsonEventBranchOutputTransport
-	Closed jsonEventBranchClosedTransport
 }
 
 // jsonEventTransportKind identifies the selected branch of jsonEventTransport.
@@ -1664,7 +1651,6 @@ type jsonEventTransportKind string
 const (
 	jsonEventTransportKindSize   jsonEventTransportKind = "size"
 	jsonEventTransportKindOutput jsonEventTransportKind = "output"
-	jsonEventTransportKindClosed jsonEventTransportKind = "closed"
 )
 
 // Kind returns the selected branch.
@@ -1710,25 +1696,6 @@ func (u *jsonEventTransport) SetOutput(value jsonEventBranchOutputTransport) {
 	u.Output = value
 }
 
-// newjsonEventTransportClosed creates jsonEventTransport with its closed branch selected.
-func newjsonEventTransportClosed(value jsonEventBranchClosedTransport) jsonEventTransport {
-	return jsonEventTransport{kind: jsonEventTransportKindClosed, Closed: value}
-}
-
-// AsClosed returns the closed branch when it is selected.
-func (u jsonEventTransport) AsClosed() (_ jsonEventBranchClosedTransport, ok bool) {
-	if u.kind != jsonEventTransportKindClosed {
-		return
-	}
-	return u.Closed, true
-}
-
-// SetClosed selects the closed branch.
-func (u *jsonEventTransport) SetClosed(value jsonEventBranchClosedTransport) {
-	u.kind = jsonEventTransportKindClosed
-	u.Closed = value
-}
-
 // Validate checks that one complete branch is selected.
 func (u jsonEventTransport) Validate() error {
 	switch u.kind {
@@ -1739,12 +1706,10 @@ func (u jsonEventTransport) Validate() error {
 		return nil
 	case jsonEventTransportKindOutput:
 		return nil
-	case jsonEventTransportKindClosed:
-		return nil
 	case "":
 		return goa.MissingFieldError("kind", "jsonEventTransport")
 	default:
-		return goa.InvalidEnumValueError("kind", u.kind, []any{string(jsonEventTransportKindSize), string(jsonEventTransportKindOutput), string(jsonEventTransportKindClosed)})
+		return goa.InvalidEnumValueError("kind", u.kind, []any{string(jsonEventTransportKindSize), string(jsonEventTransportKindOutput)})
 	}
 }
 
@@ -1759,8 +1724,6 @@ func (u jsonEventTransport) MarshalJSON() ([]byte, error) {
 		value = u.Size
 	case jsonEventTransportKindOutput:
 		value = u.Output
-	case jsonEventTransportKindClosed:
-		value = u.Closed
 	default:
 		return nil, fmt.Errorf("unexpected jsonEventTransport branch %q", u.kind)
 	}
@@ -1815,17 +1778,8 @@ func (u *jsonEventTransport) UnmarshalJSON(data []byte) error {
 		}
 		u.kind = jsonEventTransportKindOutput
 		u.Output = value
-	case string(jsonEventTransportKindClosed):
-		var value jsonEventBranchClosedTransport
-		decoder := json.NewDecoder(bytes.NewReader(raw.Value))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&value); err != nil {
-			return err
-		}
-		u.kind = jsonEventTransportKindClosed
-		u.Closed = value
 	default:
-		return goa.InvalidEnumValueError("kind", raw.Type, []any{string(jsonEventTransportKindSize), string(jsonEventTransportKindOutput), string(jsonEventTransportKindClosed)})
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{string(jsonEventTransportKindSize), string(jsonEventTransportKindOutput)})
 	}
 	return u.Validate()
 }
@@ -3360,13 +3314,6 @@ func EncodeTerminalEvent(in *TerminalEvent) ([]byte, error) {
 			u := eventValue
 			u.SetOutput((jsonEventBranchOutputTransport)(obj))
 			eventValue = u
-		case "closed":
-			actual, _ := in.Event.AsClosed()
-			obj := jsonEventBranchClosedTransport(actual)
-
-			u := eventValue
-			u.SetClosed((jsonEventBranchClosedTransport)(obj))
-			eventValue = u
 		}
 		body.Event = &eventValue
 	}
@@ -3418,13 +3365,6 @@ func ValidateTerminalEventValue(in *TerminalEvent) error {
 			}
 			u := eventValue
 			u.SetOutput((jsonEventBranchOutputTransport)(obj))
-			eventValue = u
-		case "closed":
-			actual, _ := in.Event.AsClosed()
-			obj := jsonEventBranchClosedTransport(actual)
-
-			u := eventValue
-			u.SetClosed((jsonEventBranchClosedTransport)(obj))
 			eventValue = u
 		}
 		body.Event = &eventValue
@@ -3480,13 +3420,6 @@ func DecodeTerminalEvent(data []byte) (out *TerminalEvent, err error) {
 			}
 			u := out.Event
 			u.SetOutput((EventBranchOutput)(obj))
-			out.Event = u
-		case "closed":
-			actual, _ := body.Event.AsClosed()
-			obj := EventBranchClosed(actual)
-
-			u := out.Event
-			u.SetClosed((EventBranchClosed)(obj))
 			out.Event = u
 		}
 	}
@@ -5272,8 +5205,6 @@ func validateTerminalEventJSONValue2(path string, value any, description string)
 		return validateTerminalEventJSONValue3(generatedJSONChildPath(path, "value", false), branch, "Dimensions for the next terminal paint.")
 	case "output":
 		return validateTerminalEventJSONValue4(generatedJSONChildPath(path, "value", false), branch, "Base64-encoded terminal bytes.")
-	case "closed":
-		return validateAgentJSONValue5(generatedJSONChildPath(path, "value", false), branch, "True when the terminal ended or changed owners.")
 	default:
 		return fmt.Errorf("%s: unknown union discriminator %q", field, discriminator)
 	}
@@ -6058,12 +5989,6 @@ func checkTerminalEventTerminalEventValue(in *TerminalEvent, field string, activ
 				return err
 			}
 		}
-		if branch1, ok := in.Event.AsClosed(); ok {
-			_ = branch1
-			if err := checkTerminalEventeventClosedValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "event", false), "value", false), active); err != nil {
-				return err
-			}
-		}
 	}
 	return nil
 }
@@ -6085,11 +6010,6 @@ func checkTerminalEventTerminalSizeValue(in *TerminalSize, field string, active 
 
 // checkTerminalEventeventOutputValue checks one generated value on the active path.
 func checkTerminalEventeventOutputValue(in EventBranchOutput, field string, active map[any]bool) error {
-	return nil
-}
-
-// checkTerminalEventeventClosedValue checks one generated value on the active path.
-func checkTerminalEventeventClosedValue(in EventBranchClosed, field string, active map[any]bool) error {
 	return nil
 }
 
