@@ -174,6 +174,9 @@ type Message struct {
 	// not a reply. In a direct-message inbox the number is not guaranteed to refer
 	// to this inbox.
 	ReplyTo *int
+	// Exact handle of the author this channel reply answers, even if that post has
+	// been trimmed. Absent on direct messages and when the author is unknown.
+	ReplyToSender *string
 	// Unix time in milliseconds when Redis stored the message, taken from its
 	// stream entry ID.
 	SentAtMs int64
@@ -830,6 +833,9 @@ type jsonMessageTransport struct {
 	// not a reply. In a direct-message inbox the number is not guaranteed to refer
 	// to this inbox.
 	ReplyTo *channelIntTransport `json:"reply_to,omitempty"`
+	// Exact handle of the author this channel reply answers, even if that post has
+	// been trimmed. Absent on direct messages and when the author is unknown.
+	ReplyToSender *string `json:"reply_to_sender,omitempty"`
 	// Unix time in milliseconds when Redis stored the message, taken from its
 	// stream entry ID.
 	SentAtMs *channelInt64Transport `json:"sent_at_ms"`
@@ -2093,11 +2099,12 @@ func EncodeMessage(in *Message) ([]byte, error) {
 	var body *jsonMessageTransport
 	{
 		body = &jsonMessageTransport{
-			Sender: &in.Sender,
-			Text:   &in.Text,
-			Human:  in.Human,
-			Model:  in.Model,
-			Gone:   in.Gone,
+			Sender:        &in.Sender,
+			Text:          &in.Text,
+			ReplyToSender: in.ReplyToSender,
+			Human:         in.Human,
+			Model:         in.Model,
+			Gone:          in.Gone,
 		}
 		seq := channelIntTransport(in.Seq)
 		body.Seq = &seq
@@ -2140,11 +2147,12 @@ func ValidateMessageValue(in *Message) error {
 	var body *jsonMessageTransport
 	{
 		body = &jsonMessageTransport{
-			Sender: &in.Sender,
-			Text:   &in.Text,
-			Human:  in.Human,
-			Model:  in.Model,
-			Gone:   in.Gone,
+			Sender:        &in.Sender,
+			Text:          &in.Text,
+			ReplyToSender: in.ReplyToSender,
+			Human:         in.Human,
+			Model:         in.Model,
+			Gone:          in.Gone,
 		}
 		seq := channelIntTransport(in.Seq)
 		body.Seq = &seq
@@ -2191,13 +2199,14 @@ func DecodeMessage(data []byte) (out *Message, err error) {
 	}
 	{
 		out = &Message{
-			Seq:      int(*body.Seq),
-			Sender:   *body.Sender,
-			Text:     *body.Text,
-			SentAtMs: int64(*body.SentAtMs),
-			Human:    body.Human,
-			Model:    body.Model,
-			Gone:     body.Gone,
+			Seq:           int(*body.Seq),
+			Sender:        *body.Sender,
+			Text:          *body.Text,
+			ReplyToSender: body.ReplyToSender,
+			SentAtMs:      int64(*body.SentAtMs),
+			Human:         body.Human,
+			Model:         body.Model,
+			Gone:          body.Gone,
 		}
 		if body.ReplyTo != nil {
 			replyTo := int(*body.ReplyTo)
@@ -2893,13 +2902,14 @@ func decodeInboxTransportToInbox(v *jsonInboxTransport) *Inbox {
 
 func decodeMessageTransportToMessage(v *jsonMessageTransport) *Message {
 	res := &Message{
-		Seq:      int(*v.Seq),
-		Sender:   *v.Sender,
-		Text:     *v.Text,
-		SentAtMs: int64(*v.SentAtMs),
-		Human:    v.Human,
-		Model:    v.Model,
-		Gone:     v.Gone,
+		Seq:           int(*v.Seq),
+		Sender:        *v.Sender,
+		Text:          *v.Text,
+		ReplyToSender: v.ReplyToSender,
+		SentAtMs:      int64(*v.SentAtMs),
+		Human:         v.Human,
+		Model:         v.Model,
+		Gone:          v.Gone,
 	}
 	if v.ReplyTo != nil {
 		replyTo := int(*v.ReplyTo)
@@ -3073,11 +3083,12 @@ func encodeInboxToInboxTransport(v *Inbox) *jsonInboxTransport {
 
 func encodeMessageToMessageTransport(v *Message) *jsonMessageTransport {
 	res := &jsonMessageTransport{
-		Sender: &v.Sender,
-		Text:   &v.Text,
-		Human:  v.Human,
-		Model:  v.Model,
-		Gone:   v.Gone,
+		Sender:        &v.Sender,
+		Text:          &v.Text,
+		ReplyToSender: v.ReplyToSender,
+		Human:         v.Human,
+		Model:         v.Model,
+		Gone:          v.Gone,
 	}
 	seq := channelIntTransport(v.Seq)
 	res.Seq = &seq
@@ -3097,11 +3108,12 @@ func encodeMessageToMessageTransport(v *Message) *jsonMessageTransport {
 
 func encodeMessageToMessageTransport2(v *Message) *jsonMessageTransport {
 	res := &jsonMessageTransport{
-		Sender: &v.Sender,
-		Text:   &v.Text,
-		Human:  v.Human,
-		Model:  v.Model,
-		Gone:   v.Gone,
+		Sender:        &v.Sender,
+		Text:          &v.Text,
+		ReplyToSender: v.ReplyToSender,
+		Human:         v.Human,
+		Model:         v.Model,
+		Gone:          v.Gone,
 	}
 	seq := channelIntTransport(v.Seq)
 	res.Seq = &seq
@@ -3504,6 +3516,13 @@ func validateChannelJSONValue3(path string, value any, description string) error
 			); err != nil {
 				return err
 			}
+		case "reply_to_sender":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Exact handle of the author this channel reply answers, even if that post has been trimmed. Absent on direct messages and when the author is unknown.",
+			); err != nil {
+				return err
+			}
 		case "sender":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
@@ -3539,6 +3558,7 @@ func validateChannelJSONValue3(path string, value any, description string) error
 				"last_seen_unix",
 				"model",
 				"reply_to",
+				"reply_to_sender",
 				"sender",
 				"sent_at_ms",
 				"seq",
@@ -4626,6 +4646,11 @@ func checkChannelMessageValue(in *Message, field string, active map[any]bool) er
 		}
 		if !utf8.ValidString(string(in.Text)) {
 			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "text", false))
+		}
+		if in.ReplyToSender != nil {
+			if !utf8.ValidString(string(*in.ReplyToSender)) {
+				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "reply_to_sender", false))
+			}
 		}
 		if in.Model != nil {
 			if !utf8.ValidString(string(*in.Model)) {

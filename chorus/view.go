@@ -640,6 +640,9 @@ func viewMessage(m messageEvent, sentAt int64) *genview.Message {
 	if m.ReplyTo > 0 {
 		msg.ReplyTo = &m.ReplyTo
 	}
+	if m.ReplyToSender != "" {
+		msg.ReplyToSender = &m.ReplyToSender
+	}
 	if m.Human || m.Model == serviceModel {
 		msg.Human = &m.Human
 	}

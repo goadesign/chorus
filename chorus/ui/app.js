@@ -3,8 +3,7 @@
 (() => {
   "use strict";
 
-  // ALL_MENTION matches @all as a standalone mention token.
-  const ALL_MENTION = /(^|[^A-Za-z0-9_-])@all(?![A-Za-z0-9_-])/i;
+  const { computeAttention, mentionsHandle } = window.ChorusStream;
   // SWARM_HASH_RE validates workspace identifiers in URL location hashes.
   const SWARM_HASH_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
   // TARGET_HASH_RE validates conversation target identifiers in URL location hashes.
@@ -485,106 +484,12 @@
     return pairs;
   }
 
-  // mentionsHandle reports whether message.text contains a standalone @handle mention.
-  function mentionsHandle(message, handle) {
-    if (!handle || !message?.text) return false;
-    const needle = String(handle).toLowerCase();
-    return [...String(message.text).matchAll(/(^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?![A-Za-z0-9_-])/g)]
-      .some((m) => m[2].toLowerCase() === needle);
-  }
-
   // matchesSearch reports whether message matches the active text/sender search query.
   function matchesSearch(target, message, query) {
     if (!query) return true;
     return `${target} @${message.sender} #${message.seq} ${message.text}`
       .toLowerCase()
       .includes(String(query).toLowerCase());
-  }
-
-  // messageAsksForReply distinguishes blocking questions, decision requests, and
-  // direct messages from informational @mention status updates.
-  function messageAsksForReply(target, text) {
-    if (String(target || "").startsWith("@")) return true;
-    const prose = String(text || "")
-      .replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, " ")
-      .replace(/`[^`\n]+`/g, " ");
-    if (prose.includes("?")) return true;
-    return /\b(?:needs?\s+(?:your\s+)?(?:decision|input|approval|sign-?off|review)|blocking\s+on|blocked\s+on|please\s+(?:confirm|approve|choose|decide|advise|let\s+(?:me|us)\s+know)|waiting\s+(?:on|for)\s+@)/i.test(prose);
-  }
-
-  // computeAttention finds the newest unanswered message per conversation to
-  // choose an initial view. It also supplies the tab count and inline reply cues.
-  function computeAttention(view, me) {
-    const byChannel = new Map();
-    const byDMPair = new Map();
-    const incoming = [];
-    const unansweredKeys = new Set();
-    if (!view || !me) {
-      return { unansweredTotal: 0, byChannel, byDMPair, incoming, unansweredKeys };
-    }
-    let unansweredTotal = 0;
-    const isMine = (m) => m.sender.toLowerCase() === me.toLowerCase();
-
-    for (const ch of view.channels || []) {
-      let lastMineSeq = 0;
-      const ownSeqs = new Set();
-      for (const m of ch.messages || []) {
-        if (isMine(m)) {
-          lastMineSeq = Math.max(lastMineSeq, m.seq);
-          ownSeqs.add(m.seq);
-        }
-      }
-      let newestUnansweredMs;
-      for (const m of ch.messages || []) {
-        // A departure line (m.gone) is addressed to nobody.
-        if (isMine(m) || m.gone) continue;
-        if (ch.pin && ch.pin.seq === m.seq) continue;
-        const addressed = ownSeqs.has(m.reply_to) || ALL_MENTION.test(m.text)
-          || mentionsHandle(m, me);
-        if (!addressed) continue;
-        const key = `${ch.name}:${m.seq}`;
-        incoming.push({ target: ch.name, message: m });
-        if (m.seq > lastMineSeq && messageAsksForReply(ch.name, m.text)) {
-          unansweredKeys.add(key);
-          unansweredTotal++;
-          newestUnansweredMs = Math.max(newestUnansweredMs ?? 0, m.sent_at_ms);
-        }
-      }
-      if (newestUnansweredMs !== undefined) {
-        byChannel.set(ch.name, newestUnansweredMs);
-      }
-    }
-
-    const lastMineDMByPeer = new Map();
-    for (const ib of view.inboxes || []) {
-      for (const m of ib.messages || []) {
-        if (isMine(m)) {
-          const peer = ib.recipient.toLowerCase();
-          lastMineDMByPeer.set(peer, Math.max(lastMineDMByPeer.get(peer) || 0, m.sent_at_ms));
-        }
-      }
-    }
-    for (const ib of view.inboxes || []) {
-      if (ib.recipient.toLowerCase() !== me.toLowerCase()) continue;
-      for (const m of ib.messages || []) {
-        if (isMine(m)) continue;
-        const key = `@${ib.recipient}:${m.seq}`;
-        incoming.push({ target: `@${ib.recipient}`, message: m });
-        const repliedAt = lastMineDMByPeer.get(m.sender.toLowerCase()) || 0;
-        if (m.sent_at_ms > repliedAt) {
-          unansweredKeys.add(key);
-          unansweredTotal++;
-          const [a, b] = m.sender <= ib.recipient ? [m.sender, ib.recipient] : [ib.recipient, m.sender];
-          const pairKey = `${a}↔${b}`;
-          const entry = byDMPair.get(pairKey) || { newestMs: 0, a, b };
-          entry.newestMs = Math.max(entry.newestMs, m.sent_at_ms);
-          byDMPair.set(pairKey, entry);
-        }
-      }
-    }
-
-    incoming.sort((a, b) => a.message.sent_at_ms - b.message.sent_at_ms || a.message.seq - b.message.seq);
-    return { unansweredTotal, byChannel, byDMPair, incoming, unansweredKeys };
   }
 
   // readHashState parses validated swarm and target parameters from location.hash.
@@ -1735,6 +1640,7 @@
       window.ChorusStream.render(
         {
           ...stageEls(),
+          unansweredKeys: attention.unansweredKeys,
           scrollSnapshot,
           forceBottom: shouldPinBottom,
           smoothBottom,
@@ -2468,7 +2374,6 @@
     matchesSearch,
     composerTarget,
     currentUserHandle,
-    computeAttention,
     scrollStreamToBottom,
   };
 

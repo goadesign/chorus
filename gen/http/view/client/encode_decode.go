@@ -615,15 +615,16 @@ func unmarshalPositionResponseBodyToViewPosition(v *PositionResponseBody) *view.
 // *view.Message from a value of type *MessageResponseBody.
 func unmarshalMessageResponseBodyToViewMessage(v *MessageResponseBody) *view.Message {
 	res := &view.Message{
-		Seq:          *v.Seq,
-		Sender:       *v.Sender,
-		Text:         *v.Text,
-		ReplyTo:      v.ReplyTo,
-		SentAtMs:     *v.SentAtMs,
-		Human:        v.Human,
-		Model:        v.Model,
-		Gone:         v.Gone,
-		LastSeenUnix: v.LastSeenUnix,
+		Seq:           *v.Seq,
+		Sender:        *v.Sender,
+		Text:          *v.Text,
+		ReplyTo:       v.ReplyTo,
+		ReplyToSender: v.ReplyToSender,
+		SentAtMs:      *v.SentAtMs,
+		Human:         v.Human,
+		Model:         v.Model,
+		Gone:          v.Gone,
+		LastSeenUnix:  v.LastSeenUnix,
 	}
 
 	return res

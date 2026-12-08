@@ -41,7 +41,7 @@ func TestDashboardSeenScopesPositionsToViewerAndConversation(t *testing.T) {
 	lead.send("#review", "@all status update", 0)
 	postLocalMessage(t, first, swarm, viewer, "human", "#review", "@maria my notes", "")
 	lead.call("send", map[string]any{"to": "#review", "text": "@maria latest plan", "pin": true})
-	lead.send("#review", "Reply with no mention", 1)
+	reply := lead.send("#review", "Reply with no mention", 1)
 	lead.send("#review", "@qa please read this", 0)
 	lead.send("#review", "ordinary progress", 0)
 	leaver.call("leave", join) // The departure trims the original post at sequence 1.
@@ -79,8 +79,12 @@ func TestDashboardSeenScopesPositionsToViewerAndConversation(t *testing.T) {
 	require.Len(t, other.Conversations, 1)
 	assert.Equal(t, 3, other.Conversations[0].OldestSeq, "the @all post addresses a visitor")
 	assert.NotEqual(t, etag, otherETag)
-	_, unscopedETag := getView(t, first, swarm, "", 0, http.StatusOK)
+	view, unscopedETag := getView(t, first, swarm, "", 0, http.StatusOK)
 	assert.NotEqual(t, etag, unscopedETag)
+	retained := view.Channels[0].Messages
+	require.Len(t, retained, 8)
+	assert.Equal(t, 2, retained[0].Seq, "the reply's parent is no longer in the channel")
+	assert.Equal(t, viewer, retained[reply.seq-2].ReplyToSender)
 	// Acknowledging this conversation changes neither another person's ETag
 	// nor the agent state (including head, membership, cursor and wake keys).
 	stateKey := "map:chorus:" + swarm + ":state:content"
@@ -131,7 +135,8 @@ func TestDashboardSeenDistinguishesHumanHandleSpellings(t *testing.T) {
 	lead.call("join", map[string]any{"channels": []string{channel}})
 	broadcast := postLocalMessage(t, base, swarm, "maria", "human", channel, "@all results are in", "")
 	upperPost := postLocalMessage(t, base, swarm, "Maria", "human", channel, "The next topic", "")
-	lead.send(channel, "Reply to the next topic", upperPost.Seq)
+	lead.send(channel, "Can @all review @maria's draft?", upperPost.Seq)
+	lead.send(channel, "Can @maria review this?", 999)
 	mention := lead.send(channel, "@mArIa the figures are ready", 0)
 
 	lower, lowerETag := scopedDashboardView(t, base, swarm, "maria", "", http.StatusOK)

@@ -266,6 +266,9 @@ type MessageResponseBody struct {
 	// not a reply. In a direct-message inbox the number is not guaranteed to refer
 	// to this inbox.
 	ReplyTo *int `form:"reply_to,omitempty" json:"reply_to,omitempty" xml:"reply_to,omitempty"`
+	// Exact handle of the author this channel reply answers, even if that post has
+	// been trimmed. Absent on direct messages and when the author is unknown.
+	ReplyToSender *string `form:"reply_to_sender,omitempty" json:"reply_to_sender,omitempty" xml:"reply_to_sender,omitempty"`
 	// Unix time in milliseconds when Redis stored the message, taken from its
 	// stream entry ID.
 	SentAtMs int64 `form:"sent_at_ms" json:"sent_at_ms" xml:"sent_at_ms"`
