@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/goadesign/chorus/chorus"
+	genchorus "github.com/goadesign/chorus/gen/chorus"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -709,7 +710,8 @@ func viewRequest(t *testing.T, target string, edit func(*http.Request)) *http.Re
 }
 
 // TestDashboardCarriesUIBuild verifies that the dashboard page records the
-// identity of the dashboard files it was built from, and that every
+// identity of the dashboard files it was built from and the Chorus release
+// that served it (shown under the Chorus name), and that every
 // dashboard data response, including 304 Not Modified, names the files this
 // server embeds, so an open page can compare the two and offer a reload
 // after the server starts serving a different dashboard.
@@ -725,6 +727,10 @@ func TestDashboardCarriesUIBuild(t *testing.T) {
 	match := regexp.MustCompile(`<meta name="chorus-ui-build" content="([0-9a-f]{64})">`).FindSubmatch(body)
 	require.NotNil(t, match, "page must carry its dashboard identity")
 	loaded := string(match[1])
+	assert.Contains(t, string(body), `<meta name="chorus-version" content="`+genchorus.APIVersion+`">`,
+		"page must name the release that served it")
+	assert.Contains(t, string(body), `id="brand-version"`)
+	assert.Contains(t, string(body), `id="btn-dismiss-update" hidden`)
 	assert.Equal(t, "no-store", page.Header.Get("Cache-Control"))
 	assert.Contains(t, string(body), `id="btn-update-chorus" hidden`)
 	assert.Contains(t, string(body), `id="update-release"`)

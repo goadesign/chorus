@@ -21,6 +21,8 @@ import (
 	"strings"
 
 	goahttp "goa.design/goa/v3/http"
+
+	genchorus "github.com/goadesign/chorus/gen/chorus"
 )
 
 const (
@@ -90,18 +92,21 @@ func serveUIFile(w http.ResponseWriter, r *http.Request, name string) {
 	http.ServeFileFS(w, r, uiRoot, name)
 }
 
-// serveUIPage writes index.html with a <meta name="chorus-ui-build"> element
-// naming uiBuild added before </head>, so the loaded page records which
-// dashboard files it came from even if the server restarts on new files
-// before the page first asks for data. It uses the same security and
-// no-store headers as every other dashboard file.
+// serveUIPage writes index.html with two elements added before </head>:
+// <meta name="chorus-ui-build"> naming uiBuild, so the loaded page records
+// which dashboard files it came from even if the server restarts on new files
+// before the page first asks for data, and <meta name="chorus-version">
+// naming the Chorus release that served it, which the page shows beside the
+// logo. It uses the same security and no-store headers as every other
+// dashboard file.
 func serveUIPage(w http.ResponseWriter) {
 	page, err := fs.ReadFile(uiRoot, "index.html")
 	if err != nil {
 		http.Error(w, "dashboard page missing from this build", http.StatusInternalServerError)
 		return
 	}
-	meta := []byte(`<meta name="chorus-ui-build" content="` + uiBuild + `">` + "\n</head>")
+	meta := []byte(`<meta name="chorus-ui-build" content="` + uiBuild + `">` + "\n" +
+		`<meta name="chorus-version" content="` + genchorus.APIVersion + `">` + "\n</head>")
 	page = bytes.Replace(page, []byte("</head>"), meta, 1)
 	h := w.Header()
 	h.Set("Content-Security-Policy", uiContentSecurityPolicy)
