@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -216,6 +217,174 @@ func TestDownKeepsSettingsWhenManagerFails(t *testing.T) {
 	assert.Empty(t, out.String())
 	assert.FileExists(t, registration)
 	assert.FileExists(t, filepath.Join(home, ".chorus", "chorus.args"))
+}
+
+// TestStopWithoutReachableManager covers a host where the service manager
+// cannot be queried and Chorus registered no job with it, such as Linux
+// without a systemd user session. Only an identity record, or no record and
+// no saved flags, show that no manager owns the server.
+func TestStopWithoutReachableManager(t *testing.T) {
+	const recovery = "Retry from a session that can query your user service manager"
+	cases := []struct {
+		name string
+		// record is "identity" for a record that up writes for a running
+		// child, "running" or "exited" for a bare PID record of such a
+		// process, "dangling link" for a record link whose target is
+		// missing, or "" for no record.
+		record string
+		// saved is "file" for saved server flags, as an earlier up writes,
+		// "dangling link" for a settings link whose target is missing, or ""
+		// for none.
+		saved string
+		// inUse starts a server at the address.
+		inUse bool
+		// want is the expected error text, or "" when the stop succeeds.
+		want string
+	}{
+		{name: "identity record", record: "identity", saved: "file"},
+		{name: "bare PID of a running process", record: "running", saved: "file", want: recovery},
+		{name: "bare PID of an exited process", record: "exited", saved: "file", want: recovery},
+		{name: "bare PID of an exited process without saved flags", record: "exited", want: recovery},
+		{name: "saved flags only, as for a loaded job whose file was removed", saved: "file", want: recovery},
+		{name: "dangling settings link only", saved: "dangling link", want: recovery},
+		{name: "dangling record link only", record: "dangling link", want: recovery},
+		{name: "first start at a free address"},
+		{name: "first start at an address in use", inUse: true, want: "still in use"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := unreachableManagerHome(t)
+			stateDir := filepath.Join(home, ".chorus")
+			addr := unusedAddr(t)
+			if tc.inUse {
+				addr = fakeChorus(t, genchorus.APIVersion)
+			}
+			switch tc.saved {
+			case "file":
+				require.NoError(t, saveServeArgs(home, serverConfig{addr: addr}))
+			case "dangling link":
+				missing := filepath.Join(t.TempDir(), "chorus.args")
+				require.NoError(t, os.Symlink(missing, filepath.Join(stateDir, "chorus.args")))
+			}
+			record := filepath.Join(stateDir, "chorus.pid")
+			switch tc.record {
+			case "identity":
+				pid := sleepingProcess(t, true)
+				child := detachedProcess{Address: addr, PID: pid, Identity: processIdentity(pid)}
+				require.NoError(t, writeDetachedProcess(stateDir, child))
+			case "running", "exited":
+				pid := sleepingProcess(t, tc.record == "running")
+				require.NoError(t, os.WriteFile(record, fmt.Appendf(nil, "%d\n", pid), 0o600))
+			case "dangling link":
+				require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "chorus.pid"), record))
+			}
+			child, err := readDetachedProcess(home)
+			require.NoError(t, err)
+			err = stopBackgroundService(home, addr, child)
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+				assert.ErrorContains(t, err, addr)
+				if tc.record != "" {
+					_, statErr := os.Lstat(record)
+					assert.NoError(t, statErr)
+				}
+				if tc.want == recovery {
+					// A supervised 1.6.x server also wrote a bare PID, and
+					// killing it by hand would only make its manager restart it.
+					assert.NotContains(t, err.Error(), "stop it with kill")
+					if child.PID != 0 {
+						assert.ErrorContains(t, err, fmt.Sprintf("check PID %d", child.PID))
+					}
+				}
+				return
+			}
+			require.NoError(t, err)
+			assert.NoFileExists(t, record)
+			if tc.record == "identity" {
+				assert.ErrorIs(t, syscall.Kill(child.PID, 0), syscall.ESRCH)
+			}
+		})
+	}
+}
+
+// TestUpAndDownWithoutReachableManager checks that both commands refuse
+// through the shared stop and keep the saved flags.
+func TestUpAndDownWithoutReachableManager(t *testing.T) {
+	for _, tc := range []struct {
+		// command is the chorus subcommand under test.
+		command string
+		// record writes a bare PID record of a running process.
+		record bool
+		// want is the expected error text.
+		want string
+	}{
+		{command: "down", record: true, want: "Retry from a session that can query your user service manager"},
+		{command: "up", want: "Retry from a session that can query your user service manager"},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			home := unreachableManagerHome(t)
+			stateDir := filepath.Join(home, ".chorus")
+			addr := unusedAddr(t)
+			require.NoError(t, saveServeArgs(home, serverConfig{addr: addr}))
+			if tc.record {
+				pid := sleepingProcess(t, true)
+				require.NoError(t, os.WriteFile(filepath.Join(stateDir, "chorus.pid"), fmt.Appendf(nil, "%d\n", pid), 0o600))
+			}
+			var out bytes.Buffer
+			err := dispatch([]string{tc.command}, &out)
+			require.ErrorContains(t, err, tc.want)
+			assert.ErrorContains(t, err, addr)
+			assert.Empty(t, out.String())
+			assert.FileExists(t, filepath.Join(stateDir, "chorus.args"))
+		})
+	}
+}
+
+// unreachableManagerHome returns a home with a state directory and a PATH
+// whose launchctl or systemctl fails every query, as when the manager runs
+// but this session cannot reach it. It skips platforms without a manager.
+func unreachableManagerHome(t *testing.T) string {
+	t.Helper()
+	var manager string
+	switch runtime.GOOS {
+	case "darwin":
+		manager = "launchctl"
+	case "linux":
+		manager = "systemctl"
+	default:
+		t.Skip("platform has no user service manager")
+	}
+	home, commands := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", commands)
+	t.Setenv("CHORUS_NO_SETUP", "1")
+	writeExecutable(t, filepath.Join(commands, manager), []byte("#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n"))
+	require.NoError(t, os.Mkdir(filepath.Join(home, ".chorus"), 0o700))
+	return home
+}
+
+// sleepingProcess starts a child and returns its PID. A running child is
+// reaped as soon as it exits and stopped when the test ends; otherwise it has
+// already exited and been reaped.
+func sleepingProcess(t *testing.T, running bool) int {
+	t.Helper()
+	cmd := exec.Command("/bin/sleep", "60")
+	require.NoError(t, cmd.Start())
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	stop := func() {
+		if err := cmd.Process.Kill(); err != nil {
+			assert.ErrorIs(t, err, os.ErrProcessDone)
+		}
+		var exit *exec.ExitError
+		assert.ErrorAs(t, <-done, &exit)
+	}
+	if running {
+		t.Cleanup(stop)
+	} else {
+		stop()
+	}
+	return cmd.Process.Pid
 }
 
 // TestLaunchdStopWaitsForJobRemoval models bootout returning before the job

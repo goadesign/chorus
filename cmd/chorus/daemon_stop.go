@@ -132,12 +132,17 @@ func writeBackgroundState(path string, data []byte) (err error) {
 // stopBackgroundService stops the installed job or the detached child, then
 // checks the exact address. It leaves stop information intact on failure.
 func stopBackgroundService(homeDir, addr string, child detachedProcess) error {
-	pidFile := filepath.Join(homeDir, ".chorus", detachedProcessFile)
+	stateDir := filepath.Join(homeDir, ".chorus")
+	pidFile := filepath.Join(stateDir, detachedProcessFile)
 	ctx, cancel := context.WithTimeout(context.Background(), serviceStopTimeout)
 	defer cancel()
-	if err := stopSupervisor(ctx, homeDir); err != nil &&
-		!(errors.Is(err, errSupervisorUnavailable) && child.Identity != "") {
-		return fmt.Errorf("stop Chorus at %s: %w", addr, err)
+	if err := stopSupervisor(ctx, homeDir); err != nil {
+		if !errors.Is(err, errSupervisorUnavailable) {
+			return fmt.Errorf("stop Chorus at %s: %w", addr, err)
+		}
+		if err := checkUnsupervised(stateDir, addr, child, err); err != nil {
+			return err
+		}
 	}
 	if child.Identity != "" {
 		if err := stopDetachedProcess(child); err != nil {
@@ -169,6 +174,43 @@ func stopBackgroundService(homeDir, addr string, child detachedProcess) error {
 		return fmt.Errorf("remove Chorus process record for %s: %w", addr, err)
 	}
 	return nil
+}
+
+// checkUnsupervised decides whether a stop may continue when the service
+// manager cannot be queried and Chorus registered no job with it. A record
+// that up wrote for a process it started shows that no manager owns the
+// server, and so does having neither a record nor saved flags (a dangling
+// link for either file counts as present). Chorus 1.6.x left a bare PID record
+// and saved flags for supervised servers too, so those cannot tell a detached
+// server from a job whose registration file was removed while it stayed
+// loaded. Stopping such a server by hand would only make its manager restart
+// it, so the returned error first sends the user to a session that can query
+// the manager, and offers the manual steps only after the user verifies that
+// no Chorus job is loaded.
+func checkUnsupervised(stateDir, addr string, child detachedProcess, cause error) error {
+	if child.Identity != "" {
+		return nil
+	}
+	argsFile := filepath.Join(stateDir, serveArgsFile)
+	pidFile := filepath.Join(stateDir, detachedProcessFile)
+	_, argsErr := os.Lstat(argsFile)
+	_, pidErr := os.Lstat(pidFile)
+	if child.PID == 0 && errors.Is(argsErr, os.ErrNotExist) && errors.Is(pidErr, os.ErrNotExist) {
+		return nil
+	}
+	// A recorded PID can belong to a server at another address, so the
+	// message sends the user to that process before the default address.
+	stop := fmt.Sprintf("stop any Chorus server at %s", addr)
+	if child.PID != 0 {
+		stop = fmt.Sprintf("check PID %d, which %s names, and stop it if it is a Chorus server, then %s", child.PID, pidFile, stop)
+	}
+	return fmt.Errorf(
+		"stop Chorus at %s: %w. Retry from a session that can query your user service manager. "+
+			"If you can verify that no launchd or systemd job for Chorus is loaded for this user, "+
+			"%s. Keep a copy of the flags saved in %s to pass to chorus up, "+
+			"remove that file and %s if they exist, then try again",
+		addr, cause, stop, argsFile, pidFile,
+	)
 }
 
 // checkServiceAddress checks the exact bind and then tries a connection. Some

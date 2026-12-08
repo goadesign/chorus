@@ -139,14 +139,7 @@ func runUp(args []string, out io.Writer) error {
 		}
 	}
 	if err := stopBackgroundService(homeDir, oldAddr, detached); err != nil {
-		// A first start can use a detached process when no user service
-		// manager is available, as long as the chosen address is free.
-		if !errors.Is(err, errSupervisorUnavailable) || len(saved) > 0 || detached.PID != 0 {
-			return err
-		}
-		if err := checkServiceAddress(oldAddr); err != nil {
-			return err
-		}
+		return err
 	}
 
 	// Save the address before launch so a later down can target it even when
