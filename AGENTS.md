@@ -86,6 +86,7 @@ Chorus (`github.com/goadesign/chorus`) is a token-minimal multi-agent coordinati
     ```bash
     go test -race ./...
     go vet ./...
+    node --test chorus/ui_*_test.mjs  # dashboard tests; `make lint test` runs all three
     ```
 - **Pull requests, commits, and release notes:**
   - Write standalone plain-English commit messages, PR descriptions, and release notes for a developer unfamiliar with the authoring conversation: lead with the affected capability, the concrete problem and why it matters, and the resulting behavior before implementation details.
