@@ -2001,7 +2001,8 @@
         );
         const viewer = effectivePersonHandle();
         const etag = viewer === etagViewer ? state.etag : "";
-        const waitSec = !etag ? 0 : (isUnbound ? 2 : 25);
+        // An unchanged snapshot confirms recovery without waiting for new activity.
+        const waitSec = !etag || state.connectionState === "error" ? 0 : (isUnbound ? 2 : 25);
         const headers = { Accept: "application/json" };
         if (viewer) headers["Chorus-Viewer"] = viewer;
         if (etag) headers["If-None-Match"] = etag;

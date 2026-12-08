@@ -469,6 +469,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
   let heldView = null;
   let heldAcknowledgement = null;
   let rejectAcknowledgement = false;
+  const unchangedView = { ok: false, status: 304, headers: { get: () => null } };
 
   // viewReply exposes a private payload only when it matches the request's
   // viewer, using a fresh response snapshot as fetch would.
@@ -562,9 +563,8 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     }
     viewRequests.push(url);
     if (heldView) await heldView;
-    if (url.includes('/view?wait=0') || opts.headers["If-None-Match"] !== currentEtag) {
-      return viewReply(opts.headers);
-    }
+    if (opts.headers["If-None-Match"] !== currentEtag) return viewReply(opts.headers);
+    if (url.endsWith('/view?wait=0')) return unchangedView;
     // Hold long-polls until explicitly settled or aborted so tests stay deterministic.
     return new Promise((resolve, reject) => {
       if (opts.signal?.aborted) {
@@ -676,7 +676,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], han
     // when its wait runs out with nothing new: 304 and no body.
     answerUnchanged() {
       for (const { resolve } of pendingLongPolls.splice(0)) {
-        resolve({ ok: false, status: 304, headers: { get: () => null } });
+        resolve(unchangedView);
       }
     },
     pushLiveView(nextView, nextEtag = `"v-${Date.now()}"`) {
@@ -726,14 +726,26 @@ test('connection status announces transitions once and keeps retry ticks outside
     assert.equal(retry.textContent, 'Reconnecting (12s)');
     assert.equal(status.firstChild, announcement);
 
-    ui.state.connectionState = 'live';
-    await ui.actions.revealMessage('#ops', 1);
+    // The server returns with the same snapshot. The retry must accept
+    // an immediate 304 before it starts waiting for changes again.
+    const cachedView = ui.state.view;
+    const nextRequest = h.viewRequests.length;
+    h.pushLiveView(initialView, '"v1"');
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await h.flush();
+    assert.equal(h.viewRequests[nextRequest], '/swarms/passkey-rollout/view?wait=0');
+    assert.equal(ui.state.view, cachedView);
     assert.equal(retry.hidden, true);
     assert.equal(status.textContent, 'Live');
     assert.notEqual(status.firstChild, announcement);
+    assert.equal(h.viewRequests[nextRequest + 1], '/swarms/passkey-rollout/view?wait=25');
     const recovered = status.firstChild;
     await ui.actions.revealMessage('#ops', 1);
     assert.equal(status.firstChild, recovered);
+
+    h.pushLiveView(initialView, '');
+    await h.flush();
+    assert.equal(retry.textContent, 'Reconnecting (1s)');
   } finally {
     ui.state.pollAbort?.abort();
     releaseViews();

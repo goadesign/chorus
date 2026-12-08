@@ -577,7 +577,7 @@ html, body {
 }
 
 .sidebar-retry {
-  padding: 4px 12px 2px;
+  padding: 4px 14px 2px;
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
