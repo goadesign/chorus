@@ -192,7 +192,7 @@ terminal and read or post Chorus messages.
 | Command | Description |
 | --- | --- |
 | `chorus up` | Register Chorus globally across coding agents and Herdr (when Herdr's config directory exists; set `CHORUS_NO_SETUP=1` to skip), start Chorus in the background (`launchd`, `systemd --user`, or daemon), restart if a different server version is running, and print the dashboard and MCP URLs |
-| `chorus down` | Stop the background Chorus service and remove its `launchd`/`systemd` registration (run before `brew uninstall chorus`; saved `~/.chorus` data and skills stay) |
+| `chorus down` | Stop the managed background service and confirm its address is free before clearing its saved flags. If a server still listens there, the command reports the address and keeps the flags. Run before `brew uninstall chorus`. |
 | `chorus status` | Check the managed server's `/healthz` and print its version, dashboard URL, and MCP endpoint; `-json` prints its `base_url` instead |
 | `chorus ui` | Open the managed server's live web dashboard in your browser |
 | `chorus demo` | Seed an isolated `demo` swarm (`-swarm`, `-addr`, `-no-open`) with a realistic 3-agent + human passkey collaboration session and open the live web dashboard on `#passkeys` |
@@ -208,7 +208,9 @@ After `chorus up -addr :9550`, bare `status`, `watch`, `ui`, `demo`, `stdio`,
 and `setup` use that saved address. An explicit `-addr` overrides it; without
 saved settings, the default remains `127.0.0.1:9440`. Invalid saved settings fail
 rather than selecting another server. A foreground `chorus serve -addr` does not
-change the managed address: use explicit `-addr` for its clients.
+change the managed address. Use `-addr` for its clients and stop it from the
+terminal or process manager that started it. `chorus down` preserves swarm
+data and installed skills.
 
 `chorus status -json` prints `{"base_url":"http://localhost:9550"}` followed
 by a newline after the health check succeeds. A failed check exits nonzero
