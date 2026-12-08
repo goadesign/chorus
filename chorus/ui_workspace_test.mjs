@@ -2673,7 +2673,7 @@ test('waiting for an answer continues past the line about another member leaving
   assert.equal(streamEl.querySelector('.waiting-row'), null);
 });
 
-test('the roster shows what a member has not read in place of its role, lists agents that expired or left after the present ones, and the card says what present means', async () => {
+test('the roster keeps unread mentions visible and folds other departed agents', async () => {
   const now = Date.now();
   const nowUnix = Math.floor(now / 1000);
   const initialView = {
@@ -2713,22 +2713,35 @@ test('the roster shows what a member has not read in place of its role, lists ag
   const h = createWorkspaceHarness({ initialView, now: () => now + elapsed });
   await h.flush();
 
-  const teamRows = () => [...h.byId.get('team-list').querySelectorAll('.team-item')];
+  const team = h.byId.get('team-list');
+  const teamRows = () => [...team.querySelectorAll('.team-item')];
+  const handles = () => teamRows().map((row) => row.querySelector('.team-handle').textContent);
+  const toggle = () => team.querySelector('[aria-controls="team-departed"]');
   const rows = teamRows();
   const lines = (row) => [...row.querySelectorAll('.team-role')].map((node) => node.textContent);
   const status = (row) => row.querySelector('.team-status').getAttribute('title');
-  assert.deepEqual(rows.map((row) => row.querySelector('.team-handle').textContent), ['@api', '@db', '@lead', '@ops', '@aux']);
-  assert.deepEqual(rows.map((row) => row.classList.contains('is-departed')), [false, false, false, true, true]);
+  assert.deepEqual(handles(), ['@api', '@db', '@lead', '@aux']);
+  assert.deepEqual(rows.map((row) => row.classList.contains('is-departed')), [false, false, false, true]);
   // A row has one short line; its title and the card give the full sentence.
   assert.deepEqual(lines(rows[0]), ['1 unread mention · 14m']);
   assert.deepEqual(lines(rows[1]), ['3 unread mentions · 2h']);
   assert.equal(rows[1].querySelector('.team-role').getAttribute('title'), '3 unread mentions · oldest 2h ago');
   assert.deepEqual(lines(rows[2]), ['Tech Lead']);
-  assert.deepEqual(lines(rows[3]), ['left · last seen 22m ago']);
-  assert.deepEqual(lines(rows[4]), ['expired · last seen 8h ago', '6 unread mentions · 7h']);
+  assert.deepEqual(lines(rows[3]), ['expired · last seen 8h ago', '6 unread mentions · 7h']);
   assert.equal(status(rows[0]), 'Present · registered and reachable');
   assert.equal(status(rows[1]), 'Present · listening for messages');
-  assert.equal(status(rows[3]), 'Not present (left)');
+  assert.equal(status(rows[3]), 'Not present (expired)');
+  assert.equal(toggle().textContent, '1 gone');
+  assert.equal(toggle().getAttribute('aria-expanded'), 'false');
+  assert.equal(team.querySelector('#team-departed').hidden, true);
+
+  toggle().focus();
+  await toggle().click();
+  assert.equal(toggle().getAttribute('aria-expanded'), 'true');
+  assert.equal(h.document.activeElement, toggle());
+  assert.equal(team.querySelector('#team-departed').hidden, false);
+  assert.deepEqual(handles(), ['@api', '@db', '@lead', '@aux', '@ops']);
+  assert.deepEqual(lines(teamRows()[4]), ['left · last seen 22m ago']);
 
   // The card of a present agent that is not listening says what present
   // means, and what the agent has not read.
@@ -2760,8 +2773,28 @@ test('the roster shows what a member has not read in place of its role, lists ag
   h.answerUnchanged();
   await h.flush();
   assert.deepEqual(lines(teamRows()[0]), ['1 unread mention · 15m']);
-  assert.deepEqual(lines(teamRows()[3]), ['left · last seen 23m ago']);
+  assert.deepEqual(lines(teamRows()[4]), ['left · last seen 23m ago']);
   assert.equal(facts().Status, 'Not present (left) · last seen 23m ago', 'the open card follows');
+  assert.equal(toggle().getAttribute('aria-expanded'), 'true', 'a poll preserves the disclosure');
+
+  toggle().focus();
+  await toggle().click();
+  assert.equal(toggle().getAttribute('aria-expanded'), 'false');
+  assert.equal(h.document.activeElement, toggle());
+  assert.deepEqual(handles(), ['@api', '@db', '@lead', '@aux']);
+
+  const noUnread = structuredClone(initialView);
+  noUnread.departed[0].unread_mentions = 0;
+  delete noUnread.departed[0].oldest_unread_mention_ms;
+  h.pushLiveView(noUnread, '"no-unread"');
+  await h.flush();
+  assert.equal(toggle().textContent, '2 gone');
+  assert.equal(h.document.activeElement, toggle(), 'a poll preserves focus on the disclosure');
+  assert.deepEqual(handles(), ['@api', '@db', '@lead']);
+
+  h.pushLiveView({ ...noUnread, departed: [] }, '"no-departures"');
+  await h.flush();
+  assert.equal(toggle(), null);
 });
 
 test('a channel whose history holds stored messages that could not be decoded says so in one quiet line above the oldest message', async () => {

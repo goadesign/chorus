@@ -59,6 +59,7 @@
     planOpen: false,
     mapCollapsed: false,
     mobileNavOpen: false,
+    departedTeamOpen: false,
     searchOpen: false,
     searchQuery: "",
     replyTo: null, // null | { target, seq, sender, human, model, excerpt }
@@ -81,6 +82,7 @@
     check: ["M20 6 9 17l-5-5"],
     copy: ["M8 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-2", "M16 4h2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"],
     hash: ["M4 9h16", "M4 15h16", "M10 3 8 21", "M16 3l-2 18"],
+    chevronRight: ["m9 18 6-6-6-6"],
   };
 
   // brandIconCache caches embedded brand icons as data: URIs so Cache-Control:
@@ -806,17 +808,15 @@
     document.getElementById("active-title")?.focus?.({ preventScroll: true });
   }
 
-  // replaceNavKeepingFocus swaps the rows of a sidebar list. When one of the
-  // old rows had the keyboard focus, the new row for the same conversation
-  // (data-nav-key) gets it, so a row stays focused through the redraw that
-  // its own activation causes and can be activated again.
-  function replaceNavKeepingFocus(nav, rows) {
+  // replaceSidebarKeepingFocus restores focus to the same conversation, team
+  // member, or disclosure when a live update replaces its button.
+  function replaceSidebarKeepingFocus(list, rows) {
     const active = document.activeElement;
-    const navKey = active && nav.contains(active) ? active.dataset?.navKey : null;
-    nav.replaceChildren(...rows);
-    if (navKey) {
-      [...nav.querySelectorAll("[data-nav-key]")]
-        .find((row) => row.dataset.navKey === navKey)?.focus({ preventScroll: true });
+    const key = active && list.contains(active) ? active.dataset?.focusKey ?? active.dataset?.navKey : null;
+    list.replaceChildren(...rows);
+    if (key) {
+      [...list.querySelectorAll("button")]
+        .find((row) => (row.dataset.focusKey ?? row.dataset.navKey) === key)?.focus({ preventScroll: true });
     }
   }
 
@@ -1190,7 +1190,7 @@
       if (!showChannels) {
         primaryNav.replaceChildren();
       } else {
-        replaceNavKeepingFocus(primaryNav, channels.map((ch) => {
+        replaceSidebarKeepingFocus(primaryNav, channels.map((ch) => {
           const isActive = state.selectedTarget?.kind === "channel" && state.selectedTarget.name === ch.name;
           const target = { kind: "channel", name: ch.name };
           const navKey = sidebarTargetKey(target);
@@ -1220,24 +1220,12 @@
       mobileDot.hidden = unseen.size === 0;
     }
 
-    // 2. Team roster: a quiet status dot and one line per participant, with
-    // no online count or badge. Present participants come first, then the
-    // agents that expired or left, most recently seen first.
+    // 2. Team roster: present participants and departed agents with unread mentions.
     const teamList = document.getElementById("team-list");
     const meLower = handle.toLowerCase();
     const rosterAgents = agents.filter((a) => !(a.model === "human" && a.handle.toLowerCase() === meLower));
     const departed = [...(state.view?.departed || [])].sort((a, b) => b.last_seen_unix - a.last_seen_unix);
-    if (teamList) {
-      if (rosterAgents.length === 0 && departed.length === 0) {
-        teamList.replaceChildren(
-          el("li", { className: "team-empty" }, "No agents connected yet")
-        );
-      } else {
-        teamList.replaceChildren(
-          ...rosterAgents.map((member) => teamRow(member, false)),
-          ...departed.map((member) => teamRow(member, true)));
-      }
-    }
+    if (teamList) renderTeam(teamList, rosterAgents, departed);
 
     // 3. Direct Messages (shown when DMs exist or when a DM conversation is open)
     const dmSection = document.getElementById("dm-section");
@@ -1254,7 +1242,7 @@
     if (dmSection && dmNav) {
       dmSection.hidden = displayPairs.length === 0;
       if (displayPairs.length > 0) {
-        replaceNavKeepingFocus(dmNav, displayPairs.map((pair) => {
+        replaceSidebarKeepingFocus(dmNav, displayPairs.map((pair) => {
           const isActive = state.selectedTarget?.kind === "dm" && state.selectedTarget.pairKey === pair.pairKey;
           const target = { kind: "dm", pairKey: pair.pairKey, a: pair.a, b: pair.b };
           const navKey = sidebarTargetKey(target);
@@ -1278,6 +1266,37 @@
         }));
       }
     }
+  }
+
+  // renderTeam keeps departed agents with unread mentions visible and opens the
+  // rest of the departed roster in place when the viewer asks for it.
+  function renderTeam(list, present, departed) {
+    const rows = present.map((member) => teamRow(member, false));
+    const withoutUnread = [];
+    for (const member of departed) {
+      if (member.unread_mentions > 0) rows.push(teamRow(member, true));
+      else withoutUnread.push(member);
+    }
+    if (withoutUnread.length > 0) {
+      const expanded = state.departedTeamOpen;
+      rows.push(el("li", {},
+        el("button", {
+          type: "button",
+          className: "team-row-btn team-departed-toggle",
+          dataset: { focusKey: "team-departed-toggle" },
+          "aria-controls": "team-departed",
+          "aria-expanded": String(expanded),
+          onClick: () => {
+            state.departedTeamOpen = !state.departedTeamOpen;
+            renderTeam(list, present, departed);
+            window.ChorusStream?.syncAgentPopover?.(document.getElementById("agent-details"));
+          },
+        }, svgIcon("chevronRight", "icon icon-xs"), `${withoutUnread.length} gone`),
+        el("ul", { id: "team-departed", className: "team-list", role: "list", hidden: !expanded },
+          expanded ? withoutUnread.map((member) => teamRow(member, true)) : [])));
+    }
+    if (rows.length === 0) rows.push(el("li", { className: "team-empty" }, "No agents connected yet"));
+    replaceSidebarKeepingFocus(list, rows);
   }
 
   // teamRow builds one roster row. A present member shows its role, or its
@@ -1748,6 +1767,7 @@
     if (switchedSwarm || !nextSwarm) {
       state.replyTo = null;
       state.planOpen = false;
+      state.departedTeamOpen = false;
       state.awaiting = null;
       state.searchOpen = false;
       state.searchQuery = "";
