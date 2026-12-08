@@ -2388,13 +2388,13 @@ test('Timeline and Plan toggles execute in O(1) without rebuilding stream rows, 
   }));
 
   const initialView = {
-    swarm: 'highbay',
+    swarm: 'checkout',
     agents: [
-      { handle: 'codex', role: 'Backend', model: 'gpt-5.4', channels: ['#highbay'], last_seen_unix: 100, watching_on_this_server: true },
-      { handle: 'fable-2', role: 'Reviewer', model: 'claude-opus-4-6', channels: ['#highbay'], last_seen_unix: 100, watching_on_this_server: true },
+      { handle: 'codex', role: 'Backend', model: 'gpt-5.4', channels: ['#checkout'], last_seen_unix: 100, watching_on_this_server: true },
+      { handle: 'fable-2', role: 'Reviewer', model: 'claude-opus-4-6', channels: ['#checkout'], last_seen_unix: 100, watching_on_this_server: true },
     ],
     channels: [{
-      name: '#highbay',
+      name: '#checkout',
       head_seq: 240,
       positions: [
         { handle: 'codex', read_seq: 240 },
@@ -2406,7 +2406,7 @@ test('Timeline and Plan toggles execute in O(1) without rebuilding stream rows, 
     inboxes: [],
   };
 
-  const h = createWorkspaceHarness({ initialView, swarms: ['highbay'] });
+  const h = createWorkspaceHarness({ initialView, swarms: ['checkout'] });
   h.window.innerWidth = 2560;
   const mapEl = h.byId.get('discussion-map');
   mapEl.clientWidth = 1040;
@@ -2418,7 +2418,7 @@ test('Timeline and Plan toggles execute in O(1) without rebuilding stream rows, 
   const rowsBefore = streamEl.querySelectorAll('article.message-row');
   assert.equal(rowsBefore.length, 240);
   const planEventBtn = streamEl.querySelector('.plan-event-btn');
-  assert.equal(planEventBtn.textContent, 'View plan');
+  assert.equal(planEventBtn.textContent, 'Show plan');
   const mapSvgBefore = mapEl.querySelector('.map-svg');
   const mapScroller = mapEl.querySelector('.map-scroller');
   assert.ok(mapSvgBefore && mapScroller, 'expected initial .map-svg and .map-scroller inside #discussion-map');
@@ -2440,7 +2440,7 @@ test('Timeline and Plan toggles execute in O(1) without rebuilding stream rows, 
   await h.byId.get('plan-pane').querySelector('.plan-close-btn').dispatch('click', { detail: 0 });
   assert.equal(detailsEl.hidden, true, 'closing Plan must dismiss #agent-details anchored inside #plan-pane');
   assert.ok(h.document.activeElement === h.byId.get('btn-toggle-plan'));
-  assert.equal(planEventBtn.textContent, 'View plan');
+  assert.equal(planEventBtn.textContent, 'Show plan');
 
   // Keyboard activation on inline .plan-event-btn (detail=0) and pinned map dot (Enter) routes focus to .plan-close-btn.
   await planEventBtn.dispatch('click', { detail: 0 });
@@ -2449,7 +2449,7 @@ test('Timeline and Plan toggles execute in O(1) without rebuilding stream rows, 
   assert.ok(h.document.activeElement === h.byId.get('plan-pane').querySelector('.plan-close-btn'));
   await h.byId.get('btn-toggle-plan').click(); // close via pointer
 
-  const pinnedDot = mapEl.querySelector('[data-focus-key="map-dot:#highbay:10"]');
+  const pinnedDot = mapEl.querySelector('[data-focus-key="map-dot:#checkout:10"]');
   assert.ok(pinnedDot);
   await pinnedDot.dispatch('keydown', { key: 'Enter' });
   assert.ok(h.document.activeElement === h.byId.get('plan-pane').querySelector('.plan-close-btn'));
@@ -2797,4 +2797,117 @@ test('a channel whose history holds stored messages that could not be decoded sa
   assert.equal(streamEl.children[0].textContent, '3 messages could not be shown');
   assert.equal(h.byId.get('composer-dock').hidden, false);
   assert.equal(h.byId.get('send-target').value, '#passkeys');
+});
+
+test('the timeline tells long names apart, follows the messages on screen, and its toggles match', async () => {
+  // Two generated handles of the longest allowed length that differ only in
+  // their middle, and for each a twin that differs only at the end.
+  const midA = 'worker-2f4c1a0e9b3d-5d6e7f8a9b0c';
+  const midB = `${midA.slice(0, 15)}x${midA.slice(16)}`;
+  const endC = `${midA.slice(0, 31)}d`;
+  const endD = `${midB.slice(0, 31)}d`;
+  const named = [midA, midB, endC, endD];
+  const senders = [...named, 'dana'];
+  const baseMs = Date.UTC(2026, 10, 28, 16, 0, 0);
+  const messages = Array.from({ length: 60 }, (_, i) => ({
+    seq: i + 1,
+    sender: senders[i % senders.length],
+    human: senders[i % senders.length] === 'dana',
+    sent_at_ms: baseMs + i * 30_000,
+    text: i === 0 ? 'Goal: Ship the parser | @codex parser.go | Verify: go test ./...' : `Turn ${i + 1}`,
+  }));
+  const initialView = {
+    swarm: 'passkey-rollout',
+    agents: named.map((handle) => ({
+      handle, model: 'gpt-5.4', channels: ['#build'], last_seen_unix: 100, watching_on_this_server: true,
+    })),
+    channels: [{ name: '#build', head_seq: 60, positions: [], pin: null, messages }],
+    inboxes: [],
+  };
+  const openAt = async (width) => {
+    const harness = createWorkspaceHarness({ initialView, hash: '#target=%23build' });
+    harness.byId.get('discussion-map').clientWidth = width;
+    await harness.flush();
+    return harness;
+  };
+  const laneLabels = (mapEl) => new Map(mapEl.querySelectorAll('.map-lane-actor').map((actor) => [
+    actor.querySelector('title').textContent,
+    actor.querySelector('.map-lane-label').textContent,
+  ]));
+
+  // The participant column grows past its old 132px to fit, and a name that
+  // still does not fit loses characters, keeping the ones that tell it apart:
+  // from its middle on a wide timeline, or, on a narrow one where both ends
+  // are shared, everything but a middle part no other name has. The full
+  // name stays in the row's tooltip.
+  for (const width of [1000, 390]) {
+    const lanes = laneLabels((await openAt(width)).byId.get('discussion-map'));
+    const shown = named.map((handle) => lanes.get(`@${handle}`));
+    assert.equal(new Set(shown).size, 4, `labels must differ at ${width}px: ${shown.join(' | ')}`);
+    for (const label of shown) {
+      assert.ok(label.includes('…') && label.length < midA.length, label);
+    }
+    assert.equal(lanes.get('@dana'), '@dana');
+  }
+  const h = await openAt(1000);
+  const mapEl = h.byId.get('discussion-map');
+  assert.ok(Number(mapEl.querySelector('.map-rail svg').getAttribute('width')) > 132);
+
+  // Scrolled back in the stream, the timeline marks the messages on screen
+  // (#21 to #30 here) and scrolls to keep them in view. It scrolls only when
+  // those messages change, so a live update leaves a timeline the reader
+  // moved alone. Back at the newest message the marks fade away and the
+  // timeline returns to its newest end.
+  const streamEl = h.byId.get('message-stream');
+  const rows = streamEl.querySelectorAll('article.message-row');
+  streamEl.getBoundingClientRect = () => ({ top: 0, bottom: 400, left: 0, right: 800, width: 800, height: 400 });
+  rows.forEach((row, i) => {
+    row.getBoundingClientRect = () => ({ top: (i - 20) * 40, bottom: (i - 19) * 40, left: 0, right: 800, width: 800, height: 40 });
+  });
+  const scroller = mapEl.querySelector('.map-scroller');
+  const plotW = Number(scroller.dataset.plotWidth);
+  const startLeft = scroller.scrollLeft;
+  const follow = (pinnedToBottom) => h.window.ChorusStream.syncMapToStream({ discussionMapEl: mapEl, streamEl }, {
+    selectedTarget: { kind: 'channel', name: '#build' }, pinnedToBottom, mapCollapsed: false,
+  });
+  const band = mapEl.querySelector('.map-view-band');
+  const ring = mapEl.querySelector('.map-view-ring');
+
+  follow(false);
+  assert.ok(band.classList.contains('is-shown') && ring.classList.contains('is-shown'));
+  const bandX = Number(band.getAttribute('x'));
+  const bandW = Number(band.getAttribute('width'));
+  assert.ok(scroller.scrollLeft < startLeft, 'the timeline scrolls back to the messages on screen');
+  assert.ok(bandX >= scroller.scrollLeft && bandX + bandW <= scroller.scrollLeft + plotW);
+  assert.ok(bandW > 9 * 28 && bandW < 11 * 28, `the band covers ten messages, not ${bandW}px`);
+
+  scroller.scrollLeft = 40;
+  follow(false);
+  assert.equal(scroller.scrollLeft, 40, 'a live update leaves the timeline where the reader put it');
+
+  follow(true);
+  assert.ok(!band.classList.contains('is-shown') && !ring.classList.contains('is-shown'));
+  assert.equal(scroller.scrollLeft, startLeft, 'back at the newest message, the timeline shows its newest end');
+  scroller.scrollLeft = 40;
+  follow(true);
+  assert.equal(scroller.scrollLeft, 40, 'staying at the newest message leaves the timeline alone');
+
+  // Both toggles state whether their pane is open the same way, and Plan
+  // appears only once the channel has a plan.
+  const mapBtn = h.byId.get('btn-toggle-map');
+  const planBtn = h.byId.get('btn-toggle-plan');
+  assert.equal(mapBtn.getAttribute('aria-expanded'), 'true');
+  assert.equal(mapBtn.title, 'Hide timeline');
+  await mapBtn.click();
+  assert.equal(mapBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(mapBtn.title, 'Show timeline');
+  assert.equal(planBtn.hidden, true);
+  h.pushLiveView({ ...initialView, channels: [{ ...initialView.channels[0], pin: messages[0] }] });
+  await h.flush();
+  assert.equal(planBtn.hidden, false);
+  assert.equal(planBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(planBtn.title, 'Show plan');
+  await planBtn.click();
+  assert.equal(planBtn.getAttribute('aria-expanded'), 'true');
+  assert.equal(planBtn.title, 'Hide plan');
 });

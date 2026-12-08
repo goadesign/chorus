@@ -17,7 +17,7 @@ function nodeText(node) {
 
 // harness builds the minimal composer DOM and ChorusUI contract used by
 // mention.js, supporting multiple listeners per event and capture vs bubble.
-function harness({ agents, view = { agents }, me = 'richard', target = '#build' } = {}) {
+function harness({ agents, view = { agents }, me = 'richard', target = '#build', withMirror = false } = {}) {
   const listeners = (node) => {
     node.listeners = new Map();
     node.addEventListener = (event, callback, capture = false) => {
@@ -70,21 +70,46 @@ function harness({ agents, view = { agents }, me = 'richard', target = '#build' 
     },
   };
   const card = listeners({});
+  // mirror stands in for the layer behind the message box that paints its
+  // text; paints counts how often its content is replaced.
+  let paints = 0;
+  const fieldClasses = new Set();
+  const mirror = withMirror ? {
+    scrollTop: 0,
+    children: [],
+    parentElement: { classList: { add: (name) => fieldClasses.add(name) } },
+    replaceChildren(...nodes) {
+      paints += 1;
+      this.children = nodes;
+    },
+  } : undefined;
   const elements = {
     'send-text': box,
     'mention-suggestions': list,
     'mention-status': status,
     'send-target': { value: target },
+    'send-text-mirror': mirror,
   };
   const doc = {
     activeElement: box,
     getElementById: (id) => elements[id],
     querySelector: (sel) => (sel === '.composer-card' ? card : null),
+    createElement: (tag) => ({ tag, className: '', textContent: '' }),
+    createTextNode: (text) => ({ text }),
   };
   const state = { view };
+  // ChorusStream.mentionSpans stands in for stream.js, which draws the
+  // mentions of known participants (ui_markdown_test.mjs owns that rule).
+  const known = new Set((agents || view?.agents || []).map((a) => a.handle.toLowerCase()));
+  const ChorusStream = {
+    mentionSpans: (text) => [...text.matchAll(/@([a-zA-Z0-9][a-zA-Z0-9_-]*)/g)].map((m) => ({
+      start: m.index, end: m.index + m[0].length, handle: m[1], drawn: known.has(m[1].toLowerCase()),
+    })),
+  };
   const context = {
     document: doc,
     window: {
+      ChorusStream,
       ChorusUI: {
         state,
         currentUserHandle: () => me,
@@ -119,6 +144,13 @@ function harness({ agents, view = { agents }, me = 'richard', target = '#build' 
     elements,
     state,
     mention: context.window.ChorusMention,
+    mirror,
+    fieldClasses,
+    get paints() { return paints; },
+    // painted returns the mirror's text, marking each drawn mention [@x].
+    get painted() {
+      return mirror.children.map((n) => (n.className === 'mention-token' ? `[${n.textContent}]` : n.text)).join('');
+    },
     get draws() { return draws; },
     get scrolls() { return scrolls; },
     get announcements() { return announcements; },
@@ -359,4 +391,35 @@ test('passive heartbeat polls preserve DOM nodes, scroll position, and live-regi
   h.blur();
   assert.equal(h.listed, null);
   assert.equal(h.status.textContent, '');
+});
+
+test('the message box draws mentions of participants as sent messages do, and stays in step with its text', () => {
+  const h = harness({ agents, withMirror: true });
+  // mention.js marks the field once it can paint it, so the box's own text
+  // turns transparent only then.
+  assert.ok(h.fieldClasses.has('has-mirror'));
+
+  // Known participants are drawn; an unknown handle stays plain text. The
+  // painted copy keeps every letter, and ends with a zero width space so a
+  // trailing line break still gets its line.
+  h.type('Ping @alice and @nobody\n');
+  assert.equal(h.painted, 'Ping [@alice] and @nobody\n​');
+
+  // Moving the caret does not repaint; scrolling the box scrolls the copy.
+  const paints = h.paints;
+  h.moveCaret(2);
+  assert.equal(h.paints, paints);
+  h.box.scrollTop = 48;
+  h.box.emit('scroll');
+  assert.equal(h.mirror.scrollTop, 48);
+
+  // Picking a suggestion inserts text without an input event; the copy
+  // follows. So does a programmatic clear after a send.
+  h.type('Ask @clau');
+  h.key('Enter');
+  assert.equal(h.box.value, 'Ask @claude-lead ');
+  assert.equal(h.painted, 'Ask [@claude-lead] ​');
+  h.box.value = '';
+  h.mention.refresh();
+  assert.equal(h.painted, '​');
 });

@@ -40,6 +40,10 @@
   // that is answered late compares it with the count at send time, so it
   // never clears text typed since, even text equal to what was sent.
   let composerEdits = 0;
+  // mapFollowFrame is the animation frame already asked for to bring the
+  // timeline in step with the stream, so a burst of scroll events updates
+  // the timeline once per frame; 0 when none is pending.
+  let mapFollowFrame = 0;
 
   // state holds all mutable UI and long-poll state for the active browser tab.
   const state = {
@@ -1043,6 +1047,7 @@
         scrollStreamToBottom(streamEl, false);
       }
       updateJumpLatestButton({ fromScroll: false });
+      scheduleMapFollow();
     },
 
     // toggleMobileNav opens or closes the <768px slide-over workspace navigation drawer.
@@ -1759,6 +1764,18 @@
 
     syncModalOverlays();
     updateJumpLatestButton({ fromScroll: false });
+    scheduleMapFollow();
+  }
+
+  // scheduleMapFollow asks the timeline, on the next frame, to mark the
+  // messages the stream shows and keep them in view (see
+  // ChorusStream.syncMapToStream).
+  function scheduleMapFollow() {
+    if (mapFollowFrame || typeof requestAnimationFrame !== "function") return;
+    mapFollowFrame = requestAnimationFrame(() => {
+      mapFollowFrame = 0;
+      window.ChorusStream?.syncMapToStream?.(stageEls(), state);
+    });
   }
 
   // pickBestInitialSwarm selects the workspace needing the person's reply (or
@@ -2317,6 +2334,7 @@
     });
     streamEl?.addEventListener("scroll", () => {
       updateJumpLatestButton({ fromScroll: true });
+      scheduleMapFollow();
     }, { passive: true });
     // Keep bottom scroll anchored as #stage-column widens/narrows during Plan slide/resize
     // or changes height during Timeline collapse/expand, skipping intermediate width frames

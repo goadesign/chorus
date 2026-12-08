@@ -923,3 +923,101 @@ test('chronological stream rows, non-adjacent parent-reply previews without <br>
   stream.render(env.els, env.state, env.actions);
   assert.equal(env.els.planPaneEl.querySelector('details.md-details').open, false);
 });
+
+test('message numbers link to kept messages, mentions share one look, and only new rows arrive', async () => {
+  const { stream, makeNode } = loadStream();
+  const revealed = [];
+  const els = {
+    discussionMapEl: makeNode('section'),
+    planPaneEl: makeNode('aside'),
+    planToggleBtn: makeNode('button'),
+    titleEl: makeNode('h1'),
+    subtitleEl: makeNode('span'),
+    streamEl: makeNode('div'),
+    scrollEl: makeNode('div'),
+    detailsEl: null,
+  };
+  const ops = [
+    { seq: 1, sender: 'alice', sent_at_ms: 1000, text: 'Starting on **the parser** now.' },
+    { seq: 2, sender: 'bob', sent_at_ms: 2000, text: 'See #1 and #web#3, not PR #1, **PR** #1, PR **#1**, issue #1, #99 or #web#99. @alice and @nobody' },
+    { seq: 3, sender: 'alice', sent_at_ms: 3000, text: 'Done: #1, then #ops#1 again.' },
+    { seq: 4, sender: 'bob', sent_at_ms: 4000, text: 'Thanks.' },
+  ];
+  const state = {
+    activeSwarm: 'demo',
+    userHandle: 'dana',
+    view: {
+      swarm: 'demo',
+      agents: [],
+      channels: [
+        { name: '#ops', head_seq: 3, positions: [], pin: null, messages: ops.slice(0, 2) },
+        { name: '#web', head_seq: 3, positions: [], pin: null, messages: [{ seq: 3, sender: 'bob', sent_at_ms: 500, text: 'Shipped the login page.' }] },
+      ],
+      inboxes: [],
+    },
+    selectedTarget: { kind: 'channel', name: '#ops' },
+    searchQuery: '',
+    selectedMessage: null,
+  };
+  const actions = {
+    inspectAgent() {},
+    revealMessage(target, seq) { revealed.push(`${target}:${seq}`); },
+    setReplyTo() {},
+    composeDM() {},
+    togglePlan() {},
+  };
+  stream.render(els, state, actions);
+
+  // A bare number points into the open channel and #channel#number into
+  // another one. Numbers after "PR" or "issue", even when the word is in
+  // bold, and numbers of messages the dashboard does not have, stay plain
+  // text.
+  const row = els.streamEl.querySelector('[data-message-key="#ops:2"]');
+  const refs = row.querySelectorAll('button.message-ref');
+  assert.deepEqual(refs.map((btn) => btn.textContent), ['#1', '#web#3']);
+  assert.equal(refs[0].getAttribute('aria-label'), '#1, message by @alice');
+  assert.equal(refs[1].getAttribute('aria-label'), '#web#3, message by @bob');
+  assert.equal(refs[0].title, '@alice: Starting on the parser now.');
+  await refs[0].click();
+  await refs[1].click();
+  assert.deepEqual(revealed, ['#ops:1', '#web:3']);
+  assert.match(row.textContent, /not PR #1, PR #1, PR #1, issue #1, #99 or #web#99\./);
+
+  // A known participant is drawn with the same mention look the message box
+  // uses; an unknown handle stays text.
+  const mentions = row.querySelectorAll('button.mention-token');
+  assert.deepEqual(mentions.map((btn) => btn.textContent), ['@alice']);
+  assert.equal(stream.mentionSpans('@alice and @nobody and @all').filter((s) => s.drawn).map((s) => s.handle).join(), 'alice');
+
+  // Rows drawn on the first render do not animate. A new message arrives
+  // with the arrival animation; the rows already shown are reused untouched.
+  assert.equal(els.streamEl.querySelectorAll('.is-arriving').length, 0);
+  const before = els.streamEl.querySelector('[data-message-key="#ops:1"]');
+  state.view.channels[0].messages = ops.slice(0, 3);
+  state.view.channels[0].head_seq = 3;
+  stream.render(els, state, actions);
+  assert.ok(els.streamEl.querySelector('[data-message-key="#ops:1"]') === before);
+  const arriving = () => els.streamEl.querySelectorAll('.is-arriving').map((node) => node.dataset.messageKey);
+  assert.deepEqual(arriving(), ['#ops:3']);
+
+  // One message written two ways is two buttons, each with its own focus key.
+  const twice = els.streamEl.querySelector('[data-message-key="#ops:3"]').querySelectorAll('button.message-ref');
+  assert.deepEqual(twice.map((btn) => btn.textContent), ['#1', '#ops#1']);
+  assert.equal(new Set(twice.map((btn) => btn.dataset.focusKey)).size, 2);
+
+  // A channel at its retention limit drops its oldest message as a new one
+  // comes in; the new one still arrives, and only it.
+  els.streamEl.querySelector('[data-message-key="#ops:3"]').classList.remove('is-arriving');
+  state.view.channels[0].messages = ops.slice(1, 4);
+  state.view.channels[0].head_seq = 4;
+  stream.render(els, state, actions);
+  assert.deepEqual(arriving(), ['#ops:4']);
+
+  // A burst can push every message shown before out of the channel; the
+  // new ones still arrive.
+  for (const node of els.streamEl.querySelectorAll('.is-arriving')) node.classList.remove('is-arriving');
+  state.view.channels[0].messages = [5, 6].map((seq) => ({ seq, sender: 'bob', sent_at_ms: seq * 1000, text: `Burst ${seq}.` }));
+  state.view.channels[0].head_seq = 6;
+  stream.render(els, state, actions);
+  assert.deepEqual(arriving(), ['#ops:5', '#ops:6']);
+});
