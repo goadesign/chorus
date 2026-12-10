@@ -15,6 +15,7 @@ import (
 
 	"github.com/goadesign/chorus/chorus"
 	"github.com/goadesign/chorus/chorus/hcdriver"
+	genchorus "github.com/goadesign/chorus/gen/chorus"
 	genwatchclient "github.com/goadesign/chorus/gen/http/watch/client"
 	genwatch "github.com/goadesign/chorus/gen/watch"
 	"github.com/stretchr/testify/assert"
@@ -137,6 +138,99 @@ func TestAssignedTerminalCanReplaceItsWatch(t *testing.T) {
 		assert.Contains(t, message, "Reply for the replacement")
 	default:
 		t.Fatal("replacement read returned without the reply")
+	}
+}
+
+// TestAssignedTerminalTakesOverUnverifiedWait covers reconnection after
+// Chorus loses its watch state, and a send whose message was already saved.
+func TestAssignedTerminalTakesOverUnverifiedWait(t *testing.T) {
+	for _, operation := range []string{"read", "send"} {
+		t.Run(operation, func(t *testing.T) {
+			const swarm = "replacement-watch"
+			terminal := testAgentTerminal("t2", 22)
+			terminal.Labels = map[string]string{
+				"chorus.swarm": swarm, "chorus.handle": "api", hcdriver.AssignedIdentityLabel: "true",
+			}
+			inventory := &terminalInventory{}
+			bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
+			cluster := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+			replica := cluster.replicas[0]
+			cluster.newAgent(0, swarm, "api").call("join", map[string]any{"channels": []string{"#work"}})
+			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			defer cancel()
+			type outcome struct {
+				text *genchorus.TextResult
+				err  error
+			}
+			previous := make(chan outcome, 1)
+			go func() {
+				var got outcome
+				switch operation {
+				case "read":
+					got.text, got.err = replica.svc.Read(ctx, &genchorus.ReadPayload{Agent: "api", WaitSec: 3})
+				case "send":
+					got.text, got.err = replica.svc.Send(ctx, &genchorus.SendPayload{
+						Agent: "api", To: "#work", Text: "Already published", WaitSec: 3,
+					})
+				}
+				previous <- got
+			}()
+			server := replica.httpServer
+			require.Eventually(t, func() bool {
+				view, _ := getView(t, server.URL, swarm, "", 0, http.StatusOK)
+				return view.Agents[0].Watching &&
+					(operation == "read" || len(view.Channels[0].Messages) == 1)
+			}, time.Second, 10*time.Millisecond, "the old request holds the slot before the terminal is assigned")
+			inventory.mu.Lock()
+			inventory.records = map[string]hcdriver.Terminal{"t2": terminal}
+			inventory.mu.Unlock()
+			base, err := url.Parse(server.URL)
+			require.NoError(t, err)
+			client := server.Client()
+			client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: "t2"}
+			collect := genwatchclient.NewClient(
+				base.Scheme, base.Host, client, goahttp.RequestEncoder, goahttp.ResponseDecoder, false,
+			).Collect()
+			first := make(chan error, 1)
+			delivered := make(chan string, 1)
+			go func() {
+				result, err := collect(ctx, &genwatch.CollectPayload{Agent: "api", WaitSec: 3, Limit: 1, MentionsOnly: true})
+				if err == nil {
+					if delivery, ok := result.(*genwatch.CollectResult).Outcome.AsDelivery(); ok {
+						delivered <- delivery.Text
+					}
+				}
+				first <- err
+			}()
+			select {
+			case got := <-previous:
+				if operation == "send" {
+					require.NoError(t, got.err)
+					require.NotNil(t, got.text)
+					require.Len(t, got.text.Content, 1)
+					text, ok := got.text.Content[0].Content.AsText()
+					require.True(t, ok)
+					assert.Contains(t, text.Text, "sent #work#1")
+				} else {
+					require.ErrorContains(t, got.err, "another watch took over")
+				}
+			case <-time.After(time.Second):
+				t.Fatal("the unverified request kept the slot")
+			}
+			postLocalMessage(t, server.URL, swarm, "you", "human", "@api", "Only the replacement should read this", "")
+			select {
+			case err := <-first:
+				require.NoError(t, err)
+			case <-ctx.Done():
+				t.Fatal("the replacement did not receive its reply")
+			}
+			select {
+			case text := <-delivered:
+				assert.Contains(t, text, "Only the replacement should read this")
+			default:
+				t.Fatal("the replacement returned with no delivery")
+			}
+		})
 	}
 }
 

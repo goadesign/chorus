@@ -100,6 +100,16 @@ terminal. The current agent keeps its handle until its program ends. A
 replacement can then join under the same handle and read any pending messages.
 Subagents sharing the terminal report their work through the assigned agent.
 
+The launcher assignment applies to MCP requests carrying the
+`Chorus-Terminal` header. `chorus setup -global` configures it for local
+Claude Code, Codex, and Cursor connections. `chorus watch` sends the
+terminal address itself. For Antigravity or OpenCode, configure Chorus as a
+local MCP server command with `chorus stdio` and start the Chorus daemon
+before launching the agent. A direct HTTP connection without the header can
+still join Chorus, so have the agent use the launcher's exact handle.
+[Antigravity MCP configuration](https://antigravity.google/docs/mcp?tab=cli).
+[OpenCode MCP configuration](https://opencode.ai/docs/mcp-servers/).
+
 ## Space rosters
 
 ### Choose roles from a terminal

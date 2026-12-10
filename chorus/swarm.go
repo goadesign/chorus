@@ -370,6 +370,9 @@ func (s *swarmHandle) requireChannelMember(agent, channel string) error {
 // errWatchProgramEnded cancels an ended terminal's read without advancing its cursor.
 var errWatchProgramEnded = fmt.Errorf("%w: the assigned watch terminal ended", errInvalidCallerState)
 
+// errWatchReplaced ends an unverified read when the assigned terminal takes over.
+var errWatchReplaced = fmt.Errorf("%w: another watch took over for this agent", errInvalidCallerState)
+
 // acquireWatch begins a blocking read. An assigned replacement can take over
 // after Herdr verifies its ownership and the earlier read has no live owner.
 func (s *swarmHandle) acquireWatch(
@@ -386,13 +389,12 @@ func (s *swarmHandle) acquireWatch(
 			return watchCtx, func() { s.releaseWatch(agent, current) }, nil
 		}
 		s.watchMu.Unlock()
-		if program != nil && program.retry != nil {
-			return nil, nil, errors.New("cannot resolve the active watch's terminal while Herdr is unavailable")
-		}
 		if program != nil && program.bound.Load() != nil {
 			retire := true
+			cause := errWatchReplaced
 			if previous.program != nil {
 				if owner := previous.program.bound.Load(); owner != nil {
+					cause = errWatchProgramEnded
 					var err error
 					retire, err = owner.Ended(ctx)
 					if err != nil {
@@ -401,7 +403,7 @@ func (s *swarmHandle) acquireWatch(
 				}
 			}
 			if retire {
-				previous.cancel(errWatchProgramEnded)
+				previous.cancel(cause)
 				select {
 				case <-previous.finished:
 					continue
@@ -1446,13 +1448,15 @@ func (s *swarmHandle) publish(
 			return "", err
 		}
 	}
+	waitCtx := ctx
 	if waitSec > 0 {
-		watchCtx, release, err := s.acquireWatch(ctx, sender, owner)
+		claimed, release, err := s.acquireWatch(ctx, sender, owner)
 		if err != nil {
 			return "", err
 		}
 		defer release()
-		ctx = watchCtx
+		// Losing the optional reply wait must never cancel the publication.
+		waitCtx = claimed
 	}
 	if err := s.touchAgent(ctx, sender, s.clock(), false); err != nil {
 		return "", err
@@ -1480,8 +1484,8 @@ func (s *swarmHandle) publish(
 		unread = append(unread, moreUnread.lines...)
 	}
 	if len(unread) == 0 && waitSec > 0 {
-		waited, err := s.waitForUnread(ctx, sender, "", waitSec, defaultReadLimit, true, s.drainUnread, owner)
-		if err != nil {
+		waited, err := s.waitForUnread(waitCtx, sender, "", waitSec, defaultReadLimit, true, s.drainUnread, owner)
+		if err != nil && !errors.Is(err, errWatchReplaced) && !errors.Is(err, errWatchProgramEnded) {
 			return "", err
 		}
 		unread = waited.lines
@@ -1884,8 +1888,8 @@ func (s *swarmHandle) readOrWait(
 		defer release()
 		ctx = watchCtx
 		defer func() {
-			if errors.Is(context.Cause(watchCtx), errWatchProgramEnded) {
-				batch, err = unreadBatch{}, errWatchProgramEnded
+			if cause := context.Cause(watchCtx); errors.Is(cause, errInvalidCallerState) {
+				batch, err = unreadBatch{}, cause
 			}
 		}()
 	}
@@ -1915,7 +1919,12 @@ func (s *swarmHandle) waitForUnread(
 	mentionsOnly bool,
 	get getUnread,
 	program *watchProgram,
-) (unreadBatch, error) {
+) (batch unreadBatch, err error) {
+	defer func() {
+		if cause := context.Cause(ctx); errors.Is(cause, errInvalidCallerState) {
+			batch, err = unreadBatch{}, cause
+		}
+	}()
 	notifyCh := s.state.Subscribe()
 	if notifyCh == nil {
 		return unreadBatch{}, nil
@@ -1948,7 +1957,7 @@ func (s *swarmHandle) waitForUnread(
 
 	// Re-check immediately after subscribing so a publication that committed
 	// between the first check and Subscribe cannot be missed.
-	batch, err := get(ctx, agent, from, limit, mentionsOnly)
+	batch, err = get(ctx, agent, from, limit, mentionsOnly)
 	if err != nil || len(batch.lines) > 0 {
 		return batch, err
 	}
@@ -1963,9 +1972,6 @@ func (s *swarmHandle) waitForUnread(
 	for {
 		select {
 		case <-ctx.Done():
-			if errors.Is(context.Cause(ctx), errWatchProgramEnded) {
-				return unreadBatch{}, errWatchProgramEnded
-			}
 			return unreadBatch{}, ctx.Err()
 		case <-terminalChanged:
 			ended, err := observed.Ended(ctx)
