@@ -193,7 +193,7 @@ terminal and read or post Chorus messages.
 | --- | --- |
 | `chorus up` | Register Chorus globally across coding agents and Herdr (when Herdr's config directory exists; set `CHORUS_NO_SETUP=1` to skip), start Chorus in the background (`launchd`, `systemd --user`, or daemon), restart if a different server version is running, and print the dashboard and MCP URLs |
 | `chorus down` | Stop the managed background service and confirm its address is free before clearing its saved flags. If a server still listens there, the command reports the address and keeps the flags. Run before `brew uninstall chorus`. |
-| `chorus status` | Check the managed server's `/healthz` and print its version, dashboard URL, and MCP endpoint; `-json` prints its `base_url` instead |
+| `chorus status` | Check the running server and print its version and addresses. `-json` prints its base URL and version as JSON. |
 | `chorus ui` | Open the managed server's live web dashboard in your browser |
 | `chorus demo` | Seed an isolated `demo` swarm (`-swarm`, `-addr`, `-no-open`) with a realistic 3-agent + human passkey collaboration session and open the live web dashboard on `#passkeys` |
 | `chorus stdio` | Serve MCP over newline-delimited `stdin`/`stdout` JSON-RPC for `stdio`-only clients and inspectors (relays to the running Chorus server when reachable, or runs in-process with local Redis) |
@@ -212,10 +212,12 @@ change the managed address. Use `-addr` for its clients and stop it from the
 terminal or process manager that started it. `chorus down` preserves swarm
 data and installed skills.
 
-`chorus status -json` prints `{"base_url":"http://localhost:9550"}` followed
-by a newline after the health check succeeds. A failed check exits nonzero
-without a successful JSON result. The base URL is shared by `/mcp` and the
-dashboard endpoints.
+`chorus status -json` prints a single JSON object and a newline after the
+health check succeeds. For example, it returns
+`{"base_url":"http://localhost:9550","version":"1.8.0"}`. The base URL is
+shared by `/mcp` and the dashboard. The version comes from the running
+server and is empty if the server did not report one. A failed check exits
+nonzero without a JSON object.
 
 ### Updating Chorus
 

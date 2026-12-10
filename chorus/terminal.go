@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"sync/atomic"
 
 	"github.com/goadesign/chorus/chorus/hcdriver"
 	"go.opentelemetry.io/otel/trace"
@@ -15,6 +16,15 @@ import (
 
 // terminalContextKey stores the terminal address accepted by the HTTP server.
 type terminalContextKey struct{}
+
+// watchProgram holds the local terminal identity for one blocking request.
+// When Herdr is temporarily unreachable, the wait can discover its owner later.
+type watchProgram struct {
+	// bound is the exact assigned program and is concurrently read by replacements.
+	bound atomic.Pointer[hcdriver.AssignedTerminal]
+	// retry is used only by the waiting request while a claim is unverified.
+	retry func(context.Context) (*hcdriver.AssignedTerminal, bool, error)
+}
 
 // TerminalHeader identifies the claiming terminal on a loopback HTTP request.
 const TerminalHeader = "Chorus-Terminal"
@@ -62,17 +72,23 @@ func requestTerminal(ctx context.Context) string {
 	return address
 }
 
-// bindTerminal delegates an accepted claim to the daemon's Herdr driver. A
-// confirmed conflicting claim refuses the call. A failed attempt to talk to
-// Herdr is recorded separately so Chorus can still serve the caller. The
-// caller holds the handle lease while it changes or uses the registration.
-func (s *Service) bindTerminal(ctx context.Context, swarm, handle string) error {
+// bindTerminal delegates an accepted local claim to Herdr. The middle result
+// distinguishes an unavailable Herdr from a verified ordinary terminal. An
+// inherited address that no longer resolves is ordinary. The caller holds the
+// participant lease while Herdr can apply labels.
+func (s *Service) bindTerminal(
+	ctx context.Context, swarm, handle string,
+) (*hcdriver.AssignedTerminal, bool, error) {
 	address := requestTerminal(ctx)
 	if s.terminalBindings == nil || address == "" {
-		return nil
+		return nil, false, nil
 	}
 	ctx, span := s.tracer.Start(ctx, "chorus.hc.bind")
-	return finishTerminalClaim(span, s.terminalBindings.Bind(ctx, address, swarm, handle))
+	owner, err := s.terminalBindings.Claim(ctx, address, swarm, handle)
+	if refusal := finishTerminalClaim(span, err); refusal != nil {
+		return nil, false, refusal
+	}
+	return owner, err != nil, nil
 }
 
 // checkTerminalLeave protects the live terminal's subscription from another
@@ -89,23 +105,58 @@ func (s *Service) checkTerminalLeave(ctx context.Context, swarm, handle string) 
 // resolveTerminalAgent uses the ordinary lookup for unclaimed requests. A
 // terminal claim holds the handle lease through validation and binding, so a
 // reader cannot put labels back after the participant has left.
-func (s *Service) resolveTerminalAgent(ctx context.Context, handle string) (*swarmHandle, error) {
+func (s *Service) resolveTerminalAgent(
+	ctx context.Context, handle string, blocking bool,
+) (*swarmHandle, *watchProgram, error) {
 	if s.terminalBindings == nil || requestTerminal(ctx) == "" {
-		return s.resolveMCPAgentSwarm(ctx, handle)
+		sw, err := s.resolveMCPAgentSwarm(ctx, handle)
+		return sw, nil, err
 	}
 	ctx, release, err := acquireHandleLease(ctx, s.rdb, handle)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer release()
 	sw, err := s.resolveMCPAgentSwarm(ctx, handle)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := s.bindTerminal(ctx, sw.name, handle); err != nil {
-		return nil, err
+	owner, unavailable, err := s.bindTerminal(ctx, sw.name, handle)
+	if err != nil {
+		return nil, nil, err
 	}
-	return sw, nil
+	if !blocking || owner == nil && !unavailable {
+		return sw, nil, nil
+	}
+	program := &watchProgram{}
+	if owner != nil {
+		program.bound.Store(owner)
+	} else {
+		program.retry = func(ctx context.Context) (*hcdriver.AssignedTerminal, bool, error) {
+			return s.retryWatchProgram(ctx, sw, handle)
+		}
+	}
+	return sw, program, nil
+}
+
+// retryWatchProgram checks Herdr again on the presence heartbeat. It cannot
+// bind a terminal for a registration that left or moved to another swarm.
+func (s *Service) retryWatchProgram(
+	ctx context.Context, swarm *swarmHandle, handle string,
+) (*hcdriver.AssignedTerminal, bool, error) {
+	ctx, release, err := acquireHandleLease(ctx, s.rdb, handle)
+	if err != nil {
+		return nil, false, err
+	}
+	defer release()
+	current, err := s.resolveMCPAgentSwarm(ctx, handle)
+	if err != nil {
+		return nil, false, err
+	}
+	if current.name != swarm.name {
+		return nil, false, errWatchProgramEnded
+	}
+	return s.bindTerminal(ctx, swarm.name, handle)
 }
 
 // releaseTerminal cleans up daemon-made bindings after a final departure is
@@ -119,10 +170,10 @@ func (s *Service) releaseTerminal(ctx context.Context, swarm, handle string) {
 	finishSpan(span, s.terminalBindings.Release(ctx, swarm, handle))
 }
 
-// finishTerminalClaim records Herdr failures on the operation span. Only a
-// confirmed claim by another terminal prevents the Chorus operation.
+// finishTerminalClaim reports confirmed invalid claims to the caller and
+// records Herdr failures on the operation span.
 func finishTerminalClaim(span trace.Span, err error) error {
-	if errors.Is(err, hcdriver.ErrHandleBound) {
+	if errors.Is(err, hcdriver.ErrHandleBound) || errors.Is(err, hcdriver.ErrAssignedIdentity) {
 		span.End()
 		return fmt.Errorf("%w: %w", errInvalidCallerState, err)
 	}

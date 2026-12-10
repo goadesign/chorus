@@ -132,7 +132,7 @@ func (s *Service) claimParticipant(
 		return nil, fmt.Errorf("%w: %q belongs to a different participant kind in swarm %q", errHandleInUse, handle, swarm)
 	}
 	// Check the terminal's claim before changing the participant's profile.
-	if err := s.bindTerminal(ctx, sw.name, handle); err != nil {
+	if _, _, err := s.bindTerminal(ctx, sw.name, handle); err != nil {
 		return nil, err
 	}
 	now := s.clock()

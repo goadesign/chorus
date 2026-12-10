@@ -356,7 +356,7 @@ func (s *Service) Send(ctx context.Context, p *genchorus.SendPayload) (res *genc
 		return nil, errPinRequiresChannel
 	}
 
-	sw, err := s.resolveTerminalAgent(ctx, p.Agent)
+	sw, owner, err := s.resolveTerminalAgent(ctx, p.Agent, p.WaitSec > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -365,7 +365,7 @@ func (s *Service) Send(ctx context.Context, p *genchorus.SendPayload) (res *genc
 	if p.ReplyTo != nil {
 		replyTo = *p.ReplyTo
 	}
-	out, err := sw.publish(ctx, p.Agent, p.To, p.Text, replyTo, p.Pin, p.WaitSec)
+	out, err := sw.publish(ctx, p.Agent, p.To, p.Text, replyTo, p.Pin, p.WaitSec, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -381,7 +381,7 @@ func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genc
 		finishSpan(span, err)
 	}()
 
-	sw, err := s.resolveTerminalAgent(ctx, p.Agent)
+	sw, owner, err := s.resolveTerminalAgent(ctx, p.Agent, p.WaitSec > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +390,7 @@ func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genc
 	if p.From != nil {
 		from = *p.From
 	}
-	out, err := sw.readUnread(ctx, p.Agent, from, p.WaitSec, p.Limit, p.MentionsOnly)
+	out, err := sw.readUnread(ctx, p.Agent, from, p.WaitSec, p.Limit, p.MentionsOnly, owner)
 	if err != nil {
 		return nil, err
 	}

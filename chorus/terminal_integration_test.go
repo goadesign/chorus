@@ -3,9 +3,11 @@ package chorus_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -13,8 +15,13 @@ import (
 
 	"github.com/goadesign/chorus/chorus"
 	"github.com/goadesign/chorus/chorus/hcdriver"
+	genchorus "github.com/goadesign/chorus/gen/chorus"
+	genwatchclient "github.com/goadesign/chorus/gen/http/watch/client"
+	genwatch "github.com/goadesign/chorus/gen/watch"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	goahttp "goa.design/goa/v3/http"
+	goa "goa.design/goa/v3/pkg"
 )
 
 // terminalInventory returns stable terminal records and applies the same
@@ -24,6 +31,8 @@ type terminalInventory struct {
 	mu sync.Mutex
 	// records owns label maps; writes replace them so earlier snapshots stay valid.
 	records map[string]hcdriver.Terminal
+	// unavailable models a stopped Herdr core while the Chorus server stays up.
+	unavailable bool
 }
 
 // pausedTerminalLookup holds a claimed read after it resolved its registration.
@@ -36,6 +45,371 @@ type pausedTerminalLookup struct {
 // unverifiedProcessIdentity models a system that can check a PID but cannot
 // verify its process start time.
 func unverifiedProcessIdentity(int) string { return "" }
+
+// TestAssignedTerminalCanReplaceItsWatch proves a restarted assigned
+// terminal receives the reply using the original handle and read position.
+func TestAssignedTerminalCanReplaceItsWatch(t *testing.T) {
+	const swarm = "assigned-work"
+	old := testAgentTerminal("t1", 11)
+	old.Labels = map[string]string{
+		"chorus.swarm": swarm, "chorus.handle": "api", hcdriver.AssignedIdentityLabel: "true",
+	}
+	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{"t1": old}}
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
+	cluster := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+	server := cluster.replicas[0].httpServer
+	client := server.Client()
+	underlying := client.Transport
+	api := cluster.newAgent(0, swarm, "api")
+	peer := cluster.newAgent(0, swarm, "peer")
+	join := map[string]any{"channels": []string{"#work"}}
+	peer.call("join", join)
+	client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t1"}
+	api.call("join", join)
+	base, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	collect := func(address string) goa.Endpoint {
+		local := &http.Client{Transport: claimedTerminalTransport{RoundTripper: underlying, address: address}}
+		return genwatchclient.NewClient(base.Scheme, base.Host, local, goahttp.RequestEncoder, goahttp.ResponseDecoder, false).Collect()
+	}
+	oldRead := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	go func() {
+		_, err := collect("t1")(ctx, &genwatch.CollectPayload{Agent: "api", WaitSec: 4, Limit: 1, MentionsOnly: true})
+		oldRead <- err
+	}()
+	require.Eventually(t, func() bool {
+		view, _ := getView(t, server.URL, swarm, "", 0, http.StatusOK)
+		for _, agent := range view.Agents {
+			if agent.Handle == "api" {
+				return agent.Watching
+			}
+		}
+		return false
+	}, time.Second, 10*time.Millisecond)
+
+	replacement := testAgentTerminal("t2", 22)
+	replacement.Labels = maps.Clone(old.Labels)
+	inventory.mu.Lock()
+	inventory.records["t2"] = replacement
+	inventory.mu.Unlock()
+	client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t2"}
+	api.callExpectingError("join", join)
+	cluster.newAgent(0, swarm, "api-2").callExpectingError("join", join)
+	client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t1"}
+	api.send("#work", "The original can still work", 0)
+	assert.Equal(t, "none", api.call("read", map[string]any{}))
+
+	inventory.mu.Lock()
+	delete(inventory.records, "t1")
+	inventory.mu.Unlock()
+	client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t2"}
+	assert.Contains(t, api.call("join", join), "joined #work")
+	_, err = collect("t1")(ctx, &genwatch.CollectPayload{Agent: "api", WaitSec: 4, Limit: 1, MentionsOnly: true})
+	require.ErrorContains(t, err, "belongs to terminal t2")
+	newRead := make(chan error, 1)
+	newDelivery := make(chan string, 1)
+	go func() {
+		result, err := collect("t2")(ctx, &genwatch.CollectPayload{Agent: "api", WaitSec: 4, Limit: 1, MentionsOnly: true})
+		if err == nil {
+			if delivery, ok := result.(*genwatch.CollectResult).Outcome.AsDelivery(); ok {
+				newDelivery <- delivery.Text
+			}
+		}
+		newRead <- err
+	}()
+	select {
+	case err := <-oldRead:
+		require.ErrorContains(t, err, "the assigned watch terminal ended")
+	case <-time.After(time.Second):
+		t.Fatal("ended terminal's watch still held the slot")
+	}
+	client.Transport = underlying
+	peer.send("@api", "Reply for the replacement", 0)
+	select {
+	case err := <-newRead:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("replacement did not receive the reply")
+	}
+	select {
+	case message := <-newDelivery:
+		assert.Contains(t, message, "Reply for the replacement")
+	default:
+		t.Fatal("replacement read returned without the reply")
+	}
+}
+
+// TestAssignedTerminalTakesOverUnverifiedWait covers reconnection after
+// Chorus loses its watch state, and a send whose message was already saved.
+func TestAssignedTerminalTakesOverUnverifiedWait(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		sending       bool
+		committedRead bool
+	}{
+		{name: "read"},
+		{name: "send", sending: true},
+		{name: "read with a committed cursor", committedRead: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const swarm = "replacement-watch"
+			terminal := testAgentTerminal("t2", 22)
+			terminal.Labels = map[string]string{
+				"chorus.swarm": swarm, "chorus.handle": "api", hcdriver.AssignedIdentityLabel: "true",
+			}
+			inventory := &terminalInventory{}
+			bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
+			cluster := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+			replica := cluster.replicas[0]
+			cluster.newAgent(0, swarm, "api").call("join", map[string]any{"channels": []string{"#work"}})
+			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			defer cancel()
+			type readMarker struct{}
+			oldCtx := context.WithValue(ctx, readMarker{}, true)
+			type outcome struct {
+				text *genchorus.TextResult
+				err  error
+			}
+			previous := make(chan outcome, 1)
+			go func() {
+				var got outcome
+				if tc.sending {
+					got.text, got.err = replica.svc.Send(oldCtx, &genchorus.SendPayload{
+						Agent: "api", To: "#work", Text: "Already published", WaitSec: 3,
+					})
+				} else {
+					got.text, got.err = replica.svc.Read(oldCtx, &genchorus.ReadPayload{Agent: "api", WaitSec: 3})
+				}
+				previous <- got
+			}()
+			server := replica.httpServer
+			require.Eventually(t, func() bool {
+				view, _ := getView(t, server.URL, swarm, "", 0, http.StatusOK)
+				return view.Agents[0].Watching &&
+					(!tc.sending || len(view.Channels[0].Messages) == 1)
+			}, time.Second, 10*time.Millisecond, "the old request holds the slot before the terminal is assigned")
+			var oldWait context.Context
+			cursorSaved := make(chan struct{})
+			finishRead := make(chan struct{})
+			finish := sync.OnceFunc(func() { close(finishRead) })
+			defer finish()
+			if tc.committedRead {
+				match := func(ctx context.Context) bool { return ctx.Value(readMarker{}) == true }
+				selected := make(chan context.Context, 1)
+				cluster.rdb.AddHook(&redisFault{
+					arg: "pulse:stream:chorus:" + swarm + ":dm:api:lifecycle", match: match,
+					after: func(ctx context.Context) { selected <- ctx },
+				})
+				cluster.rdb.AddHook(&redisFault{
+					arg: "cur:api:@api", match: match,
+					after: func(context.Context) {
+						close(cursorSaved)
+						select {
+						case <-finishRead:
+						case <-ctx.Done():
+						}
+					},
+				})
+				postLocalMessage(t, server.URL, swarm, "you", "human", "@api", "Selected before takeover", "")
+				select {
+				case oldWait = <-selected:
+				case <-ctx.Done():
+					t.Fatal("the waiting read did not select the message")
+				}
+				select {
+				case <-cursorSaved:
+				case <-ctx.Done():
+					t.Fatal("the selected message's cursor was not saved")
+				}
+			}
+			inventory.mu.Lock()
+			inventory.records = map[string]hcdriver.Terminal{"t2": terminal}
+			inventory.mu.Unlock()
+			base, err := url.Parse(server.URL)
+			require.NoError(t, err)
+			client := server.Client()
+			client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: "t2"}
+			collect := genwatchclient.NewClient(
+				base.Scheme, base.Host, client, goahttp.RequestEncoder, goahttp.ResponseDecoder, false,
+			).Collect()
+			first := make(chan error, 1)
+			delivered := make(chan string, 1)
+			go func() {
+				result, err := collect(ctx, &genwatch.CollectPayload{Agent: "api", WaitSec: 3, Limit: 1, MentionsOnly: true})
+				if err == nil {
+					if delivery, ok := result.(*genwatch.CollectResult).Outcome.AsDelivery(); ok {
+						delivered <- delivery.Text
+					}
+				}
+				first <- err
+			}()
+			if tc.committedRead {
+				select {
+				case <-oldWait.Done():
+					finish()
+				case <-ctx.Done():
+					t.Fatal("the replacement did not end the old wait")
+				}
+			}
+			select {
+			case got := <-previous:
+				if tc.sending || tc.committedRead {
+					require.NoError(t, got.err)
+					require.NotNil(t, got.text)
+					require.Len(t, got.text.Content, 1)
+					text, ok := got.text.Content[0].Content.AsText()
+					require.True(t, ok)
+					if tc.sending {
+						assert.Contains(t, text.Text, "sent #work#1")
+					} else {
+						assert.Contains(t, text.Text, "Selected before takeover")
+					}
+				} else {
+					require.ErrorContains(t, got.err, "another watch took over")
+				}
+			case <-time.After(time.Second):
+				t.Fatal("the unverified request kept the slot")
+			}
+			postLocalMessage(t, server.URL, swarm, "you", "human", "@api", "Only the replacement should read this", "")
+			select {
+			case err := <-first:
+				require.NoError(t, err)
+			case <-ctx.Done():
+				t.Fatal("the replacement did not receive its reply")
+			}
+			select {
+			case text := <-delivered:
+				assert.Contains(t, text, "Only the replacement should read this")
+				assert.NotContains(t, text, "Selected before takeover")
+			default:
+				t.Fatal("the replacement returned with no delivery")
+			}
+		})
+	}
+}
+
+// TestInheritedTerminalIDKeepsWorking covers programs launched outside Herdr
+// from a parent whose environment still contains a removed terminal address.
+func TestInheritedTerminalIDKeepsWorking(t *testing.T) {
+	for _, core := range []struct {
+		name        string
+		unavailable bool
+	}{
+		{name: "core running"},
+		{name: "core stopped", unavailable: true},
+	} {
+		t.Run(core.name, func(t *testing.T) {
+			const swarm = "inherited-terminal"
+			inventory := &terminalInventory{unavailable: core.unavailable}
+			bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
+			cluster := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+			server := cluster.replicas[0].httpServer
+			peer := cluster.newAgent(0, swarm, "peer")
+			api := cluster.newAgent(0, swarm, "api")
+			join := map[string]any{"channels": []string{"#work"}}
+			peer.call("join", join)
+
+			client := server.Client()
+			underlying := client.Transport
+			client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t1"}
+			require.Contains(t, api.call("join", join), "joined #work")
+			require.Contains(t, api.call("send", map[string]any{
+				"to": "#work", "text": "The editor is ready",
+			}), "sent #work")
+			require.Equal(t, "none", api.call("read", map[string]any{}))
+			base, err := url.Parse(server.URL)
+			require.NoError(t, err)
+			collect := genwatchclient.NewClient(
+				base.Scheme, base.Host, client, goahttp.RequestEncoder, goahttp.ResponseDecoder, false,
+			).Collect()
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			read := make(chan error, 1)
+			deliveries := make(chan string, 1)
+			go func() {
+				raw, err := collect(ctx, &genwatch.CollectPayload{Agent: "api", WaitSec: 2, Limit: 1, MentionsOnly: true})
+				if err == nil {
+					if delivery, ok := raw.(*genwatch.CollectResult).Outcome.AsDelivery(); ok {
+						deliveries <- delivery.Text
+					}
+				}
+				read <- err
+			}()
+			require.Eventually(t, func() bool {
+				view, _ := getView(t, server.URL, swarm, "", 0, http.StatusOK)
+				for _, agent := range view.Agents {
+					if agent.Handle == "api" {
+						return agent.Watching
+					}
+				}
+				return false
+			}, time.Second, 10*time.Millisecond, "the inherited address can start a blocking watch")
+			// The peer publishes on a second HTTP client without an inherited
+			// claim. The running watch's transport stays immutable.
+			postLocalMessage(t, server.URL, swarm, "you", "human", "@api", "Reply for the editor", "")
+			select {
+			case err := <-read:
+				require.NoError(t, err)
+			case <-ctx.Done():
+				t.Fatal("the editor did not receive a direct reply")
+			}
+			select {
+			case text := <-deliveries:
+				assert.Contains(t, text, "Reply for the editor")
+			default:
+				t.Fatal("the editor received no delivery")
+			}
+		})
+	}
+}
+
+// TestWatchChecksItsTerminalWhenHerdrReturns covers a watch that started
+// during an outage, before Chorus could recognize the terminal's assignment.
+func TestWatchChecksItsTerminalWhenHerdrReturns(t *testing.T) {
+	const swarm = "recover-terminal"
+	terminal := testAgentTerminal("t1", 11)
+	terminal.Labels = map[string]string{
+		"chorus.swarm": swarm, "chorus.handle": "owner", hcdriver.AssignedIdentityLabel: "true",
+	}
+	inventory := &terminalInventory{
+		unavailable: true, records: map[string]hcdriver.Terminal{"t1": terminal},
+	}
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
+	cluster := newTestCluster(t, 1, []chorus.Option{
+		chorus.WithTerminalBindings(bindings), chorus.WithOnlineWindow(2 * time.Second),
+	})
+	server := cluster.replicas[0].httpServer
+	cluster.newAgent(0, swarm, "api").call("join", map[string]any{"channels": []string{"#work"}})
+	client := server.Client()
+	client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: "t1"}
+	base, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	collect := genwatchclient.NewClient(
+		base.Scheme, base.Host, client, goahttp.RequestEncoder, goahttp.ResponseDecoder, false,
+	).Collect()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	read := make(chan error, 1)
+	go func() {
+		_, err := collect(ctx, &genwatch.CollectPayload{Agent: "api", WaitSec: 3, Limit: 1, MentionsOnly: true})
+		read <- err
+	}()
+	require.Eventually(t, func() bool {
+		view, _ := getView(t, server.URL, swarm, "", 0, http.StatusOK)
+		return len(view.Agents) == 1 && view.Agents[0].Watching
+	}, time.Second, 10*time.Millisecond, "an unavailable terminal can start a watch")
+	inventory.mu.Lock()
+	inventory.unavailable = false
+	inventory.mu.Unlock()
+	select {
+	case err := <-read:
+		require.ErrorContains(t, err, "the main agent must use @owner")
+	case <-ctx.Done():
+		t.Fatal("the wrong handle kept its watch after Herdr returned")
+	}
+}
 
 // TestTerminalClaimsFollowMCPMembership verifies the daemon owns the terminal
 // from join through the final leave and refuses the same handle in another pane.
@@ -294,6 +668,9 @@ func testAgentTerminal(address string, pid int) hcdriver.Terminal {
 func (f *terminalInventory) Terminal(_ context.Context, address string) (hcdriver.Terminal, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.unavailable {
+		return hcdriver.Terminal{}, false, errors.New("Herdr core stopped")
+	}
 	terminal, found := f.records[address]
 	return terminal, found, nil
 }

@@ -639,8 +639,8 @@ func TestSetupRegistersClaudeCode(t *testing.T) {
 	}
 }
 
-// TestSetupAddsTerminalHeadersToExistingCLIEntries verifies that Claude Code
-// and Codex can send terminal claims after setup, and a second setup leaves
+// TestSetupAddsTerminalHeadersToExistingCLIEntries verifies that Claude Code,
+// Codex, and Cursor can send terminal claims after setup, and a second setup leaves
 // the config bytes identical.
 func TestSetupAddsTerminalHeadersToExistingCLIEntries(t *testing.T) {
 	const endpoint = "http://localhost:9440/mcp"
@@ -650,9 +650,11 @@ func TestSetupAddsTerminalHeadersToExistingCLIEntries(t *testing.T) {
 
 	claudeConfig := filepath.Join(root, ".claude.json")
 	codexConfig := filepath.Join(root, ".codex", "config.toml")
+	cursorConfig := filepath.Join(root, ".cursor", "mcp.json")
 	for path, content := range map[string]string{
 		claudeConfig: `{"mcpServers":{"chorus":{"type":"http","url":"` + endpoint + `"}}}`,
 		codexConfig:  "[mcp_servers.chorus]\nurl = \"" + endpoint + "\"\nstartup_timeout_sec = 15\n",
+		cursorConfig: `{"mcpServers":{"chorus":{"type":"http","url":"` + endpoint + `"}}}`,
 	} {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
@@ -662,6 +664,7 @@ func TestSetupAddsTerminalHeadersToExistingCLIEntries(t *testing.T) {
 	require.NoError(t, err)
 	claudeRaw := mustReadFile(t, claudeConfig)
 	codexRaw := mustReadFile(t, codexConfig)
+	cursorRaw := mustReadFile(t, cursorConfig)
 	assert.JSONEq(t, `{"mcpServers":{"chorus":{"type":"http","url":"`+endpoint+`","headers":{"Chorus-Terminal":"${HC_TERMINAL_ID:-}"}}}}`, string(claudeRaw))
 	var config map[string]any
 	require.NoError(t, toml.Unmarshal([]byte(codexRaw), &config))
@@ -669,11 +672,13 @@ func TestSetupAddsTerminalHeadersToExistingCLIEntries(t *testing.T) {
 	entry := servers["chorus"].(map[string]any)
 	assert.Equal(t, map[string]any{"Chorus-Terminal": "HC_TERMINAL_ID"}, entry["env_http_headers"])
 	assert.EqualValues(t, 15, entry["startup_timeout_sec"])
+	assert.JSONEq(t, `{"mcpServers":{"chorus":{"type":"http","url":"`+endpoint+`","headers":{"Chorus-Terminal":"${env:HC_TERMINAL_ID}"}}}}`, string(cursorRaw))
 
 	_, err = setupMCPConfigs("", root, endpoint, true)
 	require.NoError(t, err)
 	assert.Equal(t, claudeRaw, mustReadFile(t, claudeConfig))
 	assert.Equal(t, codexRaw, mustReadFile(t, codexConfig))
+	assert.Equal(t, cursorRaw, mustReadFile(t, cursorConfig))
 }
 
 // TestSetupOmitsTerminalHeaderOnRemoteEndpoints checks fresh remote entries
@@ -695,11 +700,12 @@ func TestSetupOmitsTerminalHeaderOnRemoteEndpoints(t *testing.T) {
 			root := t.TempDir()
 			t.Setenv("CLAUDE_CONFIG_DIR", "")
 			t.Setenv("COPILOT_HOME", "")
-			for _, dir := range []string{".claude", ".codex"} {
+			for _, dir := range []string{".claude", ".codex", ".cursor"} {
 				require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o755))
 			}
 			codexPath := filepath.Join(root, ".codex", "config.toml")
 			claudePath := filepath.Join(root, ".claude.json")
+			cursorPath := filepath.Join(root, ".cursor", "mcp.json")
 			if tc.move {
 				_, err := setupMCPConfigs("", root, local, true)
 				require.NoError(t, err)
@@ -713,6 +719,7 @@ func TestSetupOmitsTerminalHeaderOnRemoteEndpoints(t *testing.T) {
 			_, err := setupMCPConfigs("", root, remote, true)
 			require.NoError(t, err)
 			assert.JSONEq(t, `{"mcpServers":{"chorus":{"type":"http","url":"`+remote+`"}}}`, string(mustReadFile(t, claudePath)))
+			assert.JSONEq(t, `{"mcpServers":{"chorus":{"type":"http","url":"`+remote+`"}}}`, string(mustReadFile(t, cursorPath)))
 			want := "[mcp_servers.chorus]\nurl = \"" + remote + "\"\n"
 			if tc.custom {
 				want += "\n[mcp_servers.chorus.env_http_headers]\nChorus-Terminal = \"HC_TERMINAL_ID\"\nCustom = \"CUSTOM_HEADER\"\n"

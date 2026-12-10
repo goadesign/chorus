@@ -31,7 +31,7 @@ func (w *watchService) Collect(
 		err = watchCallerError(err)
 	}()
 
-	sw, err := w.svc.resolveTerminalAgent(ctx, p.Agent)
+	sw, owner, err := w.svc.resolveTerminalAgent(ctx, p.Agent, p.WaitSec > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +40,7 @@ func (w *watchService) Collect(
 	if p.From != nil {
 		from = *p.From
 	}
-	batch, err := sw.readOrWait(ctx, p.Agent, from, p.WaitSec, p.Limit, p.MentionsOnly, sw.collectUnread)
+	batch, err := sw.readOrWait(ctx, p.Agent, from, p.WaitSec, p.Limit, p.MentionsOnly, sw.collectUnread, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +76,7 @@ func (w *watchService) Confirm(ctx context.Context, p *genwatch.ConfirmPayload) 
 		err = watchCallerError(err)
 	}()
 
-	sw, err := w.svc.resolveMCPAgentSwarm(ctx, p.Agent)
+	sw, _, err := w.svc.resolveTerminalAgent(ctx, p.Agent, false)
 	if err != nil {
 		return err
 	}

@@ -163,6 +163,10 @@ func setupMCPConfigs(cwd, homeDir, mcpURL string, global bool) ([]string, error)
 		skillTargets = append(skillTargets, filepath.Join(cwd, ".agents", "skills", "chorus", "SKILL.md"))
 	} else {
 		skillTargets = append(skillTargets, filepath.Join(homeDir, ".agents", "skills", "chorus", "SKILL.md"))
+		cursorEntry := httpEntry()
+		if localMCPDestination(mcpURL) {
+			cursorEntry["headers"] = map[string]string{chorus.TerminalHeader: "${env:" + terminalIDEnv + "}"}
+		}
 		candidates := []struct {
 			parentDir  string
 			config     string
@@ -174,7 +178,7 @@ func setupMCPConfigs(cwd, homeDir, mcpURL string, global bool) ([]string, error)
 				parentDir:  filepath.Join(homeDir, ".cursor"),
 				config:     filepath.Join(homeDir, ".cursor", "mcp.json"),
 				serversKey: "mcpServers",
-				entry:      httpEntry(),
+				entry:      cursorEntry,
 				skill:      filepath.Join(homeDir, ".cursor", "skills", "chorus", "SKILL.md"),
 			},
 			{

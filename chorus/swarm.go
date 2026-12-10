@@ -51,7 +51,15 @@ type (
 		// watchMu guards watching.
 		watchMu sync.Mutex
 		// watching tracks agent handles with an active blocking watch on this swarm handle.
-		watching map[string]struct{}
+		watching map[string]*activeWatch
+	}
+
+	// activeWatch holds one read until it exits. An assigned terminal identifies
+	// the exact program whose end permits a replacement to read.
+	activeWatch struct {
+		program  *watchProgram
+		cancel   context.CancelCauseFunc
+		finished chan struct{}
 	}
 
 	// unreadBatch holds the text of one read and the positions it reached.
@@ -191,7 +199,7 @@ func openSwarm(
 		onlineWindow: onlineWindow,
 		clock:        clock,
 		onLeft:       onLeft,
-		watching:     make(map[string]struct{}),
+		watching:     make(map[string]*activeWatch),
 	}, nil
 }
 
@@ -359,26 +367,64 @@ func (s *swarmHandle) requireChannelMember(agent, channel string) error {
 	)
 }
 
-// acquireWatch reserves the single active blocking-watch slot for agent on s,
-// returning a caller precondition error (errInvalidCallerState) when another
-// blocking watch for agent is already in flight.
-func (s *swarmHandle) acquireWatch(agent string) error {
-	s.watchMu.Lock()
-	defer s.watchMu.Unlock()
-	if _, active := s.watching[agent]; active {
-		return fmt.Errorf(
+// errWatchProgramEnded ends a wait when the assigned terminal stops.
+var errWatchProgramEnded = fmt.Errorf("%w: the assigned watch terminal ended", errInvalidCallerState)
+
+// errWatchReplaced ends an unverified read when the assigned terminal takes over.
+var errWatchReplaced = fmt.Errorf("%w: another watch took over for this agent", errInvalidCallerState)
+
+// acquireWatch begins a blocking read. An assigned replacement can take over
+// after Herdr verifies its ownership and the earlier read has no live owner.
+func (s *swarmHandle) acquireWatch(
+	ctx context.Context, agent string, program *watchProgram,
+) (context.Context, func(), error) {
+	for {
+		s.watchMu.Lock()
+		previous := s.watching[agent]
+		if previous == nil {
+			watchCtx, cancel := context.WithCancelCause(ctx)
+			current := &activeWatch{program: program, cancel: cancel, finished: make(chan struct{})}
+			s.watching[agent] = current
+			s.watchMu.Unlock()
+			return watchCtx, func() { s.releaseWatch(agent, current) }, nil
+		}
+		s.watchMu.Unlock()
+		if program != nil && program.bound.Load() != nil {
+			retire := true
+			cause := errWatchReplaced
+			if previous.program != nil {
+				if owner := previous.program.bound.Load(); owner != nil {
+					cause = errWatchProgramEnded
+					var err error
+					retire, err = owner.Ended(ctx)
+					if err != nil {
+						return nil, nil, err
+					}
+				}
+			}
+			if retire {
+				previous.cancel(cause)
+				select {
+				case <-previous.finished:
+					continue
+				case <-ctx.Done():
+					return nil, nil, ctx.Err()
+				}
+			}
+		}
+		return nil, nil, fmt.Errorf(
 			"%w: agent %q already has an active watch in swarm %q",
 			errInvalidCallerState, agent, s.name,
 		)
 	}
-	s.watching[agent] = struct{}{}
-	return nil
 }
 
 // releaseWatch frees the active blocking-watch slot for agent on s.
-func (s *swarmHandle) releaseWatch(agent string) {
+func (s *swarmHandle) releaseWatch(agent string, current *activeWatch) {
 	s.watchMu.Lock()
+	current.cancel(nil)
 	delete(s.watching, agent)
+	close(current.finished)
 	s.watchMu.Unlock()
 }
 
@@ -1395,17 +1441,23 @@ func (s *swarmHandle) publish(
 	replyTo int,
 	pin bool,
 	waitSec int,
+	owner *watchProgram,
 ) (string, error) {
 	if strings.HasPrefix(target, "#") {
 		if err := s.requireChannelMember(sender, target); err != nil {
 			return "", err
 		}
 	}
+	waitCtx := ctx
+	drain := s.drainUnread(ctx)
 	if waitSec > 0 {
-		if err := s.acquireWatch(sender); err != nil {
+		claimed, release, err := s.acquireWatch(ctx, sender, owner)
+		if err != nil {
 			return "", err
 		}
-		defer s.releaseWatch(sender)
+		defer release()
+		// Losing the optional reply wait must never cancel the publication.
+		waitCtx = claimed
 	}
 	if err := s.touchAgent(ctx, sender, s.clock(), false); err != nil {
 		return "", err
@@ -1414,7 +1466,7 @@ func (s *swarmHandle) publish(
 	// Drain any pre-existing unread messages across sender's current
 	// subscriptions before acquiring the target semaphore so sender's cursor on
 	// an already-subscribed target is caught up to head prior to publication.
-	first, err := s.drainUnread(ctx, sender, "", defaultReadLimit, false)
+	first, err := drain(ctx, sender, "", defaultReadLimit, false)
 	if err != nil {
 		return "", err
 	}
@@ -1426,15 +1478,15 @@ func (s *swarmHandle) publish(
 	}
 
 	if remaining := defaultReadLimit - len(unread); remaining > 0 {
-		moreUnread, err := s.drainUnread(ctx, sender, "", remaining, false)
+		moreUnread, err := drain(ctx, sender, "", remaining, false)
 		if err != nil {
 			return "", err
 		}
 		unread = append(unread, moreUnread.lines...)
 	}
 	if len(unread) == 0 && waitSec > 0 {
-		waited, err := s.waitForUnread(ctx, sender, "", waitSec, defaultReadLimit, true, s.drainUnread)
-		if err != nil {
+		waited, err := s.waitForUnread(waitCtx, sender, "", waitSec, defaultReadLimit, true, drain, owner)
+		if err != nil && !errors.Is(err, errWatchReplaced) && !errors.Is(err, errWatchProgramEnded) {
 			return "", err
 		}
 		unread = waited.lines
@@ -1805,8 +1857,9 @@ func (s *swarmHandle) readUnread(
 	waitSec int,
 	limit int,
 	mentionsOnly bool,
+	owner *watchProgram,
 ) (string, error) {
-	batch, err := s.readOrWait(ctx, agent, from, waitSec, limit, mentionsOnly, s.drainUnread)
+	batch, err := s.readOrWait(ctx, agent, from, waitSec, limit, mentionsOnly, s.drainUnread(ctx), owner)
 	if err != nil {
 		return "", err
 	}
@@ -1821,17 +1874,25 @@ func (s *swarmHandle) readOrWait(
 	waitSec, limit int,
 	mentionsOnly bool,
 	get getUnread,
-) (unreadBatch, error) {
+	owner *watchProgram,
+) (batch unreadBatch, err error) {
 	if from != "" {
 		if err := s.requireChannelMember(agent, from); err != nil {
 			return unreadBatch{}, err
 		}
 	}
 	if waitSec > 0 {
-		if err := s.acquireWatch(agent); err != nil {
-			return unreadBatch{}, err
+		watchCtx, release, watchErr := s.acquireWatch(ctx, agent, owner)
+		if watchErr != nil {
+			return unreadBatch{}, watchErr
 		}
-		defer s.releaseWatch(agent)
+		defer release()
+		ctx = watchCtx
+		defer func() {
+			if cause := context.Cause(watchCtx); len(batch.lines) == 0 && errors.Is(cause, errInvalidCallerState) {
+				batch, err = unreadBatch{}, cause
+			}
+		}()
 	}
 	if err := s.touchAgent(ctx, agent, s.clock(), false); err != nil {
 		return unreadBatch{}, err
@@ -1840,11 +1901,11 @@ func (s *swarmHandle) readOrWait(
 		limit = defaultReadLimit
 	}
 
-	batch, err := get(ctx, agent, from, limit, mentionsOnly)
+	batch, err = get(ctx, agent, from, limit, mentionsOnly)
 	if err != nil || len(batch.lines) > 0 || waitSec <= 0 {
 		return batch, err
 	}
-	return s.waitForUnread(ctx, agent, from, waitSec, limit, mentionsOnly, get)
+	return s.waitForUnread(ctx, agent, from, waitSec, limit, mentionsOnly, get, owner)
 }
 
 // waitForUnread subscribes to the swarm's replicated map notification channel
@@ -1858,16 +1919,46 @@ func (s *swarmHandle) waitForUnread(
 	limit int,
 	mentionsOnly bool,
 	get getUnread,
-) (unreadBatch, error) {
+	program *watchProgram,
+) (batch unreadBatch, err error) {
+	defer func() {
+		if cause := context.Cause(ctx); len(batch.lines) == 0 && errors.Is(cause, errInvalidCallerState) {
+			batch, err = unreadBatch{}, cause
+		}
+	}()
 	notifyCh := s.state.Subscribe()
 	if notifyCh == nil {
 		return unreadBatch{}, nil
 	}
 	defer s.state.Unsubscribe(notifyCh)
+	var observed *hcdriver.AssignedTerminal
+	var terminalChanged <-chan struct{}
+	var stopObserving func()
+	defer func() {
+		if stopObserving != nil {
+			stopObserving()
+		}
+	}()
+	observe := func(owner *hcdriver.AssignedTerminal) error {
+		observed = owner
+		terminalChanged, stopObserving = owner.Changes()
+		// The program could have ended between the claim and subscribing.
+		if ended, err := owner.Ended(ctx); err == nil && ended {
+			return errWatchProgramEnded
+		}
+		return nil
+	}
+	if program != nil {
+		if owner := program.bound.Load(); owner != nil {
+			if err := observe(owner); err != nil {
+				return unreadBatch{}, err
+			}
+		}
+	}
 
 	// Re-check immediately after subscribing so a publication that committed
 	// between the first check and Subscribe cannot be missed.
-	batch, err := get(ctx, agent, from, limit, mentionsOnly)
+	batch, err = get(ctx, agent, from, limit, mentionsOnly)
 	if err != nil || len(batch.lines) > 0 {
 		return batch, err
 	}
@@ -1883,6 +1974,11 @@ func (s *swarmHandle) waitForUnread(
 		select {
 		case <-ctx.Done():
 			return unreadBatch{}, ctx.Err()
+		case <-terminalChanged:
+			ended, err := observed.Ended(ctx)
+			if err == nil && ended {
+				return unreadBatch{}, errWatchProgramEnded
+			}
 		case <-timer.C:
 			return unreadBatch{}, nil
 		case <-heartbeat.C:
@@ -1891,6 +1987,21 @@ func (s *swarmHandle) waitForUnread(
 			}
 			if err := s.touchAgent(ctx, agent, s.clock(), false); err != nil {
 				return unreadBatch{}, err
+			}
+			if program != nil && program.retry != nil {
+				owner, unavailable, err := program.retry(ctx)
+				if err != nil {
+					return unreadBatch{}, err
+				}
+				if !unavailable {
+					program.retry = nil
+					if owner != nil {
+						program.bound.Store(owner)
+						if err := observe(owner); err != nil {
+							return unreadBatch{}, err
+						}
+					}
+				}
 			}
 		case _, ok := <-notifyCh:
 			if !ok || !s.isLiveAgent(agent) {
@@ -1904,32 +2015,30 @@ func (s *swarmHandle) waitForUnread(
 	}
 }
 
-// drainUnread implements the MCP read and send contract, which consumes the
-// selected positions before returning the text.
-func (s *swarmHandle) drainUnread(
-	ctx context.Context,
-	agent, from string,
-	limit int,
-	mentionsOnly bool,
-) (unreadBatch, error) {
-	batch, err := s.collectUnread(ctx, agent, from, limit, mentionsOnly)
-	if err != nil {
-		return unreadBatch{}, err
-	}
-	for i, position := range batch.cursors {
-		key := cursorMapKey(agent, position.target)
-		value := strconv.Itoa(position.through)
-		if i == len(batch.cursors)-1 {
-			if _, err := s.state.SetAndWait(ctx, key, value); err != nil {
-				return unreadBatch{}, fmt.Errorf("commit cursor %s: %w", key, err)
+// drainUnread creates the collector for an MCP read or send. A takeover can
+// cancel selection. Once selected, the request commits the cursors and returns
+// those messages before the replacement gets the slot.
+func (s *swarmHandle) drainUnread(requestCtx context.Context) getUnread {
+	return func(ctx context.Context, agent, from string, limit int, mentionsOnly bool) (unreadBatch, error) {
+		batch, err := s.collectUnread(ctx, agent, from, limit, mentionsOnly)
+		if err != nil {
+			return unreadBatch{}, err
+		}
+		for i, position := range batch.cursors {
+			key := cursorMapKey(agent, position.target)
+			value := strconv.Itoa(position.through)
+			if i == len(batch.cursors)-1 {
+				if _, err := s.state.SetAndWait(requestCtx, key, value); err != nil {
+					return unreadBatch{}, fmt.Errorf("commit cursor %s: %w", key, err)
+				}
+				continue
 			}
-			continue
+			if _, err := s.state.Set(requestCtx, key, value); err != nil {
+				return unreadBatch{}, fmt.Errorf("update cursor %s: %w", key, err)
+			}
 		}
-		if _, err := s.state.Set(ctx, key, value); err != nil {
-			return unreadBatch{}, fmt.Errorf("update cursor %s: %w", key, err)
-		}
+		return batch, nil
 	}
-	return batch, nil
 }
 
 // collectUnread compares agent's watermarks against head sequence numbers in the

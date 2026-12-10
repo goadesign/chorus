@@ -82,7 +82,10 @@ func confirmWatch(ctx context.Context, baseURL *url.URL, payload *genwatch.Confi
 	client := genwatchclient.NewClient(
 		baseURL.Scheme,
 		baseURL.Host,
-		&http.Client{Timeout: watchRequestGrace},
+		&http.Client{
+			Timeout:   watchRequestGrace,
+			Transport: terminalClaimTransport{http.DefaultTransport},
+		},
 		goahttp.RequestEncoder,
 		goahttp.ResponseDecoder,
 		false,
