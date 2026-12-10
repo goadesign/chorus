@@ -93,12 +93,17 @@ func TestAssignedTerminalCanReplaceItsWatch(t *testing.T) {
 	client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t2"}
 	api.callExpectingError("join", join)
 	cluster.newAgent(0, swarm, "api-2").callExpectingError("join", join)
+	client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t1"}
+	api.send("#work", "The original can still work", 0)
+	assert.Equal(t, "none", api.call("read", map[string]any{}))
 
 	inventory.mu.Lock()
-	old.State, old.PID = "finished", nil
-	inventory.records["t1"] = old
+	delete(inventory.records, "t1")
 	inventory.mu.Unlock()
+	client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t2"}
 	assert.Contains(t, api.call("join", join), "joined #work")
+	_, err = collect("t1")(ctx, &genwatch.CollectPayload{Agent: "api", WaitSec: 4, Limit: 1, MentionsOnly: true})
+	require.ErrorContains(t, err, "the claimed terminal has ended")
 	newRead := make(chan error, 1)
 	newDelivery := make(chan string, 1)
 	go func() {
@@ -112,7 +117,7 @@ func TestAssignedTerminalCanReplaceItsWatch(t *testing.T) {
 	}()
 	select {
 	case err := <-oldRead:
-		require.NoError(t, err)
+		require.ErrorContains(t, err, "the assigned watch terminal ended")
 	case <-time.After(time.Second):
 		t.Fatal("ended terminal's watch still held the slot")
 	}

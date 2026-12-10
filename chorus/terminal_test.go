@@ -106,8 +106,10 @@ func TestTerminalFailuresAreTraced(t *testing.T) {
 		terminalBindings: hcdriver.NewBindings(failedTerminalClient{err: outage}, "zsh", func(int) bool { return true }, func(int) string { return "" }),
 	}
 	ctx := context.WithValue(t.Context(), terminalContextKey{}, "t1")
-	_, err := svc.bindTerminal(ctx, "work", "api")
+	_, err := svc.bindTerminal(ctx, "work", "api", false)
 	require.NoError(t, err)
+	_, err = svc.bindTerminal(ctx, "work", "api", true)
+	require.ErrorContains(t, err, "could not verify the terminal for a blocking watch")
 	require.NoError(t, svc.checkTerminalLeave(ctx, "work", "api"))
 	svc.releaseTerminal(ctx, "work", "api")
 	for _, name := range []string{"chorus.hc.bind", "chorus.hc.check_leave", "chorus.hc.release_binding"} {

@@ -67,6 +67,9 @@ const (
 	// borrowedSwarmSuffix follows the process ID when Chorus uses a swarm
 	// label supplied by the launcher and must keep it after the agent leaves.
 	borrowedSwarmSuffix = ":existing-swarm"
+	// assignedIdentitySuffix marks a bound PID whose swarm and handle are
+	// both owned by a launcher.
+	assignedIdentitySuffix = ":assigned"
 	// labelChangeTimeout bounds the whole decision while a Chorus caller waits.
 	// A local get, list, and label exchange measured under 85 ms in total. One
 	// second allows for scheduling delays and leaves time for the watch request.
@@ -78,6 +81,8 @@ var (
 	ErrHandleBound = errors.New("handle in use")
 	// ErrAssignedIdentity tells a launcher-managed program to retry its assigned identity.
 	ErrAssignedIdentity = errors.New("assigned terminal identity")
+	// ErrTerminalGone means Herdr confirmed the claimed terminal no longer exists.
+	ErrTerminalGone = errors.New("the claimed terminal has ended")
 )
 
 // NewBindings creates the label owner for one running Chorus daemon. The
@@ -119,11 +124,14 @@ func (b *Bindings) Claim(ctx context.Context, address, swarm, handle string) (*A
 	}
 	defer release()
 	term, found, err := b.hc.Terminal(ctx, address)
-	if err != nil || !found {
+	if err != nil {
 		return nil, err
 	}
+	if !found {
+		return nil, ErrTerminalGone
+	}
 	if term.Labels[AssignedIdentityLabel] == "true" {
-		if err := b.checkAssignedClaim(ctx, term, swarm, handle); err != nil {
+		if err := b.claimAssignedTerminal(ctx, term, swarm, handle); err != nil {
 			return nil, err
 		}
 		return &AssignedTerminal{
@@ -149,6 +157,9 @@ func (b *Bindings) bindUnassigned(ctx context.Context, term Terminal, address, s
 		return nil
 	}
 	bound := term.Labels[boundLabel]
+	if strings.HasSuffix(bound, assignedIdentitySuffix) {
+		bound = ""
+	}
 	ownerAlive := bound != "" && b.running(term)
 	if !ownerAlive && !b.canBind(term) {
 		return nil
@@ -212,28 +223,52 @@ func (t *AssignedTerminal) Changes() (<-chan struct{}, func()) {
 	return t.bindings.WatchObservation(t.swarm)
 }
 
-// checkAssignedClaim keeps the assigned name across a restart and refuses a
-// second live terminal even when that terminal has matching launcher labels.
+// checkAssignedClaim verifies the launcher identity and preserves the first
+// running terminal that claimed it.
 func (b *Bindings) checkAssignedClaim(ctx context.Context, term Terminal, swarm, handle string) error {
 	assignedSwarm, assignedHandle := term.Labels[swarmLabel], term.Labels[handleLabel]
 	if assignedSwarm == "" || assignedHandle == "" {
 		return fmt.Errorf("%w: the terminal launcher must supply both a swarm and a handle", ErrAssignedIdentity)
 	}
 	if !labelsMatch(term, swarm, handle) {
-		return fmt.Errorf("%w: retry with @%s in swarm %q", ErrAssignedIdentity, assignedHandle, assignedSwarm)
+		return fmt.Errorf("%w: the main agent must use @%s in swarm %q; subagents should report through it",
+			ErrAssignedIdentity, assignedHandle, assignedSwarm)
 	}
-	if !b.running(term) {
+	if term.PID == nil || !roleRunning(term, b.shell) || !b.processAlive(*term.PID) {
 		return fmt.Errorf("%w: wait for the terminal to start, then retry @%s in swarm %q", ErrAssignedIdentity, assignedHandle, assignedSwarm)
 	}
-	_, peer, err := b.liveBinding(ctx, term.Address, swarm, handle)
+	assigned := strings.HasSuffix(term.Labels[boundLabel], assignedIdentitySuffix)
+	if assigned && boundPID(term) == *term.PID && b.running(term) {
+		return nil
+	}
+	terminals, err := b.hc.Terminals(ctx, false)
 	if err != nil {
 		return err
 	}
-	if peer != "" {
-		return fmt.Errorf("%w: @%s in swarm %q already has a running terminal; retry @%s after it ends",
-			ErrAssignedIdentity, assignedHandle, assignedSwarm, assignedHandle)
+	for _, peer := range terminals {
+		if peer.Address != term.Address && labelsMatch(peer, swarm, handle) &&
+			peer.Labels[boundLabel] != "" && b.running(peer) {
+			return fmt.Errorf("%w: @%s in swarm %q already has a running terminal; retry @%s after it ends",
+				ErrAssignedIdentity, assignedHandle, assignedSwarm, assignedHandle)
+		}
 	}
 	return nil
+}
+
+// claimAssignedTerminal gives the first live claimant the same process proof
+// used for ordinary terminal bindings while leaving the launcher labels intact.
+func (b *Bindings) claimAssignedTerminal(ctx context.Context, term Terminal, swarm, handle string) error {
+	if err := b.checkAssignedClaim(ctx, term, swarm, handle); err != nil {
+		return err
+	}
+	pid := *term.PID
+	bound := strconv.Itoa(pid) + assignedIdentitySuffix
+	if term.Labels[boundLabel] == bound && b.running(term) {
+		return nil
+	}
+	return b.hc.SetLabels(ctx, term.Address, map[string]string{
+		boundLabel: bound, processIdentityLabel: b.processLabel(pid),
+	})
 }
 
 // CheckLeave allows a live terminal to leave for its own participant, even
@@ -251,7 +286,10 @@ func (b *Bindings) CheckLeave(ctx context.Context, address, swarm, handle string
 	if err != nil {
 		return err
 	}
-	if found && term.Labels[AssignedIdentityLabel] == "true" {
+	if !found {
+		return ErrTerminalGone
+	}
+	if term.Labels[AssignedIdentityLabel] == "true" {
 		return b.checkAssignedClaim(ctx, term, swarm, handle)
 	}
 	callerMatches, peer, err := b.liveBinding(ctx, address, swarm, handle)
@@ -456,12 +494,15 @@ func (b *Bindings) beginChange(ctx context.Context) (func(), error) {
 // clear removes only the labels managed by this service.
 func (b *Bindings) clear(ctx context.Context, term Terminal) error {
 	labels := map[string]string{
-		handleLabel:          "",
 		boundLabel:           "",
 		processIdentityLabel: "",
 	}
-	if !strings.HasSuffix(term.Labels[boundLabel], borrowedSwarmSuffix) {
-		labels[swarmLabel] = ""
+	bound := term.Labels[boundLabel]
+	if !strings.HasSuffix(bound, assignedIdentitySuffix) {
+		labels[handleLabel] = ""
+		if !strings.HasSuffix(bound, borrowedSwarmSuffix) {
+			labels[swarmLabel] = ""
+		}
 	}
 	return b.hc.SetLabels(ctx, term.Address, labels)
 }
@@ -469,6 +510,7 @@ func (b *Bindings) clear(ctx context.Context, term Terminal) error {
 // boundPID returns a positive PID for a Chorus-owned label and zero otherwise.
 func boundPID(term Terminal) int {
 	value, _ := strings.CutSuffix(term.Labels[boundLabel], borrowedSwarmSuffix)
+	value, _ = strings.CutSuffix(value, assignedIdentitySuffix)
 	pid, err := strconv.Atoi(value)
 	if err != nil || pid < 1 {
 		return 0

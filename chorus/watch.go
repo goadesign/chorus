@@ -31,7 +31,7 @@ func (w *watchService) Collect(
 		err = watchCallerError(err)
 	}()
 
-	sw, owner, err := w.svc.resolveTerminalAgent(ctx, p.Agent)
+	sw, owner, err := w.svc.resolveTerminalAgent(ctx, p.Agent, p.WaitSec > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +76,7 @@ func (w *watchService) Confirm(ctx context.Context, p *genwatch.ConfirmPayload) 
 		err = watchCallerError(err)
 	}()
 
-	sw, _, err := w.svc.resolveTerminalAgent(ctx, p.Agent)
+	sw, _, err := w.svc.resolveTerminalAgent(ctx, p.Agent, false)
 	if err != nil {
 		return err
 	}

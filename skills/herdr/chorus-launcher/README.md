@@ -94,6 +94,12 @@ Herdr owns all tab, pane, and process records via terminal labels
 `chorus.options`, and for roster roles `chorus.handle` and `chorus.role`). A
 kernel lock serializes launches and is released if the helper exits.
 
+A launcher can set `chorus.assigned-identity=true` with both `chorus.swarm`
+and `chorus.handle` to require that identity for claims from the local
+terminal. The current agent keeps its handle until its program ends. A
+replacement can then join under the same handle and read any pending messages.
+Subagents sharing the terminal report their work through the assigned agent.
+
 ## Space rosters
 
 ### Choose roles from a terminal

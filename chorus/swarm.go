@@ -368,7 +368,7 @@ func (s *swarmHandle) requireChannelMember(agent, channel string) error {
 }
 
 // errWatchProgramEnded cancels an ended terminal's read without advancing its cursor.
-var errWatchProgramEnded = errors.New("assigned watch program ended")
+var errWatchProgramEnded = fmt.Errorf("%w: the assigned watch terminal ended", errInvalidCallerState)
 
 // acquireWatch begins a blocking read. An assigned replacement can take over
 // after Herdr verifies the earlier program ended and that read is released.
@@ -1876,7 +1876,7 @@ func (s *swarmHandle) readOrWait(
 		ctx = watchCtx
 		defer func() {
 			if errors.Is(context.Cause(watchCtx), errWatchProgramEnded) {
-				batch, err = unreadBatch{}, nil
+				batch, err = unreadBatch{}, errWatchProgramEnded
 			}
 		}()
 	}
@@ -1919,7 +1919,7 @@ func (s *swarmHandle) waitForUnread(
 		terminalChanged = changes
 		// The program could have ended between the claim and subscribing.
 		if ended, err := owner.Ended(ctx); err == nil && ended {
-			return unreadBatch{}, nil
+			return unreadBatch{}, errWatchProgramEnded
 		}
 	}
 
@@ -1941,13 +1941,13 @@ func (s *swarmHandle) waitForUnread(
 		select {
 		case <-ctx.Done():
 			if errors.Is(context.Cause(ctx), errWatchProgramEnded) {
-				return unreadBatch{}, nil
+				return unreadBatch{}, errWatchProgramEnded
 			}
 			return unreadBatch{}, ctx.Err()
 		case <-terminalChanged:
 			ended, err := owner.Ended(ctx)
 			if err == nil && ended {
-				return unreadBatch{}, nil
+				return unreadBatch{}, errWatchProgramEnded
 			}
 		case <-timer.C:
 			return unreadBatch{}, nil
