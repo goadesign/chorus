@@ -144,8 +144,16 @@ func TestAssignedTerminalCanReplaceItsWatch(t *testing.T) {
 // TestAssignedTerminalTakesOverUnverifiedWait covers reconnection after
 // Chorus loses its watch state, and a send whose message was already saved.
 func TestAssignedTerminalTakesOverUnverifiedWait(t *testing.T) {
-	for _, operation := range []string{"read", "send"} {
-		t.Run(operation, func(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		sending       bool
+		committedRead bool
+	}{
+		{name: "read"},
+		{name: "send", sending: true},
+		{name: "read with a committed cursor", committedRead: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			const swarm = "replacement-watch"
 			terminal := testAgentTerminal("t2", 22)
 			terminal.Labels = map[string]string{
@@ -158,6 +166,8 @@ func TestAssignedTerminalTakesOverUnverifiedWait(t *testing.T) {
 			cluster.newAgent(0, swarm, "api").call("join", map[string]any{"channels": []string{"#work"}})
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 			defer cancel()
+			type readMarker struct{}
+			oldCtx := context.WithValue(ctx, readMarker{}, true)
 			type outcome struct {
 				text *genchorus.TextResult
 				err  error
@@ -165,13 +175,12 @@ func TestAssignedTerminalTakesOverUnverifiedWait(t *testing.T) {
 			previous := make(chan outcome, 1)
 			go func() {
 				var got outcome
-				switch operation {
-				case "read":
-					got.text, got.err = replica.svc.Read(ctx, &genchorus.ReadPayload{Agent: "api", WaitSec: 3})
-				case "send":
-					got.text, got.err = replica.svc.Send(ctx, &genchorus.SendPayload{
+				if tc.sending {
+					got.text, got.err = replica.svc.Send(oldCtx, &genchorus.SendPayload{
 						Agent: "api", To: "#work", Text: "Already published", WaitSec: 3,
 					})
+				} else {
+					got.text, got.err = replica.svc.Read(oldCtx, &genchorus.ReadPayload{Agent: "api", WaitSec: 3})
 				}
 				previous <- got
 			}()
@@ -179,8 +188,42 @@ func TestAssignedTerminalTakesOverUnverifiedWait(t *testing.T) {
 			require.Eventually(t, func() bool {
 				view, _ := getView(t, server.URL, swarm, "", 0, http.StatusOK)
 				return view.Agents[0].Watching &&
-					(operation == "read" || len(view.Channels[0].Messages) == 1)
+					(!tc.sending || len(view.Channels[0].Messages) == 1)
 			}, time.Second, 10*time.Millisecond, "the old request holds the slot before the terminal is assigned")
+			var oldWait context.Context
+			cursorSaved := make(chan struct{})
+			finishRead := make(chan struct{})
+			finish := sync.OnceFunc(func() { close(finishRead) })
+			defer finish()
+			if tc.committedRead {
+				match := func(ctx context.Context) bool { return ctx.Value(readMarker{}) == true }
+				selected := make(chan context.Context, 1)
+				cluster.rdb.AddHook(&redisFault{
+					arg: "pulse:stream:chorus:" + swarm + ":dm:api:lifecycle", match: match,
+					after: func(ctx context.Context) { selected <- ctx },
+				})
+				cluster.rdb.AddHook(&redisFault{
+					arg: "cur:api:@api", match: match,
+					after: func(context.Context) {
+						close(cursorSaved)
+						select {
+						case <-finishRead:
+						case <-ctx.Done():
+						}
+					},
+				})
+				postLocalMessage(t, server.URL, swarm, "you", "human", "@api", "Selected before takeover", "")
+				select {
+				case oldWait = <-selected:
+				case <-ctx.Done():
+					t.Fatal("the waiting read did not select the message")
+				}
+				select {
+				case <-cursorSaved:
+				case <-ctx.Done():
+					t.Fatal("the selected message's cursor was not saved")
+				}
+			}
 			inventory.mu.Lock()
 			inventory.records = map[string]hcdriver.Terminal{"t2": terminal}
 			inventory.mu.Unlock()
@@ -202,15 +245,27 @@ func TestAssignedTerminalTakesOverUnverifiedWait(t *testing.T) {
 				}
 				first <- err
 			}()
+			if tc.committedRead {
+				select {
+				case <-oldWait.Done():
+					finish()
+				case <-ctx.Done():
+					t.Fatal("the replacement did not end the old wait")
+				}
+			}
 			select {
 			case got := <-previous:
-				if operation == "send" {
+				if tc.sending || tc.committedRead {
 					require.NoError(t, got.err)
 					require.NotNil(t, got.text)
 					require.Len(t, got.text.Content, 1)
 					text, ok := got.text.Content[0].Content.AsText()
 					require.True(t, ok)
-					assert.Contains(t, text.Text, "sent #work#1")
+					if tc.sending {
+						assert.Contains(t, text.Text, "sent #work#1")
+					} else {
+						assert.Contains(t, text.Text, "Selected before takeover")
+					}
 				} else {
 					require.ErrorContains(t, got.err, "another watch took over")
 				}
@@ -227,6 +282,7 @@ func TestAssignedTerminalTakesOverUnverifiedWait(t *testing.T) {
 			select {
 			case text := <-delivered:
 				assert.Contains(t, text, "Only the replacement should read this")
+				assert.NotContains(t, text, "Selected before takeover")
 			default:
 				t.Fatal("the replacement returned with no delivery")
 			}

@@ -255,6 +255,10 @@ type redisFault struct {
 	// before, when set, runs just before the selected command, which is then
 	// sent on unchanged. When nil the selected command fails instead.
 	before func()
+	// match limits an interception to the request under test.
+	match func(context.Context) bool
+	// after observes the context just after a successful selected command.
+	after func(context.Context)
 }
 
 // failNextRedisCommand makes the next Redis command that the cluster's servers
@@ -285,7 +289,7 @@ func (f *redisFault) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.P
 func (f *redisFault) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 	return func(ctx context.Context, cmd redis.Cmder) error {
 		f.mu.Lock()
-		fire := f.arg != "" && slices.Contains(cmd.Args(), any(f.arg))
+		fire := f.arg != "" && slices.Contains(cmd.Args(), any(f.arg)) && (f.match == nil || f.match(ctx))
 		if fire {
 			f.arg = ""
 		}
@@ -296,6 +300,13 @@ func (f *redisFault) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 		if f.before != nil {
 			f.before()
 			return next(ctx, cmd)
+		}
+		if f.after != nil {
+			err := next(ctx, cmd)
+			if err == nil {
+				f.after(ctx)
+			}
+			return err
 		}
 		err := errors.New("injected Redis failure")
 		cmd.SetErr(err)
