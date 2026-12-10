@@ -57,7 +57,7 @@ type (
 	// activeWatch holds one read until it exits. An assigned terminal identifies
 	// the exact program whose end permits a replacement to read.
 	activeWatch struct {
-		owner    *hcdriver.AssignedTerminal
+		program  *watchProgram
 		cancel   context.CancelCauseFunc
 		finished chan struct{}
 	}
@@ -371,27 +371,36 @@ func (s *swarmHandle) requireChannelMember(agent, channel string) error {
 var errWatchProgramEnded = fmt.Errorf("%w: the assigned watch terminal ended", errInvalidCallerState)
 
 // acquireWatch begins a blocking read. An assigned replacement can take over
-// after Herdr verifies the earlier program ended and that read is released.
+// after Herdr verifies its ownership and the earlier read has no live owner.
 func (s *swarmHandle) acquireWatch(
-	ctx context.Context, agent string, owner *hcdriver.AssignedTerminal,
+	ctx context.Context, agent string, program *watchProgram,
 ) (context.Context, func(), error) {
 	for {
 		s.watchMu.Lock()
 		previous := s.watching[agent]
 		if previous == nil {
 			watchCtx, cancel := context.WithCancelCause(ctx)
-			current := &activeWatch{owner: owner, cancel: cancel, finished: make(chan struct{})}
+			current := &activeWatch{program: program, cancel: cancel, finished: make(chan struct{})}
 			s.watching[agent] = current
 			s.watchMu.Unlock()
 			return watchCtx, func() { s.releaseWatch(agent, current) }, nil
 		}
 		s.watchMu.Unlock()
-		if owner != nil && previous.owner != nil {
-			ended, err := previous.owner.Ended(ctx)
-			if err != nil {
-				return nil, nil, err
+		if program != nil && program.retry != nil {
+			return nil, nil, errors.New("cannot resolve the active watch's terminal while Herdr is unavailable")
+		}
+		if program != nil && program.bound.Load() != nil {
+			retire := true
+			if previous.program != nil {
+				if owner := previous.program.bound.Load(); owner != nil {
+					var err error
+					retire, err = owner.Ended(ctx)
+					if err != nil {
+						return nil, nil, err
+					}
+				}
 			}
-			if ended {
+			if retire {
 				previous.cancel(errWatchProgramEnded)
 				select {
 				case <-previous.finished:
@@ -1430,7 +1439,7 @@ func (s *swarmHandle) publish(
 	replyTo int,
 	pin bool,
 	waitSec int,
-	owner *hcdriver.AssignedTerminal,
+	owner *watchProgram,
 ) (string, error) {
 	if strings.HasPrefix(target, "#") {
 		if err := s.requireChannelMember(sender, target); err != nil {
@@ -1843,7 +1852,7 @@ func (s *swarmHandle) readUnread(
 	waitSec int,
 	limit int,
 	mentionsOnly bool,
-	owner *hcdriver.AssignedTerminal,
+	owner *watchProgram,
 ) (string, error) {
 	batch, err := s.readOrWait(ctx, agent, from, waitSec, limit, mentionsOnly, s.drainUnread, owner)
 	if err != nil {
@@ -1860,7 +1869,7 @@ func (s *swarmHandle) readOrWait(
 	waitSec, limit int,
 	mentionsOnly bool,
 	get getUnread,
-	owner *hcdriver.AssignedTerminal,
+	owner *watchProgram,
 ) (batch unreadBatch, err error) {
 	if from != "" {
 		if err := s.requireChannelMember(agent, from); err != nil {
@@ -1905,21 +1914,35 @@ func (s *swarmHandle) waitForUnread(
 	limit int,
 	mentionsOnly bool,
 	get getUnread,
-	owner *hcdriver.AssignedTerminal,
+	program *watchProgram,
 ) (unreadBatch, error) {
 	notifyCh := s.state.Subscribe()
 	if notifyCh == nil {
 		return unreadBatch{}, nil
 	}
 	defer s.state.Unsubscribe(notifyCh)
+	var observed *hcdriver.AssignedTerminal
 	var terminalChanged <-chan struct{}
-	if owner != nil {
-		changes, stop := owner.Changes()
-		defer stop()
-		terminalChanged = changes
+	var stopObserving func()
+	defer func() {
+		if stopObserving != nil {
+			stopObserving()
+		}
+	}()
+	observe := func(owner *hcdriver.AssignedTerminal) error {
+		observed = owner
+		terminalChanged, stopObserving = owner.Changes()
 		// The program could have ended between the claim and subscribing.
 		if ended, err := owner.Ended(ctx); err == nil && ended {
-			return unreadBatch{}, errWatchProgramEnded
+			return errWatchProgramEnded
+		}
+		return nil
+	}
+	if program != nil {
+		if owner := program.bound.Load(); owner != nil {
+			if err := observe(owner); err != nil {
+				return unreadBatch{}, err
+			}
 		}
 	}
 
@@ -1945,7 +1968,7 @@ func (s *swarmHandle) waitForUnread(
 			}
 			return unreadBatch{}, ctx.Err()
 		case <-terminalChanged:
-			ended, err := owner.Ended(ctx)
+			ended, err := observed.Ended(ctx)
 			if err == nil && ended {
 				return unreadBatch{}, errWatchProgramEnded
 			}
@@ -1957,6 +1980,21 @@ func (s *swarmHandle) waitForUnread(
 			}
 			if err := s.touchAgent(ctx, agent, s.clock(), false); err != nil {
 				return unreadBatch{}, err
+			}
+			if program != nil && program.retry != nil {
+				owner, unavailable, err := program.retry(ctx)
+				if err != nil {
+					return unreadBatch{}, err
+				}
+				if !unavailable {
+					program.retry = nil
+					if owner != nil {
+						program.bound.Store(owner)
+						if err := observe(owner); err != nil {
+							return unreadBatch{}, err
+						}
+					}
+				}
 			}
 		case _, ok := <-notifyCh:
 			if !ok || !s.isLiveAgent(agent) {

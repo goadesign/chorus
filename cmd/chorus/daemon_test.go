@@ -603,7 +603,8 @@ func TestRunUI(t *testing.T) {
 // TestRunStatusJSON checks the actual health boundary and exact JSON output
 // using a local HTTP fixture; it needs no Redis server or service process.
 func TestRunStatusJSON(t *testing.T) {
-	host := fakeChorus(t, genchorus.APIVersion)
+	const daemonVersion = "1.7.0"
+	host := fakeChorus(t, daemonVersion)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	require.NoError(t, os.MkdirAll(filepath.Join(home, ".chorus"), 0o755))
@@ -611,7 +612,7 @@ func TestRunStatusJSON(t *testing.T) {
 	port := host[strings.LastIndex(host, ":")+1:]
 	var out bytes.Buffer
 	require.NoError(t, runStatus([]string{"-json"}, &out))
-	assert.Equal(t, fmt.Sprintf("{\"base_url\":\"http://localhost:%s\"}\n", port), out.String())
+	assert.Equal(t, fmt.Sprintf("{\"base_url\":\"http://localhost:%s\",\"version\":\"%s\"}\n", port, daemonVersion), out.String())
 	out.Reset()
 	assert.Error(t, runStatus([]string{"-json", "-addr", "127.0.0.1:1"}, &out))
 	assert.Empty(t, out.String())

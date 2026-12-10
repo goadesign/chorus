@@ -216,7 +216,7 @@ func runStatus(args []string, out io.Writer) error {
 	var jsonOutput bool
 	fs := flag.NewFlagSet("chorus status", flag.ContinueOnError)
 	fs.StringVar(&addr, "addr", defaultListenAddr, "Chorus HTTP listen address")
-	fs.BoolVar(&jsonOutput, "json", false, "Print the healthy server's base_url as JSON")
+	fs.BoolVar(&jsonOutput, "json", false, "Print the healthy server's base URL and running version as JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -229,7 +229,9 @@ func runStatus(args []string, out io.Writer) error {
 			return json.NewEncoder(out).Encode(struct {
 				// BaseURL is the resolved HTTP origin shared by the MCP and view endpoints.
 				BaseURL string `json:"base_url"`
-			}{BaseURL: baseURL})
+				// Version is what the daemon reported in its health check.
+				Version string `json:"version"`
+			}{BaseURL: baseURL, Version: srvVer})
 		}
 		writeEndpoints(out, srvVer, baseURL)
 		return nil

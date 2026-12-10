@@ -3,6 +3,7 @@ package chorus_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -29,6 +30,8 @@ type terminalInventory struct {
 	mu sync.Mutex
 	// records owns label maps; writes replace them so earlier snapshots stay valid.
 	records map[string]hcdriver.Terminal
+	// unavailable models a stopped Herdr core while the Chorus server stays up.
+	unavailable bool
 }
 
 // pausedTerminalLookup holds a claimed read after it resolved its registration.
@@ -103,7 +106,7 @@ func TestAssignedTerminalCanReplaceItsWatch(t *testing.T) {
 	client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t2"}
 	assert.Contains(t, api.call("join", join), "joined #work")
 	_, err = collect("t1")(ctx, &genwatch.CollectPayload{Agent: "api", WaitSec: 4, Limit: 1, MentionsOnly: true})
-	require.ErrorContains(t, err, "the claimed terminal has ended")
+	require.ErrorContains(t, err, "belongs to terminal t2")
 	newRead := make(chan error, 1)
 	newDelivery := make(chan string, 1)
 	go func() {
@@ -134,6 +137,127 @@ func TestAssignedTerminalCanReplaceItsWatch(t *testing.T) {
 		assert.Contains(t, message, "Reply for the replacement")
 	default:
 		t.Fatal("replacement read returned without the reply")
+	}
+}
+
+// TestInheritedTerminalIDKeepsWorking covers programs launched outside Herdr
+// from a parent whose environment still contains a removed terminal address.
+func TestInheritedTerminalIDKeepsWorking(t *testing.T) {
+	for _, core := range []struct {
+		name        string
+		unavailable bool
+	}{
+		{name: "core running"},
+		{name: "core stopped", unavailable: true},
+	} {
+		t.Run(core.name, func(t *testing.T) {
+			const swarm = "inherited-terminal"
+			inventory := &terminalInventory{unavailable: core.unavailable}
+			bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
+			cluster := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+			server := cluster.replicas[0].httpServer
+			peer := cluster.newAgent(0, swarm, "peer")
+			api := cluster.newAgent(0, swarm, "api")
+			join := map[string]any{"channels": []string{"#work"}}
+			peer.call("join", join)
+
+			client := server.Client()
+			underlying := client.Transport
+			client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t1"}
+			require.Contains(t, api.call("join", join), "joined #work")
+			require.Contains(t, api.call("send", map[string]any{
+				"to": "#work", "text": "The editor is ready",
+			}), "sent #work")
+			require.Equal(t, "none", api.call("read", map[string]any{}))
+			base, err := url.Parse(server.URL)
+			require.NoError(t, err)
+			collect := genwatchclient.NewClient(
+				base.Scheme, base.Host, client, goahttp.RequestEncoder, goahttp.ResponseDecoder, false,
+			).Collect()
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			read := make(chan error, 1)
+			deliveries := make(chan string, 1)
+			go func() {
+				raw, err := collect(ctx, &genwatch.CollectPayload{Agent: "api", WaitSec: 2, Limit: 1, MentionsOnly: true})
+				if err == nil {
+					if delivery, ok := raw.(*genwatch.CollectResult).Outcome.AsDelivery(); ok {
+						deliveries <- delivery.Text
+					}
+				}
+				read <- err
+			}()
+			require.Eventually(t, func() bool {
+				view, _ := getView(t, server.URL, swarm, "", 0, http.StatusOK)
+				for _, agent := range view.Agents {
+					if agent.Handle == "api" {
+						return agent.Watching
+					}
+				}
+				return false
+			}, time.Second, 10*time.Millisecond, "the inherited address can start a blocking watch")
+			// The peer publishes on a second HTTP client without an inherited
+			// claim. The running watch's transport stays immutable.
+			postLocalMessage(t, server.URL, swarm, "you", "human", "@api", "Reply for the editor", "")
+			select {
+			case err := <-read:
+				require.NoError(t, err)
+			case <-ctx.Done():
+				t.Fatal("the editor did not receive a direct reply")
+			}
+			select {
+			case text := <-deliveries:
+				assert.Contains(t, text, "Reply for the editor")
+			default:
+				t.Fatal("the editor received no delivery")
+			}
+		})
+	}
+}
+
+// TestWatchChecksItsTerminalWhenHerdrReturns covers a watch that started
+// during an outage, before Chorus could recognize the terminal's assignment.
+func TestWatchChecksItsTerminalWhenHerdrReturns(t *testing.T) {
+	const swarm = "recover-terminal"
+	terminal := testAgentTerminal("t1", 11)
+	terminal.Labels = map[string]string{
+		"chorus.swarm": swarm, "chorus.handle": "owner", hcdriver.AssignedIdentityLabel: "true",
+	}
+	inventory := &terminalInventory{
+		unavailable: true, records: map[string]hcdriver.Terminal{"t1": terminal},
+	}
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
+	cluster := newTestCluster(t, 1, []chorus.Option{
+		chorus.WithTerminalBindings(bindings), chorus.WithOnlineWindow(2 * time.Second),
+	})
+	server := cluster.replicas[0].httpServer
+	cluster.newAgent(0, swarm, "api").call("join", map[string]any{"channels": []string{"#work"}})
+	client := server.Client()
+	client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: "t1"}
+	base, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	collect := genwatchclient.NewClient(
+		base.Scheme, base.Host, client, goahttp.RequestEncoder, goahttp.ResponseDecoder, false,
+	).Collect()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	read := make(chan error, 1)
+	go func() {
+		_, err := collect(ctx, &genwatch.CollectPayload{Agent: "api", WaitSec: 3, Limit: 1, MentionsOnly: true})
+		read <- err
+	}()
+	require.Eventually(t, func() bool {
+		view, _ := getView(t, server.URL, swarm, "", 0, http.StatusOK)
+		return len(view.Agents) == 1 && view.Agents[0].Watching
+	}, time.Second, 10*time.Millisecond, "an unavailable terminal can start a watch")
+	inventory.mu.Lock()
+	inventory.unavailable = false
+	inventory.mu.Unlock()
+	select {
+	case err := <-read:
+		require.ErrorContains(t, err, "the main agent must use @owner")
+	case <-ctx.Done():
+		t.Fatal("the wrong handle kept its watch after Herdr returned")
 	}
 }
 
@@ -394,6 +518,9 @@ func testAgentTerminal(address string, pid int) hcdriver.Terminal {
 func (f *terminalInventory) Terminal(_ context.Context, address string) (hcdriver.Terminal, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.unavailable {
+		return hcdriver.Terminal{}, false, errors.New("Herdr core stopped")
+	}
 	terminal, found := f.records[address]
 	return terminal, found, nil
 }
