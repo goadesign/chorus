@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -13,8 +14,12 @@ import (
 
 	"github.com/goadesign/chorus/chorus"
 	"github.com/goadesign/chorus/chorus/hcdriver"
+	genwatchclient "github.com/goadesign/chorus/gen/http/watch/client"
+	genwatch "github.com/goadesign/chorus/gen/watch"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	goahttp "goa.design/goa/v3/http"
+	goa "goa.design/goa/v3/pkg"
 )
 
 // terminalInventory returns stable terminal records and applies the same
@@ -36,6 +41,96 @@ type pausedTerminalLookup struct {
 // unverifiedProcessIdentity models a system that can check a PID but cannot
 // verify its process start time.
 func unverifiedProcessIdentity(int) string { return "" }
+
+// TestAssignedTerminalCanReplaceItsWatch proves a restarted assigned
+// terminal receives the reply using the original handle and read position.
+func TestAssignedTerminalCanReplaceItsWatch(t *testing.T) {
+	const swarm = "assigned-work"
+	old := testAgentTerminal("t1", 11)
+	old.Labels = map[string]string{
+		"chorus.swarm": swarm, "chorus.handle": "api", hcdriver.AssignedIdentityLabel: "true",
+	}
+	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{"t1": old}}
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, unverifiedProcessIdentity)
+	cluster := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+	server := cluster.replicas[0].httpServer
+	client := server.Client()
+	underlying := client.Transport
+	api := cluster.newAgent(0, swarm, "api")
+	peer := cluster.newAgent(0, swarm, "peer")
+	join := map[string]any{"channels": []string{"#work"}}
+	peer.call("join", join)
+	client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t1"}
+	api.call("join", join)
+	base, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	collect := func(address string) goa.Endpoint {
+		local := &http.Client{Transport: claimedTerminalTransport{RoundTripper: underlying, address: address}}
+		return genwatchclient.NewClient(base.Scheme, base.Host, local, goahttp.RequestEncoder, goahttp.ResponseDecoder, false).Collect()
+	}
+	oldRead := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	go func() {
+		_, err := collect("t1")(ctx, &genwatch.CollectPayload{Agent: "api", WaitSec: 4, Limit: 1, MentionsOnly: true})
+		oldRead <- err
+	}()
+	require.Eventually(t, func() bool {
+		view, _ := getView(t, server.URL, swarm, "", 0, http.StatusOK)
+		for _, agent := range view.Agents {
+			if agent.Handle == "api" {
+				return agent.Watching
+			}
+		}
+		return false
+	}, time.Second, 10*time.Millisecond)
+
+	replacement := testAgentTerminal("t2", 22)
+	replacement.Labels = maps.Clone(old.Labels)
+	inventory.mu.Lock()
+	inventory.records["t2"] = replacement
+	inventory.mu.Unlock()
+	client.Transport = claimedTerminalTransport{RoundTripper: underlying, address: "t2"}
+	api.callExpectingError("join", join)
+	cluster.newAgent(0, swarm, "api-2").callExpectingError("join", join)
+
+	inventory.mu.Lock()
+	old.State, old.PID = "finished", nil
+	inventory.records["t1"] = old
+	inventory.mu.Unlock()
+	assert.Contains(t, api.call("join", join), "joined #work")
+	newRead := make(chan error, 1)
+	newDelivery := make(chan string, 1)
+	go func() {
+		result, err := collect("t2")(ctx, &genwatch.CollectPayload{Agent: "api", WaitSec: 4, Limit: 1, MentionsOnly: true})
+		if err == nil {
+			if delivery, ok := result.(*genwatch.CollectResult).Outcome.AsDelivery(); ok {
+				newDelivery <- delivery.Text
+			}
+		}
+		newRead <- err
+	}()
+	select {
+	case err := <-oldRead:
+		require.NoError(t, err)
+	case <-time.After(time.Second):
+		t.Fatal("ended terminal's watch still held the slot")
+	}
+	client.Transport = underlying
+	peer.send("@api", "Reply for the replacement", 0)
+	select {
+	case err := <-newRead:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("replacement did not receive the reply")
+	}
+	select {
+	case message := <-newDelivery:
+		assert.Contains(t, message, "Reply for the replacement")
+	default:
+		t.Fatal("replacement read returned without the reply")
+	}
+}
 
 // TestTerminalClaimsFollowMCPMembership verifies the daemon owns the terminal
 // from join through the final leave and refuses the same handle in another pane.

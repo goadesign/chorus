@@ -51,7 +51,15 @@ type (
 		// watchMu guards watching.
 		watchMu sync.Mutex
 		// watching tracks agent handles with an active blocking watch on this swarm handle.
-		watching map[string]struct{}
+		watching map[string]*activeWatch
+	}
+
+	// activeWatch holds one read until it exits. An assigned terminal identifies
+	// the exact program whose end permits a replacement to read.
+	activeWatch struct {
+		owner    *hcdriver.AssignedTerminal
+		cancel   context.CancelCauseFunc
+		finished chan struct{}
 	}
 
 	// unreadBatch holds the text of one read and the positions it reached.
@@ -191,7 +199,7 @@ func openSwarm(
 		onlineWindow: onlineWindow,
 		clock:        clock,
 		onLeft:       onLeft,
-		watching:     make(map[string]struct{}),
+		watching:     make(map[string]*activeWatch),
 	}, nil
 }
 
@@ -359,26 +367,53 @@ func (s *swarmHandle) requireChannelMember(agent, channel string) error {
 	)
 }
 
-// acquireWatch reserves the single active blocking-watch slot for agent on s,
-// returning a caller precondition error (errInvalidCallerState) when another
-// blocking watch for agent is already in flight.
-func (s *swarmHandle) acquireWatch(agent string) error {
-	s.watchMu.Lock()
-	defer s.watchMu.Unlock()
-	if _, active := s.watching[agent]; active {
-		return fmt.Errorf(
+// errWatchProgramEnded cancels an ended terminal's read without advancing its cursor.
+var errWatchProgramEnded = errors.New("assigned watch program ended")
+
+// acquireWatch begins a blocking read. An assigned replacement can take over
+// after Herdr verifies the earlier program ended and that read is released.
+func (s *swarmHandle) acquireWatch(
+	ctx context.Context, agent string, owner *hcdriver.AssignedTerminal,
+) (context.Context, func(), error) {
+	for {
+		s.watchMu.Lock()
+		previous := s.watching[agent]
+		if previous == nil {
+			watchCtx, cancel := context.WithCancelCause(ctx)
+			current := &activeWatch{owner: owner, cancel: cancel, finished: make(chan struct{})}
+			s.watching[agent] = current
+			s.watchMu.Unlock()
+			return watchCtx, func() { s.releaseWatch(agent, current) }, nil
+		}
+		s.watchMu.Unlock()
+		if owner != nil && previous.owner != nil {
+			ended, err := previous.owner.Ended(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			if ended {
+				previous.cancel(errWatchProgramEnded)
+				select {
+				case <-previous.finished:
+					continue
+				case <-ctx.Done():
+					return nil, nil, ctx.Err()
+				}
+			}
+		}
+		return nil, nil, fmt.Errorf(
 			"%w: agent %q already has an active watch in swarm %q",
 			errInvalidCallerState, agent, s.name,
 		)
 	}
-	s.watching[agent] = struct{}{}
-	return nil
 }
 
 // releaseWatch frees the active blocking-watch slot for agent on s.
-func (s *swarmHandle) releaseWatch(agent string) {
+func (s *swarmHandle) releaseWatch(agent string, current *activeWatch) {
 	s.watchMu.Lock()
+	current.cancel(nil)
 	delete(s.watching, agent)
+	close(current.finished)
 	s.watchMu.Unlock()
 }
 
@@ -1395,6 +1430,7 @@ func (s *swarmHandle) publish(
 	replyTo int,
 	pin bool,
 	waitSec int,
+	owner *hcdriver.AssignedTerminal,
 ) (string, error) {
 	if strings.HasPrefix(target, "#") {
 		if err := s.requireChannelMember(sender, target); err != nil {
@@ -1402,10 +1438,12 @@ func (s *swarmHandle) publish(
 		}
 	}
 	if waitSec > 0 {
-		if err := s.acquireWatch(sender); err != nil {
+		watchCtx, release, err := s.acquireWatch(ctx, sender, owner)
+		if err != nil {
 			return "", err
 		}
-		defer s.releaseWatch(sender)
+		defer release()
+		ctx = watchCtx
 	}
 	if err := s.touchAgent(ctx, sender, s.clock(), false); err != nil {
 		return "", err
@@ -1433,7 +1471,7 @@ func (s *swarmHandle) publish(
 		unread = append(unread, moreUnread.lines...)
 	}
 	if len(unread) == 0 && waitSec > 0 {
-		waited, err := s.waitForUnread(ctx, sender, "", waitSec, defaultReadLimit, true, s.drainUnread)
+		waited, err := s.waitForUnread(ctx, sender, "", waitSec, defaultReadLimit, true, s.drainUnread, owner)
 		if err != nil {
 			return "", err
 		}
@@ -1805,8 +1843,9 @@ func (s *swarmHandle) readUnread(
 	waitSec int,
 	limit int,
 	mentionsOnly bool,
+	owner *hcdriver.AssignedTerminal,
 ) (string, error) {
-	batch, err := s.readOrWait(ctx, agent, from, waitSec, limit, mentionsOnly, s.drainUnread)
+	batch, err := s.readOrWait(ctx, agent, from, waitSec, limit, mentionsOnly, s.drainUnread, owner)
 	if err != nil {
 		return "", err
 	}
@@ -1821,17 +1860,25 @@ func (s *swarmHandle) readOrWait(
 	waitSec, limit int,
 	mentionsOnly bool,
 	get getUnread,
-) (unreadBatch, error) {
+	owner *hcdriver.AssignedTerminal,
+) (batch unreadBatch, err error) {
 	if from != "" {
 		if err := s.requireChannelMember(agent, from); err != nil {
 			return unreadBatch{}, err
 		}
 	}
 	if waitSec > 0 {
-		if err := s.acquireWatch(agent); err != nil {
-			return unreadBatch{}, err
+		watchCtx, release, watchErr := s.acquireWatch(ctx, agent, owner)
+		if watchErr != nil {
+			return unreadBatch{}, watchErr
 		}
-		defer s.releaseWatch(agent)
+		defer release()
+		ctx = watchCtx
+		defer func() {
+			if errors.Is(context.Cause(watchCtx), errWatchProgramEnded) {
+				batch, err = unreadBatch{}, nil
+			}
+		}()
 	}
 	if err := s.touchAgent(ctx, agent, s.clock(), false); err != nil {
 		return unreadBatch{}, err
@@ -1840,11 +1887,11 @@ func (s *swarmHandle) readOrWait(
 		limit = defaultReadLimit
 	}
 
-	batch, err := get(ctx, agent, from, limit, mentionsOnly)
+	batch, err = get(ctx, agent, from, limit, mentionsOnly)
 	if err != nil || len(batch.lines) > 0 || waitSec <= 0 {
 		return batch, err
 	}
-	return s.waitForUnread(ctx, agent, from, waitSec, limit, mentionsOnly, get)
+	return s.waitForUnread(ctx, agent, from, waitSec, limit, mentionsOnly, get, owner)
 }
 
 // waitForUnread subscribes to the swarm's replicated map notification channel
@@ -1858,12 +1905,23 @@ func (s *swarmHandle) waitForUnread(
 	limit int,
 	mentionsOnly bool,
 	get getUnread,
+	owner *hcdriver.AssignedTerminal,
 ) (unreadBatch, error) {
 	notifyCh := s.state.Subscribe()
 	if notifyCh == nil {
 		return unreadBatch{}, nil
 	}
 	defer s.state.Unsubscribe(notifyCh)
+	var terminalChanged <-chan struct{}
+	if owner != nil {
+		changes, stop := owner.Changes()
+		defer stop()
+		terminalChanged = changes
+		// The program could have ended between the claim and subscribing.
+		if ended, err := owner.Ended(ctx); err == nil && ended {
+			return unreadBatch{}, nil
+		}
+	}
 
 	// Re-check immediately after subscribing so a publication that committed
 	// between the first check and Subscribe cannot be missed.
@@ -1882,7 +1940,15 @@ func (s *swarmHandle) waitForUnread(
 	for {
 		select {
 		case <-ctx.Done():
+			if errors.Is(context.Cause(ctx), errWatchProgramEnded) {
+				return unreadBatch{}, nil
+			}
 			return unreadBatch{}, ctx.Err()
+		case <-terminalChanged:
+			ended, err := owner.Ended(ctx)
+			if err == nil && ended {
+				return unreadBatch{}, nil
+			}
 		case <-timer.C:
 			return unreadBatch{}, nil
 		case <-heartbeat.C:
