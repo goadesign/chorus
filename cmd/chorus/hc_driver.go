@@ -109,13 +109,13 @@ func (hc hcConnect) Subscribe(ctx context.Context, emit func(hcdriver.Update)) e
 	return err
 }
 
-// Send keeps the status guard on every request, including against older hc
-// versions that cannot accept a done guard. It never forces terminal input.
+// Send submits a wake through hc's normal draft and dialog checks. An empty
+// status omits the guard for versions that cannot guard a completed turn.
 func (hc hcConnect) Send(ctx context.Context, address, status, message string) error {
 	params := struct {
 		Terminal string `json:"terminal"`
 		Text     string `json:"text"`
-		If       string `json:"if"`
+		If       string `json:"if,omitempty"`
 		Force    bool   `json:"force"`
 	}{Terminal: address, Text: message, If: status}
 	submitted, err := hc.exchange(ctx, "terminal.send", params, func(reply hcPacket, _ *json.Decoder) error {

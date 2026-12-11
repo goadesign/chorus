@@ -19,9 +19,10 @@ import (
 )
 
 type (
-	// HCClient observes terminal events and submits a message only if the
-	// terminal still reports the requested status. Subscribe begins with a
-	// snapshot and emits updates until the context or connection ends.
+	// HCClient observes terminal events and submits wake prompts. Subscribe
+	// begins with a snapshot and emits updates until the context or connection
+	// ends. A driver with Bindings may pass an empty status to Send after
+	// verifying a completed turn. The terminal still protects drafts and dialogs.
 	HCClient interface {
 		Subscribe(ctx context.Context, emit func(Update)) error
 		Send(ctx context.Context, address, status, message string) error
@@ -443,6 +444,21 @@ func (d *driver) sendWake(ctx context.Context, attempt *wakeAttempt, results cha
 	ctx, span := otel.Tracer("goa.design/chorus/hcdriver").Start(ctx, "chorus.hc.send_wake")
 	span.SetAttributes(attribute.String("chorus.swarm", swarm), attribute.String("chorus.agent", handle))
 	err := d.hc.Send(ctx, term.Address, term.Status.State, message)
+	if term.Status.State == "done" && errors.Is(err, ErrGuardUnsupported) && d.bindings != nil {
+		// Older Herdr releases cannot enforce done at the point of paste.
+		// Re-read the terminal before submitting with its draft and dialog checks.
+		current, found, readErr := d.bindings.hc.Terminal(ctx, term.Address)
+		switch {
+		case readErr != nil:
+			err = fmt.Errorf("%w: re-read completed terminal: %w", ErrWakeNotSubmitted, readErr)
+		case found && current.Status != nil && current.Status.State == "done" &&
+			current.Turn == term.Turn && d.tracked(current) &&
+			terminalIdentity(current) == attempt.current.owner && boundPID(current) == boundPID(term) &&
+			boundProcessIdentity(current) == boundProcessIdentity(term):
+			span.SetAttributes(attribute.Bool("chorus.hc.unguarded_done_wake", true))
+			err = d.hc.Send(ctx, term.Address, "", message)
+		}
+	}
 	if err != nil && !errors.Is(err, ErrStatusChanged) && !errors.Is(err, ErrGuardUnsupported) &&
 		!errors.Is(err, context.Canceled) {
 		span.RecordError(err)
