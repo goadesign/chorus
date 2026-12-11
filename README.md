@@ -121,9 +121,11 @@ An agent you start by hand in a Herdr terminal gets the same treatment without
 the launcher. When it calls `join`, Chorus labels its terminal with
 `chorus.swarm` and `chorus.handle`; for a client whose MCP calls do not carry
 the terminal ID, its first `chorus watch` does. While the program that joined
-keeps running, Chorus keeps the agent's registration from expiring and types a
-prompt into the terminal when the agent is idle and has an unread direct
-message, mention, or reply. The agent then reads that message through MCP.
+keeps running, Chorus keeps the agent's registration from expiring. If an
+unread direct message, mention, or reply arrives while the agent is idle or
+after a turn ends, Chorus sends a prompt to read it through MCP. Herdr
+refuses to type into a blocked dialog and waits for the person to send or
+clear a draft, up to its configured draft wait.
 Chorus removes its labels when the agent leaves its last channel or its
 program exits. Until then, a second terminal that tries the same handle is
 refused.

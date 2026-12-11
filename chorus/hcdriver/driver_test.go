@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestGuardedWake checks that retries never drop the status guard and that
-// one read prompt consumes a turn's opportunity to wake on the same mail.
+// TestGuardedWake checks that a refused wake can retry on a new status and
+// that one delivered prompt consumes the turn's opportunity to wake.
 func TestGuardedWake(t *testing.T) {
 	terminal := trackedTerminal()
 	terminal.Status = &Status{State: "done"}
@@ -60,6 +60,69 @@ func TestGuardedWake(t *testing.T) {
 	hc.sendErr = nil
 	attemptWake(ctx, d, terminal)
 	assert.Equal(t, []string{"done", "idle", "idle", "idle", "idle", "idle"}, hc.guards)
+}
+
+// TestWakeAfterUnsupportedDoneGuard proves the driver only tries the plain
+// send after a fresh observation of the same completed turn.
+func TestWakeAfterUnsupportedDoneGuard(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		guard  string
+		change func(*Terminal)
+		found  bool
+		want   []string
+	}{
+		{name: "same completed turn", guard: "done", found: true, want: []string{"done", ""}},
+		{name: "started working", guard: "done", change: func(term *Terminal) {
+			term.Status = &Status{State: "working"}
+		}, found: true, want: []string{"done"}},
+		{name: "newer completed turn", guard: "done", change: func(term *Terminal) {
+			term.Turn++
+		}, found: true, want: []string{"done"}},
+		{name: "different owner", guard: "done", change: func(term *Terminal) {
+			pid := *term.PID + 1
+			term.PID = &pid
+		}, found: true, want: []string{"done"}},
+		{name: "terminal disappeared", guard: "done", want: []string{"done"}},
+		{name: "idle still uses its guard", guard: "idle", found: true, want: []string{"idle"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			terminal := trackedTerminal()
+			terminal.Status = &Status{State: tc.guard}
+			var guards []string
+			var reads int
+			hc := &testHC{
+				send: func(_ context.Context, address, guard string) error {
+					assert.Equal(t, terminal.Address, address)
+					guards = append(guards, guard)
+					if guard == "done" {
+						return ErrGuardUnsupported
+					}
+					return nil
+				},
+				terminal: func(_ context.Context, address string) (Terminal, bool, error) {
+					assert.Equal(t, terminal.Address, address)
+					reads++
+					observed := terminal
+					if tc.change != nil {
+						tc.change(&observed)
+					}
+					return observed, tc.found, nil
+				},
+			}
+			bus := &testBus{sequences: map[string]int{"@guide": 1}}
+			bindings := NewBindings(hc, "sh", nil, nil)
+			d := &driver{bus: bus, hc: hc, bindings: bindings, wakes: make(map[string]delivery)}
+			attemptWake(t.Context(), d, terminal)
+			attemptWake(t.Context(), d, terminal)
+			assert.Equal(t, tc.want, guards)
+			if tc.guard == "done" {
+				assert.Equal(t, 1, reads)
+			} else {
+				assert.Zero(t, reads)
+			}
+		})
+	}
 }
 
 // attemptWake applies one driver decision and completes it synchronously.
@@ -448,6 +511,7 @@ func trackedTerminal() Terminal {
 
 // testHC supplies terminal facts and records guarded sends.
 type testHC struct {
+	bindingTerminals
 	updates  chan Update
 	observed chan struct{}
 	sendErr  error
@@ -455,6 +519,15 @@ type testHC struct {
 	text     string
 	address  string
 	send     func(context.Context, string, string) error
+	terminal func(context.Context, string) (Terminal, bool, error)
+}
+
+// Terminal returns a fresh fixture record independently of the subscription.
+func (hc *testHC) Terminal(ctx context.Context, address string) (Terminal, bool, error) {
+	if hc.terminal == nil {
+		return Terminal{}, false, nil
+	}
+	return hc.terminal(ctx, address)
 }
 
 func (hc *testHC) Subscribe(ctx context.Context, emit func(Update)) error {
