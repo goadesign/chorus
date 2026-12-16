@@ -1174,22 +1174,48 @@ test('an agent\'s question docks in the empty message box, waits behind "Not now
   assert.equal(unansweredRows(), 2);
 
   // Send answers the docked question with a reply to it, and nothing docks
-  // again: codex's question was put away.
-  // Until the view shows the answer, the answered question must not dock
-  // again, or the next message would answer it a second time.
-  const releaseViews = h.holdViews();
+  // again: codex's question was put away. A refused send keeps the question
+  // docked; once the server accepts the answer, even before the next view
+  // arrives, the accepted question stays out of the header chooser and
+  // marked-conversation recall while the deferred question remains reachable.
+  const opsRow = () => h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#ops"]');
+  const qLinks = h.byId.get('question-links');
+  const qLink = h.byId.get('question-link');
+  assert.equal(qLinks.hidden, false);
+  assert.equal(qLink.getAttribute('aria-label'), 'Question from @codex · #ops');
+
+  const failSend = h.holdPosts();
   textarea.value = 'EU first.';
   await textarea.dispatch('input');
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  assert.equal(dockedText(), 'Which region goes first?', 'pending send does not drop the question before acceptance');
+  failSend(new Error('Temporary failure'));
+  await h.flush();
+  assert.equal(h.posted.length, 0);
+  assert.equal(dockedText(), 'Which region goes first?', 'refused send keeps the question and draft intact');
+  assert.equal(textarea.value, 'EU first.');
+  assert.equal(qLink.getAttribute('aria-label'), 'Question from @codex · #ops');
+
+  const releaseViews = h.holdViews();
   await textarea.dispatch('keydown', { key: 'Enter' });
   await h.flush();
   assert.equal(h.posted.length, 1);
   assert.equal(bar.hidden, true);
+  assert.equal(qLinks.hidden, false);
+  assert.equal(qLink.getAttribute('aria-label'), 'Question from @codex · #ops', 'accepted answer must not reappear in header chooser while views are held');
+  assert.equal(opsRow().querySelector('.question-pill')?.textContent, '?');
+  await opsRow().click();
+  assert.equal(dockedText(), 'Should we cut the release now?', 'marked row recalls only the deferred question, never the accepted answer');
+  await bar.querySelector('.question-later-btn').click();
+  assert.equal(bar.hidden, true);
+
   releaseViews();
   await h.flush();
   assert.deepEqual(h.posted.map(({ to, text, reply_to }) => ({ to, text, reply_to })), [{ to: '#ops', text: 'EU first.', reply_to: 2 }]);
   assert.equal(bar.hidden, true);
   assert.equal(textarea.placeholder, 'Message #ops…');
   assert.equal(unansweredRows(), 1);
+  assert.equal(qLink.getAttribute('aria-label'), 'Question from @codex · #ops');
 
   // A question that arrives while the person types waits, and docks as soon
   // as the box is emptied.
@@ -5416,5 +5442,159 @@ test('B202: clicking sender names and inline @mentions in stream, parent quotes,
   assert.ok(detailsEl.querySelector('[data-focus-key="terminal:alder"]'), 'Terminal remains reachable through member details');
   assert.equal(h.posted.length, 0, 'zero implicit POSTs across all sender/mention activations');
 
+  h.window.ChorusUI.state.pollAbort?.abort();
+});
+
+test('question-marked conversations and the header picker reveal deferred or older questions while preserving drafts and replies', async () => {
+  const baseMs = Date.now() - 60_000;
+  const makeView = ({ answerSecond = false, unseenExtra = false } = {}) => {
+    const messages = [
+      { seq: 1, sender: 'alder', model: 'gpt-5.4', sent_at_ms: baseMs + 1000, text: 'Catalog note one.' },
+      { seq: 2, sender: 'alder', model: 'gpt-5.4', sent_at_ms: baseMs + 2000, text: '@sam, should the library ship on Friday?' },
+      { seq: 3, sender: 'alder', model: 'gpt-5.4', sent_at_ms: baseMs + 3000, text: '@sam, should the library ship on Monday instead?' },
+    ];
+    if (answerSecond) {
+      messages.push({ seq: 4, sender: 'sam', human: true, model: 'human', reply_to: 3, sent_at_ms: baseMs + 4000, text: 'Monday works.' });
+    }
+    if (unseenExtra) {
+      messages.push({ seq: 5, sender: 'bot', model: 'claude-opus-4-6', sent_at_ms: baseMs + 5000, text: '@sam Release checklist uploaded.' });
+    }
+    return {
+      swarm: 'library',
+      agents: [
+        { handle: 'alder', model: 'gpt-5.4', channels: ['#library'], last_seen_unix: 100, watching_on_this_server: true },
+        { handle: 'bot', model: 'claude-opus-4-6', channels: ['#library', '#reviews'], last_seen_unix: 100, watching_on_this_server: true },
+        { handle: 'zinnia', model: 'gpt-5.4', channels: ['#reviews'], last_seen_unix: 100, watching_on_this_server: true },
+        { handle: 'sam', model: 'human', channels: ['#library', '#reviews'], last_seen_unix: 100, watching_on_this_server: false },
+      ],
+      channels: [
+        { name: '#library', head_seq: messages.at(-1).seq, positions: [], messages },
+        { name: '#reviews', head_seq: 1, positions: [], messages: [{ seq: 1, sender: 'bot', sent_at_ms: baseMs + 500, text: 'Review note.' }] },
+      ],
+      inboxes: [
+        { recipient: 'sam', head_seq: 1, read_seq: 1, messages: [{ seq: 1, sender: 'zinnia', sent_at_ms: baseMs + 1500, text: 'Freeze archive schema today?' }] },
+      ],
+      attention: {
+        viewer: 'sam',
+        conversations: unseenExtra ? [unseenCounter('#library', 5, 1)] : [],
+      },
+    };
+  };
+
+  const draftStorage = new Map();
+  const h = createWorkspaceHarness({
+    initialView: makeView(),
+    swarms: ['library'],
+    handle: 'sam',
+    hash: '#swarm=library&target=%23library',
+    draftStorage,
+  });
+  await h.flush();
+  const { state } = h.window.ChorusUI;
+  const bar = h.byId.get('composer-context-bar');
+  const textarea = h.byId.get('send-text');
+  const qLink = h.byId.get('question-link');
+  const qList = h.byId.get('question-list');
+  const streamEl = h.byId.get('message-stream');
+  const titleEl = h.byId.get('active-title');
+  const libNav = () => h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#library"]');
+  const revNav = () => h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#reviews"]');
+  const dmNav = () => h.byId.get('dm-nav').querySelector('[data-nav-key="dm:sam↔zinnia"]');
+  const dockedText = () => (bar.hidden ? null : bar.querySelector('.question-dock-text')?.textContent || null);
+
+  // 1. Deferring Q1 with "Not now" docks Q2 while keeping Q1 in #question-links; answering Q2 leaves Q1 out of passive polls.
+  await bar.querySelector('.question-later-btn').dispatch('click', { detail: 1, pointerType: 'mouse' });
+  assert.equal(dockedText(), 'should the library ship on Monday instead?');
+  assert.equal(qLink.getAttribute('aria-label'), '2 questions');
+  h.pushLiveView(makeView({ answerSecond: true }), '"second-answered"');
+  await h.flush();
+  assert.equal(bar.hidden, true);
+  assert.equal(libNav().querySelector('.question-pill')?.textContent, '?');
+  assert.equal(qLink.getAttribute('aria-label'), '2 questions');
+
+  // 2. Clicking ?-marked #library in place reveals and docks deferred Q1; touch tap on ?-marked DM docks without focusing #send-text.
+  h.scrolledIntoView.length = 0;
+  await libNav().dispatch('click', { detail: 1, pointerType: 'mouse' });
+  assert.equal(h.scrolledIntoView.at(-1)?.key, '#library:2');
+  assert.equal(dockedText(), 'should the library ship on Friday?');
+  assert.equal(h.document.activeElement, textarea);
+
+  await dmNav().dispatch('click', { detail: 1, pointerType: 'touch' });
+  assert.equal(h.scrolledIntoView.at(-1)?.key, '@sam:1');
+  assert.equal(dockedText(), 'Freeze archive schema today?');
+  assert.equal(h.document.activeElement, titleEl);
+  await bar.querySelector('.question-later-btn').dispatch('click', { detail: 1, pointerType: 'touch' });
+  textarea.value = 'Archive DM draft';
+  await textarea.dispatch('input');
+
+  // 3. Pre-existing channel draft + manual reply survive cross-conversation recall (clearing conflicting filters) and reload.
+  await libNav().dispatch('click', { detail: 1, pointerType: 'mouse' });
+  await bar.querySelector('.question-later-btn').dispatch('click', { detail: 1, pointerType: 'mouse' });
+  await h.window.ChorusUI.actions.setReplyTo('#library', 1, 'alder', false, 'gpt-5.4');
+  textarea.value = 'Catalog note draft';
+  await textarea.dispatch('input');
+
+  await revNav().click();
+  await h.byId.get('team-list').querySelector('[data-focus-key="team:bot"]').click();
+  state.searchQuery = 'unmatched-query';
+  h.scrolledIntoView.length = 0;
+  await libNav().dispatch('click', { detail: 1, pointerType: 'mouse' });
+  assert.equal(state.memberFilter, '');
+  assert.equal(state.searchQuery, '');
+  assert.equal(h.scrolledIntoView.at(-1)?.key, '#library:2');
+  assert.equal(textarea.value, 'Catalog note draft');
+  assert.equal(state.replyTo?.seq, 1);
+  assert.equal(state.replyTo?.question, undefined);
+
+  // 4. Source badge opens conversation without question redirect; Overview row & #question-list work alongside unseen counts.
+  await h.byId.get('nav-conversations').click();
+  await streamEl.querySelector('.message-source-btn[data-nav-key="channel:#library"]').click();
+  assert.equal(state.selectedMessage, null);
+
+  await h.byId.get('nav-conversations').click();
+  await h.byId.get('conversation-filters').querySelector('[data-overview="grouped"]').click();
+  h.scrolledIntoView.length = 0;
+  await h.byId.get('conversation-list').querySelector('[data-nav-key="dm:sam↔zinnia"]').click();
+  assert.equal(h.scrolledIntoView.at(-1)?.key, '@sam:1');
+  assert.equal(textarea.value, 'Archive DM draft');
+
+  h.pushLiveView(makeView({ answerSecond: true, unseenExtra: true }), '"unseen-extra"');
+  await h.flush();
+  await libNav().click();
+  assert.equal(h.scrolledIntoView.at(-1)?.key, '#library:5');
+  await qLink.click();
+  await qList.querySelector('[data-focus-key^="#library:2:"]').dispatch('click', { detail: 1, pointerType: 'mouse' });
+  assert.equal(h.scrolledIntoView.at(-1)?.key, '#library:2');
+  assert.equal(textarea.value, 'Catalog note draft');
+  assert.equal(state.replyTo?.seq, 1);
+  assert.equal(h.posted.length, 0);
+
+  const hReload = createWorkspaceHarness({
+    initialView: makeView({ answerSecond: true }),
+    swarms: ['library'],
+    handle: 'sam',
+    hash: '#swarm=library&target=%23library',
+    draftStorage,
+  });
+  await hReload.flush();
+  assert.equal(hReload.byId.get('send-text').value, 'Catalog note draft');
+  assert.equal(hReload.window.ChorusUI.state.replyTo?.seq, 1);
+  await hReload.byId.get('dm-nav').querySelector('[data-nav-key="dm:sam↔zinnia"]').click();
+  assert.equal(hReload.byId.get('send-text').value, 'Archive DM draft');
+  hReload.window.ChorusUI.state.pollAbort?.abort();
+
+  // Answering the DM question from All conversations while views are held clears its ? marker and header entry immediately.
+  const holdDMView = h.holdViews();
+  await h.byId.get('nav-conversations').click();
+  await h.byId.get('btn-sendto-trigger').click();
+  await h.byId.get('sendto-list').querySelector('[data-sendto-target="@zinnia"]').click();
+  textarea.value = 'Freeze it today.';
+  await textarea.dispatch('input');
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  await h.flush();
+  assert.equal(dmNav().querySelector('.question-pill'), null, 'accepted cross-view DM answer clears ? marker while views are held');
+  assert.equal(qLink.getAttribute('aria-label'), 'Question from @alder · #library');
+  holdDMView();
+  await h.flush();
   h.window.ChorusUI.state.pollAbort?.abort();
 });
