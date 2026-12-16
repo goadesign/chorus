@@ -1330,31 +1330,10 @@
     document.getElementById("question-link").setAttribute("aria-expanded", "false");
   }
 
-  // acceptedAnswerObsolete reports whether view's target stream has already
-  // caught up to, trimmed past, or replaced an accepted in-flight human post.
-  function acceptedAnswerObsolete(view, entry) {
-    if (!view) return false;
-    const stream = entry.target.startsWith("#")
-      ? (view.channels || []).find((ch) => ch.name === entry.target)
-      : (view.inboxes || []).find((ib) => ib.recipient === entry.peer);
-    if (!stream) return view !== entry.viewAtAccept;
-    const msgs = stream.messages || [];
-    const first = msgs[0];
-    const last = msgs.at(-1);
-    const headSeq = Math.max(Number(stream.head_seq) || 0, last?.seq || 0);
-    if (first && first.sent_at_ms > entry.sentAtMs && (first.seq === 1 || first.seq > entry.seq || headSeq < entry.seq)) {
-      return true;
-    }
-    return headSeq >= entry.seq && (!last || last.sent_at_ms >= entry.sentAtMs);
-  }
-
   // computeAttention delegates to ChorusStream.computeAttention as the single
-  // owner of unanswered-question rules, pruning any temporary accepted-answer
-  // fact once state.view's retained history or head_seq proves it obsolete.
+  // owner of unanswered-question rules, including any minimal in-flight
+  // accepted-answer facts awaiting the restarted poll loop's first 200 view.
   function computeAttention(view, handle) {
-    if (view && view === state.view && state.acceptedAnswers.length > 0) {
-      state.acceptedAnswers = state.acceptedAnswers.filter((entry) => !acceptedAnswerObsolete(view, entry));
-    }
     const active = view && view === state.view && state.acceptedAnswers.length > 0
       ? state.acceptedAnswers
       : null;
@@ -1362,20 +1341,16 @@
   }
 
   // recordAcceptedAnswer records the minimal ordering fact for a server-accepted
-  // human post until state.view catches up or trims past it.
+  // human post until startSwarmLoop installs the post-acceptance 200 view.
   function recordAcceptedAnswer({ target, sender, seq, sentAtMs, text, replyToSeq }) {
     if (!target || !sender || !seq) return;
-    let entry = null;
     if (target.startsWith("#")) {
       const mentions = [...mentionedHandles(text)];
       const replyTo = Number(replyToSeq) || 0;
       if (!replyTo && mentions.length === 0) return;
-      entry = { target, sender, seq, sentAtMs, replyTo, mentions, viewAtAccept: state.view };
+      state.acceptedAnswers.push({ target, sender, seq, sentAtMs, replyTo, mentions });
     } else if (target.startsWith("@")) {
-      entry = { target, peer: target.slice(1), sender, seq, sentAtMs, viewAtAccept: state.view };
-    }
-    if (entry && !acceptedAnswerObsolete(state.view, entry)) {
-      state.acceptedAnswers.push(entry);
+      state.acceptedAnswers.push({ target, peer: target.slice(1), sender, seq, sentAtMs });
     }
   }
 
@@ -3398,6 +3373,10 @@
         state.etag = newEtag;
         etagViewer = viewer;
         state.view = viewData;
+        // Each accepted send synchronously restarts startSwarmLoop, aborting any
+        // earlier fetch (checked above after every await) and resetting state.etag,
+        // so this first non-aborted 200 view is post-acceptance for every entry.
+        state.acceptedAnswers = [];
         state.connectionState = "live";
         state.retryCountdownSec = 0;
         retryDelaySec = 1;
@@ -3522,6 +3501,8 @@
     const swarm = state.activeSwarm;
     const sentTarget = effectiveComposeTarget() || state.selectedTarget;
     const shownAtSend = state.selectedMessage;
+    const pinnedAtSend = state.pinnedToBottom;
+    const scrollTopAtSend = document.getElementById("message-stream")?.scrollTop ?? 0;
     const keyAtSend = composerDraft.key;
     if (!text || !keyAtSend || sending.has(keyAtSend)) return;
     const recoveryHash = hashForTarget(swarm, sentTarget);
@@ -3562,11 +3543,15 @@
           text,
           replyToSeq: sendArgs.reply_to,
         });
+        const streamEl = document.getElementById("message-stream");
         // The person has answered; the message they were shown is no longer
-        // the place to look. A message they picked since then still is.
+        // the place to look. A message they picked or a manual scroll position
+        // they moved to since then stays where they put it.
         if (sameComposer) {
-          if (state.selectedMessage === shownAtSend) state.selectedMessage = null;
-          if (!state.selectedMessage) {
+          const clearedShown = Boolean(shownAtSend) && state.selectedMessage === shownAtSend;
+          if (clearedShown) state.selectedMessage = null;
+          const readerScrolledDuringSend = Boolean(streamEl) && streamEl.scrollTop !== scrollTopAtSend;
+          if (!state.selectedMessage && !readerScrolledDuringSend && (pinnedAtSend || clearedShown)) {
             state.pinnedToBottom = true;
             state.hasNewBelow = false;
           }
@@ -3593,7 +3578,30 @@
         renderConversations(activeHandle, attention);
         renderSidebar(activeHandle, attention);
         syncComposerUI(attention);
+        if (state.view && window.ChorusStream?.render) {
+          const scope = window.ChorusStream.deriveScope
+            ? window.ChorusStream.deriveScope(state)
+            : { targetEntries: [], visible: [], tailKey: "" };
+          const scrollSnapshot = streamEl && window.ChorusStream.captureScrollSnapshot
+            ? window.ChorusStream.captureScrollSnapshot(streamEl, streamEl)
+            : null;
+          if (scrollSnapshot) scrollSnapshot.atBottom = false;
+          window.ChorusStream.render(
+            {
+              ...stageEls(),
+              scope,
+              unansweredKeys: attention.unansweredKeys,
+              scrollSnapshot,
+              forceBottom: false,
+              smoothBottom: false,
+            },
+            state,
+            actions
+          );
+        }
         syncReplyTargetRows();
+        updateJumpLatestButton({ fromScroll: false });
+        scheduleMapFollow();
         window.ChorusMention?.refresh();
         startSwarmLoop(swarm);
       }

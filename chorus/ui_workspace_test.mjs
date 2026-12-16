@@ -1196,26 +1196,47 @@ test('an agent\'s question docks in the empty message box, waits behind "Not now
   assert.equal(textarea.value, 'EU first.');
   assert.equal(qLink.getAttribute('aria-label'), 'Question from @codex · #ops');
 
+  const streamEl = h.byId.get('message-stream');
+  const mapAttentionHalos = () => h.byId.get('discussion-map').querySelectorAll('.is-attention').length;
+  streamEl.scrollHeight = 1600;
+  streamEl.clientHeight = 400;
+  streamEl.scrollTop = 1200;
+  h.window.ChorusUI.state.pinnedToBottom = true;
+  assert.equal(mapAttentionHalos(), 2);
+
   const releaseViews = h.holdViews();
+  const releaseAcceptedPost = h.holdPosts();
   await textarea.dispatch('keydown', { key: 'Enter' });
+  streamEl.scrollTop = 240;
+  await streamEl.dispatch('scroll');
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, false);
+  releaseAcceptedPost();
   await h.flush();
   assert.equal(h.posted.length, 1);
   assert.equal(bar.hidden, true);
   assert.equal(qLinks.hidden, false);
   assert.equal(qLink.getAttribute('aria-label'), 'Question from @codex · #ops', 'accepted answer must not reappear in header chooser while views are held');
   assert.equal(opsRow().querySelector('.question-pill')?.textContent, '?');
-  await opsRow().click();
-  assert.equal(dockedText(), 'Should we cut the release now?', 'marked row recalls only the deferred question, never the accepted answer');
-  await bar.querySelector('.question-later-btn').click();
-  assert.equal(bar.hidden, true);
+  assert.equal(unansweredRows(), 1, 'accepted answer clears .is-unanswered row while post-send view is held');
+  assert.equal(mapAttentionHalos(), 1, 'accepted answer clears timeline map pending halo while post-send view is held');
+  assert.equal(streamEl.scrollTop, 240, 'accepted-send refresh preserves reader scroll position moved during POST');
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, false);
 
   releaseViews();
   await h.flush();
   assert.deepEqual(h.posted.map(({ to, text, reply_to }) => ({ to, text, reply_to })), [{ to: '#ops', text: 'EU first.', reply_to: 2 }]);
+  assert.equal(streamEl.scrollTop, 240, 'replacement post-send view keeps reader scroll position');
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, false);
+  assert.equal(h.window.ChorusUI.state.acceptedAnswers.length, 0);
   assert.equal(bar.hidden, true);
   assert.equal(textarea.placeholder, 'Message #ops…');
   assert.equal(unansweredRows(), 1);
   assert.equal(qLink.getAttribute('aria-label'), 'Question from @codex · #ops');
+
+  await opsRow().click();
+  assert.equal(dockedText(), 'Should we cut the release now?', 'marked row recalls only the deferred question, never the accepted answer');
+  await bar.querySelector('.question-later-btn').click();
+  assert.equal(bar.hidden, true);
 
   // A question that arrives while the person types waits, and docks as soon
   // as the box is emptied.
@@ -1368,20 +1389,8 @@ test('a direct question docks in its conversation and the answer goes to the ask
   await codexDMNav().click();
   assert.equal(bar.querySelector('.question-dock-text')?.textContent, 'Should I tag v1.13.0 next?');
 
-  // A delayed view whose target inbox has already trimmed past the accepted
-  // post's sequence proves the temporary accepted-answer entry obsolete.
-  h.pushLiveView({
-    ...structuredClone(h.window.ChorusUI.state.view),
-    inboxes: [
-      ...structuredClone(h.window.ChorusUI.state.view.inboxes),
-      {
-        recipient: 'codex',
-        head_seq: 650,
-        read_seq: 650,
-        messages: [{ seq: 151, sender: 'Codex', sent_at_ms: 20000, text: 'Trimmed tail.' }],
-      },
-    ],
-  }, '"dm-trimmed-tail"');
+  // The first non-aborted 200 view installed after the restarted poll loop
+  // begins retires the temporary accepted-answer facts.
   holdDMViews();
   await h.flush();
   assert.equal(h.window.ChorusUI.state.acceptedAnswers.length, 0);
