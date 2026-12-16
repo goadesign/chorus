@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  const { computeAttention: rawComputeAttention, matchesMember, mentionsHandle } = window.ChorusStream;
+  const { computeAttention: rawComputeAttention, matchesMember, mentionedHandles, mentionsHandle } = window.ChorusStream;
   // SWARM_HASH_RE validates workspace identifiers in URL location hashes.
   const SWARM_HASH_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
   const conversationFilters = { all: "All", channels: "Channels", mine: "My DMs", team: "Team DMs" };
@@ -89,10 +89,10 @@
     // stream, conversation markers, and header chooser, and return only on
     // explicit recall rather than passive composer auto-docking.
     handledQuestions: new Set(),
-    // answeredQuestions holds the keys of questions whose answer the server
-    // has accepted while state.view has not yet caught up, keeping them out
-    // of question navigation and auto-docking during that gap.
-    answeredQuestions: new Set(),
+    // acceptedAnswers holds minimal facts ({ target, sender, seq, sentAtMs, ... })
+    // for human posts the server accepted while state.view has not yet caught up,
+    // without storing extra copies of message text.
+    acceptedAnswers: [],
     awaiting: null, // null | { swarm, handle, sentKey, sentAtMs }
     pinnedToBottom: true,
     hasNewBelow: false,
@@ -1330,87 +1330,52 @@
     document.getElementById("question-link").setAttribute("aria-expanded", "false");
   }
 
-  // computeAttention filters out questions whose answer the server has already
-  // accepted while state.view awaits the next history snapshot, and drops each
-  // accepted key once the view itself records the answer.
-  function computeAttention(view, handle) {
-    const base = rawComputeAttention(view, handle);
-    if (!view || view !== state.view || !handle) return base;
-    if (state.answeredQuestions.size > 0) {
-      const rawPendingKeys = new Set();
-      for (const entry of base.incoming) {
-        if (base.unansweredKeys.has(`${entry.target}:${entry.message.seq}`)) {
-          rawPendingKeys.add(questionKey(entry));
-        }
-      }
-      for (const key of state.answeredQuestions) {
-        if (!rawPendingKeys.has(key)) state.answeredQuestions.delete(key);
-      }
+  // acceptedAnswerObsolete reports whether view's target stream has already
+  // caught up to, trimmed past, or replaced an accepted in-flight human post.
+  function acceptedAnswerObsolete(view, entry) {
+    if (!view) return false;
+    const stream = entry.target.startsWith("#")
+      ? (view.channels || []).find((ch) => ch.name === entry.target)
+      : (view.inboxes || []).find((ib) => ib.recipient === entry.peer);
+    if (!stream) return view !== entry.viewAtAccept;
+    const msgs = stream.messages || [];
+    const first = msgs[0];
+    const last = msgs.at(-1);
+    const headSeq = Math.max(Number(stream.head_seq) || 0, last?.seq || 0);
+    if (first && first.sent_at_ms > entry.sentAtMs && (first.seq === 1 || first.seq > entry.seq || headSeq < entry.seq)) {
+      return true;
     }
-    if (state.answeredQuestions.size === 0) return base;
-
-    const byChannel = new Map();
-    const byDMPair = new Map();
-    const unansweredKeys = new Set();
-    let unansweredTotal = 0;
-    for (const entry of base.incoming) {
-      const coord = `${entry.target}:${entry.message.seq}`;
-      if (!base.unansweredKeys.has(coord) || state.answeredQuestions.has(questionKey(entry))) {
-        continue;
-      }
-      unansweredKeys.add(coord);
-      unansweredTotal++;
-      if (entry.target.startsWith("#")) {
-        byChannel.set(entry.target, Math.max(byChannel.get(entry.target) ?? 0, entry.message.sent_at_ms));
-      } else {
-        const recipient = entry.target.slice(1);
-        const [a, b] = entry.message.sender <= recipient
-          ? [entry.message.sender, recipient]
-          : [recipient, entry.message.sender];
-        const pairKey = `${a}↔${b}`;
-        const cur = byDMPair.get(pairKey) || { newestMs: 0, a, b };
-        cur.newestMs = Math.max(cur.newestMs, entry.message.sent_at_ms);
-        byDMPair.set(pairKey, cur);
-      }
-    }
-    return { unansweredTotal, byChannel, byDMPair, incoming: base.incoming, unansweredKeys };
+    return headSeq >= entry.seq && (!last || last.sent_at_ms >= entry.sentAtMs);
   }
 
-  // recordAcceptedAnswers suppresses questions answered by a server-accepted
-  // human post until the next view snapshot reflects that post.
-  function recordAcceptedAnswers({ to, usedHandle, sentKey, text, replyToSeq, replyAtSend }) {
-    if (replyAtSend?.question) {
-      state.answeredQuestions.add(replyAtSend.key);
-      state.handledQuestions.delete(replyAtSend.key);
+  // computeAttention delegates to ChorusStream.computeAttention as the single
+  // owner of unanswered-question rules, pruning any temporary accepted-answer
+  // fact once state.view's retained history or head_seq proves it obsolete.
+  function computeAttention(view, handle) {
+    if (view && view === state.view && state.acceptedAnswers.length > 0) {
+      state.acceptedAnswers = state.acceptedAnswers.filter((entry) => !acceptedAnswerObsolete(view, entry));
     }
-    if (!state.view || !usedHandle) return;
-    const base = rawComputeAttention(state.view, usedHandle);
-    const sentSeq = Number(String(sentKey || "").split(":")[1]) || 0;
-    let mentionedLower = null;
-    if (to.startsWith("#")) {
-      mentionedLower = new Set();
-      const mentionRe = /(^|[^a-zA-Z0-9_-])@([a-zA-Z0-9][a-zA-Z0-9_-]{0,31})(?![a-zA-Z0-9_-])/g;
-      let match;
-      while ((match = mentionRe.exec(text)) !== null) {
-        mentionedLower.add(match[2].toLowerCase());
-      }
+    const active = view && view === state.view && state.acceptedAnswers.length > 0
+      ? state.acceptedAnswers
+      : null;
+    return rawComputeAttention(view, handle, active);
+  }
+
+  // recordAcceptedAnswer records the minimal ordering fact for a server-accepted
+  // human post until state.view catches up or trims past it.
+  function recordAcceptedAnswer({ target, sender, seq, sentAtMs, text, replyToSeq }) {
+    if (!target || !sender || !seq) return;
+    let entry = null;
+    if (target.startsWith("#")) {
+      const mentions = [...mentionedHandles(text)];
+      const replyTo = Number(replyToSeq) || 0;
+      if (!replyTo && mentions.length === 0) return;
+      entry = { target, sender, seq, sentAtMs, replyTo, mentions, viewAtAccept: state.view };
+    } else if (target.startsWith("@")) {
+      entry = { target, peer: target.slice(1), sender, seq, sentAtMs, viewAtAccept: state.view };
     }
-    const dmPeerHandle = to.startsWith("@") ? to.slice(1) : "";
-    for (const entry of base.incoming) {
-      if (!base.unansweredKeys.has(`${entry.target}:${entry.message.seq}`)) continue;
-      let answered = false;
-      if (to.startsWith("#") && entry.target === to) {
-        const byReply = Boolean(replyToSeq) && (!sentSeq || replyToSeq < sentSeq) && entry.message.seq === replyToSeq;
-        const byMention = (!sentSeq || entry.message.seq < sentSeq) && mentionedLower.has(entry.message.sender.toLowerCase());
-        answered = byReply || byMention;
-      } else if (dmPeerHandle && entry.target === `@${usedHandle}` && entry.message.sender === dmPeerHandle) {
-        answered = true;
-      }
-      if (answered) {
-        const key = questionKey(entry);
-        state.answeredQuestions.add(key);
-        state.handledQuestions.delete(key);
-      }
+    if (entry && !acceptedAnswerObsolete(state.view, entry)) {
+      state.acceptedAnswers.push(entry);
     }
   }
 
@@ -3331,7 +3296,7 @@
 
     if (switchedSwarm || !nextSwarm) {
       state.handledQuestions.clear();
-      state.answeredQuestions.clear();
+      state.acceptedAnswers = [];
       state.planOpen = false;
       state.terminalHandle = "";
       state.departedTeamOpen = false;
@@ -3508,6 +3473,8 @@
     localStorage.setItem(`chorus_handle:${swarm}`, sender);
     return {
       sender,
+      target: payload.target,
+      seq: Number(payload.message.seq) || 0,
       sentKey: `${payload.target}:${payload.message.seq}`,
       sentAtMs: Number(payload.message.sent_at_ms) || 0,
     };
@@ -3569,7 +3536,8 @@
       if (replyAtSend && to === replyAtSend.target && to.startsWith("#")) {
         sendArgs.reply_to = replyAtSend.seq;
       }
-      const { sender: usedHandle, sentKey, sentAtMs } = await publishHumanMessage(swarm, sendArgs);
+      const { sender: usedHandle, target: acceptedTarget, seq: acceptedSeq, sentKey, sentAtMs } =
+        await publishHumanMessage(swarm, sendArgs);
 
       // The draft may now be stored off screen. Match the whole edit, including
       // text the mention picker changed without an input event and the reply.
@@ -3586,13 +3554,13 @@
         }
       }
       if (state.activeSwarm === swarm) {
-        recordAcceptedAnswers({
-          to,
-          usedHandle,
-          sentKey,
+        recordAcceptedAnswer({
+          target: acceptedTarget,
+          sender: usedHandle,
+          seq: acceptedSeq,
+          sentAtMs,
           text,
           replyToSeq: sendArgs.reply_to,
-          replyAtSend,
         });
         // The person has answered; the message they were shown is no longer
         // the place to look. A message they picked since then still is.

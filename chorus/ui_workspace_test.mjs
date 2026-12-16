@@ -1220,7 +1220,7 @@ test('an agent\'s question docks in the empty message box, waits behind "Not now
   // A question that arrives while the person types waits, and docks as soon
   // as the box is emptied.
   const later = structuredClone(h.window.ChorusUI.state.view.channels[0].messages);
-  later.push({ seq: 101, sender: 'codex', sent_at_ms: 20000, text: '@dana Can I tag it?' });
+  later.push({ seq: 95, sender: 'codex', sent_at_ms: 9000, text: '@dana Can I tag it?' });
   textarea.value = 'Draft';
   await textarea.dispatch('input');
   h.pushLiveView(view(later), '"tag"');
@@ -1234,10 +1234,30 @@ test('an agent\'s question docks in the empty message box, waits behind "Not now
   await textarea.dispatch('keydown', { key: 'Escape' });
   assert.equal(bar.hidden, true);
 
+  // If a newer channel question arrives at the same millisecond with a higher
+  // sequence number before a delayed mention-answer POST returns, the older
+  // questions from @codex clear while the higher-seq question stays navigable.
+  const holdChanViews = h.holdViews();
+  const releaseChanPost = h.holdPosts();
+  textarea.value = '@codex Tag away.';
+  await textarea.dispatch('input');
+  await textarea.dispatch('keydown', { key: 'Enter' });
+  const sameMs = structuredClone(later);
+  sameMs.push({ seq: 105, sender: 'codex', sent_at_ms: 10200, text: '@dana Update the changelog too?' });
+  h.pushLiveView(view(sameMs), '"same-ms-higher-seq"');
+  await h.flush();
+  releaseChanPost();
+  await h.flush();
+  assert.equal(dockedText(), 'Update the changelog too?');
+  assert.equal(opsRow().querySelector('.question-pill')?.textContent, '?');
+  holdChanViews();
+
   // A channel removed and created again numbers its messages from 1 again:
-  // its new first question docks although codex's old #ops:1 was put away.
+  // its new first question docks although codex's old #ops:1 was put away,
+  // and any prior accepted-answer overlay for the retired stream is dropped.
   h.pushLiveView(view([{ seq: 1, sender: 'claude', sent_at_ms: 30000, text: '@dana Is the new channel ready?' }]), '"recreated"');
   await h.flush();
+  assert.equal(h.window.ChorusUI.state.acceptedAnswers.length, 0);
   assert.equal(dockedText(), 'Is the new channel ready?');
   h.window.ChorusUI.state.pollAbort?.abort();
 });
@@ -1313,13 +1333,58 @@ test('a direct question docks in its conversation and the answer goes to the ask
   assert.equal(textarea.placeholder, 'Answer @codex…');
 
   // The answer goes to codex's inbox, whose numbers differ from dana's, so it
-  // names no parent.
+  // names no parent. If a newer question from @codex arrives in a view before
+  // the delayed POST response returns (accepted at sent_at_ms 10100), older
+  // and equal-time questions clear while the newer question at 10200 stays
+  // navigable from the header and ?-marked DM row.
+  const holdDMViews = h.holdViews();
+  const releaseDMPost = h.holdPosts();
   textarea.value = 'Yes, merge it.';
   await textarea.dispatch('input');
   await textarea.dispatch('keydown', { key: 'Enter' });
+  h.pushLiveView({
+    ...structuredClone(h.window.ChorusUI.state.view),
+    inboxes: [{
+      recipient: 'dana',
+      head_seq: 6,
+      read_seq: 6,
+      messages: [
+        { seq: 4, sender: 'codex', sent_at_ms: 1000, text: 'Should I merge?' },
+        { seq: 5, sender: 'codex', sent_at_ms: 10100, text: 'Include the equal-millisecond check?' },
+        { seq: 6, sender: 'codex', sent_at_ms: 10200, text: 'Should I tag v1.13.0 next?' },
+      ],
+    }],
+  }, '"dm-newer-while-post-delayed"');
+  await h.flush();
+  await h.window.ChorusUI.actions.revealMessage('#ops', 1);
+  await h.flush();
+  releaseDMPost();
   await h.flush();
   assert.deepEqual(h.posted.map(({ to, reply_to }) => ({ to, reply_to })), [{ to: '@codex', reply_to: undefined }]);
-  assert.equal(bar.hidden, true);
+  assert.equal(h.byId.get('question-links').hidden, false, 'newer same-peer DM question must stay in header chooser');
+  assert.equal(link.getAttribute('aria-label'), 'Question from @codex · DM');
+  const codexDMNav = () => h.byId.get('dm-nav').querySelector('[data-nav-key="dm:codex↔dana"]');
+  assert.equal(codexDMNav().querySelector('.question-pill')?.textContent, '?');
+  await codexDMNav().click();
+  assert.equal(bar.querySelector('.question-dock-text')?.textContent, 'Should I tag v1.13.0 next?');
+
+  // A delayed view whose target inbox has already trimmed past the accepted
+  // post's sequence proves the temporary accepted-answer entry obsolete.
+  h.pushLiveView({
+    ...structuredClone(h.window.ChorusUI.state.view),
+    inboxes: [
+      ...structuredClone(h.window.ChorusUI.state.view.inboxes),
+      {
+        recipient: 'codex',
+        head_seq: 650,
+        read_seq: 650,
+        messages: [{ seq: 151, sender: 'Codex', sent_at_ms: 20000, text: 'Trimmed tail.' }],
+      },
+    ],
+  }, '"dm-trimmed-tail"');
+  holdDMViews();
+  await h.flush();
+  assert.equal(h.window.ChorusUI.state.acceptedAnswers.length, 0);
   h.window.ChorusUI.state.pollAbort?.abort();
 });
 
@@ -5446,7 +5511,7 @@ test('B202: clicking sender names and inline @mentions in stream, parent quotes,
 });
 
 test('question-marked conversations and the header picker reveal deferred or older questions while preserving drafts and replies', async () => {
-  const baseMs = Date.now() - 60_000;
+  const baseMs = 1000;
   const makeView = ({ answerSecond = false, unseenExtra = false } = {}) => {
     const messages = [
       { seq: 1, sender: 'alder', model: 'gpt-5.4', sent_at_ms: baseMs + 1000, text: 'Catalog note one.' },
