@@ -78,6 +78,13 @@ type SeenRequestBody struct {
 	Conversations []*SeenConversationRequestBody `form:"conversations,omitempty" json:"conversations,omitempty" xml:"conversations,omitempty"`
 }
 
+// ForgetRequestBody is the type of the "view" service "forget" endpoint HTTP
+// request body.
+type ForgetRequestBody struct {
+	// Handles of the inactive agents the dashboard showed, without '@'.
+	Handles []string `form:"handles,omitempty" json:"handles,omitempty" xml:"handles,omitempty"`
+}
+
 // ObserveTerminalStreamingBody is the type of the "view" service
 // "observe_terminal" endpoint HTTP request body.
 type ObserveTerminalStreamingBody TerminalCreditStreamingBody
@@ -108,9 +115,9 @@ type ViewResponseBody struct {
 	// registered and reachable.
 	Agents []*AgentResponseBody `form:"agents" json:"agents" xml:"agents"`
 	// Agents that are dormant or left, sorted by handle. Each stays listed until
-	// the swarm's retention period has passed since it was last seen, or until it
-	// calls again. People and local services are never listed: they are registered
-	// only while they post.
+	// the swarm's retention period has passed since it was last seen, until it
+	// calls again, or until the dashboard forgets it. People and local services
+	// are never listed: they are registered only while they post.
 	Departed []*DepartedResponseBody `form:"departed" json:"departed" xml:"departed"`
 	// Channels, sorted by name.
 	Channels []*ChannelResponseBody `form:"channels" json:"channels" xml:"channels"`
@@ -156,6 +163,13 @@ type RequestDepartureResponseBody struct {
 	// the lead, and 'leave' when nothing else is needed, including for the
 	// channel's last agent. The agent's leave is refused until it is 'leave'.
 	WaitingFor string `form:"waiting_for" json:"waiting_for" xml:"waiting_for"`
+}
+
+// ForgetResponseBody is the type of the "view" service "forget" endpoint HTTP
+// response body.
+type ForgetResponseBody struct {
+	// Handles that were forgotten, sorted. Skipped handles are absent.
+	Forgotten []string `form:"forgotten" json:"forgotten" xml:"forgotten"`
 }
 
 // ObserveTerminalResponseBody is the type of the "view" service
@@ -1157,6 +1171,21 @@ func NewRequestDepartureResponseBody(res *view.DepartureRequest) *RequestDepartu
 	return body
 }
 
+// NewForgetResponseBody builds the HTTP response body from the result of the
+// "forget" endpoint of the "view" service.
+func NewForgetResponseBody(res *view.ForgetResult) *ForgetResponseBody {
+	body := &ForgetResponseBody{}
+	if res.Forgotten != nil {
+		body.Forgotten = make([]string, len(res.Forgotten))
+		for i, val := range res.Forgotten {
+			body.Forgotten[i] = val
+		}
+	} else {
+		body.Forgotten = []string{}
+	}
+	return body
+}
+
 // NewObserveTerminalResponseBody builds the HTTP response body from the result
 // of the "observe_terminal" endpoint of the "view" service.
 func NewObserveTerminalResponseBody(res *view.TerminalEvent) *ObserveTerminalResponseBody {
@@ -1583,6 +1612,18 @@ func NewSeenPayload(body *SeenRequestBody, swarm string, viewer string) *view.Se
 	return v
 }
 
+// NewForgetPayload builds a view service forget endpoint payload.
+func NewForgetPayload(body *ForgetRequestBody, swarm string) *view.ForgetPayload {
+	v := &view.ForgetPayload{}
+	v.Handles = make([]string, len(body.Handles))
+	for i, val := range body.Handles {
+		v.Handles[i] = val
+	}
+	v.Swarm = swarm
+
+	return v
+}
+
 // NewObserveTerminalPayload builds a view service observe_terminal endpoint
 // payload.
 func NewObserveTerminalPayload(swarm string, handle string) *view.ObserveTerminalPayload {
@@ -1737,6 +1778,20 @@ func ValidateSeenRequestBody(body *SeenRequestBody) (err error) {
 				err = goa.MergeErrors(err, err2)
 			}
 		}
+	}
+	return
+}
+
+// ValidateForgetRequestBody runs the validations defined on ForgetRequestBody
+func ValidateForgetRequestBody(body *ForgetRequestBody) (err error) {
+	if body.Handles == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("handles", "body"))
+	}
+	if len(body.Handles) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("body.handles", body.Handles, len(body.Handles), 1, true))
+	}
+	for _, e := range body.Handles {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.handles[*]", e, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
 	}
 	return
 }

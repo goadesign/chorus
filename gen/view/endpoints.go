@@ -24,6 +24,7 @@ type Endpoints struct {
 	RequestDeparture  goa.Endpoint
 	WithdrawDeparture goa.Endpoint
 	Seen              goa.Endpoint
+	Forget            goa.Endpoint
 	ObserveTerminal   goa.Endpoint
 }
 
@@ -49,6 +50,7 @@ func NewEndpoints(s Service) *Endpoints {
 		RequestDeparture:  NewRequestDepartureEndpoint(s),
 		WithdrawDeparture: NewWithdrawDepartureEndpoint(s),
 		Seen:              NewSeenEndpoint(s),
+		Forget:            NewForgetEndpoint(s),
 		ObserveTerminal:   NewObserveTerminalEndpoint(s),
 	}
 }
@@ -64,6 +66,7 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.RequestDeparture = m(e.RequestDeparture)
 	e.WithdrawDeparture = m(e.WithdrawDeparture)
 	e.Seen = m(e.Seen)
+	e.Forget = m(e.Forget)
 	e.ObserveTerminal = m(e.ObserveTerminal)
 }
 
@@ -144,6 +147,15 @@ func NewSeenEndpoint(s Service) goa.Endpoint {
 	return func(ctx context.Context, req any) (any, error) {
 		p := req.(*SeenPayload)
 		return nil, s.Seen(ctx, p)
+	}
+}
+
+// NewForgetEndpoint returns an endpoint function that calls the method
+// "forget" of service "view".
+func NewForgetEndpoint(s Service) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*ForgetPayload)
+		return s.Forget(ctx, p)
 	}
 }
 

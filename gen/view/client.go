@@ -24,11 +24,12 @@ type Client struct {
 	RequestDepartureEndpoint  goa.Endpoint
 	WithdrawDepartureEndpoint goa.Endpoint
 	SeenEndpoint              goa.Endpoint
+	ForgetEndpoint            goa.Endpoint
 	ObserveTerminalEndpoint   goa.Endpoint
 }
 
 // NewClient initializes a "view" service client given the endpoints.
-func NewClient(herdrTeams, openAgentChooser, prepareAgentJoin, swarms, view, postMessage, requestDeparture, withdrawDeparture, seen, observeTerminal goa.Endpoint) *Client {
+func NewClient(herdrTeams, openAgentChooser, prepareAgentJoin, swarms, view, postMessage, requestDeparture, withdrawDeparture, seen, forget, observeTerminal goa.Endpoint) *Client {
 	return &Client{
 		HerdrTeamsEndpoint:        herdrTeams,
 		OpenAgentChooserEndpoint:  openAgentChooser,
@@ -39,6 +40,7 @@ func NewClient(herdrTeams, openAgentChooser, prepareAgentJoin, swarms, view, pos
 		RequestDepartureEndpoint:  requestDeparture,
 		WithdrawDepartureEndpoint: withdrawDeparture,
 		SeenEndpoint:              seen,
+		ForgetEndpoint:            forget,
 		ObserveTerminalEndpoint:   observeTerminal,
 	}
 }
@@ -155,6 +157,16 @@ func (c *Client) WithdrawDeparture(ctx context.Context, p *WithdrawDeparturePayl
 func (c *Client) Seen(ctx context.Context, p *SeenPayload) (err error) {
 	_, err = c.SeenEndpoint(ctx, p)
 	return
+}
+
+// Forget calls the "forget" endpoint of the "view" service.
+func (c *Client) Forget(ctx context.Context, p *ForgetPayload) (res *ForgetResult, err error) {
+	var ires any
+	ires, err = c.ForgetEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*ForgetResult), nil
 }
 
 // ObserveTerminal calls the "observe_terminal" endpoint of the "view" service.

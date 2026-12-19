@@ -62,6 +62,13 @@ type Service interface {
 	// named person. Repeated, trimmed or replaced entries succeed without changing
 	// other messages.
 	Seen(context.Context, *SeenPayload) (err error)
+	// Forget the named agents now instead of waiting for the swarm's retention
+	// period. Each handle is forgotten only if it is still an agent that is
+	// dormant or left; a handle that resumed, is unknown, or belongs to a person
+	// or local service is skipped. Forgetting removes the agent's subscriptions,
+	// role, model, and channel read positions, and any channel only it kept. If
+	// the agent calls again, it must join again.
+	Forget(context.Context, *ForgetPayload) (res *ForgetResult, err error)
 	// Open a read-only view of a participant's local Herdr terminal. The browser
 	// acknowledges displayed bytes and receives terminal output until it closes
 	// the pane or the terminal's binding changes.
@@ -82,7 +89,7 @@ const ServiceName = "view"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [10]string{"herdr_teams", "open_agent_chooser", "prepare_agent_join", "swarms", "view", "post_message", "request_departure", "withdraw_departure", "seen", "observe_terminal"}
+var MethodNames = [11]string{"herdr_teams", "open_agent_chooser", "prepare_agent_join", "swarms", "view", "post_message", "request_departure", "withdraw_departure", "seen", "forget", "observe_terminal"}
 
 // ObserveTerminalServerStream allows streaming instances of *TerminalEvent to
 // the client.
@@ -278,6 +285,20 @@ type DepartureRequestEvent struct {
 
 // Base64-encoded terminal bytes.
 type EventBranchOutput []byte
+
+// ForgetPayload is the payload type of the view service forget method.
+type ForgetPayload struct {
+	// Swarm containing the agents.
+	Swarm string
+	// Handles of the inactive agents the dashboard showed, without '@'.
+	Handles []string
+}
+
+// ForgetResult is the result type of the view service forget method.
+type ForgetResult struct {
+	// Handles that were forgotten, sorted. Skipped handles are absent.
+	Forgotten []string
+}
 
 // A local Herdr team with a verified terminal subscribed to the selected
 // channel.
@@ -553,9 +574,9 @@ type SwarmView struct {
 	// registered and reachable.
 	Agents []*Agent
 	// Agents that are dormant or left, sorted by handle. Each stays listed until
-	// the swarm's retention period has passed since it was last seen, or until it
-	// calls again. People and local services are never listed: they are registered
-	// only while they post.
+	// the swarm's retention period has passed since it was last seen, until it
+	// calls again, or until the dashboard forgets it. People and local services
+	// are never listed: they are registered only while they post.
 	Departed []*Departed
 	// Channels, sorted by name.
 	Channels []*Channel
@@ -1763,9 +1784,9 @@ type jsonSwarmViewTransport struct {
 	// registered and reachable.
 	Agents []*jsonAgentTransport `json:"agents"`
 	// Agents that are dormant or left, sorted by handle. Each stays listed until
-	// the swarm's retention period has passed since it was last seen, or until it
-	// calls again. People and local services are never listed: they are registered
-	// only while they post.
+	// the swarm's retention period has passed since it was last seen, until it
+	// calls again, or until the dashboard forgets it. People and local services
+	// are never listed: they are registered only while they post.
 	Departed []*jsonDepartedTransport `json:"departed"`
 	// Channels, sorted by name.
 	Channels []*jsonChannelTransport `json:"channels"`
@@ -6990,7 +7011,7 @@ func validateSwarmViewJSONValue(path string, value any, description string) erro
 		case "departed":
 			if err := validateSwarmViewJSONValue4(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Agents that are dormant or left, sorted by handle. Each stays listed until the swarm's retention period has passed since it was last seen, or until it calls again. People and local services are never listed: they are registered only while they post.",
+				typed[key], "Agents that are dormant or left, sorted by handle. Each stays listed until the swarm's retention period has passed since it was last seen, until it calls again, or until the dashboard forgets it. People and local services are never listed: they are registered only while they post.",
 			); err != nil {
 				return err
 			}

@@ -24,7 +24,7 @@ import (
 //	command (subcommand1|subcommand2|...)
 func UsageCommands() []string {
 	return []string{
-		"view (herdr-teams|open-agent-chooser|prepare-agent-join|swarms|view|post-message|request-departure|withdraw-departure|seen|observe-terminal)",
+		"view (herdr-teams|open-agent-chooser|prepare-agent-join|swarms|view|post-message|request-departure|withdraw-departure|seen|forget|observe-terminal)",
 		"watch (collect|confirm|claim-wake)",
 	}
 }
@@ -111,6 +111,10 @@ func ParseEndpoint(
 		viewSeenSwarmFlag  = new(cliStringFlag)
 		viewSeenViewerFlag = new(cliStringFlag)
 
+		viewForgetFlags     = flag.NewFlagSet("forget", flag.ExitOnError)
+		viewForgetBodyFlag  = new(cliStringFlag)
+		viewForgetSwarmFlag = new(cliStringFlag)
+
 		viewObserveTerminalFlags      = flag.NewFlagSet("observe-terminal", flag.ExitOnError)
 		viewObserveTerminalSwarmFlag  = new(cliStringFlag)
 		viewObserveTerminalHandleFlag = new(cliStringFlag)
@@ -149,6 +153,8 @@ func ParseEndpoint(
 	viewSeenFlags.Var(viewSeenBodyFlag, "body", "")
 	viewSeenFlags.Var(viewSeenSwarmFlag, "swarm", "Swarm containing the conversation.")
 	viewSeenFlags.Var(viewSeenViewerFlag, "viewer", "")
+	viewForgetFlags.Var(viewForgetBodyFlag, "body", "")
+	viewForgetFlags.Var(viewForgetSwarmFlag, "swarm", "Swarm containing the agents.")
 	viewObserveTerminalFlags.Var(viewObserveTerminalSwarmFlag, "swarm", "Swarm containing the participant.")
 	viewObserveTerminalFlags.Var(viewObserveTerminalHandleFlag, "handle", "Participant handle without '@'.")
 	watchCollectFlags.Var(watchCollectBodyFlag, "body", "")
@@ -165,6 +171,7 @@ func ParseEndpoint(
 	viewRequestDepartureFlags.Usage = viewRequestDepartureUsage
 	viewWithdrawDepartureFlags.Usage = viewWithdrawDepartureUsage
 	viewSeenFlags.Usage = viewSeenUsage
+	viewForgetFlags.Usage = viewForgetUsage
 	viewObserveTerminalFlags.Usage = viewObserveTerminalUsage
 
 	watchFlags.Usage = watchUsage
@@ -235,6 +242,9 @@ func ParseEndpoint(
 			case "seen":
 				epf = viewSeenFlags
 
+			case "forget":
+				epf = viewForgetFlags
+
 			case "observe-terminal":
 				epf = viewObserveTerminalFlags
 
@@ -302,6 +312,9 @@ func ParseEndpoint(
 			case "seen":
 				endpoint = c.Seen()
 				data, err = viewc.BuildSeenPayload(viewSeenBodyFlag.value, viewSeenSwarmFlag.value, viewSeenViewerFlag.value)
+			case "forget":
+				endpoint = c.Forget()
+				data, err = viewc.BuildForgetPayload(viewForgetBodyFlag.value, viewForgetSwarmFlag.value)
 			case "observe-terminal":
 				endpoint = c.ObserveTerminal()
 				data, err = viewc.BuildObserveTerminalPayload(viewObserveTerminalSwarmFlag.value, viewObserveTerminalHandleFlag.value)
@@ -342,6 +355,7 @@ func viewUsage() {
 	fmt.Fprintln(os.Stderr, `    request-departure: Ask one agent to finish its work in the channel shown and leave it, as the named person. Chorus checks that the channel and agent registration match the confirmation before subscribing the person, saving the request, and publishing the line that wakes the agent. Leaving then needs a handoff report and, if the agent leads the channel, a teammate who re-pinned the plan as the new lead. Asking again for the same channel and registration returns the pending request.`)
 	fmt.Fprintln(os.Stderr, `    withdraw-departure: Withdraw one pending departure request by its ID, as the named person. Chorus deletes the request and appends a line to the channel saying it was withdrawn, so the agent stops. A request that already ended is left as it is.`)
 	fmt.Fprintln(os.Stderr, `    seen: Acknowledge only the exact messages the local dashboard displayed for the named person. Repeated, trimmed or replaced entries succeed without changing other messages.`)
+	fmt.Fprintln(os.Stderr, `    forget: Forget the named agents now instead of waiting for the swarm's retention period. Each handle is forgotten only if it is still an agent that is dormant or left; a handle that resumed, is unknown, or belongs to a person or local service is skipped. Forgetting removes the agent's subscriptions, role, model, and channel read positions, and any channel only it kept. If the agent calls again, it must join again.`)
 	fmt.Fprintln(os.Stderr, `    observe-terminal: Open a read-only view of a participant's local Herdr terminal. The browser acknowledges displayed bytes and receives terminal output until it closes the pane or the terminal's binding changes.`)
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Additional help:")
@@ -537,6 +551,26 @@ func viewSeenUsage() {
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")
 	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view seen --body '{\n      \"conversations\": [\n         {\n            \"generation\": \"1\",\n            \"messages\": [\n               {\n                  \"anchor\": \"5-0\",\n                  \"seq\": 521182886835644119\n               },\n               {\n                  \"anchor\": \"5-0\",\n                  \"seq\": 521182886835644119\n               }\n            ],\n            \"peer\": \"api\",\n            \"source\": \"#review\"\n         },\n         {\n            \"generation\": \"1\",\n            \"messages\": [\n               {\n                  \"anchor\": \"5-0\",\n                  \"seq\": 521182886835644119\n               },\n               {\n                  \"anchor\": \"5-0\",\n                  \"seq\": 521182886835644119\n               }\n            ],\n            \"peer\": \"api\",\n            \"source\": \"#review\"\n         },\n         {\n            \"generation\": \"1\",\n            \"messages\": [\n               {\n                  \"anchor\": \"5-0\",\n                  \"seq\": 521182886835644119\n               },\n               {\n                  \"anchor\": \"5-0\",\n                  \"seq\": 521182886835644119\n               }\n            ],\n            \"peer\": \"api\",\n            \"source\": \"#review\"\n         }\n      ]\n   }' --swarm \"i\" --viewer \"you\"")
+}
+
+func viewForgetUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] view forget", os.Args[0])
+	fmt.Fprint(os.Stderr, " -body JSON")
+	fmt.Fprint(os.Stderr, " -swarm STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Forget the named agents now instead of waiting for the swarm's retention period. Each handle is forgotten only if it is still an agent that is dormant or left; a handle that resumed, is unknown, or belongs to a person or local service is skipped. Forgetting removes the agent's subscriptions, role, model, and channel read positions, and any channel only it kept. If the agent calls again, it must join again.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -body JSON: `)
+	fmt.Fprintln(os.Stderr, `    -swarm STRING: Swarm containing the agents.`)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view forget --body '{\n      \"handles\": [\n         \"qa\"\n      ]\n   }' --swarm \"chorus\"")
 }
 
 func viewObserveTerminalUsage() {
