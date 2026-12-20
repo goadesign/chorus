@@ -1317,25 +1317,36 @@ html, body {
   flex-shrink: 0;
 }
 
-.stage-conversation-actions {
-  display: none;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-
-.stage-conversation-actions:has(> :not([hidden])) {
-  display: flex;
-}
-
+/* Catch me up sits beside the conversation's title and names whom one
+   click asks; its choices open below it. */
 .catch-up-action {
   position: relative;
+  flex: none;
+  align-self: center;
+}
+
+#btn-catch-up {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.catch-up-avatar {
+  inline-size: 20px;
+  block-size: 20px;
+  margin-inline-start: -4px;
+  font-size: 9px;
+}
+
+.catch-up-chevron {
+  color: var(--text-muted);
 }
 
 .catch-up-panel {
   position: absolute;
   inset-block-start: calc(100% + 8px);
-  inset-inline-end: 0;
+  inset-inline-start: 0;
   z-index: 30;
   inline-size: min(19rem, calc(100vw - 24px));
   max-block-size: 60dvh;
@@ -4114,22 +4125,7 @@ input[type="search"]::-webkit-search-decoration {
     padding: 6px;
   }
 
-  .stage-header:has(.stage-conversation-actions > :not([hidden])) {
-    flex-wrap: wrap;
-    block-size: auto;
-    padding-block: 4px;
-  }
-
-  .stage-conversation-actions {
-    margin-inline-start: auto;
-    justify-content: flex-end;
-  }
-
-  .stage-conversation-actions:has(> :not([hidden]) ~ :not([hidden])) {
-    flex-basis: 100%;
-  }
-
-  .stage-conversation-actions .btn-tonal {
+  .catch-up-action .btn-tonal {
     min-block-size: 36px;
   }
 

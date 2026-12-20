@@ -4653,6 +4653,9 @@
     }
     catchUp = window.ChorusCatchUp?.mount({
       el,
+      avatar: (agent) => el("span", {
+        className: `team-avatar catch-up-avatar ${agentColorClass(agent.handle, agent.model)}`, "aria-hidden": "true",
+      }, agent.handle.slice(0, 2)),
       context: () => ({
         view: state.view,
         swarm: state.activeSwarm,

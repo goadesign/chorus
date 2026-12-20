@@ -1,5 +1,6 @@
 // Catch me up sends an explicit request to one agent in one channel while
-// leaving the normal composer and channel reply flow in place.
+// leaving the normal composer and channel reply flow in place. One click asks
+// a channel's lead; a choice comes first only when there is something to choose.
 (() => {
   "use strict";
 
@@ -22,10 +23,18 @@
     });
   }
 
-  // mount wires the standalone disclosure to the current dashboard view and
-  // to the same human publisher the composer uses. A send outlives the panel:
+  // leadOf returns the channel's lead when the pin names exactly one
+  // addressable agent, and null otherwise.
+  function leadOf(view, channel) {
+    return addressableAgents(view, channel).find(agent => agent.handle === channel.pin?.lead) ?? null;
+  }
+
+  // mount wires the header button to the current dashboard view and to the
+  // same human publisher the composer uses. One click asks a channel's lead
+  // at once; without a lead, or with several channels in All conversations,
+  // the button opens a short choice first. A send outlives the choice:
   // onFailed reports a failure the closed panel can no longer show.
-  function mount({ context, publish, onPosted, onFailed, el }) {
+  function mount({ context, publish, onPosted, onFailed, el, avatar }) {
     const action = document.getElementById("catch-up-action");
     const trigger = document.getElementById("btn-catch-up");
     const panel = document.getElementById("catch-up-panel");
@@ -34,6 +43,8 @@
     const sent = document.getElementById("catch-up-sent");
     let selection = null;
     let sending = false;
+    let shownTrigger = "";
+    let oneClick = false;
 
     // The All view can offer every real channel. An open channel only offers itself.
     function channelsFor({ view, swarm, scope }) {
@@ -41,19 +52,65 @@
       return scope === "conversations" ? view.channels : view.channels.filter(channel => channel.name === scope);
     }
 
+    // plan says what one click does: ask the only channel's lead, or choose
+    // a channel or a recipient first.
+    function plan(current) {
+      const channels = channelsFor(current);
+      const channel = channels.length === 1 ? channels[0] : null;
+      return { channels, channel, lead: channel ? leadOf(current.view, channel) : null };
+    }
+
+    // The button discloses the choices unless one click asks at once; an
+    // open panel, such as after a failed ask, is disclosed either way.
+    function syncDisclosure() {
+      if (oneClick && panel.hidden) {
+        trigger.removeAttribute("aria-expanded");
+        trigger.removeAttribute("aria-controls");
+      } else {
+        trigger.setAttribute("aria-controls", panel.id);
+        trigger.setAttribute("aria-expanded", String(!panel.hidden));
+      }
+    }
+
     function close(restoreFocus) {
       selection = null;
       panel.hidden = true;
-      trigger.setAttribute("aria-expanded", "false");
+      syncDisclosure();
       if (restoreFocus) trigger.focus({ preventScroll: true });
+    }
+
+    function open(message = "") {
+      panel.hidden = false;
+      syncDisclosure();
+      showChoices(message);
+    }
+
+    // The button names whom one click asks, so a click without a choice is
+    // never a surprise. Its content changes only when that answer changes.
+    function drawTrigger({ channels, channel, lead }) {
+      const key = lead ? `lead:${channel.name}:${lead.handle}` : channel ? `who:${channel.name}` : "which";
+      if (key === shownTrigger) return;
+      shownTrigger = key;
+      oneClick = Boolean(lead);
+      syncDisclosure();
+      const label = lead
+        ? `Catch me up: ask @${lead.handle}, the lead of ${channel.name}, for a plain summary`
+        : channel ? `Catch me up: choose who to ask in ${channel.name}` : "Catch me up: choose a channel";
+      trigger.setAttribute("aria-label", label);
+      trigger.title = lead ? `Ask @${lead.handle}, the lead of ${channel.name}`
+        : channel ? `Choose who to ask in ${channel.name}` : "Choose a channel";
+      trigger.replaceChildren(...(lead ? [avatar(lead)] : []), "Catch me up",
+        ...(channels.length > 1 ? [el("span", { className: "catch-up-chevron", "aria-hidden": "true" }, "⌄")] : []));
     }
 
     // Live updates only close a panel whose conversation changed. A person
     // about to press Ask must still see the same recipient they first saw.
     function update() {
       const current = context();
-      action.hidden = channelsFor(current).length === 0;
+      const next = plan(current);
+      action.hidden = next.channels.length === 0;
       trigger.disabled = sending;
+      if (!action.hidden) drawTrigger(next);
       if (selection && (action.hidden || selection.swarm !== current.swarm || selection.scope !== current.scope)) {
         close(false);
       }
@@ -65,16 +122,26 @@
       const channel = channels.find(({ name }) => name === selection.channel);
       feedback.textContent = message;
       if (!channel) {
-        options.replaceChildren(el("p", {}, "Choose a channel"), ...channels.map(({ name }) =>
-          el("button", { type: "button", className: "nav-item", onClick: () => {
-            selection.channel = name;
-            showChoices();
-          } }, name)));
+        // Each channel says whom it would ask. A channel with a lead asks at
+        // once; the handle shown is the one the dispatch recheck expects.
+        options.replaceChildren(el("p", {}, "Catch me up on which channel?"), ...channels.map((candidate) => {
+          const lead = leadOf(current.view, candidate);
+          return el("button", {
+            type: "button",
+            className: "nav-item catch-up-channel",
+            "aria-label": lead ? `${candidate.name}: ask @${lead.handle}, the lead` : `${candidate.name}: no lead, choose who to ask`,
+            onClick: () => {
+              selection.channel = candidate.name;
+              if (lead) void ask(candidate.name, lead.handle, true);
+              else showChoices();
+            },
+          }, candidate.name, el("small", {}, lead ? `@${lead.handle}, lead` : "No lead: you choose who"));
+        }));
       } else {
         const agents = addressableAgents(current.view, channel);
-        const lead = agents.find(agent => agent.handle === channel.pin?.lead);
-        const label = lead ? `${channel.name} lead` : `Choose who to ask in ${channel.name}`;
+        const lead = leadOf(current.view, channel);
         const choices = lead ? [lead] : agents;
+        const label = lead ? `Ask the lead of ${channel.name}` : `Who should catch you up on ${channel.name}?`;
         // An agent without a watch on this server reads the request later. Say
         // so once when every choice shares that, and per choice otherwise.
         const delayedAll = choices.length > 0 && choices.every(agent => !agent.watching_on_this_server);
@@ -102,11 +169,11 @@
       if (!shown || shown.swarm !== current.swarm || shown.scope !== current.scope) return;
       if (!channel || !addressableAgents(current.view, channel).some(agent => agent.handle === handle) ||
           (suggested && channel.pin?.lead !== handle)) {
-        showChoices("The channel or recipient changed. Choose who to ask again.");
+        open("The channel or recipient changed. Choose who to ask again.");
         return;
       }
       if (!current.live) {
-        feedback.textContent = "Reconnect to Chorus before asking.";
+        open("Reconnect to Chorus before asking.");
         return;
       }
       sending = true;
@@ -126,7 +193,7 @@
         onPosted(shown.swarm, name, stillOpen && shown.scope === "conversations");
       } catch (error) {
         if (selection === shown) {
-          showChoices(error.message || "Couldn’t confirm delivery. Check the channel before asking again.");
+          open(error.message || "Couldn’t confirm delivery. Check the channel before asking again.");
         } else {
           onFailed(shown.swarm, name, handle);
         }
@@ -143,12 +210,11 @@
         return;
       }
       const current = context();
-      const channels = channelsFor(current);
+      const { channels, channel, lead } = plan(current);
       if (sending || channels.length === 0) return;
-      selection = { swarm: current.swarm, scope: current.scope, channel: channels.length === 1 ? channels[0].name : "" };
-      panel.hidden = false;
-      trigger.setAttribute("aria-expanded", "true");
-      showChoices();
+      selection = { swarm: current.swarm, scope: current.scope, channel: channel?.name ?? "" };
+      if (lead) void ask(channel.name, lead.handle, true);
+      else open();
     });
     action.addEventListener("keydown", event => {
       if (event.key !== "Escape" || !selection) return;

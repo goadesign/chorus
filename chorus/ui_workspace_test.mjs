@@ -879,43 +879,64 @@ test('Catch me up sends only an explicit channel request and keeps drafts throug
 
   assert.equal(state.selectedTarget.kind, 'conversations', 'the explicit link opens All conversations');
   assert.equal(page.byId.get('catch-up-action').hidden, false);
+  // With two channels, the button first asks which one, and says whom each would ask.
+  assert.equal(trigger.getAttribute('aria-label'), 'Catch me up: choose a channel');
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
   await trigger.dispatch('click');
   assert.equal(panel.hidden, false);
-  assert.deepEqual(buttons().map(button => button.textContent), ['#shipping', '#support']);
+  assert.match(options.textContent, /^Catch me up on which channel\?/);
+  assert.deepEqual(buttons().map(button => [nodeText(button), button.getAttribute('aria-label')]), [
+    ['#shipping@nora, lead', '#shipping: ask @nora, the lead'],
+    ['#supportNo lead: you choose who', '#support: no lead, choose who to ask'],
+  ]);
   const supportChoice = select('#support');
   await supportChoice.dispatch('click');
   await page.dispatchDocument('click', { target: supportChoice,
     path: [supportChoice, options, panel, page.byId.get('catch-up-action')] });
   assert.equal(panel.hidden, false, 'the channel choice stays open after the old button leaves the DOM');
-  assert.match(options.textContent, /Choose who to ask in #support/);
+  assert.match(options.textContent, /Who should catch you up on #support\?/);
   assert.match(options.textContent, /Replies may be delayed\./, 'a status every choice shares is said once');
   assert.deepEqual(buttons().map(button => button.textContent), ['Ask @mira', 'Change channel']);
   await trigger.dispatch('click');
   assert.equal(panel.hidden, true);
   assert.equal(page.posted.length, 0, 'opening and closing only draws the choices');
 
-  actions.selectTarget({ kind: 'channel', name: '#shipping' });
-  message.value = 'A draft about shipping.';
-  await message.dispatch('input');
+  // A choice shown before the lead changed cannot post to the new lead.
   await trigger.dispatch('click');
-  assert.deepEqual(buttons().map(button => button.textContent), ['Ask @nora'], 'the pin author is not inferred to be the lead');
-  const oldAsk = select('Ask @nora');
+  const staleLead = select('#shipping');
   page.pushLiveView({ ...view, channels: [
     { ...shipping, pin: { seq: 2, sender: 'eli', lead: 'eli', text: 'Lead: @eli\n\nShip orders.' } }, support,
   ] });
   await page.flush();
-  assert.equal(page.document.activeElement, oldAsk, 'a poll does not replace the button under the reader');
-  await oldAsk.dispatch('click');
+  assert.equal(page.document.activeElement, staleLead, 'a poll does not replace the button under the reader');
+  await staleLead.dispatch('click');
   assert.equal(page.posted.length, 0, 'asking against an old suggestion cannot post or silently redirect');
   assert.match(page.byId.get('catch-up-feedback').textContent, /recipient changed/);
+  assert.deepEqual(buttons().map(button => button.textContent), ['Ask @eli', 'Change channel']);
+  await trigger.dispatch('click');
+  page.pushLiveView(view);
+  await page.flush();
+
+  // In a channel with a lead, the button names the lead and one click asks.
+  actions.selectTarget({ kind: 'channel', name: '#shipping' });
+  message.value = 'A draft about shipping.';
+  await message.dispatch('input');
+  assert.equal(trigger.getAttribute('aria-label'), 'Catch me up: ask @nora, the lead of #shipping, for a plain summary',
+    'the pin author is not inferred to be the lead');
+  assert.equal(trigger.getAttribute('aria-expanded'), null, 'one click asks; nothing opens');
+  page.pushLiveView({ ...view, channels: [
+    { ...shipping, pin: { seq: 2, sender: 'eli', lead: 'eli', text: 'Lead: @eli\n\nShip orders.' } }, support,
+  ] });
+  await page.flush();
+  assert.equal(trigger.getAttribute('aria-label'), 'Catch me up: ask @eli, the lead of #shipping, for a plain summary');
 
   const release = page.holdPosts();
-  const ask = select('Ask @eli');
-  const request = ask.dispatch('click');
-  assert.equal(ask.disabled, true);
+  const request = trigger.dispatch('click');
+  assert.equal(panel.hidden, true, 'no choice and no confirmation before the post');
+  assert.equal(trigger.disabled, true);
   // The second click starts while the first post is held, so a missing guard
   // posts twice instead of waiting behind the held request.
-  const repeat = ask.dispatch('click');
+  const repeat = trigger.dispatch('click');
   actions.selectTarget({ kind: 'channel', name: '#support' });
   message.value = 'Leave this support draft here.';
   await message.dispatch('input');
@@ -933,11 +954,10 @@ test('Catch me up sends only an explicit channel request and keeps drafts throug
   actions.selectTarget({ kind: 'channel', name: '#shipping' });
   assert.equal(message.value, 'A draft about shipping.');
 
-  // A request that fails after its panel closed is still reported, with a way
-  // back to the channel it was meant for.
-  await trigger.dispatch('click');
+  // A request that fails after the person moved on is still reported, with a
+  // way back to the channel it was meant for.
   const failPost = page.holdPosts();
-  const failing = select('Ask @eli').dispatch('click');
+  const failing = trigger.dispatch('click');
   actions.selectTarget({ kind: 'channel', name: '#support' });
   failPost(new Error('Temporary failure'));
   await failing;
@@ -949,6 +969,43 @@ test('Catch me up sends only an explicit channel request and keeps drafts throug
   await failures[0].dispatch('click');
   assert.equal(state.selectedTarget.name, '#shipping');
   assert.equal(page.byId.get('send-failures').children.length, 0, 'opening the channel clears its entry');
+});
+
+test('on the home of a project with one channel, Catch me up asks its lead in one click, and asks only who when there is no lead', async () => {
+  const billing = (pin) => ({
+    name: '#billing', head_seq: 1, pin,
+    positions: ['ivy', 'rex'].map((handle) => ({ handle, read_seq: 1, behind: 0, mentioned: false })),
+    messages: [{ seq: 1, sender: 'ivy', sent_at_ms: 1000, text: 'Invoice export writes one CSV per currency.' }],
+  });
+  const view = (pin) => ({
+    swarm: 'billing',
+    agents: ['ivy', 'rex'].map((handle) => ({ handle, model: 'test', channels: ['#billing'], last_seen_unix: 100, watching_on_this_server: true })),
+    channels: [billing(pin)],
+    inboxes: [{ recipient: 'dana', head_seq: 2, read_seq: 2, messages: [{ seq: 2, sender: 'rex', sent_at_ms: 2000, text: 'The rounding table is in tax/rules.go.' }] }],
+  });
+  const lead = { seq: 1, sender: 'ivy', lead: 'ivy', text: 'Lead: @ivy | Invoices by currency.' };
+  const h = createWorkspaceHarness({ handle: 'dana', swarms: ['billing'], initialView: view(lead) });
+  await h.flush();
+  const trigger = h.byId.get('btn-catch-up');
+  const panel = h.byId.get('catch-up-panel');
+  const options = h.byId.get('catch-up-options');
+  assert.equal(h.window.ChorusUI.state.selectedTarget.kind, 'conversations');
+  assert.equal(trigger.getAttribute('aria-label'), 'Catch me up: ask @ivy, the lead of #billing, for a plain summary');
+  assert.equal(trigger.querySelector('.catch-up-chevron'), null, 'one channel is no choice');
+  await trigger.dispatch('click');
+  await h.flush();
+  assert.equal(panel.hidden, true, 'no picker and no confirmation');
+  assert.deepEqual(h.posted.map(({ to, text }) => [to, text.split(' ')[0]]), [['#billing', '@ivy']]);
+
+  await h.byId.get('nav-conversations').click();
+  h.pushLiveView(view(null));
+  await h.flush();
+  assert.equal(trigger.getAttribute('aria-label'), 'Catch me up: choose who to ask in #billing');
+  await trigger.dispatch('click');
+  assert.equal(panel.hidden, false);
+  assert.match(options.textContent, /^Who should catch you up on #billing\?/);
+  assert.deepEqual(options.querySelectorAll('button').map((button) => button.textContent), ['Ask @ivy', 'Ask @rex']);
+  assert.equal(h.posted.length, 1, 'choosing who to ask posts nothing yet');
 });
 
 test('Add agent opens a chooser for the channel being read and never posts to chat', async () => {
@@ -1228,6 +1285,7 @@ test('channel replies count toward the exact parent author even after that post 
     channels: [{
       name,
       head_seq: 8,
+      positions: [],
       messages: [
         { seq: 2, sender: 'Sam', human: true, sent_at_ms: 2000, text: 'My draft is ready.' },
         { seq: 3, sender: 'lead', sent_at_ms: 3000, reply_to: 2, reply_to_sender: 'Sam', text: "Can @all review @sam's draft?" },
@@ -2545,7 +2603,7 @@ test('All with a member filter, a channel, and a DM acknowledge only the rows ea
         unseenCounter('@sam', 2, 1, 'qa'),
       ] },
       agents: [{ handle: 'api', channels: ['#notes'] }, { handle: 'qa', channels: ['#notes'] }],
-      channels: [{ name: '#notes', head_seq: 2, messages: [message(1, 'qa'), message(2, 'api')] }],
+      channels: [{ name: '#notes', head_seq: 2, positions: [], messages: [message(1, 'qa'), message(2, 'api')] }],
       inboxes: [{ recipient: 'sam', head_seq: 2, messages: [message(1, 'api'), message(2, 'qa')] }],
     },
   });
