@@ -20,7 +20,7 @@
 # - "all" is the default target; it runs "gen", "diagram", "lint", and "test"
 #
 MAJOR=1
-MINOR=16
+MINOR=17
 BUILD=0
 
 VERSION=$(MAJOR).$(MINOR).$(BUILD)
