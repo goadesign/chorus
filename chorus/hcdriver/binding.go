@@ -402,6 +402,11 @@ func (b *Bindings) decideAssigned(
 		}
 	}
 	_, start, _ := strings.Cut(owner, ":")
+	if start == "" {
+		// The current watch can track the live process even when this claim
+		// cannot supply a verified owner for the saved registration.
+		start = b.processIdentity(pid)
+	}
 	return claimDecision{
 		assigned: &AssignedTerminal{
 			bindings: b, address: term.Address, swarm: swarm, handle: handle, pid: pid, start: start,
