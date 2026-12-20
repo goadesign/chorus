@@ -15,6 +15,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+	"goa.design/pulse/streaming"
 
 	genview "github.com/goadesign/chorus/gen/view"
 )
@@ -78,10 +79,15 @@ func (v *viewService) seen(ctx context.Context, swarm, viewer string, groups []*
 		return err
 	}
 	defer release()
-	for _, group := range groups {
-		if err := sw.acknowledgeDashboardMessages(ctx, viewer, group); err != nil {
+	for start := 0; start < len(groups); {
+		end := start + 1
+		for end < len(groups) && groups[end].Source == groups[start].Source {
+			end++
+		}
+		if err := sw.acknowledgeDashboardMessages(ctx, viewer, groups[start:end]); err != nil {
 			return err
 		}
+		start = end
 	}
 	return nil
 }
@@ -206,70 +212,107 @@ func retainedSeenThrough(
 	return through
 }
 
-// acknowledgeDashboardMessages intersects receipts with the retained, published
-// entries in this generation, then saves their union for the exact conversation.
-// The source lease makes this serial with publishes, other writes and removal.
+// acknowledgeDashboardMessages visits adjacent groups for one source in
+// request order. A single lease keeps their shared inbox or channel snapshot
+// stable against publishes and removal. Each group sees earlier receipt writes.
 func (sw *swarmHandle) acknowledgeDashboardMessages(
-	ctx context.Context, viewer string, group *genview.SeenConversation,
+	ctx context.Context, viewer string, groups []*genview.SeenConversation,
 ) error {
-	ctx, release, err := sw.acquireTargetLease(ctx, group.Source)
+	source := groups[0].Source
+	ctx, release, err := sw.acquireTargetLease(ctx, source)
 	if err != nil {
 		return err
 	}
 	defer release()
-	if err := sw.state.Sync(ctx); err != nil {
-		return fmt.Errorf("sync swarm before acknowledging dashboard messages: %w", err)
-	}
-	snap := sw.state.Map()
-	bindings, err := sw.rosterBindings(ctx, snap)
-	if err != nil {
-		return err
-	}
-	if sw.dashboardViewerClaimed(snap, viewer, sw.clock(), bindings) {
-		return errInvalidViewer
-	}
-	events, _, err := sw.snapshotTarget(ctx, group.Source)
-	if err != nil || len(events) == 0 {
-		return err
-	}
-	if events[0].StreamGeneration() != group.Generation {
-		return nil
-	}
-
-	position := &genview.SeenPosition{Source: group.Source, Peer: group.Peer, Generation: group.Generation}
-	rawPin := snap[pinMapKey(group.Source)]
+	var events []streaming.SnapshotEvent
+	var generation, firstID string
 	var messages []storedMessage
-	if group.Peer == nil {
-		messages, _, err = channelMessages(ctx, events, group.Source, rawPin)
-	} else {
-		messages, _, err = storedMessages(ctx, events, group.Source)
+	var byEntry map[string]int
+	for index, group := range groups {
+		if err := sw.state.Sync(ctx); err != nil {
+			return fmt.Errorf("sync swarm before acknowledging dashboard messages: %w", err)
+		}
+		snap := sw.state.Map()
+		bindings, err := sw.rosterBindings(ctx, snap)
+		if err != nil {
+			return err
+		}
+		if sw.dashboardViewerClaimed(snap, viewer, sw.clock(), bindings) {
+			return errInvalidViewer
+		}
+		if index == 0 {
+			events, generation, err = sw.snapshotTarget(ctx, source)
+			if err != nil {
+				return err
+			}
+			if len(events) != 0 {
+				firstID = events[0].ID()
+			}
+		}
+		if firstID == "" || generation != group.Generation {
+			continue
+		}
+		if index > 0 {
+			// Redis can expire the stream data while the source lease is held,
+			// even when the generation still exists. Check one retained entry.
+			live, _, err := sw.replayTargetPosition(ctx, source, firstID)
+			if err != nil {
+				return err
+			}
+			if live != generation {
+				continue
+			}
+		}
+		if byEntry == nil {
+			if group.Peer == nil {
+				messages, _, err = channelMessages(ctx, events, source, snap[pinMapKey(source)])
+			} else {
+				messages, _, err = storedMessages(ctx, events, source)
+			}
+			if err != nil {
+				return err
+			}
+			events = nil
+			byEntry = make(map[string]int, len(messages))
+			for i, msg := range messages {
+				byEntry[msg.entryID] = i
+			}
+		}
+		if err := sw.saveDashboardReceipts(ctx, viewer, group, snap, messages, byEntry); err != nil {
+			return err
+		}
 	}
-	if err != nil {
-		return err
-	}
+	return nil
+}
+
+// saveDashboardReceipts checks a group's exact entries against the published
+// head and saves the union of valid new and still-retained receipts.
+func (sw *swarmHandle) saveDashboardReceipts(
+	ctx context.Context, viewer string, group *genview.SeenConversation,
+	snap map[string]string, messages []storedMessage, byEntry map[string]int,
+) error {
+	position := &genview.SeenPosition{Source: group.Source, Peer: group.Peer, Generation: group.Generation}
 	head := parseSeq(snap[headMapKey(group.Source)])
 	pinSeq := 0
-	if pin := channelPin(rawPin); pin != nil {
+	if pin := channelPin(snap[pinMapKey(group.Source)]); pin != nil {
 		pinSeq = pin.Seq
 	}
 	through := retainedSeenThrough(ctx, snap, viewer, position, messages)
 	seen := dashboardSeenEntries(snap, viewer, position)
-	retained := make(map[string]storedMessage, len(messages))
 	current := make(map[string]struct{}, len(seen))
-	for _, msg := range messages {
-		if msg.Seq > head {
-			continue
-		}
-		retained[msg.entryID] = msg
-		if _, recorded := seen[msg.entryID]; recorded && msg.Seq > through {
-			current[msg.entryID] = struct{}{}
+	for id := range seen {
+		if index, retained := byEntry[id]; retained {
+			if seq := messages[index].Seq; seq > through && seq <= head {
+				current[id] = struct{}{}
+			}
 		}
 	}
 	for _, ref := range group.Messages {
-		msg, exists := retained[ref.Anchor]
-		if !exists {
+		index, retained := byEntry[ref.Anchor]
+		if !retained || messages[index].Seq > head {
 			continue
 		}
+		msg := messages[index]
 		if msg.Seq != ref.Seq || group.Peer != nil && msg.Sender != *group.Peer {
 			return errInvalidPosition
 		}
