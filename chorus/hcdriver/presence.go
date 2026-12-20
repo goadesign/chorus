@@ -106,23 +106,30 @@ func (b *Bindings) VerifyBoundProcess(ctx context.Context, swarm, handle string)
 // OwnerIdentity reports whether address still holds the claim for swarm and
 // handle and returns the verified PID and start identity of its program. A
 // PID-only label can still match the claim, but supplies no process proof.
-// An error means the terminal or its recorded process could not be checked.
+// An error identifies where the check stopped. One deadline covers both
+// waiting for the label guard and reading the terminal from Herdr.
 func (b *Bindings) OwnerIdentity(
 	ctx context.Context, address, swarm, handle string,
 ) (string, bool, error) {
 	if strings.Contains(address, "/") {
 		return "", false, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return "", false, fmt.Errorf("request ended before checking terminal ownership: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, b.changeTimeout)
 	defer cancel()
 	release, err := b.beginCheck(ctx)
 	if err != nil {
-		return "", false, err
+		return "", false, fmt.Errorf("wait for the terminal label guard: %w", err)
 	}
 	defer release()
 	term, found, err := b.hc.Terminal(ctx, address)
-	if err != nil || !found || !labelsMatch(term, swarm, handle) || !roleRunning(term, b.shell) {
-		return "", false, err
+	if err != nil {
+		return "", false, fmt.Errorf("read the terminal from Herdr: %w", err)
+	}
+	if !found || !labelsMatch(term, swarm, handle) || !roleRunning(term, b.shell) {
+		return "", false, nil
 	}
 	pid := boundPID(term)
 	if pid == 0 {

@@ -176,9 +176,86 @@ func TestNativeCodexOriginAllowsReclaimAfterManagedProgramStops(t *testing.T) {
 	codexCall(t, api, codexChild, "read", nil, true)
 }
 
-// codexCall sends the same tools/call metadata as the stock Codex client and
-// uses the generated HTTP transport, with no thread fields in the arguments.
+// TestManagedWhoPreservesRegistrationDuringHerdrFailure checks that Who cannot
+// update the profile without proving the saved owner. The same ordinary
+// registration can still read and send when the terminal claim is unavailable.
+func TestManagedWhoPreservesRegistrationDuringHerdrFailure(t *testing.T) {
+	const swarm, handle = "managed-who", "api"
+	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{
+		"t1": testAgentTerminal("t1", 11),
+	}}
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, strconv.Itoa)
+	c := newTestCluster(t, 2, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+	client := c.replicas[0].httpServer.Client()
+	client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: "t1"}
+	api := c.newAgent(0, swarm, handle)
+	peer := c.newAgent(1, swarm, "lead")
+	join := map[string]any{"channels": []string{"#work"}, "role": "Original role"}
+	codexCall(t, api, codexRoot, "join", join, false)
+	peer.call("join", map[string]any{"channels": []string{"#work"}})
+	state, err := rmap.Join(t.Context(), "chorus:"+swarm+":state", c.rdb)
+	require.NoError(t, err)
+	t.Cleanup(state.Close)
+	profile, ok := state.Get("agent:" + handle)
+	require.True(t, ok)
+	var registration, recovered struct {
+		ID     string `json:"registration_id"`
+		Origin struct {
+			Owner string `json:"owner"`
+		} `json:"origin"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(profile), &registration))
+	require.NotEmpty(t, registration.ID)
+	require.NotEmpty(t, registration.Origin.Owner)
+
+	c.advanceClock(time.Second)
+	inventory.mu.Lock()
+	inventory.unavailable = true
+	inventory.mu.Unlock()
+	for range 4 {
+		words, refused := codexTool(t, api, codexRoot, "who", map[string]any{"role": "New role"})
+		require.True(t, refused)
+		assert.Contains(t, words, "verify the managed Chorus terminal: read the terminal from Herdr: Herdr core stopped")
+	}
+	require.NoError(t, state.Sync(t.Context()))
+	saved, ok := state.Get("agent:" + handle)
+	require.True(t, ok)
+	assert.Equal(t, profile, saved, "failed Who cannot replace or refresh the registration")
+	role, _ := state.Get("role:" + handle)
+	assert.Equal(t, "Original role", role)
+
+	peer.send("@api", "Existing subscription still works", 0)
+	assert.Contains(t, codexCall(t, api, codexRoot, "read", nil, false), "Existing subscription still works")
+	codexCall(t, api, codexRoot, "send", map[string]any{"to": "@lead", "text": "Ordinary reply"}, false)
+	assert.Contains(t, peer.call("read", nil), "Ordinary reply")
+
+	inventory.mu.Lock()
+	inventory.unavailable = false
+	inventory.mu.Unlock()
+	assert.Contains(t, codexCall(t, api, codexRoot, "who", map[string]any{"role": "New role"}, false), "#work [sub")
+	require.NoError(t, state.Sync(t.Context()))
+	saved, ok = state.Get("agent:" + handle)
+	require.True(t, ok)
+	require.NoError(t, json.Unmarshal([]byte(saved), &recovered))
+	assert.Equal(t, registration, recovered)
+	role, _ = state.Get("role:" + handle)
+	assert.Equal(t, "New role", role)
+}
+
+// codexCall checks the registration result returned for a Codex tool call.
 func codexCall(t *testing.T, a *emulatedAgent, thread, name string, args map[string]any, refused bool) string {
+	t.Helper()
+	text, failed := codexTool(t, a, thread, name, args)
+	if refused {
+		assert.Contains(t, text, "registration")
+	}
+	assert.Equal(t, refused, failed, text)
+	return text
+}
+
+// codexTool sends the same tools/call metadata as the stock Codex client
+// through the generated HTTP transport, without a thread field in arguments.
+func codexTool(t *testing.T, a *emulatedAgent, thread, name string, args map[string]any) (string, bool) {
 	t.Helper()
 	input, err := json.Marshal(a.withIdentity(name, args))
 	require.NoError(t, err)
@@ -195,14 +272,7 @@ func codexCall(t *testing.T, a *emulatedAgent, thread, name string, args map[str
 	require.True(t, ok)
 	require.Len(t, complete.Content, 1)
 	require.NotNil(t, complete.Content[0].Text)
-	text := *complete.Content[0].Text
-	if refused {
-		assert.Contains(t, text, "registration")
-		assert.True(t, complete.IsError != nil && *complete.IsError, text)
-	} else {
-		assert.False(t, complete.IsError != nil && *complete.IsError, text)
-	}
-	return text
+	return *complete.Content[0].Text, complete.IsError != nil && *complete.IsError
 }
 
 // saveNativeOrigin supplies the retained registration left by a native watch.

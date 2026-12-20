@@ -315,7 +315,7 @@ func (hc hcConnect) exchange(
 	}
 	if err := json.NewEncoder(stdin).Encode(hcRequest{"2.0", 1, method, params}); err != nil {
 		if ctx.Err() != nil {
-			return context.Cause(ctx)
+			err = context.Cause(ctx)
 		}
 		return fmt.Errorf("write hc %s: %w", method, err)
 	}
@@ -323,7 +323,7 @@ func (hc hcConnect) exchange(
 	var reply hcPacket
 	if err := decoder.Decode(&reply); err != nil {
 		if ctx.Err() != nil {
-			return context.Cause(ctx)
+			err = context.Cause(ctx)
 		}
 		return fmt.Errorf("read hc %s reply: %w", method, err)
 	}
