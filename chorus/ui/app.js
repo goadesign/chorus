@@ -1162,8 +1162,10 @@
     const asker = state.replyTo?.question ? `@${state.replyTo.sender}` : "";
     const chooseFirst = inConversationsFeed && !dest;
     if (textInput) {
+      // Until a destination is chosen the box is disabled and the Send to
+      // picker above it says what to choose, so the box repeats nothing.
       const hint = chooseFirst
-        ? "Choose where to send first…"
+        ? ""
         : asker
           ? `Answer ${asker}…`
           : dest

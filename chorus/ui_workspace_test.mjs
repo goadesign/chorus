@@ -6274,7 +6274,7 @@ test('All conversations composer requires an explicit Send to destination first,
   assert.match(trigger.textContent, /Choose channel or person/i);
   assert.equal(clearBtn.hidden, true);
   assert.equal(textarea.disabled, true);
-  assert.match(textarea.placeholder, /Choose where to send first/);
+  assert.equal(textarea.placeholder, '', 'the Send to picker alone asks for a destination');
   assert.equal(sendBtn.disabled, true);
   assert.equal(sendTarget.value, '');
 
