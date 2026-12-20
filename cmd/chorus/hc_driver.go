@@ -283,11 +283,7 @@ func applyHCEvent(
 func (hc hcConnect) exchange(
 	ctx context.Context, method string, params any, receive func(hcPacket, *json.Decoder) error,
 ) error {
-	// Only a terminal lookup includes phase times in its deadline error.
-	var setupStarted, helperStarted, requestWritten time.Time
-	if method == "terminal.get" {
-		setupStarted = time.Now()
-	}
+	setupStarted := time.Now()
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	cmd := exec.CommandContext(ctx, hc.binary, "connect")
@@ -301,12 +297,10 @@ func (hc hcConnect) exchange(
 		return fmt.Errorf("open hc output: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
-		return terminalLookupDeadline(fmt.Errorf("start hc connect: %w", err),
-			setupStarted, helperStarted, requestWritten)
+		return hcExchangeDeadline(fmt.Errorf("start hc connect: %w", err),
+			setupStarted, time.Time{}, time.Time{})
 	}
-	if !setupStarted.IsZero() {
-		helperStarted = time.Now()
-	}
+	helperStarted := time.Now()
 	// Stop and reap the helper even when it continues waiting after a reply.
 	defer cmd.Wait()
 	defer cancel(nil)
@@ -326,19 +320,17 @@ func (hc hcConnect) exchange(
 		if ctx.Err() != nil {
 			err = context.Cause(ctx)
 		}
-		return terminalLookupDeadline(fmt.Errorf("write hc %s: %w", method, err),
-			setupStarted, helperStarted, requestWritten)
+		return hcExchangeDeadline(fmt.Errorf("write hc %s: %w", method, err),
+			setupStarted, helperStarted, time.Time{})
 	}
-	if !setupStarted.IsZero() {
-		requestWritten = time.Now()
-	}
+	requestWritten := time.Now()
 	decoder := json.NewDecoder(stdout)
 	var reply hcPacket
 	if err := decoder.Decode(&reply); err != nil {
 		if ctx.Err() != nil {
 			err = context.Cause(ctx)
 		}
-		return terminalLookupDeadline(fmt.Errorf("read hc %s reply: %w", method, err),
+		return hcExchangeDeadline(fmt.Errorf("read hc %s reply: %w", method, err),
 			setupStarted, helperStarted, requestWritten)
 	}
 	if handshake != nil {
@@ -356,11 +348,12 @@ func (hc hcConnect) exchange(
 	return receive(reply, decoder)
 }
 
-// terminalLookupDeadline adds timings up to the point the timed lookup
-// stopped, before the helper is reaped. An unset time marks a stage that
-// did not complete. Reply wait includes helper scheduling and transport.
-func terminalLookupDeadline(err error, setupStarted, helperStarted, requestWritten time.Time) error {
-	if setupStarted.IsZero() || !errors.Is(err, context.DeadlineExceeded) {
+// hcExchangeDeadline adds elapsed times to the deadline error before the
+// helper is reaped. An unset time marks a stage that did not complete. The
+// request write puts bytes in the pipe. Reply wait includes the helper
+// starting up, connecting to Herdr, and returning Herdr's response.
+func hcExchangeDeadline(err error, setupStarted, helperStarted, requestWritten time.Time) error {
+	if !errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
 	if helperStarted.IsZero() {
