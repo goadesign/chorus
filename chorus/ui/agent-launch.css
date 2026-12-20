@@ -11,18 +11,15 @@
   padding: 0.35rem 0.7rem;
 }
 
+/* Add agent is a labelled secondary action beside the Agents heading. */
 #add-channel-agent {
   flex: none;
-  color: var(--text-secondary);
-}
-
-#add-channel-agent:hover:enabled {
-  color: var(--text-primary);
+  gap: 4px;
+  padding-inline: 7px 9px;
 }
 
 @media (pointer: coarse) {
   #add-channel-agent {
-    min-inline-size: 40px;
     min-block-size: 40px;
   }
 }

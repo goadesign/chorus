@@ -477,7 +477,8 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
   byId.get('filter-anchor').append(makeId('button', 'filter-button'), makeId('div', 'filter-menu', { hidden: true }));
   byId.get('more-anchor').append(makeId('button', 'more-button'), makeId('div', 'more-menu', { hidden: true }));
   if (agentLaunchFetch) {
-    assert.match(workspaceHTML, /<button\b[^>]*\bid="add-channel-agent"[^>]*\bhidden\b/);
+    assert.match(workspaceHTML, /<button\b[^>]*\bid="add-channel-agent"[^>]*\bhidden\b[^>]*>(?:(?!<\/button>)[\s\S])*>\s*Add\s*<\/button>/,
+      'Add agent shows its label beside the Agents heading, not only a plus');
     stageColumn.append(makeId('button', 'add-channel-agent', { hidden: true }));
   }
   const sendtoPopover = makeId('div', 'sendto-popover', { hidden: true });
