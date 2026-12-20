@@ -3986,6 +3986,11 @@
     const closedDestination = reconcileComposeDestination();
     const inComposer = Boolean(closedDestination) &&
       Boolean(document.getElementById("composer-card")?.contains(document.activeElement));
+    // Send that this render turns off under the person's focus, because the
+    // channel being read stopped taking posts, hands focus to the unsent text
+    // it would have sent. It is read here, before anything disables it.
+    const sendButton = document.getElementById("btn-send");
+    const onSend = Boolean(sendButton) && document.activeElement === sendButton;
     catchUp?.update();
     const kind = document.getElementById("conversation-kind");
     const selected = state.selectedTarget;
@@ -4017,6 +4022,7 @@
     syncComposerUI(attention);
     // Send to shows again only once syncComposerUI ends the reply's hold on it.
     if (inComposer) document.getElementById("btn-sendto-trigger")?.focus({ preventScroll: true });
+    else if (onSend && sendButton.hidden) document.getElementById("send-text")?.focus({ preventScroll: true });
     window.ChorusMention?.refresh();
 
     const streamEl = document.getElementById("message-stream");

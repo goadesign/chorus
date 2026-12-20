@@ -2526,6 +2526,9 @@ test('a channel another tab closes keeps the reader in place, the unsent text, a
   const label = h.byId.get('send-text-label');
   textarea.value = 'Hold refunds until Monday.';
   await textarea.dispatch('input');
+  await h.flush();
+  h.byId.get('btn-send').focus();
+  assert.equal(h.document.activeElement, h.byId.get('btn-send'));
   const firstMessage = stream.querySelector('.message-row');
   const readingKey = firstMessage.dataset.messageKey;
   const readingText = nodeText(firstMessage.querySelector('.message-body'));
@@ -2544,11 +2547,12 @@ test('a channel another tab closes keeps the reader in place, the unsent text, a
   assert.equal(textarea.readOnly, true);
   assert.equal(textarea.value, 'Hold refunds until Monday.');
   // The text reads as an unsent message, still selectable to copy, with no
-  // Send beside it.
+  // Send beside it. Focus that was on Send moves to the text.
   assert.equal(label.textContent, 'Unsent message');
   assert.equal(label.classList.contains('visually-hidden'), false);
   assert.equal(textarea.disabled, false);
   assert.equal(h.byId.get('btn-send').hidden, true);
+  assert.equal(h.document.activeElement, textarea);
   await h.byId.get('composer-form').dispatch('submit');
   await h.flush();
   assert.deepEqual(h.posted, [], 'Enter cannot send to a closing channel');
