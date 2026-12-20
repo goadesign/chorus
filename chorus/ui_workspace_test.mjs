@@ -440,7 +440,9 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     makeId('button', 'btn-open-sidebar'),
     makeId('span', 'mobile-attention-dot', { hidden: true }),
     makeId('span', 'conversation-kind', { hidden: true }),
+    makeId('header', 'stage-header'),
     makeId('button', 'open-conversations', { hidden: true }),
+    makeId('span', 'back-attention-dot', { hidden: true }),
     makeId('section', 'conversations', { hidden: true }),
     makeId('div', 'conversation-filters', { hidden: true }),
     makeId('div', 'filter-anchor', { hidden: true }),
@@ -452,6 +454,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     makeId('div', 'member-filter', { hidden: true }),
     makeId('button', 'btn-toggle-map', { hidden: true }),
     makeId('button', 'btn-toggle-plan', { hidden: true }),
+    makeId('div', 'more-anchor', { hidden: true }),
     makeId('section', 'discussion-map', { hidden: true }),
     makeId('div', 'message-stream'),
     makeId('button', 'btn-jump-latest', { hidden: true }),
@@ -459,6 +462,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     composerDock,
   );
   byId.get('filter-anchor').append(makeId('button', 'filter-button'), makeId('div', 'filter-menu', { hidden: true }));
+  byId.get('more-anchor').append(makeId('button', 'more-button'), makeId('div', 'more-menu', { hidden: true }));
   if (agentLaunchFetch) {
     assert.match(workspaceHTML, /<button\b[^>]*\bid="add-channel-agent"[^>]*\bhidden\b/);
     stageColumn.append(makeId('button', 'add-channel-agent', { hidden: true }));
@@ -1670,6 +1674,105 @@ test('one channel folds into All conversations: its alerts, Add agent and route 
   assert.equal(home.querySelector('.attention-pill'), null, 'the alert returns to the #billing row');
   assert.equal(h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#billing"] .attention-pill')?.textContent, '1');
   assert.equal(addAgent.hidden, true, 'with two channels, Add agent waits for the person to open one');
+});
+
+test('a one-channel home offers its channel\'s Plan, and a phone header folds Filter, Timeline and Plan into More, with a back arrow in a conversation', async () => {
+  const at = (source, seq, sender, sent_at_ms, text) => ({
+    seq, sender, sent_at_ms, text, position: { generation: `generation-${source}`, anchor: `${1000 * seq}-0` },
+  });
+  const goal = 'Lead: @ivy | Goal: EU VAT on invoices | @rex tax rules';
+  const billing = {
+    name: '#billing', head_seq: 2, positions: [],
+    pin: { seq: 1, sender: 'ivy', sent_at_ms: 1000, text: goal },
+    messages: [at('#billing', 1, 'ivy', 1000, goal), at('#billing', 2, 'rex', 2000, 'VAT rules for DE are in.')],
+  };
+  const inbox = { recipient: 'dana', head_seq: 3, read_seq: 0, messages: [at('@dana', 3, 'rex', 3000, 'The rounding table is in tax/rules.go.')] };
+  const view = {
+    swarm: 'billing',
+    attention: { viewer: 'dana', conversations: [unseenCounter('@dana', 3, 1, 'rex')] },
+    agents: ['ivy', 'rex'].map((handle) => ({ handle, model: 'test', channels: ['#billing'], last_seen_unix: 100, watching_on_this_server: true })),
+    channels: [billing],
+    inboxes: [inbox],
+  };
+  const h = createWorkspaceHarness({ handle: 'dana', swarms: ['billing'], initialView: view });
+  await h.flush();
+  const state = h.window.ChorusUI.state;
+  const plan = h.byId.get('btn-toggle-plan');
+  const title = h.byId.get('active-title');
+  const header = h.byId.get('stage-header');
+  const back = h.byId.get('open-conversations');
+  const more = h.byId.get('more-button');
+  const menu = h.byId.get('more-menu');
+  const items = () => menu.children.map((item) => item.textContent);
+
+  // The home stands in for the only channel, so it offers that channel's Plan.
+  assert.equal(state.selectedTarget.kind, 'conversations');
+  assert.equal(title.textContent, 'All conversations');
+  assert.equal(plan.hidden, false);
+  await plan.click();
+  await h.flush();
+  assert.equal(state.planOpen, true);
+  assert.equal(h.byId.get('plan-pane').hidden, false);
+  await plan.click();
+  await h.flush();
+  assert.equal(state.planOpen, false);
+
+  // On a phone the home is titled with the project, and More, the header's
+  // last control, lists the filters and grouping, then Timeline and Plan.
+  h.window.innerWidth = 390;
+  await h.window.dispatch('resize');
+  await h.flush();
+  assert.equal(title.textContent, 'billing');
+  assert.equal(h.byId.get('more-anchor').hidden, false);
+  assert.equal(header.classList.contains('has-back'), false, 'the home keeps the menu button');
+  await more.click();
+  assert.equal(more.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(items(), ['All', 'Channels', 'My DMs', 'Team DMs', 'Group by conversation', 'Timeline', 'Plan']);
+  assert.deepEqual(menu.children.filter((item) => item.classList.contains('menu-group-start')).map((item) => item.textContent),
+    ['Group by conversation', 'Timeline']);
+  assert.equal(h.document.activeElement, menu.children[0]);
+  await menu.querySelector('[data-filter="mine"]').click();
+  await h.flush();
+  assert.equal(state.conversationFilter, 'mine');
+  assert.equal(menu.hidden, true);
+  assert.equal(h.document.activeElement, more, 'a choice returns focus to More, where it was made');
+  await more.click();
+  assert.equal(menu.querySelector('[data-filter="mine"]').getAttribute('aria-checked'), 'true');
+  await menu.querySelector('[data-filter="all"]').click();
+  await h.flush();
+  await more.click();
+  await menu.children.at(-1).click();
+  await h.flush();
+  assert.equal(state.planOpen, true, 'Plan opens from More');
+
+  // In a conversation the back arrow takes the menu button's place, with its
+  // dot for what waits elsewhere, and More lists only the panes.
+  await h.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#billing' });
+  await h.flush();
+  assert.equal(state.planOpen, true, 'the same channel keeps its Plan open');
+  assert.equal(back.hidden, false);
+  assert.equal(header.classList.contains('has-back'), true);
+  assert.equal(h.byId.get('back-attention-dot').hidden, false);
+  await more.click();
+  assert.deepEqual(items(), ['Timeline', 'Plan']);
+  await menu.dispatch('keydown', { key: 'Escape' });
+  assert.equal(h.document.activeElement, more);
+  await back.click();
+  await h.flush();
+  assert.equal(header.classList.contains('has-back'), false);
+
+  // A second channel ends the fold: the home has no Plan to offer and closes it.
+  const invoices = { name: '#invoices', head_seq: 1, positions: [], messages: [at('#invoices', 1, 'rex', 4000, 'Opened #invoices.')] };
+  h.pushLiveView({ ...view, channels: [billing, invoices] });
+  await h.flush();
+  assert.equal(state.planOpen, false);
+  assert.equal(plan.hidden, true);
+  await more.click();
+  assert.deepEqual(items(), ['All', 'Channels', 'My DMs', 'Team DMs', 'Group by conversation', 'Timeline']);
+  h.window.innerWidth = 1280;
+  await h.window.dispatch('resize');
+  await h.flush();
+  assert.equal(title.textContent, 'All conversations');
 });
 
 test('All conversations marks the unseen messages addressed to the person once, under a divider fixed when the view opens', async () => {

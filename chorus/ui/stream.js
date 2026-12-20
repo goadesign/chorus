@@ -21,6 +21,7 @@
     mentionedHandles,
     mentionsHandle,
     syncPlanToggle,
+    planChannel,
     syncMapToggle,
     syncAgentPopover,
     inspectAgent,
@@ -1555,9 +1556,21 @@
     return { targetEntries, visible, tailKey: tail };
   }
 
+  // planChannel returns the channel whose Plan the header offers: the open
+  // channel, or on All conversations the project's only channel, which the
+  // dashboard folds into it.
+  function planChannel(state) {
+    const target = state.selectedTarget;
+    if (target?.kind === "channel") {
+      return (state.view?.channels || []).find((c) => c.name === target.name) || null;
+    }
+    return target?.kind === "conversations" ? window.ChorusUI?.foldedChannel?.() || null : null;
+  }
+
   // renderStageHeader updates the single conversation header row: its title
   // names the open conversation, and the channel's goal headline folds into
-  // #active-subtitle when pinned.
+  // #active-subtitle when pinned. On a phone, where the sidebar is hidden,
+  // the project's home is titled with the project's name.
   function renderStageHeader(els, state) {
     const target = state.selectedTarget;
     const channels = state.view.channels || [];
@@ -1570,7 +1583,8 @@
         && !state.memberFilter
         && !state.searchQuery
         && !state.overviewGrouped;
-      title = unfilteredAll ? "All conversations" : "Conversations";
+      const phone = Boolean(window.ChorusUI?.isPhone?.());
+      title = !unfilteredAll ? "Conversations" : phone && state.activeSwarm ? state.activeSwarm : "All conversations";
     } else if (target?.kind === "channel") {
       title = target.name;
       activeChannel = channels.find((c) => c.name === target.name) || null;
@@ -1611,7 +1625,7 @@
       els.subtitleEl.hidden = !subtitle;
     }
 
-    syncPaneToggle(els.planToggleBtn, Boolean(activeChannel?.pin), Boolean(state.planOpen), "plan");
+    syncPaneToggle(els.planToggleBtn, Boolean(planChannel(state)?.pin), Boolean(state.planOpen), "plan");
   }
 
   // syncPaneToggle shows button, the Timeline or Plan toggle in the stage
@@ -2988,9 +3002,7 @@
       }
       return;
     }
-    const channel = state.selectedTarget?.kind === "channel"
-      ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name) || null
-      : null;
+    const channel = planChannel(state);
 
     // Closing frees the pane's width at once; only opening animates. A
     // channel without a plan drops the rendered plan with it.

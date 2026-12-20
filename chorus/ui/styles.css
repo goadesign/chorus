@@ -1089,13 +1089,14 @@ html, body {
   visibility: visible;
 }
 
-/* Grouping is a second choice beside the four filters, set apart by a rule. */
-.filter-menu-grouping {
+/* A rule sets apart a second group of choices: the grouping after the four
+   filters, and on a phone the panes after them. */
+.menu-group-start {
   position: relative;
   margin-block-start: 5px;
 }
 
-.filter-menu-grouping::before {
+.menu-group-start::before {
   content: "";
   position: absolute;
   inset-inline: 4px;
@@ -4100,13 +4101,22 @@ input[type="search"]::-webkit-search-decoration {
   }
 
   .stage-header .icon-btn:not(.icon-btn-sm) {
-    min-inline-size: 36px;
-    min-block-size: 36px;
+    min-inline-size: 40px;
+    min-block-size: 40px;
     padding: 6px;
   }
 
   .catch-up-action .btn-tonal {
-    min-block-size: 36px;
+    min-block-size: 40px;
+  }
+
+  /* The narrow header keeps the title, Catch me up and the questions. Filter,
+     Timeline and Plan fold into the More menu, its last control, and in a
+     conversation the back arrow takes the menu button's place. */
+  .stage-actions > #filter-anchor,
+  .stage-actions > .pane-toggle,
+  .stage-header.has-back #btn-open-sidebar {
+    display: none;
   }
 
   .catch-up-action {
@@ -4132,9 +4142,12 @@ input[type="search"]::-webkit-search-decoration {
     min-inline-size: 3.5rem;
   }
 
+  /* The phone hides the conversation kind and goal that the title shares a
+     baseline with, so the title centers on the row's taller buttons. */
   .stage-title-group {
     min-inline-size: 0;
     gap: 4px;
+    align-items: center;
   }
 
   .stage-title-group .conversation-kind,
@@ -4222,8 +4235,8 @@ input[type="search"]::-webkit-search-decoration {
     min-block-size: 44px;
   }
   .stage-header .icon-btn:not(.icon-btn-sm) {
-    min-inline-size: 38px;
-    min-block-size: 38px;
+    min-inline-size: 44px;
+    min-block-size: 44px;
   }
   .btn-primary,
   .nav-item {

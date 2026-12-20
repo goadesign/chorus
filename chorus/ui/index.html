@@ -137,6 +137,7 @@
 
         <button id="open-conversations" class="icon-btn open-conversations mobile-only" type="button" aria-label="All conversations" title="All conversations" hidden>
           <svg viewBox="0 0 24 24" class="icon icon-sm" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+          <span class="nav-attention-dot" id="back-attention-dot" hidden></span>
         </button>
 
         <div class="stage-heading">
@@ -187,6 +188,18 @@
               <path d="M15 4v16" />
             </svg>
           </button>
+          <!-- On a phone, Filter, Timeline and Plan fold into this menu, the
+               header's last control. -->
+          <div id="more-anchor" class="filter-menu-anchor more-anchor mobile-only" hidden>
+            <button type="button" id="more-button" class="icon-btn" aria-label="More" title="More" aria-haspopup="menu" aria-controls="more-menu">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="5" cy="12" r="1" />
+                <circle cx="12" cy="12" r="1" />
+                <circle cx="19" cy="12" r="1" />
+              </svg>
+            </button>
+            <div id="more-menu" class="filter-menu" role="menu" aria-label="More" hidden></div>
+          </div>
         </div>
 
       </header>
