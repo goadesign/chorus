@@ -612,9 +612,17 @@
     return dmPeer(target, handle) ? "mine" : "team";
   }
 
-  // Direct links always win. A bare workspace opens a channel when it has
-  // one. The question control can still open a direct message.
-  function resolveTarget(hashTarget, channels, pairedDMs, attention) {
+  // hasProjectHome reports whether the project has its home, All
+  // conversations: a feed of two or more conversations. With fewer, the feed
+  // would repeat the only conversation, so that conversation is the home.
+  function hasProjectHome(channels, pairedDMs) {
+    return channels.length + pairedDMs.length >= 2;
+  }
+
+  // Direct links always win. A bare project opens its home, All
+  // conversations, and otherwise its only conversation. A pending question
+  // does not choose the landing: the header's question control opens it.
+  function resolveTarget(hashTarget, channels, pairedDMs) {
     if (hashTarget === "conversations" && (channels.length || pairedDMs.length)) {
       state.conversationFilter = readHashState().filter;
       return { kind: "conversations" };
@@ -637,40 +645,11 @@
       return { kind: "channel", name: hashTarget };
     }
 
-    // 1. Channel with the newest unanswered message addressed to the user.
-    if (attention && attention.byChannel.size > 0) {
-      let bestName = "";
-      let bestMs = -1;
-      for (const [name, newestMs] of attention.byChannel) {
-        if (newestMs > bestMs) {
-          bestMs = newestMs;
-          bestName = name;
-        }
-      }
-      if (bestName) return { kind: "channel", name: bestName };
+    if (hasProjectHome(channels, pairedDMs)) {
+      state.conversationFilter = "all";
+      return { kind: "conversations" };
     }
-
-    // 2. Channel with an active pinned plan (newest message tie-breaker).
-    const pinnedChannels = channels.filter((c) => Boolean(c.pin));
-    if (pinnedChannels.length > 0) {
-      pinnedChannels.sort((a, b) => latestMsgMs(b.messages) - latestMsgMs(a.messages) || a.name.localeCompare(b.name));
-      return { kind: "channel", name: pinnedChannels[0].name };
-    }
-
-    // 3. Most recently active channel.
-    if (channels.length > 0) {
-      const byRecent = [...channels].sort((a, b) => latestMsgMs(b.messages) - latestMsgMs(a.messages) || a.name.localeCompare(b.name));
-      return { kind: "channel", name: byRecent[0].name };
-    }
-
-    // With no channel, open the newest unanswered direct question or DM.
-    if (attention && attention.byDMPair.size > 0) {
-      let best = null;
-      for (const info of attention.byDMPair.values()) {
-        if (!best || info.newestMs > best.newestMs) best = info;
-      }
-      if (best) return { kind: "dm", pairKey: `${best.a}↔${best.b}`, a: best.a, b: best.b };
-    }
+    if (channels.length > 0) return { kind: "channel", name: channels[0].name };
     if (pairedDMs.length > 0) {
       const p = pairedDMs[0];
       return { kind: "dm", pairKey: p.pairKey, a: p.a, b: p.b };
@@ -703,7 +682,7 @@
 
   // reconcileSelectedTarget preserves a valid user-chosen conversation across
   // live polls, or selects the highest-priority target on initial load.
-  function reconcileSelectedTarget(view, pairedDMs, attention) {
+  function reconcileSelectedTarget(view, pairedDMs) {
     if (!view) return;
     const channels = navigationChannels();
     const hashTarget = readHashState().target;
@@ -726,7 +705,7 @@
         return;
       }
     }
-    state.selectedTarget = resolveTarget(hashTarget, channels, pairedDMs, attention);
+    state.selectedTarget = resolveTarget(hashTarget, channels, pairedDMs);
     const selectedCh = state.selectedTarget.kind === "channel"
       ? channels.find((c) => c.name === state.selectedTarget.name)
       : null;
@@ -2748,7 +2727,7 @@
       && !state.searchQuery
       && !grouped;
     const nav = document.getElementById("nav-conversations");
-    nav.hidden = !state.view || channels.length + state.pairedDMs.length < 2;
+    nav.hidden = !state.view || !hasProjectHome(channels, state.pairedDMs);
     nav.classList.toggle("active", unfilteredAll);
     if (unfilteredAll) nav.setAttribute("aria-current", "page");
     else nav.removeAttribute("aria-current");
@@ -3415,7 +3394,7 @@
     state.pairedDMs = buildPairedDMs(state.view?.inboxes || []);
     const handle = effectivePersonHandle();
     const attention = computeAttention(state.view, handle);
-    reconcileSelectedTarget(state.view, state.pairedDMs, attention);
+    reconcileSelectedTarget(state.view, state.pairedDMs);
     reconcileComposeDestination();
     catchUp?.update();
     const kind = document.getElementById("conversation-kind");
@@ -4606,9 +4585,7 @@
         return;
       }
       if (state.view) {
-        const attention = computeAttention(state.view, effectivePersonHandle());
-        const nextTarget = resolveTarget(h.target, navigationChannels(), state.pairedDMs, attention);
-        actions.selectTarget(nextTarget);
+        actions.selectTarget(resolveTarget(h.target, navigationChannels(), state.pairedDMs));
       }
     });
   }

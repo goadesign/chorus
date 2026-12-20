@@ -1129,7 +1129,7 @@ test('participant cards show the terminal action only for available agents and d
   assert.deepEqual(activity, ['open:passkey-rollout:api', 'close:api', 'open:passkey-rollout:qa', 'close:qa']);
 });
 
-test('attention-first landing picks #passkeys with human blocker, folds goal into #active-subtitle, and renders compact SVG discussion map', async () => {
+test('a bare project opens All conversations even while a question waits; #passkeys folds its goal into #active-subtitle and renders compact SVG discussion map', async () => {
   const initialView = {
     swarm: 'passkey-rollout',
     attention: { viewer: 'raphael', conversations: [unseenCounter('#passkeys', 3, 1)] },
@@ -1166,9 +1166,18 @@ test('attention-first landing picks #passkeys with human blocker, folds goal int
   const h = createWorkspaceHarness({ initialView });
   await h.flush();
 
-  // Lands on #passkeys (not alphabetical #benchmarks) because @raphael has an unanswered question there,
-  // folding the goal headline directly into #active-subtitle with zero separate #goal-bar. The title names
-  // the channel, and a channel view has no filter strip: the sidebar already says where the reader is.
+  // A bare project opens its home, All conversations, although @raphael has an unanswered question in
+  // #passkeys: the question control opens that, and the link names the home so a reload stays there.
+  assert.equal(h.window.ChorusUI.state.selectedTarget.kind, 'conversations');
+  assert.equal(h.window.location.hash, '#swarm=passkey-rollout&target=conversations');
+  assert.equal(h.byId.get('nav-conversations').getAttribute('aria-current'), 'page');
+  assert.equal(h.document.title, '(1) passkey-rollout · Chorus');
+
+  // Opening #passkeys from the sidebar folds the goal headline directly into #active-subtitle with zero
+  // separate #goal-bar. The title names the channel, and a channel view has no filter strip: the sidebar
+  // already says where the reader is.
+  await h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#passkeys"]').click();
+  await h.flush();
   assert.equal(h.window.ChorusUI.state.selectedTarget.name, '#passkeys');
   assert.equal(h.byId.get('active-title').textContent, '#passkeys');
   assert.equal(h.byId.get('active-title').getAttribute('aria-label'), null);
@@ -1496,12 +1505,43 @@ test('an agent\'s question docks in the empty message box, waits behind an Escap
   h.window.ChorusUI.state.pollAbort?.abort();
 });
 
+test('a project with one conversation opens it and keeps it, with its draft, when a second conversation arrives', async () => {
+  const billing = {
+    name: '#billing', head_seq: 1, positions: [{ handle: 'ivy', read_seq: 1, behind: 0, mentioned: false }],
+    messages: [{ seq: 1, sender: 'ivy', sent_at_ms: 1000, text: 'Invoice export writes one CSV per currency.' }],
+  };
+  const view = {
+    swarm: 'billing',
+    agents: [{ handle: 'ivy', model: 'test', channels: ['#billing'], last_seen_unix: 100, watching_on_this_server: true }],
+    channels: [billing],
+    inboxes: [],
+  };
+  const h = createWorkspaceHarness({ handle: 'dana', swarms: ['billing'], initialView: view });
+  await h.flush();
+  assert.equal(h.window.ChorusUI.state.selectedTarget.name, '#billing', 'the only conversation is the home');
+  assert.equal(h.byId.get('nav-conversations').hidden, true, 'no feed that would repeat the only conversation');
+  const textarea = h.byId.get('send-text');
+  textarea.value = 'Credit notes in their own file?';
+  await textarea.dispatch('input');
+
+  h.pushLiveView({ ...view, inboxes: [{
+    recipient: 'dana', head_seq: 1, read_seq: 0,
+    messages: [{ seq: 1, sender: 'ivy', sent_at_ms: 2000, text: 'Quick check on credit notes.' }],
+  }] });
+  await h.flush();
+  assert.equal(h.window.ChorusUI.state.selectedTarget.name, '#billing', 'an arriving conversation never moves the reader');
+  assert.equal(h.window.location.hash, '#swarm=billing&target=%23billing');
+  assert.equal(textarea.value, 'Credit notes in their own file?');
+  assert.equal(h.byId.get('nav-conversations').hidden, false, 'the project now has its home, one click away');
+});
+
 test('a delayed direct answer addresses only the selected question', async () => {
   const position = { generation: 'incoming', anchor: '1000-0' };
   const question = { seq: 4, sender: 'codex', sent_at_ms: 1000, position, text: 'Should I merge?' };
   const h = createWorkspaceHarness({
     handle: 'dana',
     swarms: ['release'],
+    hash: '#swarm=release&target=%23ops',
     initialView: {
       swarm: 'release',
       agents: ['codex', 'Codex'].map((handle) => ({ handle, model: 'test', channels: [], last_seen_unix: 100, watching_on_this_server: true })),
@@ -1527,7 +1567,7 @@ test('a delayed direct answer addresses only the selected question', async () =>
   await h.flush();
   const bar = h.byId.get('composer-context-bar');
   const textarea = h.byId.get('send-text');
-  assert.equal(h.window.ChorusUI.state.selectedTarget.name, '#ops', 'the bare URL opens the channel with a plan');
+  assert.equal(h.window.ChorusUI.state.selectedTarget.name, '#ops', 'the link opens the channel with a plan');
   assert.equal(h.byId.get('question-link').getAttribute('aria-label'), 'Question from @codex · DM');
   assert.equal(h.byId.get('send-target').value, '#ops', 'an unanswered direct question keeps the channel open');
   await h.byId.get('nav-conversations').click();
@@ -3634,7 +3674,7 @@ test('Plan split pane supports pointer/keyboard resize with bounds, persists wid
     inboxes: [],
   };
 
-  const h = createWorkspaceHarness({ initialView });
+  const h = createWorkspaceHarness({ initialView, hash: '#swarm=passkey-rollout&target=%23passkeys' });
   h.window.innerWidth = 1440; // sidebar = 248px, stage floor = 440px -> maxW = 752px, minW = 352px, defaultW = 461px
   await h.flush();
 
@@ -3821,21 +3861,21 @@ test('Plan split pane supports pointer/keyboard resize with bounds, persists wid
   assert.equal(surface.querySelector('.plan-header'), null, 'clears the plan of a channel that has none');
 
   // Ultrawide saved widths (> 1800px) and 960px split-floor widths (302px) restore cleanly while sub-minimum (<= 300px) values are ignored.
-  const ultra = createWorkspaceHarness({ initialView, initialStorage: [['chorus_plan_width', '1872']] });
+  const ultra = createWorkspaceHarness({ initialView, hash: '#swarm=passkey-rollout&target=%23passkeys', initialStorage: [['chorus_plan_width', '1872']] });
   ultra.window.innerWidth = 2560; // maxW = 2560 - 248 - 440 = 1872, defaultW = 900
   await ultra.flush();
   await ultra.byId.get('btn-toggle-plan').click(); // pointer click (detail=1) focuses #plan-pane container, not Close button
   assert.equal(ultra.document.activeElement, ultra.byId.get('plan-pane'));
   assert.equal(ultra.byId.get('plan-pane').style['--plan-user-w'], '1872px');
 
-  const splitFloor = createWorkspaceHarness({ initialView, initialStorage: [['chorus_plan_width', '302']] });
+  const splitFloor = createWorkspaceHarness({ initialView, hash: '#swarm=passkey-rollout&target=%23passkeys', initialStorage: [['chorus_plan_width', '302']] });
   splitFloor.window.innerWidth = 960;
   await splitFloor.flush();
   await splitFloor.byId.get('btn-toggle-plan').dispatch('click', { detail: 0 }); // keyboard activation focuses Close button
   assert.equal(splitFloor.document.activeElement, splitFloor.byId.get('plan-pane').querySelector('.plan-close-btn'));
   assert.equal(splitFloor.byId.get('plan-pane').style['--plan-user-w'], '302px');
 
-  const subMin = createWorkspaceHarness({ initialView, initialStorage: [['chorus_plan_width', '300']] });
+  const subMin = createWorkspaceHarness({ initialView, hash: '#swarm=passkey-rollout&target=%23passkeys', initialStorage: [['chorus_plan_width', '300']] });
   subMin.window.innerWidth = 1440;
   await subMin.flush();
   await subMin.byId.get('btn-toggle-plan').click();
