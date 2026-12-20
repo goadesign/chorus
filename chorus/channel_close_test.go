@@ -334,20 +334,37 @@ func TestExpiredClosingChannelStaysExpiredWhenARequestEnds(t *testing.T) {
 // TestCloseNoticeCannotRecreateHistory loses the stream after its
 // generation was checked but before the append can publish the notice.
 func TestCloseNoticeCannotRecreateHistory(t *testing.T) {
-	for _, loss := range []string{"generation", "events"} {
-		t.Run(loss, func(t *testing.T) {
+	cases := []struct {
+		name           string
+		loseGeneration bool
+		interruptSend  bool
+	}{
+		{name: "generation", loseGeneration: true},
+		{name: "events"},
+		{name: "events before first commit", interruptSend: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			c := newTestCluster(t, 2, nil)
 			const swarm = "reports"
 			base := c.replicas[0].httpServer.URL
 			writer := c.newAgent(0, swarm, "writer")
 			writer.call("join", map[string]any{"channels": []string{"#daily"}})
-			writer.call("send", map[string]any{"to": "#daily", "text": "Earlier report"})
+			post := map[string]any{"to": "#daily", "text": "Earlier report"}
+			if tc.interruptSend {
+				failNextRedisCommand(c, "head:#daily")
+				writer.callExpectingError("send", post)
+			} else {
+				writer.call("send", post)
+			}
 			open := readCloseChannel(t, base, swarm, "#daily")
+			require.Len(t, open.Messages, 1)
+			require.Equal(t, "Earlier report", open.Messages[0].Text)
 			stream, err := streaming.NewStream("chorus:reports:chan:daily", c.rdb)
 			require.NoError(t, err)
 			lost := make(chan error, 1)
 			beforeNextRedisCommand(c, "seq:#daily", func() {
-				if loss == "generation" {
+				if tc.loseGeneration {
 					lost <- stream.Destroy(t.Context())
 					return
 				}

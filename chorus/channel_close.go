@@ -316,7 +316,9 @@ func (s *swarmHandle) publishCloseEvent(
 		}
 	}
 	head, _ := s.state.Get(headMapKey(channel))
-	first := event.ChannelClose != nil && event.ChannelClose.State == "requested" && parseSeq(head) == 0
+	// A post can already be visible in the snapshot before its head is committed.
+	first := len(events) == 0 && parseSeq(head) == 0 &&
+		event.ChannelClose != nil && event.ChannelClose.State == "requested"
 	if saved, err := s.storeRetainedChannelMessage(ctx, channel, &event, generation, first); err != nil || !saved {
 		return err
 	}
