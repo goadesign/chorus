@@ -392,8 +392,10 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
         for (const cb of [...(documentListeners.get(type) || [])]) cb(ev);
       }
     }
+    // focus, as in a browser, does nothing on a disabled control or one the
+    // page does not show.
     focus() {
-      if (this.disabled) return;
+      if (this.disabled || !this.checkVisibility()) return;
       const prev = document.activeElement;
       if (prev === this) return;
       document.activeElement = this;
@@ -2644,6 +2646,38 @@ test('Send to lets go of a channel another tab closes, keeping the unsent text i
   await h.flush();
   assert.equal(state.composeDestination, null);
   assert.equal(h.document.activeElement, title, 'focus stays where the person was');
+
+  // A reply from All conversations sets #refunds as its destination and
+  // hides Send to. When #refunds closes, Send to shows again and takes focus
+  // from the box.
+  h.pushLiveView(refundsProject(), '"reopened-again"');
+  await h.flush();
+  await actions.selectTarget({ kind: 'conversations' });
+  await h.flush();
+  await h.byId.get('message-stream').querySelector('[data-focus-key="reply:#refunds:1"]').click();
+  await h.flush();
+  assert.equal(state.composeDestination?.name, '#refunds');
+  assert.equal(h.document.activeElement, textarea);
+  assert.equal(trigger.checkVisibility(), false, 'the reply holds Send to');
+  textarea.value = 'Approved for the duplicate charge.';
+  await textarea.dispatch('input');
+  h.pushLiveView(refundsProject({ refunds: closing(['api', 'web']) }), '"closed-during-reply"');
+  await h.flush();
+  assert.equal(state.composeDestination, null);
+  assert.equal(nodeText(feedback), '#refunds stopped taking posts. Your unsent message is kept there.');
+  assert.equal(h.document.activeElement, trigger);
+  assert.equal(trigger.checkVisibility(), true);
+
+  // An empty channel archived at once also leaves the conversation list;
+  // the person still hears where the text stayed.
+  h.pushLiveView(refundsProject(), '"open-once-more"');
+  await h.flush();
+  await typeToRefunds('Refund the duplicate charge.');
+  h.pushLiveView(refundsProject({ refunds: archived }), '"archived"');
+  await h.flush();
+  assert.equal(state.composeDestination, null);
+  assert.equal(nodeText(feedback), '#refunds stopped taking posts. Your unsent message is kept there.');
+  assert.equal(h.document.activeElement, trigger);
 });
 
 test('a close reply that arrives late changes only its own channel, never a newer dialog or view', async () => {
@@ -2740,6 +2774,178 @@ test('a close reply that arrives late changes only its own channel, never a newe
     'the newer view stands until the next one');
   releaseViews();
   await h.flush();
+});
+
+test('a late close reply stays with its own project, even beside a channel of the same name', async () => {
+  // open starts Dana in billing's #refunds, with payments' #refunds closing
+  // under a request of its own.
+  const open = async (refunds) => {
+    const billing = refundsProject({ refunds });
+    const payments = { ...refundsProject({ refunds: closing(['api', 'web']) }), swarm: 'payments' };
+    payments.channels[1].lifecycle.value.request_id = '5e7d3c1b-9a2f-4b8e-a6d0-2c4f1e9b7a35';
+    const held = [];
+    const h = createWorkspaceHarness({
+      swarms: ['billing', 'payments'], viewsBySwarm: { billing, payments }, initialView: billing,
+      initialStorage: [['chorus_handle:billing', 'dana'], ['chorus_handle:payments', 'dana']],
+      hash: '#swarm=billing&target=%23refunds',
+      channelCloseFetch: () => new Promise((resolve) => held.push(resolve)),
+    });
+    h.window.innerWidth = 1440;
+    await h.window.dispatch('resize');
+    await h.flush();
+    const notice = h.byId.get('channel-phase-notice');
+    const select = h.byId.get('swarm-select');
+    return {
+      h, held, notice,
+      dialog: () => h.document.body.querySelector('.channel-close-dialog'),
+      // outcome reads the notice after payments' next view.
+      outcome: async () => {
+        h.pushLiveView(payments, `"payments-${held.length}-${Date.now()}"`);
+        await h.flush();
+        return nodeText(notice.querySelector('.channel-phase-outcome'));
+      },
+      openPayments: async () => {
+        select.value = 'payments';
+        await select.dispatch('change');
+        await h.flush();
+        await h.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#refunds' });
+        await h.flush();
+        assert.equal(nodeText(notice.querySelector('.channel-phase-status')), 'Closing · Waiting for 2 agents to leave.');
+      },
+    };
+  };
+
+  // Dana confirms Close for billing's #refunds and opens payments' #refunds
+  // before Chorus refuses it: the refusal says nothing there.
+  const closed = await open();
+  await closed.h.byId.get('more-button').click();
+  await closed.h.byId.get('more-menu').children.find((item) => item.textContent === 'Close channel…').click();
+  await closed.h.flush();
+  await closed.dialog().querySelectorAll('button').find((b) => b.textContent === 'Close channel').click();
+  await closed.h.flush();
+  await closed.openPayments();
+  closed.held.shift()(refusalReply('channel_changed'));
+  await closed.h.flush();
+  assert.equal(await closed.outcome(), '');
+  assert.equal(closed.dialog().open, false);
+
+  // The same holds for her cancel of billing's close.
+  const cancelled = await open(closing(['api', 'web']));
+  await cancelled.notice.querySelectorAll('button').find((b) => b.textContent === 'Cancel closing').click();
+  await cancelled.h.flush();
+  await cancelled.openPayments();
+  cancelled.held.shift()(refusalReply('channel_changed'));
+  await cancelled.h.flush();
+  assert.equal(await cancelled.outcome(), '');
+});
+
+test('a Remove warning or a late cancel answers only the close request and agent session it was made for', async () => {
+  // renewed is #refunds closing under a later close request, with @api in a
+  // later session when session is given.
+  const renewed = (request, session) => {
+    const phase = closing(['api', 'web']);
+    phase.value.request_id = request;
+    if (session) phase.value.remaining[0].registration_id = session;
+    return phase;
+  };
+  const first = closing(['api', 'web']).value.request_id;
+  const second = '9d2e7b40-5a1f-4c3e-8b6d-1f0e2d3c4b5a';
+  const third = '2b8f0c61-7e3d-4a9b-a5c2-6d1e0f9a8b7c';
+  const fourth = 'c4a1e9d7-3b2f-4e8a-9c6d-5f0b1a2e3d4c';
+  const decisions = [];
+  const held = [];
+  const h = createWorkspaceHarness({
+    handle: 'dana', swarms: ['billing'], hash: '#swarm=billing&target=%23refunds',
+    initialView: refundsProject({ refunds: closing(['api', 'web']) }),
+    channelCloseFetch: (url, opts) => {
+      decisions.push({ url, body: opts.body ? JSON.parse(opts.body) : null });
+      return new Promise((resolve) => held.push(resolve));
+    },
+  });
+  h.window.innerWidth = 1440;
+  await h.window.dispatch('resize');
+  await h.flush();
+  const notice = h.byId.get('channel-phase-notice');
+  const dialog = () => h.document.body.querySelector('.channel-close-dialog');
+  const button = (root, label) => root.querySelectorAll('button').find((b) => b.textContent === label);
+  const removeApi = () => dialog().querySelectorAll('button').find((b) => b.attributes['aria-label'] === 'Remove @api from #refunds');
+  const error = () => nodeText(dialog().querySelector('.channel-close-error'));
+
+  // Dana asks to remove @api, then @api starts a new session under the same
+  // handle: the warning gives way to the row, and focus stays on that row.
+  await button(notice, 'Show agents').click();
+  await h.flush();
+  await removeApi().click();
+  await h.flush();
+  assert.equal(h.document.activeElement, button(dialog(), 'Keep'));
+  h.pushLiveView(refundsProject({ refunds: renewed(first, 'reg-api-2') }), '"api-renewed"');
+  await h.flush();
+  assert.equal(button(dialog(), 'Remove'), undefined, 'the yes belonged to the earlier session');
+  assert.equal(error(), '@api started a new session since you chose Remove. Choose Remove again to remove it.');
+  assert.equal(h.document.activeElement, removeApi());
+
+  // She asks again, and another tab cancels and closes #refunds again: the
+  // warning gives way once more, naming the new close request.
+  await removeApi().click();
+  await h.flush();
+  h.pushLiveView(refundsProject({ refunds: renewed(second, 'reg-api-2') }), '"closed-again"');
+  await h.flush();
+  assert.equal(button(dialog(), 'Remove'), undefined, 'the yes belonged to the earlier request');
+  assert.equal(error(), '#refunds was closed again since you chose Remove. Check the list, then choose Remove again.');
+
+  // Confirmed now, Remove names the request and session the warning showed.
+  await removeApi().click();
+  await h.flush();
+  await button(dialog(), 'Remove').click();
+  await h.flush();
+  assert.deepEqual(decisions.at(-1), {
+    url: `/swarms/billing/channels/refunds/close/${second}/remove`, body: { handle: 'api', registration_id: 'reg-api-2' },
+  });
+
+  // She closes the list before Chorus refuses it. The notice says so while
+  // #refunds shows the request she acted on, and goes quiet once a third
+  // request replaces it.
+  await button(dialog(), 'Done').click();
+  await h.flush();
+  held.shift()(refusalReply('channel_changed'));
+  await h.flush();
+  const outcome = () => nodeText(notice.querySelector('.channel-phase-outcome'));
+  assert.equal(outcome(), '@api or #refunds changed before Chorus received this. Check the list again.');
+  h.pushLiveView(refundsProject({ refunds: renewed(third, 'reg-api-2') }), '"third"');
+  await h.flush();
+  assert.equal(outcome(), '', 'the refusal was about the second request');
+
+  // Her cancel of the third request arrives after a fourth: the notice says
+  // #refunds was closed again, not that the same close goes on.
+  await button(notice, 'Cancel closing').click();
+  await h.flush();
+  assert.equal(decisions.at(-1).url, `/swarms/billing/channels/refunds/close/${third}/cancel`);
+  h.pushLiveView(refundsProject({ refunds: renewed(fourth) }), '"fourth"');
+  await h.flush();
+  held.shift()(refusalReply('channel_changed'));
+  await h.flush();
+  assert.equal(outcome(), '#refunds was closed again before your cancel reached Chorus.');
+});
+
+test('Close counts a dormant agent by its registration, not by what its handle once posted as', async () => {
+  // @ops posted as a person, then joined #refunds as an agent and went
+  // dormant without posting.
+  const view = refundsProject({
+    readers: ['ops'], agents: [],
+    messages: [{ seq: 2, sender: 'ops', model: 'human', sent_at_ms: 2000, text: 'I will check the ledger.' }],
+  });
+  view.departed = [{ handle: 'ops', gone: 'expired', last_seen_unix: 50, model: 'test' }];
+  const h = createWorkspaceHarness({
+    handle: 'dana', swarms: ['billing'], hash: '#swarm=billing&target=%23refunds', initialView: view,
+  });
+  h.window.innerWidth = 1440;
+  await h.window.dispatch('resize');
+  await h.flush();
+  await h.byId.get('more-button').click();
+  await h.byId.get('more-menu').children.find((item) => item.textContent === 'Close channel…').click();
+  await h.flush();
+  assert.equal(h.document.body.querySelector('.channel-close-dialog').querySelector('h2').textContent,
+    'Stop posting in #refunds and ask 1 agent to finish and leave?');
 });
 
 test('connection status announces transitions once and keeps retry ticks outside the live region', async () => {

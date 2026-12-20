@@ -24,8 +24,10 @@
   let focusTargets = new Map();
   // invoker is the control that opened the dialog, for focus to return to.
   let invoker = null;
-  // removing names the agent whose removal waits for the person's yes.
-  let removing = "";
+  // removing is the removal waiting for the person's yes, as the list showed
+  // it: { handle, registration, request }. A later session of the agent or
+  // a later close request is a different decision, never this one.
+  let removing = null;
   // busy holds one request at a time. Controls stay focusable while it runs,
   // marked aria-disabled, because a disabled button would drop focus.
   let busy = false;
@@ -37,9 +39,11 @@
   let cancelClosing;
   let outcomeLine;
   // outcome is what became of a request the channel outran, kept until
-  // another channel opens: { channel, text } for a refusal shown as Chorus
-  // gave it, or { channel, cancelled: true } for a cancel that arrived after
-  // the close moved on.
+  // another channel opens. It names the project and channel it belongs to:
+  // { swarm, channel, phase, text } for a refusal shown while the channel
+  // still shows phase (phaseKey), or { swarm, channel, request, cancelled }
+  // for a cancel of the close request named request that arrived after the
+  // close moved on.
   let outcome = null;
 
   // render shows the phase of ctx.channel, the channel being read, or nothing
@@ -167,17 +171,22 @@
     }
   }
 
-  // outcomeText says what became of a request the channel outran. A cancel
-  // that lost to the last agent leaving names the archive; one that another
-  // person's cancel already settled needs no word.
+  // outcomeText says what became of a request the channel being read
+  // outran, when it belongs to this project and channel. A refusal shows only
+  // while the channel still shows the phase it was about. A cancel that lost
+  // to the last agent leaving names the archive, one overtaken by a new close
+  // request says so, and one that another person's cancel already settled
+  // needs no word.
   function outcomeText(channel) {
-    if (!channel || outcome?.channel !== channel.name) return "";
-    if (!outcome.cancelled) return outcome.text;
+    if (!channel || outcome?.swarm !== context.swarm || outcome.channel !== channel.name) return "";
+    if (!outcome.cancelled) return phaseKey(channel.lifecycle) === outcome.phase ? outcome.text : "";
     switch (channel.lifecycle.kind) {
       case "archived":
         return `${channel.name} was archived before your cancel reached Chorus.`;
       case "closing":
-        return `${channel.name} changed before your cancel reached Chorus. It is still closing.`;
+        return channel.lifecycle.value.request_id === outcome.request
+          ? `${channel.name} changed before your cancel reached Chorus. It is still closing.`
+          : `${channel.name} was closed again before your cancel reached Chorus.`;
       default:
         return "";
     }
@@ -202,10 +211,12 @@
       renderAgents(channel);
     }
     setBusy(confirm);
-    // A redraw keeps focus on the same action, or on the dialog's last
-    // button when the agent it belonged to left.
+    // A redraw keeps focus on the same action, on the row's Remove… when its
+    // warning went away, or on the dialog's last button when the agent it
+    // belonged to left.
     if (focused && !dialog.contains(document.activeElement)) {
-      (focusTargets.get(focused) || dismissButton).focus();
+      const row = focused.replace(/^(?:keep|confirm-remove):/, "remove:");
+      (focusTargets.get(focused) || focusTargets.get(row) || dismissButton).focus();
     }
   }
 
@@ -233,13 +244,26 @@
   }
 
   // renderAgents lists the agents a closing channel waits for, each with
-  // Remove, and the warning before one is removed.
+  // Remove, and the warning before one is removed. A warning holds only for
+  // the request and registration it showed: when either changes, its row
+  // goes back to Remove… and a line says why the choice must be made again.
   function renderAgents(channel) {
-    const remaining = channel.lifecycle.value.remaining;
+    const { request_id: request, remaining } = channel.lifecycle.value;
     title.textContent = `Agents leaving ${channel.name}`;
     confirm.hidden = true;
     dismissButton.textContent = "Done";
-    if (!remaining.some(member => member.handle === removing)) removing = "";
+    if (removing) {
+      const member = remaining.find(entry => entry.handle === removing.handle);
+      if (!member) {
+        removing = null;
+      } else if (removing.request !== request) {
+        errorLine.textContent = `${channel.name} was closed again since you chose Remove. Check the list, then choose Remove again.`;
+        removing = null;
+      } else if (removing.registration !== member.registration_id) {
+        errorLine.textContent = `@${member.handle} started a new session since you chose Remove. Choose Remove again to remove it.`;
+        removing = null;
+      }
+    }
     const list = document.createElement("ul");
     list.className = "channel-close-members";
     list.append(...remaining.map(member => memberRow(channel, member, remaining.length === 1)));
@@ -263,9 +287,9 @@
       away.textContent = "Unreachable";
       row.append(away);
     }
-    if (removing !== member.handle) {
+    if (removing?.handle !== member.handle) {
       const ask = button("btn-tonal btn-sm", "Remove…", () => {
-        removing = member.handle;
+        removing = { handle: member.handle, registration: member.registration_id, request: channel.lifecycle.value.request_id };
         errorLine.textContent = "";
         renderDialog();
         focusTargets.get(`keep:${member.handle}`)?.focus();
@@ -278,9 +302,9 @@
     const warning = paragraph(`Remove @${member.handle} from ${channel.name} now? ` +
       "Work it has not finished or handed off stays unfinished. Its other channels stay as they are, " +
       `and its terminal keeps running.${last ? ` It is the last agent, so ${channel.name} becomes read-only.` : ""}`);
-    const yes = button("btn-primary btn-sm is-danger", "Remove", () => void remove(member));
+    const yes = button("btn-primary btn-sm is-danger", "Remove", () => void remove(removing));
     const keep = button("btn-tonal btn-sm", "Keep", () => {
-      removing = "";
+      removing = null;
       renderDialog();
       focusTargets.get(`remove:${member.handle}`)?.focus();
     });
@@ -304,7 +328,7 @@
     invoker = from;
     mode = "agents";
     session++;
-    removing = "";
+    removing = null;
     errorLine.textContent = "";
     renderDialog();
     dialog.showModal();
@@ -320,7 +344,7 @@
     dialog.close();
     mode = "";
     session++;
-    removing = "";
+    removing = null;
     focusTargets = new Map();
     if (!wasOpen) return;
     queueMicrotask(() => {
@@ -344,22 +368,22 @@
   // arrives after the close moved on is reported against the channel's phase
   // in the next view (outcomeText).
   async function cancel() {
-    const channel = context.channel;
+    const { swarm, channel } = context;
     const request = channel.lifecycle.value.request_id;
     if (await decide(channel, `close/${encodeURIComponent(request)}/cancel`, null, {}) === "channel_changed") {
-      outcome = { channel: channel.name, cancelled: true };
+      outcome = { swarm, channel: channel.name, request, cancelled: true };
     }
   }
 
-  // remove asks Chorus to remove member from the closing request the dialog
-  // shows. When the agent left on its own meanwhile, the refreshed list shows
-  // it gone beside the message.
-  async function remove(member) {
+  // remove asks Chorus to remove the agent the person confirmed, with the
+  // registration and close request the warning showed, so Chorus refuses it
+  // if either changed. When the agent left on its own meanwhile, the
+  // refreshed list shows it gone beside the message.
+  async function remove({ handle, registration, request }) {
     const channel = context.channel;
-    const request = channel.lifecycle.value.request_id;
     await decide(channel, `close/${encodeURIComponent(request)}/remove`,
-      { handle: member.handle, registration_id: member.registration_id }, {
-        channel_changed: `@${member.handle} or ${channel.name} changed before Chorus received this. Check the list again.`,
+      { handle, registration_id: registration }, {
+        channel_changed: `@${handle} or ${channel.name} changed before Chorus received this. Check the list again.`,
       });
   }
 
@@ -379,7 +403,7 @@
     const from = channel.lifecycle;
     const show = (reason) => {
       if (dialog.open && session === asked) errorLine.textContent = reason;
-      else outcome = { channel: channel.name, text: reason };
+      else outcome = { swarm, channel: channel.name, phase: phaseKey(from), text: reason };
     };
     busy = true;
     outcome = null;
@@ -433,6 +457,19 @@
   function setBusy(control) {
     if (busy) control.setAttribute("aria-disabled", "true");
     else control.removeAttribute("aria-disabled");
+  }
+
+  // phaseKey names the exact phase a decision was made against: an open
+  // channel's revision, a close request, or the archive.
+  function phaseKey(lifecycle) {
+    switch (lifecycle.kind) {
+      case "open":
+        return `open:${lifecycle.value.revision}`;
+      case "closing":
+        return `closing:${lifecycle.value.request_id}`;
+      default:
+        return "archived";
+    }
   }
 
   // usable reports whether the page shows control and the person can use it.

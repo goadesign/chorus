@@ -832,14 +832,17 @@
       return "";
     }
     if (dest.kind === "channel") {
+      // The view's phase comes first: an archived channel also leaves the
+      // navigation list, and the person still needs to hear where the text
+      // stayed.
+      if (!channelTakesPosts(dest.name)) {
+        state.composeDestination = null;
+        return dest.name;
+      }
       const channels = navigationChannels();
       const valid = channels.some((c) => c.name === dest.name)
         || (channels.length === 0 && dest.name === workspaceChannel());
       if (!valid) state.composeDestination = null;
-      if (valid && !channelTakesPosts(dest.name)) {
-        state.composeDestination = null;
-        return dest.name;
-      }
       return "";
     }
     if (dest.kind === "dm") {
@@ -1173,11 +1176,15 @@
   }
 
   // channelAgents lists the agents subscribed to channel, whom closing it asks
-  // to leave: every member with a read position except people and local
-  // services, by the model each declared, as Chorus counts them.
+  // to leave, as Chorus counts them: every member with a read position except
+  // the people and local services the roster records, present or dormant. A
+  // member with no recorded model is an agent. Message history never decides,
+  // since a handle a person once posted under can later join as an agent.
   function channelAgents(channel) {
+    const models = new Map([...(state.view?.departed || []), ...(state.view?.agents || [])]
+      .map((member) => [member.handle, (member.model || "").trim().toLowerCase()]));
     return channel.positions.map((position) => position.handle).filter((handle) => {
-      const model = declaredModel(handle).trim().toLowerCase();
+      const model = models.get(handle) || "";
       return model !== "human" && model !== "service";
     });
   }
@@ -3992,11 +3999,10 @@
       kind.textContent = selected.kind === "channel" ? "Channel" : dmPeer(selected, handle) ? "Direct message" : "Team DM";
     }
     syncComposerDraft();
+    // The draft switch above cleared the box's feedback; this line lasts
+    // until the person picks a destination or opens another conversation.
     if (closedDestination) {
-      // The draft switch above cleared the box's feedback; this line lasts
-      // until the person picks a destination or opens another conversation.
       setComposerFeedback(`${closedDestination} stopped taking posts. Your unsent message is kept there.`);
-      if (inComposer) document.getElementById("btn-sendto-trigger")?.focus({ preventScroll: true });
     }
     reconcileAwaiting();
     updateUnseenAndTitle(handle);
@@ -4005,6 +4011,8 @@
     renderSidebar(handle, attention);
     renderChannelPhase(attention);
     syncComposerUI(attention);
+    // Send to shows again only once syncComposerUI ends the reply's hold on it.
+    if (inComposer) document.getElementById("btn-sendto-trigger")?.focus({ preventScroll: true });
     window.ChorusMention?.refresh();
 
     const streamEl = document.getElementById("message-stream");
