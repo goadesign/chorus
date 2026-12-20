@@ -1201,17 +1201,23 @@
   // computeAttention finds the questions addressed to the person that are still
   // unanswered, and the newest one per conversation to choose an initial view.
   // It also supplies the tab count, the inline reply cues and the question the
-  // message box offers to answer. An explicit dashboard reply answers its one
-  // original. Only older posts without an exact reply or a standalone marker
-  // use a sequence, mention or send time to find the question.
+  // message box offers to answer. A viewer's saved dismissal removes that exact
+  // question. An explicit reply answers its one original. Only older posts
+  // without an exact reply or standalone marker infer which question they answer.
   function computeAttention(view, me, acceptedAnswers = null, deferredQuestions = new Set()) {
     const byChannel = new Map();
     const byDMPair = new Map();
     const questions = [];
     const unansweredKeys = new Set();
     const waitingKeys = new Set();
+    const dismissed = new Set();
     if (!view || !me) {
-      return { byChannel, byDMPair, questions, unansweredKeys, waitingKeys };
+      return { byChannel, byDMPair, questions, unansweredKeys, waitingKeys, dismissed };
+    }
+    if (view.attention?.viewer === me) {
+      for (const question of view.attention.dismissed_questions || []) {
+        dismissed.add(positionKey(question.position, question.source));
+      }
     }
     // Handles that differ only by case belong to different people and agents,
     // so the person's own messages and inbox match their exact handle.
@@ -1312,10 +1318,11 @@
     }
 
     questions.sort((a, b) => a.message.sent_at_ms - b.message.sent_at_ms || a.message.seq - b.message.seq);
-    return { byChannel, byDMPair, questions, unansweredKeys, waitingKeys };
+    return { byChannel, byDMPair, questions, unansweredKeys, waitingKeys, dismissed };
 
     // Keep deferred questions available for replies while limiting alerts to waiting questions.
     function addQuestion(target, message) {
+      if (dismissed.has(positionKey(message.position, target))) return false;
       const entry = { target, message };
       const deferred = deferredQuestions.has(questionKey(entry));
       const key = coordinate(entry);

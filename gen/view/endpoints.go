@@ -24,6 +24,7 @@ type Endpoints struct {
 	RequestDeparture  goa.Endpoint
 	WithdrawDeparture goa.Endpoint
 	Seen              goa.Endpoint
+	DismissQuestions  goa.Endpoint
 	ObserveTerminal   goa.Endpoint
 }
 
@@ -49,6 +50,7 @@ func NewEndpoints(s Service) *Endpoints {
 		RequestDeparture:  NewRequestDepartureEndpoint(s),
 		WithdrawDeparture: NewWithdrawDepartureEndpoint(s),
 		Seen:              NewSeenEndpoint(s),
+		DismissQuestions:  NewDismissQuestionsEndpoint(s),
 		ObserveTerminal:   NewObserveTerminalEndpoint(s),
 	}
 }
@@ -64,6 +66,7 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.RequestDeparture = m(e.RequestDeparture)
 	e.WithdrawDeparture = m(e.WithdrawDeparture)
 	e.Seen = m(e.Seen)
+	e.DismissQuestions = m(e.DismissQuestions)
 	e.ObserveTerminal = m(e.ObserveTerminal)
 }
 
@@ -144,6 +147,15 @@ func NewSeenEndpoint(s Service) goa.Endpoint {
 	return func(ctx context.Context, req any) (any, error) {
 		p := req.(*SeenPayload)
 		return nil, s.Seen(ctx, p)
+	}
+}
+
+// NewDismissQuestionsEndpoint returns an endpoint function that calls the
+// method "dismiss_questions" of service "view".
+func NewDismissQuestionsEndpoint(s Service) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*DismissQuestionsPayload)
+		return nil, s.DismissQuestions(ctx, p)
 	}
 }
 

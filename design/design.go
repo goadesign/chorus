@@ -638,13 +638,25 @@ var ConversationAttention = Type("ConversationAttention", func() {
 	Required("position", "oldest_seq", "count", "unseen")
 })
 
-// DashboardAttention contains only the requested person's unseen counts.
+// QuestionPosition identifies the original message that asked a person to reply.
+var QuestionPosition = Type("QuestionPosition", func() {
+	Description("Original message whose question the dashboard can dismiss for its viewer.")
+	Attribute("source", String, "Exact channel name or the addressed person's incoming inbox.", func() {
+		Pattern(`^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
+		Example("#review")
+	})
+	Attribute("position", MessagePosition, "Stream generation and entry of the original message.")
+	Required("source", "position")
+})
+
+// DashboardAttention contains the requested person's unseen counts and dismissals.
 var DashboardAttention = Type("DashboardAttention", func() {
 	Attribute("viewer", String, "Handle of the person who requested these counts.", func() {
 		Example("you")
 	})
 	Attribute("conversations", ArrayOf(ConversationAttention), "Conversations with unseen addressed messages, sorted by source and sender.")
-	Required("viewer", "conversations")
+	Attribute("dismissed_questions", ArrayOf(QuestionPosition), "Retained questions this viewer dismissed, grouped by original message source.")
+	Required("viewer", "conversations", "dismissed_questions")
 })
 
 // SwarmView is the complete read-only snapshot of one swarm returned to the
@@ -658,7 +670,7 @@ var SwarmView = Type("SwarmView", func() {
 	Attribute("departed", ArrayOf(Departed), "Agents that are dormant or left, sorted by handle. Each stays listed until the swarm's retention period has passed since it was last seen, or until it calls again. People and local services are never listed: they are registered only while they post.")
 	Attribute("channels", ArrayOf(Channel), "Channels, sorted by name.")
 	Attribute("inboxes", ArrayOf(Inbox), "Direct-message inboxes that hold at least one message, sorted by recipient.")
-	Attribute("attention", DashboardAttention, "Unseen counts for the person named in Chorus-Viewer, present only on that person's local view request.")
+	Attribute("attention", DashboardAttention, "Unseen counts and dismissed questions for the person named in a local Chorus-Viewer request.")
 	Attribute("agent_launch_available", Boolean, "True when this local dashboard can open the Herdr agent chooser. Read the channel's teams when the person chooses Add agent.")
 	Attribute("etag", String, "Hash of the response body. Send it back as If-None-Match to wait for the next change.")
 	Required("swarm", "agents", "departed", "channels", "inboxes", "etag")
@@ -857,6 +869,32 @@ var _ = Service("view", func() {
 		Error("invalid_position", ErrorResult, "An entry must match the published message number, viewer and conversation. An inbox must name this viewer and the other sender. A channel does not have a sender.")
 		HTTP(func() {
 			POST("/swarms/{swarm}/seen")
+			Header("viewer:Chorus-Viewer")
+			Response(StatusNoContent)
+			Response("invalid_viewer", StatusConflict)
+			Response("invalid_position", StatusBadRequest)
+		})
+	})
+
+	Method("dismiss_questions", func() {
+		Description("Dismiss selected questions for one dashboard viewer. Their original messages stay available for reading and replies. Repeated, trimmed or replaced entries succeed without changing other questions.")
+		Payload(func() {
+			Attribute("swarm", String, "Swarm containing the original messages.", func() {
+				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+			})
+			Attribute("viewer", String, "Handle of the addressed person choosing to dismiss the questions.", func() {
+				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
+				Example("you")
+			})
+			Attribute("questions", ArrayOf(QuestionPosition), "Exact messages selected for dismissal in the viewer's channels and inbox.", func() {
+				MinLength(1)
+			})
+			Required("swarm", "viewer", "questions")
+		})
+		Error("invalid_viewer", ErrorResult, "The viewer handle is reserved or belongs to an active agent or local service.")
+		Error("invalid_position", ErrorResult, "A retained message must be addressed to this viewer in its original conversation.")
+		HTTP(func() {
+			POST("/swarms/{swarm}/questions/dismiss")
 			Header("viewer:Chorus-Viewer")
 			Response(StatusNoContent)
 			Response("invalid_viewer", StatusConflict)

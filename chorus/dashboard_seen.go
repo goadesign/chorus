@@ -133,7 +133,7 @@ func channelAttention(
 		if msg.Seq > ch.HeadSeq {
 			continue
 		}
-		if channelAddressesViewer(msg, viewer, pinSeq) {
+		if channelAddressesViewer(msg.messageEvent, viewer, pinSeq) {
 			conversation.countUnseen(msg)
 		}
 	}
@@ -145,7 +145,7 @@ func channelAttention(
 
 // channelAddressesViewer is the channel's eligibility rule for counting and
 // acknowledging messages. A pinned plan and an author's own posts are excluded.
-func channelAddressesViewer(msg storedMessage, viewer string, pinSeq int) bool {
+func channelAddressesViewer(msg messageEvent, viewer string, pinSeq int) bool {
 	if msg.writtenByChorus() || msg.Sender == viewer || msg.Seq == pinSeq {
 		return false
 	}
@@ -316,7 +316,7 @@ func (sw *swarmHandle) saveDashboardReceipts(
 		if msg.Seq != ref.Seq || group.Peer != nil && msg.Sender != *group.Peer {
 			return errInvalidPosition
 		}
-		addressed := group.Peer == nil && channelAddressesViewer(msg, viewer, pinSeq) ||
+		addressed := group.Peer == nil && channelAddressesViewer(msg.messageEvent, viewer, pinSeq) ||
 			group.Peer != nil && !msg.writtenByChorus() && msg.Sender != viewer
 		if addressed && msg.Seq > through {
 			current[msg.entryID] = struct{}{}
@@ -343,7 +343,12 @@ func dashboardSeenEntriesField(viewer string, position *genview.SeenPosition) st
 // entry identifier as well as the generation protects against expiry followed by
 // a new stream reusing the same message sequence numbers.
 func dashboardSeenEntries(snap map[string]string, viewer string, position *genview.SeenPosition) map[string]struct{} {
-	raw, ok := strings.CutPrefix(snap[dashboardSeenEntriesField(viewer, position)], position.Generation+":")
+	return dashboardEntrySet(snap[dashboardSeenEntriesField(viewer, position)], position.Generation)
+}
+
+// dashboardEntrySet reads the exact entries stored for one stream generation.
+func dashboardEntrySet(value, generation string) map[string]struct{} {
+	raw, ok := strings.CutPrefix(value, generation+":")
 	if !ok {
 		return nil
 	}

@@ -857,6 +857,104 @@ func EncodeSeenError(encoder func(context.Context, http.ResponseWriter) goahttp.
 	}
 }
 
+// EncodeDismissQuestionsResponse returns an encoder for responses returned by
+// the view dismiss_questions endpoint.
+func EncodeDismissQuestionsResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
+	return func(ctx context.Context, w http.ResponseWriter, v any) error {
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+}
+
+// DecodeDismissQuestionsRequest returns a decoder for requests sent to the
+// view dismiss_questions endpoint.
+func DecodeDismissQuestionsRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*view.DismissQuestionsPayload, error) {
+	return func(r *http.Request) (*view.DismissQuestionsPayload, error) {
+		var payload *view.DismissQuestionsPayload
+		var (
+			body DismissQuestionsRequestBody
+			err  error
+		)
+		err = decoder(r).Decode(&body)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return payload, goa.MissingPayloadError()
+			}
+			var gerr *goa.ServiceError
+			if errors.As(err, &gerr) {
+				return payload, gerr
+			}
+			return payload, goa.DecodePayloadError(err.Error())
+		}
+		err = ValidateDismissQuestionsRequestBody(&body)
+		if err != nil {
+			return payload, err
+		}
+
+		var (
+			swarm  string
+			viewer string
+
+			params = mux.Vars(r)
+		)
+		swarm = params["swarm"]
+		err = goa.MergeErrors(err, goa.ValidatePattern("swarm", swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
+		viewer = r.Header.Get("Chorus-Viewer")
+		if viewer == "" {
+			err = goa.MergeErrors(err, goa.MissingFieldError("viewer", "header"))
+		}
+		err = goa.MergeErrors(err, goa.ValidatePattern("viewer", viewer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return payload, err
+		}
+		payload = NewDismissQuestionsPayload(&body, swarm, viewer)
+
+		return payload, nil
+	}
+}
+
+// EncodeDismissQuestionsError returns an encoder for errors returned by the
+// dismiss_questions view endpoint.
+func EncodeDismissQuestionsError(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder, formatter func(ctx context.Context, err error) goahttp.Statuser) func(context.Context, http.ResponseWriter, error) error {
+	encodeError := goahttp.ErrorEncoder(encoder, formatter)
+	return func(ctx context.Context, w http.ResponseWriter, v error) error {
+		var en goa.GoaErrorNamer
+		if !errors.As(v, &en) {
+			return encodeError(ctx, w, v)
+		}
+		switch en.GoaErrorName() {
+		case "invalid_viewer":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewDismissQuestionsInvalidViewerResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusConflict)
+			return enc.Encode(body)
+		case "invalid_position":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewDismissQuestionsInvalidPositionResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusBadRequest)
+			return enc.Encode(body)
+		default:
+			return encodeError(ctx, w, v)
+		}
+	}
+}
+
 // DecodeObserveTerminalRequest returns a decoder for requests sent to the view
 // observe_terminal endpoint.
 func DecodeObserveTerminalRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*view.ObserveTerminalPayload, error) {
@@ -1163,6 +1261,18 @@ func marshalViewDashboardAttentionToDashboardAttentionResponseBody(v *view.Dashb
 	} else {
 		res.Conversations = []*ConversationAttentionResponseBody{}
 	}
+	if v.DismissedQuestions != nil {
+		res.DismissedQuestions = make([]*QuestionPositionResponseBody, len(v.DismissedQuestions))
+		for i, val := range v.DismissedQuestions {
+			if val == nil {
+				res.DismissedQuestions[i] = nil
+				continue
+			}
+			res.DismissedQuestions[i] = marshalViewQuestionPositionToQuestionPositionResponseBody(val)
+		}
+	} else {
+		res.DismissedQuestions = []*QuestionPositionResponseBody{}
+	}
 
 	return res
 }
@@ -1218,6 +1328,20 @@ func marshalViewDashboardMessageToDashboardMessageResponseBody(v *view.Dashboard
 	return res
 }
 
+// marshalViewQuestionPositionToQuestionPositionResponseBody builds a value of
+// type *QuestionPositionResponseBody from a value of type
+// *view.QuestionPosition.
+func marshalViewQuestionPositionToQuestionPositionResponseBody(v *view.QuestionPosition) *QuestionPositionResponseBody {
+	res := &QuestionPositionResponseBody{
+		Source: v.Source,
+	}
+	if v.Position != nil {
+		res.Position = marshalViewMessagePositionToMessagePositionResponseBody(v.Position)
+	}
+
+	return res
+}
+
 // unmarshalMessagePositionRequestBodyToViewMessagePosition builds a value of
 // type *view.MessagePosition from a value of type *MessagePositionRequestBody.
 func unmarshalMessagePositionRequestBodyToViewMessagePosition(v *MessagePositionRequestBody) *view.MessagePosition {
@@ -1258,6 +1382,18 @@ func unmarshalDashboardMessageRequestBodyToViewDashboardMessage(v *DashboardMess
 		Seq:    *v.Seq,
 		Anchor: *v.Anchor,
 	}
+
+	return res
+}
+
+// unmarshalQuestionPositionRequestBodyToViewQuestionPosition builds a value of
+// type *view.QuestionPosition from a value of type
+// *QuestionPositionRequestBody.
+func unmarshalQuestionPositionRequestBodyToViewQuestionPosition(v *QuestionPositionRequestBody) *view.QuestionPosition {
+	res := &view.QuestionPosition{
+		Source: *v.Source,
+	}
+	res.Position = unmarshalMessagePositionRequestBodyToViewMessagePosition(v.Position)
 
 	return res
 }

@@ -87,10 +87,12 @@
     // person carries question: true, its stream key, and its full text.
     replyTo: null, // null | { target, seq, sender, human, model, excerpt, question?, key?, text? }
     // handledQuestions holds the keys (see questionKey) of questions the
-    // person put away with "Not now" or Escape in this workspace and tab.
+    // person deferred with Escape or the former "Not now" action in this tab.
     handledQuestions: new Set(),
     // handledQuestionScope is the storage key for the person and workspace loaded in the set.
     handledQuestionScope: "",
+    // A confirmation or request owns a fixed set of original question positions.
+    questionDismissal: null,
     // acceptedAnswers holds minimal facts ({ target, sender, seq, sentAtMs, ... })
     // for human posts the server accepted while state.view has not yet caught up,
     // without storing extra copies of message text.
@@ -1198,9 +1200,19 @@
   // answer already typed stays with its question.
   // It reports whether more questions wait behind the docked one.
   function syncQuestionDock(attention) {
+    if (state.questionDismissal && !state.questionDismissal.pending && !currentQuestionDismissal()) {
+      state.questionDismissal = null;
+    }
     const pending = attention.questions;
     const here = questionsForTarget(pending, state.selectedTarget);
-    const empty = !(document.getElementById("send-text")?.value || "").trim();
+    const textarea = document.getElementById("send-text");
+    const empty = !(textarea?.value || "").trim();
+    const reply = state.replyTo;
+    if (reply?.question && attention.dismissed.has(positionKey(reply.position, reply.source))) {
+      // A typed answer stays attached to its original message as an ordinary reply.
+      state.replyTo = empty ? null : { ...reply, question: false };
+      saveComposerDraft(composerDraft.key, currentComposerDraft(textarea));
+    }
     const explicitOverviewQuestion = state.selectedTarget?.kind === "conversations" && Boolean(state.composeDestination);
     if (state.replyTo?.question && empty && !explicitOverviewQuestion && !here.some((entry) => questionKey(entry) === state.replyTo.key)) {
       state.replyTo = null;
@@ -1220,12 +1232,34 @@
     const links = document.getElementById("question-links");
     const button = document.getElementById("question-link");
     const list = document.getElementById("question-list");
-    const signature = JSON.stringify([state.activeSwarm, ...entries.map((entry) => [questionKey(entry), entry.deferred])]);
+    const request = currentQuestionDismissal();
+    let batch = request?.key === null ? request : null;
+    const waiting = entries.filter((entry) => !entry.deferred);
+    const saved = entries.filter((entry) => entry.deferred);
+    let later = saved;
+    if (batch) {
+      const positions = new Set(batch.questions.map(({ source, position }) => positionKey(position, source)));
+      later = saved.filter(({ target, message }) => positions.has(positionKey(message.position, target)));
+      if (!batch.pending && later.length !== batch.questions.length) {
+        // A saved question can be answered or dismissed in another tab before
+        // confirmation. Drop that original entry and leave newer ones out.
+        if (later.length) {
+          batch.questions = later.map(({ target, message }) => ({ source: target, position: message.position }));
+        } else {
+          state.questionDismissal = null;
+          batch = null;
+          later = saved;
+        }
+      }
+    }
+    const single = entries.length === 1 && !batch;
+    const signature = JSON.stringify([state.activeSwarm, Boolean(request?.pending), batch,
+      ...entries.map((entry) => [questionKey(entry), entry.deferred])]);
     if (links.dataset.questions === signature) return;
     links.dataset.questions = signature;
     const focused = links.contains(document.activeElement);
     links.hidden = entries.length === 0;
-    if (entries.length <= 1) {
+    if (single || !entries.length) {
       list.hidden = true;
       list.replaceChildren();
     }
@@ -1233,15 +1267,13 @@
     button.removeAttribute("aria-controls");
     if (links.hidden) {
       button.onclick = null;
+      if (batch && !batch.pending) state.questionDismissal = null;
       if (focused) focusConversation();
       return;
     }
     const source = ({ target, message }) => `@${message.sender} · ${target.startsWith("#") ? target : "DM"}`;
-    const single = entries.length === 1;
-    const waiting = entries.filter((entry) => !entry.deferred);
-    const later = entries.filter((entry) => entry.deferred);
     const questionWord = waiting.length === 1 ? "question" : "questions";
-    const label = !waiting.length ? "Saved for later" : single
+    const label = !waiting.length ? "Saved questions" : single
       ? `Question from ${source(waiting[0])}` : `${waiting.length} ${questionWord}`;
     button.setAttribute("aria-label", label);
     button.title = label;
@@ -1253,7 +1285,7 @@
         el("span", { className: "question-count-word" }, ` ${questionWord}`),
       );
     } else {
-      button.replaceChildren(el("span", {}, "Later"));
+      button.replaceChildren(el("span", {}, "Saved questions"));
     }
     if (single && waiting.length) {
       const first = entries[0];
@@ -1276,18 +1308,64 @@
         }, el("strong", {}, source(entry)), el("span", { className: "nav-label", title: preview.textContent }, preview));
       });
       if (waiting.length && later.length) {
-        rows.splice(waiting.length, 0, el("div", { className: "question-list-label" }, "Saved for later"));
+        rows.splice(waiting.length, 0, el("div", { className: "question-list-label" }, "Saved questions"));
+      }
+      if (later.length || batch) {
+        const control = savedQuestionDismissalControl(later, batch, entries);
+        if (control) rows.splice(waiting.length + Number(Boolean(waiting.length && later.length)), 0, control);
       }
       replaceSidebarKeepingFocus(list, rows);
     }
     button.appendChild(svgIcon("chevronRight", "icon icon-xs"));
     button.onclick = (event) => {
       if (single) return openQuestion(entries[0], event);
-      list.hidden = !list.hidden;
-      button.setAttribute("aria-expanded", String(!list.hidden));
-      if (!list.hidden) list.querySelector("button").focus();
+      if (!list.hidden) return closeQuestionList();
+      list.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+      list.querySelector("button").focus();
     };
     if (focused && !links.contains(document.activeElement)) button.focus();
+  }
+
+  // savedQuestionDismissalControl confirms the chosen saved rows still present.
+  // Rows that arrive during confirmation cannot join that selection.
+  function savedQuestionDismissalControl(later, batch, entries) {
+    if (!batch) {
+      if (later.length < 2 || later.some(({ message }) => !message.position)) return null;
+      return el("button", {
+        type: "button",
+        className: "question-dismiss-btn dismiss-saved-start",
+        dataset: { focusKey: "dismiss-saved-start" },
+        disabled: Boolean(currentQuestionDismissal()?.pending),
+        onClick: () => {
+          chooseQuestionDismissal(later.map(({ target, message }) => ({ source: target, position: message.position })));
+          renderQuestionLinks(entries);
+          document.querySelector(".dismiss-saved-confirm")?.focus();
+        },
+      }, `Dismiss ${later.length} saved questions`);
+    }
+    const count = batch.questions.length;
+    const questions = count === 1 ? "question" : "questions";
+    return el("div", { className: "dismiss-saved-questions", role: "group", "aria-label": "Dismiss saved questions" },
+      el("strong", {}, batch.pending ? `Dismissing ${count} saved ${questions}…` : `Dismiss ${count} saved ${questions}?`),
+      el("p", {}, "They’ll disappear from your list on all devices. You can still reply in the conversation."),
+      batch.error ? el("p", { className: "question-dismiss-error", role: "alert" }, batch.error) : null,
+      el("div", { className: "dismiss-saved-actions" },
+        el("button", {
+          type: "button", className: "question-dismiss-btn", disabled: batch.pending,
+          dataset: { focusKey: "dismiss-saved-cancel" },
+          onClick: () => {
+            state.questionDismissal = null;
+            renderQuestionLinks(entries);
+            (document.querySelector(".dismiss-saved-start") || document.getElementById("question-link")).focus();
+          },
+        }, "Cancel"),
+        el("button", {
+          type: "button", className: "question-dismiss-btn dismiss-saved-confirm",
+          "aria-disabled": batch.pending ? "true" : null,
+          dataset: { focusKey: "dismiss-saved-confirm" },
+          onClick: (event) => void dismissQuestions(batch, event),
+        }, batch.pending ? "Dismissing…" : `Dismiss ${count}`)));
   }
 
   // isTouchActivation reports whether a click/activation came from touch or pen
@@ -1349,6 +1427,11 @@
     if (list.hidden) return;
     list.hidden = true;
     document.getElementById("question-link").setAttribute("aria-expanded", "false");
+    const request = currentQuestionDismissal();
+    if (request?.key === null && !request.pending) {
+      state.questionDismissal = null;
+      syncComposerUI();
+    }
   }
 
   // computeAttention delegates to ChorusStream.computeAttention as the single
@@ -1450,8 +1533,95 @@
     };
   }
 
+  // currentQuestionDismissal returns work for the open workspace and person.
+  function currentQuestionDismissal() {
+    const request = state.questionDismissal;
+    return request && request.swarm === state.activeSwarm && request.viewer === effectivePersonHandle() ? request : null;
+  }
+
+  // chooseQuestionDismissal freezes the exact original positions the viewer chose.
+  function chooseQuestionDismissal(questions, key = null) {
+    const viewer = effectivePersonHandle();
+    if (!viewer || !questions.length || currentQuestionDismissal()?.pending) return null;
+    const request = { swarm: state.activeSwarm, viewer, questions, key, pending: false, error: "" };
+    state.questionDismissal = request;
+    return request;
+  }
+
+  // dismissQuestions saves the selection before clearing its cues. A retry
+  // sends only original positions that still need confirmation.
+  async function dismissQuestions(request, event) {
+    if (!request || request !== currentQuestionDismissal() || request.pending) return;
+    const touch = isTouchActivation(event);
+    request.pending = true;
+    request.error = "";
+    renderAll();
+    let saved = false;
+    try {
+      const response = await fetch(`/swarms/${encodeURIComponent(request.swarm)}/questions/dismiss`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Chorus-Viewer": request.viewer },
+        body: JSON.stringify({ questions: request.questions }),
+      });
+      saved = response.ok;
+    } catch {
+      // The server may have saved entries even if its response did not arrive.
+    }
+    if (currentQuestionDismissal() !== request) {
+      if (state.questionDismissal === request) state.questionDismissal = null;
+      return;
+    }
+    // The person may have tabbed elsewhere during the request. Only move focus
+    // when removing the exact action that still holds it.
+    const focused = document.activeElement;
+    const ownsFocus = focused?.classList.contains("question-dismiss-btn") &&
+      focused.dataset.focusKey === (request.key ?? "dismiss-saved-confirm");
+    if (saved) {
+      const attention = state.view?.attention;
+      if (attention?.viewer === request.viewer) {
+        const dismissed = attention.dismissed_questions || [];
+        const savedPositions = new Set(dismissed.map(({ source, position }) => positionKey(position, source)));
+        attention.dismissed_questions = [...dismissed, ...request.questions.filter(
+          ({ source, position }) => !savedPositions.has(positionKey(position, source)))];
+      }
+      state.questionDismissal = null;
+    } else {
+      request.pending = false;
+      request.error = request.key === null ? "Some questions may still be saved. Try again." : "Couldn't dismiss the question. Try again.";
+    }
+    renderAll();
+    if (saved && ownsFocus) {
+      if (request.key === null && !document.getElementById("question-links").hidden) {
+        document.getElementById("question-link").focus({ preventScroll: true });
+      } else if (request.key !== null && !touch && !document.getElementById("send-text").disabled) {
+        document.getElementById("send-text").focus({ preventScroll: true });
+      } else focusConversation();
+    }
+    // A previous long poll may still hold the old snapshot. Restart it from
+    // the server after this request, including after a lost response.
+    if (state.activeSwarm === request.swarm && effectivePersonHandle() === request.viewer) {
+      startSwarmLoop(request.swarm);
+    }
+  }
+
+  // questionDismissButton dismisses one question without sending a reply.
+  function questionDismissButton(question) {
+    const request = currentQuestionDismissal();
+    const pending = request?.key === question.key && request.pending;
+    return el("button", {
+      type: "button",
+      className: "question-dismiss-btn",
+      "aria-label": "Dismiss question",
+      "aria-disabled": pending ? "true" : null,
+      dataset: { focusKey: question.key },
+      disabled: !question.position || Boolean(request?.pending && !pending),
+      onClick: (event) => void dismissQuestions(request?.key === question.key ? request :
+        chooseQuestionDismissal([{ source: question.source, position: question.position }], question.key), event),
+    }, pending ? "Dismissing…" : "Dismiss");
+  }
+
   // renderComposerContextBar renders the active reply banner above #send-text.
-  // The reader can resize a question and set it aside without sending a reply.
+  // The reader can resize or dismiss a question directly from its card.
   function renderComposerContextBar(moreQuestions = false) {
     const bar = document.getElementById("composer-context-bar");
     if (!bar) return;
@@ -1467,9 +1637,13 @@
     const stream = window.ChorusStream;
     // Keep the dock mounted unless the reply or its displayed content changes.
     const references = question ? stream.messageContextSignature(text, question.source, state.view) : "";
-    const shown = JSON.stringify([reply, text, references]);
+    const dismissal = currentQuestionDismissal();
+    const dismissalError = question && dismissal?.key === question.key ? dismissal.error : "";
+    const shown = JSON.stringify([reply, text, references, Boolean(dismissal?.pending), dismissalError]);
     if (bar.dataset.reply === shown) return;
     bar.dataset.reply = shown;
+    const focused = document.activeElement;
+    const keepDismissalFocus = question && bar.contains(focused) && focused.dataset?.focusKey === question.key;
 
     bar.classList.toggle("is-question", Boolean(question));
     if (question) {
@@ -1503,22 +1677,10 @@
             datetime: new Date(question.sentAtMs).toISOString(),
             title: new Date(question.sentAtMs).toLocaleString(),
           }, window.ChorusStream.clock(question.sentAtMs)),
-          el("button", {
-            type: "button",
-            className: "question-later-btn",
-            // Keyboard and desktop mouse move focus to the message box (preserving
-            // any draft) when the button leaves with its card; a touch tap moves
-            // to the conversation title so no mobile keyboard opens.
-            onClick: (event) => {
-              const touch = isTouchActivation(event);
-              actions.clearReply();
-              const textarea = document.getElementById("send-text");
-              if (!touch && textarea && !textarea.disabled) textarea.focus({ preventScroll: true });
-              else focusConversation();
-            },
-          }, "Not now")),
+          questionDismissButton(question)),
         body,
       );
+      if (dismissalError) nodes.push(el("p", { className: "question-dismiss-error", role: "alert" }, dismissalError));
     } else if (reply) {
       nodes.push(
         el("div", { className: "reply-context-row" },
@@ -1539,6 +1701,7 @@
 
     bar.hidden = nodes.length === 0;
     bar.replaceChildren(...nodes);
+    if (keepDismissalFocus) bar.querySelector(".question-dismiss-btn")?.focus({ preventScroll: true });
   }
 
   // Drag the upper edge to give the question more room. Store only the
@@ -2308,9 +2471,8 @@
       window.ChorusMention?.refresh();
     },
 
-    // clearReply detaches the active reply parent from the composer. For a
-    // question this is "Not now": the message stays available and its alert
-    // clears immediately so the next waiting question can dock.
+    // clearReply detaches the active reply parent from the composer. Escape
+    // puts a question aside in this tab so the next waiting question can dock.
     clearReply() {
       const key = state.replyTo?.question ? state.replyTo.key : "";
       state.replyTo = null;

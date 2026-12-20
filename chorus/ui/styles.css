@@ -1521,6 +1521,7 @@ html, body {
 }
 
 .question-link.is-later {
+  max-inline-size: none;
   color: var(--text-secondary);
   background: transparent;
 }
@@ -1603,6 +1604,34 @@ html, body {
   padding: 8px 12px 2px;
   color: var(--text-secondary);
   font-size: 12px;
+}
+
+.dismiss-saved-start {
+  margin: 2px 6px;
+}
+
+.dismiss-saved-questions {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-canvas);
+}
+
+.dismiss-saved-questions p {
+  margin: 0;
+}
+
+.dismiss-saved-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.dismiss-saved-questions .dismiss-saved-confirm {
+  background: var(--danger-soft);
+  color: color-mix(in srgb, var(--danger) 80%, var(--text-primary));
 }
 
 @media (max-width: 767px) {
@@ -2855,8 +2884,7 @@ input[type="search"]::-webkit-search-decoration {
   font-size: 11.5px;
 }
 
-.question-later-btn {
-  margin-inline-start: auto;
+.question-dismiss-btn {
   min-block-size: 32px;
   padding: 4px 10px;
   border: 0;
@@ -2867,14 +2895,29 @@ input[type="search"]::-webkit-search-decoration {
   cursor: pointer;
 }
 
-.question-later-btn:hover {
+.question-dock-head .question-dismiss-btn {
+  margin-inline-start: auto;
+}
+
+.question-dismiss-btn:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.question-later-btn:focus-visible {
+.question-dismiss-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+.question-dismiss-btn:disabled,
+.question-dismiss-btn[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.question-dismiss-error {
+  margin: 4px 0 0;
+  color: var(--danger);
 }
 
 .question-dock-text {

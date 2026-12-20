@@ -117,7 +117,7 @@ func seedDemoSwarm(ctx context.Context, baseURL *url.URL, swarm string) error {
 	client := genview.NewClient(
 		transport.HerdrTeams(), transport.OpenAgentChooser(), transport.PrepareAgentJoin(),
 		transport.Swarms(), transport.View(), transport.PostMessage(), transport.RequestDeparture(),
-		transport.WithdrawDeparture(), transport.Seen(), transport.ObserveTerminal(),
+		transport.WithdrawDeparture(), transport.Seen(), transport.DismissQuestions(), transport.ObserveTerminal(),
 	)
 	existing, err := client.View(ctx, &genview.ViewPayload{Swarm: swarm})
 	if err != nil {

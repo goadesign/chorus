@@ -54,6 +54,11 @@ func SeenViewPath(swarm string) string {
 	return fmt.Sprintf("/swarms/%v/seen", swarm)
 }
 
+// DismissQuestionsViewPath returns the URL path to the view service dismiss_questions HTTP endpoint.
+func DismissQuestionsViewPath(swarm string) string {
+	return fmt.Sprintf("/swarms/%v/questions/dismiss", swarm)
+}
+
 // ObserveTerminalViewPath returns the URL path to the view service observe_terminal HTTP endpoint.
 func ObserveTerminalViewPath(swarm string, handle string) string {
 	return fmt.Sprintf("/swarms/%v/agents/%v/terminal", swarm, handle)
