@@ -2684,7 +2684,13 @@ test('one channel folds into All conversations: its alerts, Add agent and route 
   // channels, and leaves the view, its scroll position, focus and text alone.
   await home.click();
   await h.flush();
+  // Choose the folded channel explicitly first, as the composer requires,
+  // before typing on the home.
+  await h.byId.get('btn-sendto-trigger').click();
+  await h.byId.get('sendto-list').querySelector('[data-sendto-target="#billing"]').click();
+  await h.flush();
   const textarea = h.byId.get('send-text');
+  assert.equal(textarea.disabled, false, 'choosing a destination first enables the message box');
   textarea.focus();
   textarea.value = 'Credit notes go in their own file.';
   await textarea.dispatch('input');
