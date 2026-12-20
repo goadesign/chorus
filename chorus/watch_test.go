@@ -235,6 +235,7 @@ func TestWatchSignalsOnceAndLeavesMessagesUnread(t *testing.T) {
 	again, _, ok := collect()
 	require.True(t, ok)
 	assert.Equal(t, text, again)
+	assert.Regexp(t, `(?m)^@api[^\n]*no chorus watch running`, lead.call("who", nil))
 
 	// Confirming stops the repeat and leaves both messages unread.
 	_, err = client.Confirm()(ctx, &genwatch.ConfirmPayload{Agent: "api", Confirmation: confirmation})
@@ -349,10 +350,9 @@ func TestWatchDoesNotSignalJoinBacklog(t *testing.T) {
 	assert.Equal(t, "#watch: 1 new. Call read.", delivery.Text)
 }
 
-// TestSignalledButNotReading proves reachability is judged by behaviour: an
-// agent watch signalled over two minutes ago that still has not read shows
-// as notified, messages unread in who, on the sender's notice line, and on
-// the dashboard, until it reads.
+// TestSignalledButNotReading checks the directory and dashboard while an
+// agent processes a confirmed signal, after its read is overdue, and after
+// the read cursor advances. Send reports the watch lease at publication.
 func TestSignalledButNotReading(t *testing.T) {
 	cluster := newTestCluster(t, 1, nil)
 	server := cluster.replicas[0].httpServer
@@ -369,44 +369,61 @@ func TestSignalledButNotReading(t *testing.T) {
 	for _, peer := range []*emulatedAgent{lead, api} {
 		peer.call("join", map[string]any{"channels": []string{channel}})
 	}
-	signal := func(text string) {
+	assertWakeProblem := func(want string) {
 		t.Helper()
-		lead.send(channel, text, 0)
+		view, _ := getView(t, server.URL, swarm, "", 0, http.StatusOK)
+		for _, agent := range view.Agents {
+			if agent.Handle != "api" {
+				continue
+			}
+			assert.False(t, agent.Watching)
+			if want == "" {
+				assert.Nil(t, agent.WakeProblem)
+			} else {
+				require.NotNil(t, agent.WakeProblem)
+				assert.Equal(t, want, *agent.WakeProblem)
+			}
+			return
+		}
+		t.Fatal("api is missing from the dashboard roster")
+	}
+	signal := func(target, text string) {
+		t.Helper()
+		lead.send(target, text, 0)
 		result, err := client.Collect()(ctx, &genwatch.CollectPayload{Agent: "api", Limit: 20})
 		require.NoError(t, err)
 		delivery, ok := result.(*genwatch.CollectResult).Outcome.AsDelivery()
 		require.True(t, ok)
+		assert.Contains(t, delivery.Text, target+":")
 		_, err = client.Confirm()(ctx, &genwatch.ConfirmPayload{Agent: "api", Confirmation: delivery.Confirmation})
 		require.NoError(t, err)
 	}
-	signal("@api ping")
+	assertWakeProblem("no_wake_route")
+	signal(channel, "@api ping")
+	assertWakeProblem("")
+	assert.NotRegexp(t, `(?m)^@api[^\n]*no chorus watch running`, lead.call("who", nil))
+	assert.Contains(t, lead.call("send", map[string]any{"to": channel, "text": "@api more work"}),
+		"! no chorus watch running at send: @api")
 
-	assert.NotContains(t, lead.call("who", map[string]any{}), "notified, messages unread")
-
+	// A fresh inbox signal cannot extend the earlier channel deadline.
 	cluster.advanceClock(90 * time.Second)
-	signal("@api another ping")
+	signal(channel, "@api another ping")
+	signal("@api", "private follow-up")
 	cluster.advanceClock(time.Minute)
-	assert.Contains(t, lead.call("who", map[string]any{}), "@api")
 	assert.Contains(t, lead.call("who", map[string]any{}), "notified, messages unread")
-	view, _ := getView(t, server.URL, swarm, "", 0, http.StatusOK)
-	apiViewed := false
-	for _, agent := range view.Agents {
-		if agent.Handle == "api" {
-			apiViewed = true
-			require.NotNil(t, agent.WakeProblem)
-			assert.Equal(t, "signalled_not_reading", *agent.WakeProblem)
-		}
-		if agent.Handle == "lead" {
-			require.NotNil(t, agent.WakeProblem)
-			assert.Equal(t, "no_wake_route", *agent.WakeProblem)
-		}
-	}
-	assert.True(t, apiViewed)
+	assertWakeProblem("signalled_not_reading")
 	assert.Contains(t, lead.call("send", map[string]any{"to": channel, "text": "@api again"}),
 		"! notified, messages unread: @api")
 
-	api.call("read", map[string]any{"from": channel})
-	assert.NotContains(t, lead.call("who", map[string]any{}), "notified, messages unread")
+	// A partial channel read clears that episode while leaving the inbox signal.
+	read := api.call("read", map[string]any{"from": channel, "limit": 1})
+	assert.Contains(t, read, "@api ping")
+	assert.NotContains(t, read, "@api more work")
+	assertWakeProblem("")
+	cluster.advanceClock(time.Minute)
+	assertWakeProblem("signalled_not_reading")
+	assert.Contains(t, api.call("read", nil), "private follow-up")
+	assertWakeProblem("no_wake_route")
 }
 
 // TestWatchConfirmationRequiresDeliveredPositions checks bounds and membership

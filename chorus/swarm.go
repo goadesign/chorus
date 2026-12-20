@@ -765,7 +765,15 @@ func (s *swarmHandle) members(
 		member := &present[i]
 		if member.agent {
 			member.watchRemaining = leases[member.handle]
-			member.wakeProblem = s.wakeProblem(snap, member.handle, now, member.watchRemaining > 0)
+			// A one-shot watch can exit after signalling while the agent is
+			// still responding to that signal. Keep its lease status separate.
+			due := s.firstUnreadSignalDeadline(snap, member.handle)
+			switch {
+			case !due.IsZero() && !now.Before(due):
+				member.wakeProblem = signalledNotReading
+			case due.IsZero() && member.watchRemaining == 0:
+				member.wakeProblem = noWakeRoute
+			}
 		}
 	}
 	byHandle := func(a, b handleState) int { return strings.Compare(a.handle, b.handle) }
@@ -774,31 +782,21 @@ func (s *swarmHandle) members(
 	return present, departed, nil
 }
 
-// signalledNotReading reports whether chorus watch signalled new messages to
-// handle on its direct-message inbox or a subscribed channel over two
-// minutes ago and handle's read position there has not moved since.
-func (s *swarmHandle) signalledNotReading(snap map[string]string, handle string, now time.Time) bool {
+// firstUnreadSignalDeadline finds the first confirmed watch signal due for a
+// read in the inbox or joined channels. A cursor advance drops only that
+// conversation's deadline.
+func (s *swarmHandle) firstUnreadSignalDeadline(snap map[string]string, handle string) time.Time {
 	subs, _ := s.state.GetValues(subMapKey(handle))
+	var first time.Time
 	for _, target := range append([]string{"@" + handle}, subs...) {
-		if s.signalledNotReadingOn(snap, handle, target, now) {
-			return true
+		read := parseSeq(snap[cursorMapKey(handle, target)])
+		announcement := parseWatchAnnouncement(snap[announcedMapKey(handle, target)])
+		due := unreadSignalDeadline(announcement, read, parseSeq(snap[headMapKey(target)]))
+		if !due.IsZero() && (first.IsZero() || due.Before(first)) {
+			first = due
 		}
 	}
-	return false
-}
-
-// signalledNotReadingOn applies the signalled-but-not-reading test to one
-// target: the announced position is past the read position, unread messages
-// remain, and the signal recorded for the batch that reached the announced
-// position is at least signalledNotReadingAfter old with the read position
-// unchanged since.
-func (s *swarmHandle) signalledNotReadingOn(
-	snap map[string]string, handle, target string, now time.Time,
-) bool {
-	read := parseSeq(snap[cursorMapKey(handle, target)])
-	announcement := parseWatchAnnouncement(snap[announcedMapKey(handle, target)])
-	due := unreadSignalDeadline(announcement, read, parseSeq(snap[headMapKey(target)]))
-	return !due.IsZero() && !now.Before(due)
+	return first
 }
 
 // reachabilityLine formats the send's observation of an older unread signal
@@ -806,26 +804,15 @@ func (s *swarmHandle) signalledNotReadingOn(
 func (s *swarmHandle) reachabilityLine(
 	snap map[string]string, handle string, now time.Time, watching bool,
 ) string {
-	switch s.wakeProblem(snap, handle, now, watching) {
-	case signalledNotReading:
+	due := s.firstUnreadSignalDeadline(snap, handle)
+	switch {
+	case !due.IsZero() && !now.Before(due):
 		return formatSignalledNotReadingLine(handle)
-	case noWakeRoute:
+	case !watching:
 		return formatUnreachableLine(handle)
 	default:
 		return ""
 	}
-}
-
-// wakeProblem chooses one diagnosis for a present agent. A signal that has
-// gone unread explains more than whether the watch is running right now.
-func (s *swarmHandle) wakeProblem(snap map[string]string, handle string, now time.Time, watching bool) string {
-	if s.signalledNotReading(snap, handle, now) {
-		return signalledNotReading
-	}
-	if !watching {
-		return noWakeRoute
-	}
-	return ""
 }
 
 // mentionReaders finds where unread mentions have to be counted. It returns,
