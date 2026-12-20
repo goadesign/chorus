@@ -232,7 +232,7 @@ func (s *swarmHandle) settleChannelClose(
 		}
 		if current == rec.Generation {
 			line := channelCloseLine{RequestID: rec.RequestID, By: rec.RequestedBy, State: "requested"}
-			body := fmt.Sprintf("@%s asked the agents to finish their work and leave %s.", line.By, channel)
+			body := fmt.Sprintf("@%s started closing %s.", line.By, channel)
 			if rec.CancelledBy != "" {
 				line.By, line.State = rec.CancelledBy, "cancelled"
 				body = fmt.Sprintf("@%s cancelled closing %s.", line.By, channel)

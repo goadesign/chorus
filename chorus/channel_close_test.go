@@ -67,8 +67,8 @@ func TestCloseIsAvailableOnlyForExtraChannels(t *testing.T) {
 	}, http.StatusOK)
 	assert.Equal(t, "closing", decision.Kind)
 	out := writer.call("read", map[string]any{})
-	assert.Contains(t, out, "#notices#1 ! @sara asked the agents to finish")
-	assert.Contains(t, out, "call complete_channel_close with channel \"#notices\"")
+	assert.Contains(t, out, "#notices#1 ! @sara started closing #notices.")
+	assert.Contains(t, out, "Finish your active work, then call complete_channel_close with channel \"#notices\"")
 }
 
 func TestCloseChannelFollowsTheCurrentRequest(t *testing.T) {
@@ -173,6 +173,9 @@ func TestCloseChannelWithoutAgentsArchivesImmediately(t *testing.T) {
 		"revision": current.Lifecycle.Value.Revision,
 	}, http.StatusOK)
 	assert.Equal(t, "archived", archived.Kind)
+	history := readCloseChannel(t, base, swarm, "#daily").Messages
+	require.Len(t, history, 2)
+	assert.Equal(t, "@sara started closing #daily.", history[1].Text)
 }
 
 // TestInterruptedCloseWakesTheWatcher recovers a notice written before
@@ -216,7 +219,7 @@ func TestInterruptedCloseWakesTheWatcher(t *testing.T) {
 	assert.Contains(t, delivery.Text, "#daily: 2 new, 1 mentions you")
 
 	out := writer.call("read", map[string]any{})
-	assert.Equal(t, 1, strings.Count(out, "asked the agents to finish their work"))
+	assert.Equal(t, 1, strings.Count(out, "@sara started closing #daily."))
 	request := regexp.MustCompile(`request "([a-f0-9]+)"`).FindStringSubmatch(out)
 	require.Len(t, request, 2)
 	failNextRedisCommand(c, "head:#daily")

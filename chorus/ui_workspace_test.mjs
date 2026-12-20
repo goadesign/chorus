@@ -9467,7 +9467,7 @@ test('an archive leaves the active feed while the reader and retained links stay
   assert.equal(archiveToggle(), null);
 
   const notice = { seq: 3, sender: 'sam', human: true, sent_at_ms: 3000, position: { generation: '9', anchor: '3-0' },
-    text: '@sam asked the agents to finish their work and leave #reports.',
+    text: '@sam started closing #reports.',
     channel_close: { request_id: 'close-9', by: 'sam', state: 'requested' } };
   const closing = { ...report, head_seq: 3, messages: [...report.messages, notice],
     lifecycle: { kind: 'closing', value: { request_id: 'close-9', remaining: [{ handle: 'nora', registration_id: 'nora-1' }] } } };
@@ -9475,7 +9475,7 @@ test('an archive leaves the active feed while the reader and retained links stay
   await h.flush();
   assert.match(reportRow().textContent, /Closing/);
   assert.equal(h.byId.get('catch-up-action').hidden, true, 'the closed channel no longer accepts a Catch me up post');
-  assert.match(row('#reports:3').querySelector('.plan-event-summary').textContent, /asked the agents to finish/);
+  assert.equal(row('#reports:3').querySelector('.plan-event-summary').textContent, '@sam started closing #reports.');
   assert.equal(row('#reports:3').querySelector('.message-actions'), null);
   assert.equal(reply('#reports:1').getAttribute('aria-label'), 'Message @nora', 'a registered sender still accepts a direct message');
   assert.equal(reply('@sam:1').textContent.trim(), 'Reply', 'an attributed inbox message still accepts a direct reply');
