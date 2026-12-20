@@ -2317,6 +2317,18 @@ html, body {
   text-overflow: ellipsis;
 }
 
+/* A line Chorus wrote says what happened in full, wrapping on a narrow
+   screen; its time stays on one line beside it. */
+.is-departure-event .plan-event-summary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.plan-event-line .message-time {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .plan-event-btn {
   display: inline-flex;
   align-items: center;

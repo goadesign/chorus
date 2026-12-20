@@ -39,7 +39,20 @@
 }
 
 /* Unsent text kept in a channel that stopped taking posts reads as kept,
-   not as a box to type in. */
+   not as a box to type in: its label shows above it and Send steps aside
+   (app.js). */
+.composer-row:has(#send-text:read-only) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.composer-row:has(#send-text:read-only) > #send-text-label {
+  flex-basis: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
 .composer-field:has(#send-text:read-only) {
   background: var(--bg-subtle);
   border-radius: 7px;

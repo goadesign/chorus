@@ -1264,12 +1264,15 @@
 
     const peerOnlyDM = !inConversations && !state.replyTo && isPeerOnlyDM(state.selectedTarget);
     // A channel that stopped taking posts shows its phase where the box was
-    // (renderChannelPhase). Unsent text stays in the box, read-only, so the
-    // person can still copy it; an empty box steps aside.
+    // (renderChannelPhase). Unsent text stays in the box, read-only and
+    // selectable, under a visible "Unsent message" label and with no Send;
+    // an empty box steps aside.
     const textInput = document.getElementById("send-text");
     const closedChannel = state.selectedTarget?.kind === "channel" && !channelTakesPosts(state.selectedTarget.name);
     const keptText = closedChannel && Boolean((textInput?.value || "").trim());
     if (textInput) textInput.readOnly = closedChannel;
+    const sendButton = document.getElementById("btn-send");
+    if (sendButton) sendButton.hidden = closedChannel;
     const composerRow = document.getElementById("composer-row");
     const readonlyHint = document.getElementById("composer-readonly-hint");
     if (composerRow && readonlyHint) {
@@ -1287,9 +1290,10 @@
     const label = document.getElementById("send-text-label");
     const asker = state.replyTo?.question ? `@${state.replyTo.sender}` : "";
     const chooseFirst = inConversationsFeed && !dest;
+    label?.classList.toggle("visually-hidden", !keptText);
     if (textInput && keptText) {
       textInput.placeholder = "";
-      if (label) label.textContent = `Unsent message, kept to copy: ${dest} no longer takes posts`;
+      if (label) label.textContent = "Unsent message";
     } else if (textInput) {
       // Until a destination is chosen the box is disabled and the Send to
       // picker above it says what to choose, so the box repeats nothing.

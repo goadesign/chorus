@@ -2523,6 +2523,7 @@ test('a channel another tab closes keeps the reader in place, the unsent text, a
   await h.flush();
   const textarea = h.byId.get('send-text');
   const stream = h.byId.get('message-stream');
+  const label = h.byId.get('send-text-label');
   textarea.value = 'Hold refunds until Monday.';
   await textarea.dispatch('input');
   const firstMessage = stream.querySelector('.message-row');
@@ -2542,7 +2543,12 @@ test('a channel another tab closes keeps the reader in place, the unsent text, a
   assert.equal(stream.scrollTop, 40, 'the reader stays at the same position');
   assert.equal(textarea.readOnly, true);
   assert.equal(textarea.value, 'Hold refunds until Monday.');
-  assert.equal(h.byId.get('btn-send').disabled, true);
+  // The text reads as an unsent message, still selectable to copy, with no
+  // Send beside it.
+  assert.equal(label.textContent, 'Unsent message');
+  assert.equal(label.classList.contains('visually-hidden'), false);
+  assert.equal(textarea.disabled, false);
+  assert.equal(h.byId.get('btn-send').hidden, true);
   await h.byId.get('composer-form').dispatch('submit');
   await h.flush();
   assert.deepEqual(h.posted, [], 'Enter cannot send to a closing channel');
@@ -2552,7 +2558,9 @@ test('a channel another tab closes keeps the reader in place, the unsent text, a
   await h.flush();
   assert.equal(textarea.readOnly, false);
   assert.equal(h.byId.get('channel-phase-notice').hidden, true);
+  assert.equal(h.byId.get('btn-send').hidden, false);
   assert.equal(h.byId.get('btn-send').disabled, false);
+  assert.equal(label.classList.contains('visually-hidden'), true);
 });
 
 test('a closing channel with many agents keeps a count, lists each one, and leaves Send to and Ask to leave to open channels', async () => {
