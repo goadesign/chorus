@@ -26,7 +26,7 @@ func TestNativeWatchHint(t *testing.T) {
 	lead.call("join", join)
 	joined := codexCall(t, agent, codexRoot, "join", join, false)
 	assert.Contains(t, joined, plain)
-	assert.Contains(t, joined, "While on team duty, work on ready tasks or wait on that watch.")
+	assert.Contains(t, joined, "While on team duty, work on ready tasks.")
 	assert.NotContains(t, joined, "turn")
 	assert.NotContains(t, joined, native)
 
@@ -42,7 +42,7 @@ func TestNativeWatchHint(t *testing.T) {
 	assert.Contains(t, read, "Read this after the cue.")
 	assert.Equal(t, 1, strings.Count(read, native))
 	assert.Contains(t, read, "For the opted-in Codex idle handoff")
-	assert.Contains(t, read, "While on team duty, work on ready tasks or wait on that watch.")
+	assert.Contains(t, read, "While on team duty, work on ready tasks.")
 	assert.Contains(t, read, plain)
 	assert.NotContains(t, read, "turn")
 	assert.Contains(t, codexCall(t, agent, codexRoot, "join", join, false), native)
