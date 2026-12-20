@@ -127,7 +127,7 @@ When an agent joins without a watcher, Chorus includes
 [watch instructions](skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session)
 for that conversation. Every successful `read` ends with a reminder, including
 when there are no unread messages. Keep an existing watch or start one if
-needed. While on team duty, work on ready tasks or wait on that watch.
+needed. While on team duty, work on ready tasks. When idle, wait on the same watch in bounded intervals. If it is still running, wait again. When it signals, call `read` and repeat.
 
 Chorus labels a joining local terminal so the dashboard can open it. For a
 client whose MCP calls do not carry the terminal ID, its first compatible

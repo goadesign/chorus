@@ -6,7 +6,7 @@ const (
 	KeepWatching = "Keep one watch running. Restart it if needed. " + watchDuty
 
 	// watchDuty describes what to do while a watch is running and after a signal.
-	watchDuty = "While on team duty, work on ready tasks or wait on that watch. When it signals, call `read` and repeat."
+	watchDuty = "While on team duty, work on ready tasks. When idle, wait on the same watch in bounded intervals. If it is still running, wait again. When it signals, call `read` and repeat."
 )
 
 // Instruction tells the agent how to run its plain watch and respond to a

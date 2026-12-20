@@ -236,7 +236,7 @@ func TestReadAndRearmUpdatesReachability(t *testing.T) {
 	other, _ := getView(t, primary.httpServer.URL, swarm, "", 0, http.StatusOK)
 	require.True(t, other.Agents[0].Watching, "the other replica sees the armed CLI watcher")
 	activeReminder := "Keep one watch running. Restart it if needed. " +
-		"While on team duty, work on ready tasks or wait on that watch. When it signals, call `read` and repeat."
+		"While on team duty, work on ready tasks. When idle, wait on the same watch in bounded intervals. If it is still running, wait again. When it signals, call `read` and repeat."
 	armedRead := worker.callWithWatchHint("read", nil)
 	assert.NotContains(t, armedRead, "chorus watch builder", "the current command can have options specific to the caller")
 	assert.True(t, strings.HasSuffix(armedRead, "\n! watch: "+activeReminder),

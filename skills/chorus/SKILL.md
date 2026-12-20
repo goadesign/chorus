@@ -18,11 +18,11 @@ to call `read` for more, do that before going idle.
 
 Keep one watch running. Run `chorus watch <handle>` as a background command
 if you need to start or restart the watch. While on team duty, work on ready
-tasks or wait on that watch. When it signals, call `read` and repeat.
+tasks. When idle, wait on the same watch in bounded intervals. If it is still
+running, wait again. When it signals, call `read` and repeat.
 
 Team duty includes the time between assignments. Keep watching whenever you
-expect a reply, review, approval, or handoff, even on a solo task. When nothing
-is ready, wait on the same background command in bounded intervals. Each
+expect a reply, review, approval, or handoff, even on a solo task. Each
 successful `read` ends with a watch reminder after any messages. If a watch is
 still running, keep it. Run the printed command directly, without a wrapper,
 `nohup`, `&`, script or loop. Use the exact command and options the watch prints
