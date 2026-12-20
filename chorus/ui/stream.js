@@ -1358,21 +1358,16 @@
     return { kind: "dm", pairKey: `${a}↔${b}`, a, b };
   }
 
-  // sourceBadgeInfo builds the clickable conversation label and navKey for a
-  // message row rendered inside All conversations.
-  function sourceBadgeInfo(entry, me) {
-    const target = conversationForEntry(entry);
-    if (target.kind === "channel") {
-      return { target, label: target.name, name: target.name, title: `Open ${target.name}`, navKey: `channel:${target.name}` };
-    }
-    const peer = window.ChorusUI?.dmPeer ? window.ChorusUI.dmPeer(target, me) : (target.a === me ? target.b : target.b === me ? target.a : "");
-    const label = peer ? `DM · @${peer}` : `DM · @${target.a} ↔ @${target.b}`;
-    return { target, label, name: label, title: `Open ${label}`, navKey: `dm:${target.pairKey}` };
+  // channelBadgeInfo builds the clickable channel label and navKey for a
+  // channel message row rendered inside All conversations.
+  function channelBadgeInfo(entry) {
+    const name = entry.target;
+    return { target: { kind: "channel", name }, label: name, name, title: `Open ${name}`, navKey: `channel:${name}` };
   }
 
-  // directBadgeInfo labels a direct message shown in a channel by its
-  // recipient, as "DM to @nora" or "DM to you", since the row already shows
-  // the sender. Its accessible name starts with those words and names both
+  // directBadgeInfo labels a direct message shown in a channel or in All
+  // conversations by its recipient, as "DM to @nora" or "DM to you", since
+  // the row already shows the sender. Its accessible name starts with those words and names both
   // handles, and the badge opens that direct message.
   function directBadgeInfo(entry, me) {
     const target = conversationForEntry(entry);
@@ -3364,9 +3359,10 @@
           ? window.ChorusUI.dmPeer(convForRow, ctx.me)
           : (Boolean(ctx.me) && (convForRow.a === ctx.me || convForRow.b === ctx.me))
       );
-      const sourceInfo = showSource
-        ? sourceBadgeInfo(entry, ctx.me)
-        : entry.target.startsWith("@") && state.selectedTarget?.kind === "channel" ? directBadgeInfo(entry, ctx.me) : null;
+      const direct = entry.target.startsWith("@");
+      const sourceInfo = direct && (showSource || state.selectedTarget?.kind === "channel")
+        ? directBadgeInfo(entry, ctx.me)
+        : showSource ? channelBadgeInfo(entry) : null;
       const rawText = String(message.text || "");
       const rowSig = [
         state.activeSwarm || "",

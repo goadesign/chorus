@@ -5354,9 +5354,12 @@ test('All conversations renders a bounded chronological feed at 2000-turn scale 
   const tailKeys = mountedRows.slice(-5).map((r) => r.dataset.messageKey);
   assert.deepEqual(tailKeys, ['#ops:400', '#news:400', '@dana:400', '@bot:400', '@editor:400']);
   assert.equal(streamEl.querySelector('[data-focus-key="source:#ops:400"]').textContent, '#ops');
-  assert.equal(streamEl.querySelector('[data-focus-key="source:@dana:400"]').textContent, 'DM · @bot');
-  assert.equal(streamEl.querySelector('[data-focus-key="source:@bot:400"]').textContent, 'DM · @bot');
-  assert.equal(streamEl.querySelector('[data-focus-key="source:@editor:400"]').textContent, 'DM · @alder ↔ @editor');
+  // A DM names its recipient only, since the row already shows the sender; its accessible name has both.
+  assert.equal(streamEl.querySelector('[data-focus-key="source:@dana:400"]').textContent, 'DM to you');
+  assert.equal(streamEl.querySelector('[data-focus-key="source:@bot:400"]').textContent, 'DM to @bot');
+  const teamDmSource = streamEl.querySelector('[data-focus-key="source:@editor:400"]');
+  assert.equal(teamDmSource.textContent, 'DM to @editor');
+  assert.equal(teamDmSource.getAttribute('aria-label'), 'DM to @editor from @alder');
   assert.equal(streamEl.querySelector('[data-focus-key="reply:#ops:400"]').textContent.trim(), 'Reply');
   assert.equal(streamEl.querySelector('[data-focus-key="reply:@dana:400"]').textContent.trim(), 'Reply');
   const teamDmAction = streamEl.querySelector('[data-focus-key="reply:@editor:400"]');
