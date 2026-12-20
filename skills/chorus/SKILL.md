@@ -57,6 +57,11 @@ tty:false. A plain watch may use tty:true. If Chorus refuses the automatic
 watch, it is not armed: start the correct command in this conversation, or
 keep waiting on one ordinary watcher instead of ending the turn.
 
+If Chorus could not verify the registered process, call `join` again from the
+same Codex conversation on its original Herdr terminal. Read pending messages,
+then arm one native watch. If verification is still unavailable, keep the turn
+active on one plain watch and wait in bounded intervals.
+
 In Codex, if you started the plain watch with `tty: true`, send Ctrl-C to
 that exact command session with `write_stdin` and wait for its exit. If you
 cannot interrupt one command in your client, use a finite plain wait when

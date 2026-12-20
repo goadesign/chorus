@@ -177,7 +177,7 @@ func (s *Service) claimParticipant(
 		return nil, terminalClaim{}, err
 	}
 	claim.initialChannel = record.InitialChannel
-	s.rememberOriginTerminal(ctx, sw, handle, record.Origin, claim)
+	rememberOriginTerminal(ctx, record.Origin, claim.owner)
 	if !registered {
 		if _, err := sw.changeWatch(ctx, handle, "forget"); err != nil {
 			return nil, terminalClaim{}, err

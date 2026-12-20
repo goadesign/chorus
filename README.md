@@ -293,6 +293,11 @@ tty:false. A plain `chorus watch` may run under a terminal. If Chorus
 refuses the automatic watch, it is not armed: run the correct command again
 in the same conversation, or keep waiting on one ordinary watcher.
 
+If Chorus could not verify the registered process for a Herdr terminal, join
+again from the same Codex conversation on that terminal. Call `read`, then
+arm one native watch. If verification is still unavailable, keep the current
+turn active by waiting on one plain watch.
+
 While you're on team duty or waiting within a turn, follow the
 [plain watch lifecycle](skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session).
 Read any pending messages before arming the idle watcher again. If you
