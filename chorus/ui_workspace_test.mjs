@@ -2863,6 +2863,43 @@ test('a close reply that arrives late changes only its own channel, never a newe
   assert.deepEqual(revisions.slice(-2), ['r1', 'r1:5d7f0a3b']);
   held.shift()(refusalReply('channel_changed'));
   await h.flush();
+
+  // Only the confirmation that sent a close is ended by its success. Chorus
+  // accepts her Close but its reply is held; another tab cancels, and she
+  // opens a fresh confirmation before the old success arrives: it stays.
+  await button(dialog(), 'Close channel').click();
+  await h.flush();
+  await escape();
+  h.pushLiveView(project(closing(['api']), reopened('r1:8e2c4d6f')), '"returns-cancelled-third"');
+  await h.flush();
+  await chooseClose();
+  held.shift()(lifecycleReply(closing(['web'])));
+  await h.flush();
+  assert.equal(dialog().open, true);
+  assert.equal(error(), '');
+  assert.equal(h.document.activeElement, button(dialog(), 'Cancel'));
+
+  // A Remove waiting in #refunds keeps no other dialog open: when another tab
+  // closes #returns under her fresh confirmation, the confirmation closes.
+  await escape();
+  await actions.selectTarget({ kind: 'channel', name: '#refunds' });
+  await h.flush();
+  await button(notice, 'Show agents').click();
+  await h.flush();
+  await dialog().querySelectorAll('button').find((b) => b.attributes['aria-label'] === 'Remove @api from #refunds').click();
+  await h.flush();
+  await button(dialog(), 'Remove').click();
+  await h.flush();
+  await button(dialog(), 'Done').click();
+  await h.flush();
+  await actions.selectTarget({ kind: 'channel', name: '#returns' });
+  await h.flush();
+  await chooseClose();
+  h.pushLiveView(project(closing(['api']), returnsClosing), '"returns-closed-under-confirmation"');
+  await h.flush();
+  assert.equal(dialog().open, false);
+  held.shift()(refusalReply('channel_changed'));
+  await h.flush();
 });
 
 test('a late close reply stays with its own project, even beside a channel of the same name', async () => {

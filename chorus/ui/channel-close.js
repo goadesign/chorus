@@ -28,9 +28,11 @@
   //
   // chosen is the decision the dialog asks the person to confirm: the close
   // in the confirmation, or the Remove whose warning shows. sent is the
-  // decision whose request runs, one at a time. Decision controls stay
-  // focusable while it runs, marked aria-disabled, because a disabled button
-  // would drop focus; reading controls stay usable.
+  // decision whose request runs, one at a time. While a confirmation's own
+  // close runs, sent is chosen: only that confirmation is kept open for the
+  // reply and ended by its success. Decision controls stay focusable while a
+  // request runs, marked aria-disabled, because a disabled button would drop
+  // focus; reading controls stay usable.
   let chosen = null;
   let sent = null;
   // notice replaces the message box in a channel that stopped taking posts.
@@ -234,12 +236,12 @@
   // renderDialog draws the open dialog from the current view: the
   // confirmation while the channel is open, or the agents it waits for while
   // it closes. A channel that left that phase meanwhile closes the dialog,
-  // and its notice shows where it went; while the person's own decision runs,
-  // that decision closes it instead (decide).
+  // and its notice shows where it went; while the confirmation's own close
+  // runs, that close ends it instead (decide).
   function renderDialog() {
     const channel = context.channel;
     if ((mode === "confirm" && !offered()) || (mode === "agents" && channel?.lifecycle.kind !== "closing")) {
-      if (!sent) dismiss();
+      if (!sent || sent !== chosen) dismiss();
       return;
     }
     const focused = [...focusTargets].find(([, control]) => control === document.activeElement)?.[0];
@@ -454,7 +456,8 @@
 
   // decide sends decision, made just now from the channel being read, and
   // records the phase Chorus saved, the lifecycle member of its reply; a
-  // saved close also ends a confirmation still open for that channel. For a
+  // saved close also ends the confirmation that sent it, while that
+  // confirmation still holds it (chosen). For a
   // refusal it reloads the view and returns the refusal's name, and while
   // the channel still shows what the decision was about (relation), shows
   // the reason in the open dialog or else below the channel's notice; once
@@ -497,9 +500,7 @@
         accept(name, (await response.json()).lifecycle, from);
         // Focus rests on Show agents, never on Cancel closing, where a second
         // Enter would undo the close.
-        if (decision.kind === "close" && mode === "confirm" && relation(decision).kind !== "elsewhere") {
-          dismiss([showAgents, document.getElementById("active-title")]);
-        }
+        if (chosen === decision) dismiss([showAgents, document.getElementById("active-title")]);
         return null;
       }
       const refusal = await response.json().catch(() => null);
