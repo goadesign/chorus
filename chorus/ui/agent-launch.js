@@ -104,28 +104,18 @@
         show(target, "Open a subscribed team in Herdr, then retry.", [], true);
         return;
       }
-      // Different tabs can share a title, space and checkout. In that case
-      // show the subscribed teammate whose terminal identifies each choice.
-      const labelCounts = new Map();
-      const teams = result.teams.map(team => {
-        const title = team.tab_name.trim();
-        const context = team.space ? `${team.space} · ${team.folder}` : team.folder;
-        const label = JSON.stringify([title, context]);
-        labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
-        return { team, title, context, label };
-      });
       const choices = [];
-      for (const { team, title, context, label } of teams) {
+      for (const team of result.teams) {
         const item = document.createElement("button");
         item.type = "button";
         item.className = "agent-launch-button agent-launch-target";
         const name = document.createElement("span");
         name.className = "agent-launch-target-name";
-        name.textContent = title || `Tab with @${team.member}`;
-        if (title && labelCounts.get(label) > 1) name.textContent = `${title} · @${team.member}`;
+        name.textContent = team.tab_name.trim() || "Untitled tab";
+        // The new pane opens beside this teammate, even when the tab has no title.
         const detail = document.createElement("span");
         detail.className = "agent-launch-target-context";
-        detail.textContent = context;
+        detail.textContent = [ `Next to @${team.member}`, team.space, team.folder ].filter(Boolean).join(" · ");
         item.append(name, detail);
         item.addEventListener("click", async () => {
           if (button.disabled || target !== current) return;

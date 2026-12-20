@@ -9,7 +9,7 @@ var HerdrTeam = Type("HerdrTeam", func() {
 	Attribute("space", String, "Name of the team's Herdr space.")
 	Attribute("folder", String, "Local checkout the new agent will use.")
 	Attribute("tab_name", String, "Title shown on the destination tab in Herdr, or an empty string for an untitled tab.")
-	Attribute("member", String, "Subscribed Chorus agent whose terminal verifies this destination. Use its handle to identify an untitled tab or distinguish tabs with matching labels.")
+	Attribute("member", String, "Subscribed Chorus agent whose terminal the new pane opens beside.")
 	Required("id", "space", "folder", "tab_name", "member")
 })
 

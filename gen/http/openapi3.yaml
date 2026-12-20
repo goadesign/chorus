@@ -2805,7 +2805,7 @@ components:
                     example: Iure assumenda fuga.
                 member:
                     type: string
-                    description: Subscribed Chorus agent whose terminal verifies this destination. Use its handle to identify an untitled tab or distinguish tabs with matching labels.
+                    description: Subscribed Chorus agent whose terminal the new pane opens beside.
                     example: Nesciunt sequi repudiandae.
                 space:
                     type: string

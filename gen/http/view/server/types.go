@@ -586,8 +586,7 @@ type HerdrTeamResponseBody struct {
 	// Title shown on the destination tab in Herdr, or an empty string for an
 	// untitled tab.
 	TabName string `form:"tab_name" json:"tab_name" xml:"tab_name"`
-	// Subscribed Chorus agent whose terminal verifies this destination. Use its
-	// handle to identify an untitled tab or distinguish tabs with matching labels.
+	// Subscribed Chorus agent whose terminal the new pane opens beside.
 	Member string `form:"member" json:"member" xml:"member"`
 }
 

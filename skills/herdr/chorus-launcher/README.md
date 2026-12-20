@@ -45,10 +45,9 @@ without discarding your choices.
 Open a channel in the local Chorus dashboard, or **All conversations** in a
 project with one channel, and select **Add agent to #channel** beside **Agents**.
 If the channel has teammates in multiple Herdr tabs or checkouts, choose where
-the new agent should open. The list shows the tab title, space, and checkout.
-A teammate's handle identifies an untitled tab or distinguishes matching
-choices. The Herdr chooser shows the channel and checkout while you select the
-client, model, and thinking level.
+the new agent should open. The list shows the tab title, whose terminal the new
+agent opens beside, the space, and the checkout. The Herdr chooser shows the
+channel and checkout while you select the client, model, and thinking level.
 Dashboard launches offer Codex, Claude Code, and Cursor when their Chorus
 configuration uses this local server and can identify the new Herdr terminal.
 The chooser explains how to enable a disabled Claude Code connection. If

@@ -1706,6 +1706,8 @@ test('Add agent opens a chooser for the channel being read and never posts to ch
           { id: 'two', space: 'Work', folder: '/example/reports', tab_name: 'Review', member: 'reviewer' },
           { id: 'three', space: 'Work', folder: '/example/reports', tab_name: 'Review', member: 'tester' },
           { id: 'four', space: 'Work', folder: '/example/reports', tab_name: '', member: 'editor' },
+          { id: 'five', space: 'Work', folder: '/example/reports', tab_name: 'Review · @reviewer', member: 'approver' },
+          { id: 'six', space: 'Work', folder: '/example/reports', tab_name: 'Untitled tab', member: 'analyst' },
         ],
       }) };
     },
@@ -1731,10 +1733,18 @@ test('Add agent opens a chooser for the channel being read and never posts to ch
   assert.match(nodeText(dialog), /Add agent to #reports/);
   assert.equal(opened.length, 0, 'opening the team picker does not start a chooser');
   const choices = () => dialog.querySelectorAll('.agent-launch-target');
-  assert.deepEqual(choices().map(choice => nodeText(choice.querySelector('.agent-launch-target-name'))), [
-    'Writing', 'Review · @reviewer', 'Review · @tester', 'Tab with @editor',
-  ], 'each tab has a recognizable name even when its title is repeated or blank');
-  assert(choices().every(choice => nodeText(choice.querySelector('.agent-launch-target-context')) === 'Work · /example/reports'));
+  const choiceLabel = choice => [
+    nodeText(choice.querySelector('.agent-launch-target-name')),
+    nodeText(choice.querySelector('.agent-launch-target-context')),
+  ];
+  assert.deepEqual(choices().map(choiceLabel), [
+    ['Writing', 'Next to @builder · Work · /example/reports'],
+    ['Review', 'Next to @reviewer · Work · /example/reports'],
+    ['Review', 'Next to @tester · Work · /example/reports'],
+    ['Untitled tab', 'Next to @editor · Work · /example/reports'],
+    ['Review · @reviewer', 'Next to @approver · Work · /example/reports'],
+    ['Untitled tab', 'Next to @analyst · Work · /example/reports'],
+  ], 'each title and teammate identify a distinct choice, even when a title resembles another choice');
   const escape = await dialog.dispatch('keydown', { key: 'Escape' });
   assert.equal(escape.propagationStopped, true, 'Escape stays in the open modal');
   assert.equal(escape.defaultPrevented, false, 'the browser can still issue a cancel event');
@@ -1742,24 +1752,27 @@ test('Add agent opens a chooser for the channel being read and never posts to ch
   assert.equal(dialog.open, false);
   assert.equal(h.document.activeElement, button, 'the user returns to Add agent after cancelling');
   assert.deepEqual(opened, [], 'cancelling never opens Herdr');
-  await button.click();
-  await h.flush();
-  const select = name => choices().find(choice => nodeText(choice.querySelector('.agent-launch-target-name')) === name).click();
-  await select('Review · @tester');
-  assert.match(nodeText(dialog), /after it joins the channel/);
-  assert.equal(dialog.classList.contains('agent-launch-notice'), true, 'the notice leaves the conversation usable');
-  await button.click();
-  await h.flush();
-  await select('Review · @reviewer');
-  assert.deepEqual(opened, [
-    ['/swarms/work/channels/reports/agent-chooser', { team: 'three', generation: '7' }],
-    ['/swarms/work/channels/reports/agent-chooser', { team: 'two', generation: '7' }],
-  ]);
+  for (const [title, member, id] of [
+    ['Review', 'tester', 'three'], ['Review', 'reviewer', 'two'], ['Review · @reviewer', 'approver', 'five'],
+    ['Untitled tab', 'editor', 'four'], ['Untitled tab', 'analyst', 'six'],
+  ]) {
+    await button.click();
+    await h.flush();
+    const match = choices().find(choice => {
+      const [name, context] = choiceLabel(choice);
+      return name === title && context.startsWith(`Next to @${member} · `);
+    });
+    assert(match, `can identify the tab beside @${member}`);
+    await match.click();
+    assert.deepEqual(opened.at(-1), ['/swarms/work/channels/reports/agent-chooser', { team: id, generation: '7' }]);
+    assert.match(nodeText(dialog), /after it joins the channel/);
+    assert.equal(dialog.classList.contains('agent-launch-notice'), true, 'the notice leaves the conversation usable');
+  }
   h.window.ChorusUI.actions.revealMessage('#notes', 1);
   await h.flush();
   assert.equal(dialog.open, false);
   assert.equal(button.hidden, false);
-  assert.equal(reads.length, 4, 'navigating to another channel does not contact Herdr');
+  assert.equal(reads.length, 7, 'navigating to another channel does not contact Herdr');
   h.pushLiveView({ swarm: 'work', agents: [], inboxes: [], channels: [channel('#notes')] });
   await h.flush();
   assert.equal(button.hidden, true, 'an unsupported dashboard never offers the action');

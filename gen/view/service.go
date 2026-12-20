@@ -308,8 +308,7 @@ type HerdrTeam struct {
 	// Title shown on the destination tab in Herdr, or an empty string for an
 	// untitled tab.
 	TabName string
-	// Subscribed Chorus agent whose terminal verifies this destination. Use its
-	// handle to identify an untitled tab or distinguish tabs with matching labels.
+	// Subscribed Chorus agent whose terminal the new pane opens beside.
 	Member string
 }
 
@@ -1364,8 +1363,7 @@ type jsonHerdrTeamTransport struct {
 	// Title shown on the destination tab in Herdr, or an empty string for an
 	// untitled tab.
 	TabName *string `json:"tab_name"`
-	// Subscribed Chorus agent whose terminal verifies this destination. Use its
-	// handle to identify an untitled tab or distinguish tabs with matching labels.
+	// Subscribed Chorus agent whose terminal the new pane opens beside.
 	Member *string `json:"member"`
 }
 
@@ -7045,7 +7043,7 @@ func validateHerdrTeamJSONValue(path string, value any, description string) erro
 		case "member":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Subscribed Chorus agent whose terminal verifies this destination. Use its handle to identify an untitled tab or distinguish tabs with matching labels.",
+				typed[key], "Subscribed Chorus agent whose terminal the new pane opens beside.",
 			); err != nil {
 				return err
 			}
