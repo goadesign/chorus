@@ -19,6 +19,138 @@ import (
 	goa "goa.design/goa/v3/pkg"
 )
 
+// CompleteChannelClosePayloadTransport stores JSON fields until they have been validated.
+type CompleteChannelClosePayloadTransport struct {
+	// Your registered agent handle without its leading @.
+	Agent *string `json:"agent"`
+	// The closing channel including its leading #.
+	Channel *string `json:"channel"`
+	// The exact close reference in the read result for your current subscription.
+	Request *string `json:"request"`
+	// Optional final update to leave in the channel for the person before leaving.
+	Note *string `json:"note,omitempty"`
+}
+
+// ValidateCompleteChannelClosePayloadTransport checks decoded JSON before it becomes a service value.
+func ValidateCompleteChannelClosePayloadTransport(value *CompleteChannelClosePayloadTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Agent == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("agent", "body"))
+	}
+	if value.Channel == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("channel", "body"))
+	}
+	if value.Request == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("request", "body"))
+	}
+	if value.Agent != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.agent", *value.Agent, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if value.Channel != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.channel", *value.Channel, "^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if value.Request != nil {
+		if utf8.RuneCountInString(*value.Request) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.request", *value.Request, utf8.RuneCountInString(*value.Request), 1, true))
+		}
+		if utf8.RuneCountInString(*value.Request) > 100 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.request", *value.Request, utf8.RuneCountInString(*value.Request), 100, false))
+		}
+	}
+	if value.Note != nil {
+		if utf8.RuneCountInString(*value.Note) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.note", *value.Note, utf8.RuneCountInString(*value.Note), 1, true))
+		}
+		if utf8.RuneCountInString(*value.Note) > 16000 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.note", *value.Note, utf8.RuneCountInString(*value.Note), 16000, false))
+		}
+	}
+	return err
+}
+
+// CompleteChannelCloseResultTextBlockTransport stores JSON fields until they have been validated.
+type CompleteChannelCloseResultTextBlockTransport struct {
+	// Text content union mapped to MCP content.
+	Content *CompleteChannelCloseResultcontentTransport `json:"content"`
+}
+
+// ValidateCompleteChannelCloseResultTextBlockTransport checks decoded JSON before it becomes a service value.
+func ValidateCompleteChannelCloseResultTextBlockTransport(value *CompleteChannelCloseResultTextBlockTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Content == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("content", "body"))
+	}
+	if value.Content != nil {
+
+		if err2 := value.Content.Validate(); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		} else {
+			switch string(value.Content.Kind()) {
+			case "text":
+				actual, _ := value.Content.AsText()
+				if actual != nil {
+					if err2 := ValidateCompleteChannelCloseResultcontentTextTransport(actual); err2 != nil {
+						err = goa.MergeErrors(err, err2)
+					}
+				}
+			}
+		}
+
+	}
+	return err
+}
+
+// CompleteChannelCloseResultTransport stores JSON fields until they have been validated.
+type CompleteChannelCloseResultTransport struct {
+	// MCP text content blocks.
+	Content []*CompleteChannelCloseResultTextBlockTransport `json:"content"`
+}
+
+// ValidateCompleteChannelCloseResultTransport checks decoded JSON before it becomes a service value.
+func ValidateCompleteChannelCloseResultTransport(value *CompleteChannelCloseResultTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Content == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("content", "body"))
+	}
+	if len(value.Content) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("body.content", value.Content, len(value.Content), 1, true))
+	}
+	for _, e := range value.Content {
+		if e == nil {
+			err = goa.MergeErrors(err, goa.MissingFieldError("body.content", "[*]"))
+		}
+		if e != nil {
+			if err2 := ValidateCompleteChannelCloseResultTextBlockTransport(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	return err
+}
+
+// CompleteChannelCloseResultcontentTextTransport stores JSON fields until they have been validated.
+type CompleteChannelCloseResultcontentTextTransport struct {
+	// Compact line-oriented Chorus wire text.
+	Text *string `json:"text"`
+}
+
+// ValidateCompleteChannelCloseResultcontentTextTransport checks decoded JSON before it becomes a service value.
+func ValidateCompleteChannelCloseResultcontentTextTransport(value *CompleteChannelCloseResultcontentTextTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Text == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("text", "body"))
+	}
+	return err
+}
+
 // JoinPayloadIntTransport stores JSON fields until they have been validated.
 type JoinPayloadIntTransport int
 
@@ -783,6 +915,58 @@ func ValidateWhoResultcontentTextTransport(value *WhoResultcontentTextTransport)
 	return err
 }
 
+// CompleteChannelCloseResultcontentTransport stores exactly one selected Goa OneOf branch.
+type CompleteChannelCloseResultcontentTransport struct {
+	kind CompleteChannelCloseResultcontentTransportKind
+	Text *CompleteChannelCloseResultcontentTextTransport
+}
+
+// CompleteChannelCloseResultcontentTransportKind identifies the selected branch of CompleteChannelCloseResultcontentTransport.
+type CompleteChannelCloseResultcontentTransportKind string
+
+const (
+	CompleteChannelCloseResultcontentTransportKindText CompleteChannelCloseResultcontentTransportKind = "text"
+)
+
+// Kind returns the selected branch.
+func (u CompleteChannelCloseResultcontentTransport) Kind() CompleteChannelCloseResultcontentTransportKind {
+	return u.kind
+}
+
+// NewCompleteChannelCloseResultcontentTransportText creates CompleteChannelCloseResultcontentTransport with its text branch selected.
+func NewCompleteChannelCloseResultcontentTransportText(value *CompleteChannelCloseResultcontentTextTransport) CompleteChannelCloseResultcontentTransport {
+	return CompleteChannelCloseResultcontentTransport{kind: CompleteChannelCloseResultcontentTransportKindText, Text: value}
+}
+
+// AsText returns the text branch when it is selected.
+func (u CompleteChannelCloseResultcontentTransport) AsText() (_ *CompleteChannelCloseResultcontentTextTransport, ok bool) {
+	if u.kind != CompleteChannelCloseResultcontentTransportKindText {
+		return
+	}
+	return u.Text, true
+}
+
+// SetText selects the text branch.
+func (u *CompleteChannelCloseResultcontentTransport) SetText(value *CompleteChannelCloseResultcontentTextTransport) {
+	u.kind = CompleteChannelCloseResultcontentTransportKindText
+	u.Text = value
+}
+
+// Validate checks that one complete branch is selected.
+func (u CompleteChannelCloseResultcontentTransport) Validate() error {
+	switch u.kind {
+	case CompleteChannelCloseResultcontentTransportKindText:
+		if u.Text == nil {
+			return goa.MissingFieldError("value", "CompleteChannelCloseResultcontentTransport")
+		}
+		return nil
+	case "":
+		return goa.MissingFieldError("type", "CompleteChannelCloseResultcontentTransport")
+	default:
+		return goa.InvalidEnumValueError("type", u.kind, []any{string(CompleteChannelCloseResultcontentTransportKindText)})
+	}
+}
+
 // JoinResultcontentTransport stores exactly one selected Goa OneOf branch.
 type JoinResultcontentTransport struct {
 	kind JoinResultcontentTransportKind
@@ -1041,6 +1225,60 @@ func (u WhoResultcontentTransport) Validate() error {
 	default:
 		return goa.InvalidEnumValueError("type", u.kind, []any{string(WhoResultcontentTransportKindText)})
 	}
+}
+
+// DecodeCompleteChannelClosePayload checks JSON field names from the Goa design and returns a service value.
+func DecodeCompleteChannelClosePayload(data []byte) (out *chorus.CompleteChannelClosePayload, err error) {
+	var body *CompleteChannelClosePayloadTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode CompleteChannelClosePayload JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode CompleteChannelClosePayload JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode CompleteChannelClosePayload JSON after first value: %w", err)
+	}
+	if err := ValidateCompleteChannelClosePayloadTransport(body); err != nil {
+		return out, fmt.Errorf("validate CompleteChannelClosePayload JSON: %w", err)
+	}
+	{
+		out = &chorus.CompleteChannelClosePayload{
+			Agent:   *body.Agent,
+			Channel: *body.Channel,
+			Request: *body.Request,
+			Note:    body.Note,
+		}
+	}
+	return out, nil
+}
+
+// ValidateCompleteChannelCloseResultValue checks a service value against its declared field validation.
+
+func ValidateCompleteChannelCloseResultValue(in *chorus.TextResult) error {
+
+	if in == nil {
+		return goa.MissingFieldError("result", "CompleteChannelCloseResult")
+	}
+
+	var body *CompleteChannelCloseResultTransport
+	{
+		body = &CompleteChannelCloseResultTransport{}
+		body.Content = make([]*CompleteChannelCloseResultTextBlockTransport, len(in.Content))
+		for i, val := range in.Content {
+			if val == nil {
+				body.Content[i] = nil
+				continue
+			}
+			body.Content[i] = encodeTextBlockToCompleteChannelCloseResultTextBlockTransport(val)
+		}
+	}
+	if err := ValidateCompleteChannelCloseResultTransport(body); err != nil {
+		return fmt.Errorf("validate CompleteChannelCloseResult value: %w", err)
+	}
+	return nil
 }
 
 // DecodeJoinPayload checks JSON field names from the Goa design and returns a service value.
@@ -1357,6 +1595,14 @@ func ValidateWhoResultValue(in *chorus.TextResult) error {
 	return nil
 }
 
+func encodeContentTextToCompleteChannelCloseResultcontentTextTransport(v *chorus.ContentBranchText) *CompleteChannelCloseResultcontentTextTransport {
+	res := &CompleteChannelCloseResultcontentTextTransport{
+		Text: &v.Text,
+	}
+
+	return res
+}
+
 func encodeContentTextToJoinResultcontentTextTransport(v *chorus.ContentBranchText) *JoinResultcontentTextTransport {
 	res := &JoinResultcontentTextTransport{
 		Text: &v.Text,
@@ -1393,6 +1639,25 @@ func encodeContentTextToWhoResultcontentTextTransport(v *chorus.ContentBranchTex
 	res := &WhoResultcontentTextTransport{
 		Text: &v.Text,
 	}
+
+	return res
+}
+
+func encodeTextBlockToCompleteChannelCloseResultTextBlockTransport(v *chorus.TextBlock) *CompleteChannelCloseResultTextBlockTransport {
+	res := &CompleteChannelCloseResultTextBlockTransport{}
+	var contentValue CompleteChannelCloseResultcontentTransport
+	switch string(v.Content.Kind()) {
+	case "text":
+		actual, _ := v.Content.AsText()
+		var obj *CompleteChannelCloseResultcontentTextTransport
+		if actual != nil {
+			obj = encodeContentTextToCompleteChannelCloseResultcontentTextTransport(actual)
+		}
+		u := contentValue
+		u.SetText((*CompleteChannelCloseResultcontentTextTransport)(obj))
+		contentValue = u
+	}
+	res.Content = &contentValue
 
 	return res
 }

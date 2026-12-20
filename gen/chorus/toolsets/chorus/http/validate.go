@@ -13,6 +13,42 @@ import (
 	goa "goa.design/goa/v3/pkg"
 )
 
+// ValidateCompleteChannelClosePayloadTransport runs the validations defined on CompleteChannelClosePayloadTransport.
+func ValidateCompleteChannelClosePayloadTransport(body *CompleteChannelClosePayloadTransport) (err error) {
+	if body.Agent == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("agent", "body"))
+	}
+	if body.Channel == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("channel", "body"))
+	}
+	if body.Request == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("request", "body"))
+	}
+	if body.Agent != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.agent", *body.Agent, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if body.Channel != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.channel", *body.Channel, "^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if body.Request != nil {
+		if utf8.RuneCountInString(*body.Request) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.request", *body.Request, utf8.RuneCountInString(*body.Request), 1, true))
+		}
+		if utf8.RuneCountInString(*body.Request) > 100 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.request", *body.Request, utf8.RuneCountInString(*body.Request), 100, false))
+		}
+	}
+	if body.Note != nil {
+		if utf8.RuneCountInString(*body.Note) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.note", *body.Note, utf8.RuneCountInString(*body.Note), 1, true))
+		}
+		if utf8.RuneCountInString(*body.Note) > 16000 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.note", *body.Note, utf8.RuneCountInString(*body.Note), 16000, false))
+		}
+	}
+	return
+}
+
 // ValidateJoinPayloadTransport runs the validations defined on JoinPayloadTransport.
 func ValidateJoinPayloadTransport(body *JoinPayloadTransport) (err error) {
 	if body.Agent == nil {

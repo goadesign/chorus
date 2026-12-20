@@ -122,7 +122,7 @@ func TestRunStdioRelaysHTTPAndEmbedded(t *testing.T) {
 		for _, tool := range listRes.Tools {
 			names = append(names, tool.Name)
 		}
-		assert.ElementsMatch(t, []string{"who", "join", "leave", "send", "read"}, names)
+		assert.ElementsMatch(t, []string{"who", "join", "leave", "send", "read", "complete_channel_close"}, names)
 		assert.Contains(t, string(responses["4"].Result), "@probe")
 		assert.NotNil(t, responses["5"].Result, "MCP 2026-07-28 server/discover must succeed")
 		// Empty and whitespace-padded tool names must pass Mcp-Name header validation

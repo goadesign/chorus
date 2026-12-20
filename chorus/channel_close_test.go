@@ -1,0 +1,275 @@
+// These tests drive the dashboard and MCP contracts against shared Redis.
+package chorus_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/goadesign/chorus/chorus"
+	genwatch "github.com/goadesign/chorus/gen/watch"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type closePhase struct {
+	Kind  string `json:"kind"`
+	Value struct {
+		Revision  string `json:"revision"`
+		RequestID string `json:"request_id"`
+		Remaining []struct {
+			Handle         string `json:"handle"`
+			RegistrationID string `json:"registration_id"`
+		} `json:"remaining"`
+		ArchivedAt int64 `json:"archived_at_ms"`
+	} `json:"value"`
+}
+
+func TestCloseChannelFollowsTheCurrentRequest(t *testing.T) {
+	c := newTestCluster(t, 3, nil)
+	const swarm = "reports"
+	base, peer, cold := c.replicas[0].httpServer.URL, c.replicas[1].httpServer.URL, c.replicas[2].httpServer.URL
+	editor := c.newAgent(0, swarm, "editor")
+	writer := c.newAgent(1, swarm, "writer")
+	editor.call("join", map[string]any{"channels": []string{"#daily"}})
+	writer.call("join", map[string]any{"channels": []string{"#daily"}})
+	editor.call("send", map[string]any{"to": "#daily", "text": "Lead: @editor\nGoal: Publish the report", "pin": true})
+
+	before := readCloseChannel(t, base, swarm, "#daily")
+	require.Equal(t, "open", before.Lifecycle.Kind)
+	require.NotEmpty(t, before.Lifecycle.Value.Revision)
+	path := "/swarms/" + swarm + "/channels/daily/close"
+	body := map[string]string{"revision": before.Lifecycle.Value.Revision}
+	closed := closeChannelAction(t, peer, path, "sara", body, http.StatusOK)
+	require.Equal(t, "closing", closed.Kind)
+	require.Len(t, closed.Value.Remaining, 2)
+	assert.Equal(t, "editor", closed.Value.Remaining[0].Handle)
+	assert.Equal(t, "writer", closed.Value.Remaining[1].Handle)
+	editorRef := readCloseReference(t, editor)
+	writerRef := readCloseReference(t, writer)
+	assert.NotEqual(t, editorRef, writerRef, "references belong to the current member")
+	assert.Equal(t, writerRef, readCloseReference(t, writer), "reading the notice keeps its current action available")
+	assert.Equal(t, closed, closeChannelAction(t, base, path, "sara", body, http.StatusOK))
+
+	writer.callExpectingError("send", map[string]any{"to": "#daily", "text": "A new channel post"})
+	writer.callExpectingError("send", map[string]any{"to": "@editor", "channel": "#daily", "text": "An explicit association"})
+	sent := writer.call("send", map[string]any{"to": "@editor", "text": "An ordinary private update"})
+	assert.Contains(t, sent, "sent @editor#")
+	assert.NotContains(t, strings.SplitN(sent, "\n", 2)[0], "(#daily)")
+	_, errName := postMessage(t, base, swarm, map[string]any{
+		"sender": "publisher", "kind": "service", "to": "#daily", "text": "A new service post",
+	}, http.StatusConflict)
+	assert.Equal(t, "channel_closed", errName)
+	outsider := c.newAgent(0, swarm, "outsider")
+	outsider.callExpectingError("join", map[string]any{"channels": []string{"#daily"}})
+	writer.call("join", map[string]any{"channels": []string{"#daily"}})
+	assert.Equal(t, writerRef, readCloseReference(t, writer))
+
+	writer.callExpectingError("complete_channel_close", map[string]any{"channel": "#daily", "request": editorRef})
+	editor.call("complete_channel_close", map[string]any{
+		"channel": "#daily", "request": editorRef, "note": "Report draft is ready for review.",
+	})
+	cancel := closeChannelAction(t, base, path+"/"+closed.Value.RequestID+"/cancel", "sara", nil, http.StatusOK)
+	require.Equal(t, "open", cancel.Kind)
+	assert.NotEqual(t, before.Lifecycle.Value.Revision, cancel.Value.Revision)
+	writer.callExpectingError("complete_channel_close", map[string]any{"channel": "#daily", "request": writerRef})
+	closeChannelAction(t, base, path, "sara", body, http.StatusConflict)
+	again := closeChannelAction(t, peer, path, "sara", map[string]string{"revision": cancel.Value.Revision}, http.StatusOK)
+	require.Equal(t, "closing", again.Kind)
+	require.Len(t, again.Value.Remaining, 1, "cancellation did not restore the editor's subscription")
+	assert.Equal(t, "writer", again.Value.Remaining[0].Handle)
+	closeChannelAction(t, base, path+"/"+closed.Value.RequestID+"/cancel", "sara", nil, http.StatusConflict)
+	archived := closeChannelAction(t, base, path+"/"+again.Value.RequestID+"/remove", "sara", map[string]string{
+		"handle": "writer", "registration_id": again.Value.Remaining[0].RegistrationID,
+	}, http.StatusOK)
+	require.Equal(t, "archived", archived.Kind)
+	assert.Positive(t, archived.Value.ArchivedAt)
+	closeChannelAction(t, base, path+"/"+again.Value.RequestID+"/cancel", "sara", nil, http.StatusConflict)
+
+	// Let the rejected service sender's registration expire so discovery can
+	// only use retained archives. The stream and its history are unchanged.
+	c.advanceClock(6 * time.Minute)
+	// A fresh replica without the swarm open finds the archived channel using the normal routes.
+	swarms, err := http.Get(cold + "/swarms")
+	require.NoError(t, err)
+	defer swarms.Body.Close()
+	require.Equal(t, http.StatusOK, swarms.StatusCode)
+	var list struct {
+		Swarms []string `json:"swarms"`
+	}
+	require.NoError(t, json.NewDecoder(swarms.Body).Decode(&list))
+	assert.Contains(t, list.Swarms, swarm)
+	after := readCloseChannel(t, cold, swarm, "#daily")
+	assert.Equal(t, before.Generation, after.Generation)
+	assert.Equal(t, "archived", after.Lifecycle.Kind)
+	require.NotNil(t, after.Pin)
+	assert.Equal(t, before.Pin.Text, after.Pin.Text)
+	var notes, removals int
+	for _, msg := range after.Messages {
+		switch msg.Text {
+		case "Report draft is ready for review.":
+			notes++
+		case "@sara removed @writer from #daily.":
+			removals++
+		}
+	}
+	assert.Equal(t, 1, notes)
+	assert.Equal(t, 1, removals)
+}
+
+func TestCloseChannelWithoutAgentsArchivesImmediately(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm = "reports"
+	base := c.replicas[0].httpServer.URL
+	postLocalMessage(t, base, swarm, "publisher", "service", "#daily", "Report published", "")
+	current := readCloseChannel(t, base, swarm, "#daily")
+	archived := closeChannelAction(t, base, "/swarms/reports/channels/daily/close", "sara", map[string]string{
+		"revision": current.Lifecycle.Value.Revision,
+	}, http.StatusOK)
+	assert.Equal(t, "archived", archived.Kind)
+}
+
+// TestInterruptedCloseWakesTheWatcher recovers a notice written before
+// its wake and checks the final note after an interrupted last removal.
+func TestInterruptedCloseWakesTheWatcher(t *testing.T) {
+	c := newTestCluster(t, 2, nil)
+	const swarm = "reports"
+	base, replica := c.replicas[0].httpServer.URL, c.replicas[1]
+	writer := c.newAgent(1, swarm, "writer")
+	writer.call("join", map[string]any{"channels": []string{"#daily"}})
+	postLocalMessage(t, base, swarm, "sara", "human", "#daily", "The draft is ready.", "")
+	current := readCloseChannel(t, base, swarm, "#daily")
+	client := nativeWatchClient(t, replica.httpServer)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	done := make(chan warningCall, 1)
+	go func() {
+		result, err := client.Collect()(ctx, &genwatch.CollectPayload{
+			Agent: "writer", WaitSec: 6, Limit: 10, MentionsOnly: true,
+		})
+		done <- warningCall{result: result, err: err}
+	}()
+	require.Eventually(t, func() bool {
+		view, _ := getView(t, replica.httpServer.URL, swarm, "", 0, http.StatusOK)
+		for _, agent := range view.Agents {
+			if agent.Handle == "writer" {
+				return agent.Watching
+			}
+		}
+		return false
+	}, 2*time.Second, 15*time.Millisecond)
+
+	failNextRedisCommand(c, "mention:all:#daily")
+	closeChannelAction(t, base, "/swarms/reports/channels/daily/close", "sara", map[string]string{
+		"revision": current.Lifecycle.Value.Revision,
+	}, http.StatusInternalServerError)
+	replica.svc.CheckDepartures(ctx)
+	result := awaitWarningCall(t, ctx, done)
+	delivery, ok := result.(*genwatch.CollectResult).Outcome.AsDelivery()
+	require.True(t, ok, "the existing watch receives the recovered notice")
+	assert.Contains(t, delivery.Text, "#daily: 2 new, 1 mentions you")
+
+	out := writer.call("read", map[string]any{})
+	assert.Equal(t, 1, strings.Count(out, "asked the agents to finish their work"))
+	request := regexp.MustCompile(`request "([a-f0-9]+)"`).FindStringSubmatch(out)
+	require.Len(t, request, 2)
+	failNextRedisCommand(c, "head:#daily")
+	writer.callExpectingError("complete_channel_close", map[string]any{
+		"channel": "#daily", "request": request[1], "note": "The report draft is saved.",
+	})
+	closing := readCloseChannel(t, base, swarm, "#daily")
+	require.Equal(t, "closing", closing.Lifecycle.Kind)
+	require.Empty(t, closing.Lifecycle.Value.Remaining, "membership was removed before note publication failed")
+	closeChannelAction(t, base, "/swarms/reports/channels/daily/close/"+closing.Lifecycle.Value.RequestID+"/cancel", "sara", nil, http.StatusConflict)
+	replica.svc.CheckDepartures(ctx)
+	replica.svc.CheckDepartures(ctx)
+	recovered := readCloseChannel(t, base, swarm, "#daily")
+	assert.Equal(t, "archived", recovered.Lifecycle.Kind)
+	var notes int
+	for _, msg := range recovered.Messages {
+		if msg.Text == "The report draft is saved." {
+			notes++
+		}
+	}
+	assert.Equal(t, 1, notes, "a recovered removal publishes the recorded note once")
+}
+
+func closeChannelAction(t *testing.T, base, path, viewer string, body map[string]string, status int) closePhase {
+	t.Helper()
+	data, err := json.Marshal(body)
+	require.NoError(t, err)
+	req, err := http.NewRequest(http.MethodPost, base+path, bytes.NewReader(data))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Chorus-Viewer", viewer)
+	raw := departureCall(t, req, status)
+	if status != http.StatusOK {
+		if status == http.StatusConflict {
+			assert.Equal(t, "channel_changed", errorName(t, raw))
+		}
+		return closePhase{}
+	}
+	var res struct {
+		Lifecycle closePhase `json:"lifecycle"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &res))
+	return res.Lifecycle
+}
+
+func readCloseChannel(t *testing.T, base, swarm, channel string) viewChannel {
+	t.Helper()
+	doc, _ := getView(t, base, swarm, "", 0, http.StatusOK)
+	return viewChannelNamed(t, doc, channel)
+}
+
+func readCloseReference(t *testing.T, agent *emulatedAgent) string {
+	t.Helper()
+	out := agent.call("read", map[string]any{})
+	match := regexp.MustCompile(`call complete_channel_close with channel "#daily" and request "([a-f0-9]+)"`).FindStringSubmatch(out)
+	require.Len(t, match, 2, "%s", out)
+	return match[1]
+}
+
+// TestExpiredArchiveDoesNotSurviveItsStream keeps the swarm active through
+// another channel and lets only the archive's own Redis retention run out.
+func TestExpiredArchiveDoesNotSurviveItsStream(t *testing.T) {
+	c := newTestCluster(t, 2, []chorus.Option{chorus.WithSwarmTTL(2 * time.Second)})
+	const swarm = "reports"
+	base := c.replicas[0].httpServer.URL
+	writer := c.newAgent(0, swarm, "writer")
+	writer.call("join", map[string]any{"channels": []string{"#daily", "#weekly"}})
+	writer.call("send", map[string]any{"to": "#daily", "text": "Earlier report", "pin": true})
+	before := readCloseChannel(t, base, swarm, "#daily")
+	closeChannelAction(t, base, "/swarms/reports/channels/daily/close", "sara", map[string]string{
+		"revision": before.Lifecycle.Value.Revision,
+	}, http.StatusOK)
+	writer.call("complete_channel_close", map[string]any{
+		"channel": "#daily", "request": readCloseReference(t, writer),
+	})
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		writer.call("who", map[string]any{})
+		writer.call("send", map[string]any{"to": "#weekly", "text": "The weekly channel is still active."})
+		doc, _ := getView(t, base, swarm, "", 0, http.StatusOK)
+		assert.Len(collect, doc.Channels, 1, "only the live channel remains")
+		if len(doc.Channels) == 1 {
+			assert.Equal(collect, "#weekly", doc.Channels[0].Name)
+		}
+	}, 5*time.Second, 100*time.Millisecond)
+
+	c.replicas[0].svc.CheckDepartures(t.Context())
+	writer.call("join", map[string]any{"channels": []string{"#daily"}})
+	fresh := readCloseChannel(t, c.replicas[1].httpServer.URL, swarm, "#daily")
+	assert.Equal(t, "open", fresh.Lifecycle.Kind)
+	assert.NotEqual(t, before.Generation, fresh.Generation)
+	assert.Nil(t, fresh.Pin)
+	assert.Empty(t, fresh.Messages)
+	closeChannelAction(t, base, "/swarms/reports/channels/daily/close", "sara", map[string]string{
+		"revision": before.Lifecycle.Value.Revision,
+	}, http.StatusConflict)
+}

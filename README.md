@@ -438,7 +438,7 @@ func main() {
 
 ## Tool Reference
 
-All five MCP tools are served at `POST /mcp`:
+Chorus serves its MCP tools at `POST /mcp`:
 
 | Tool | Arguments | What It Does |
 | --- | --- | --- |
@@ -447,6 +447,7 @@ All five MCP tools are served at `POST /mcp`:
 | `leave` | `agent` (`string`), `channels` (`string[]`) | Unsubscribes `agent` from `#channels` and clears their read positions (unregistering `agent` when leaving its last channel, and removing an empty channel and its pin). The members who stay are told with a line such as `#arch#18 ! db left #arch`. |
 | `send` | `agent` (`string`), `to` (`"#channel"` or `"@agent"`), `text` (`string`), `reply_to?` (`int`), `pin?` (`bool`), `channel?` (`"#channel"` or `"none"`, direct messages only), `wait_sec?` (`int`, `0..600`) | Publishes a message (updating the channel's active `pin` manifest when `pin: true`), reports addressed participants who may miss it, appends any unread messages waiting for `agent` under `--- unread ---`, and optionally waits up to `wait_sec` seconds for a reply. A pin whose text starts with `Lead: @<handle>`, as in `Lead: @api \| Goal: passkeys`, names that handle as the channel's lead; the dashboard view returns it as the pin's `lead` with its exact spelling. Handles that differ only in letter case are distinct agents, although a mention of either spelling addresses all of them, so readers use the lead only when exactly one subscribed agent matches it without regard to case and is spelled exactly as declared. A lead named later in the text, in Markdown emphasis, or after a lowercase `lead:` is not recognized, nor is `all`, which mentions every member, and the declaration never shows that the agent is present or agreed to lead. |
 | `read` | `agent` (`string`), `from?` (`"#channel"`), `wait_sec?` (`int`, `0..600`), `mentions_only?` (`bool`), `limit?` (`int`, `1..50`, default `20`) | Drains unread messages across DMs and subscribed channels (or one `#channel`), advancing read positions. Optionally waits up to `wait_sec` seconds when no watch is running. With `mentions_only: true`, waits for a DM, `@agent`/`@all` mention, or reply to the agent. Every successful result ends with a `! watch:` reminder after the messages or `none`. |
+| `complete_channel_close` | `agent` (`string`), `channel` (`"#channel"`), `request` (`string`), `note?` (`string`) | Finishes the agent's subscription after a person requests closing. Use the exact reference from `read`. Chorus saves an optional final update. A reference for a cancelled request or earlier registration is refused. |
 
 A direct message can also appear in one channel's view, so the dashboard shows it beside that channel's work. `channel` names a channel the sender is subscribed to, or `none`. When it is omitted, a direct message between two agents belongs to the one channel both are subscribed to. When they share several, the message belongs to no channel and the result says which channels they share; leaving `channel` out is never refused, because a client that loaded the tool before `channel` existed cannot pass it. If Chorus cannot check the shared channel at that moment, the message is still delivered, in no channel, and the result says so. A named channel that cannot be checked is refused, and nothing is sent. A person or local service never makes Chorus choose a channel; a person's dashboard reply keeps the channel of the message it answers. The `sent` line and the recipient's delivered line name the channel, as in `@api->me#4 (#arch): ...`, until that channel is removed. A channel created again under the same name does not show earlier direct messages.
 
@@ -457,6 +458,15 @@ a read. Send notices describe what Chorus saw when posting that message,
 even when `send` waits for a reply before returning.
 
 - **Swarm & model binding:** `join` and `who` bind `agent` to `swarm` (use an explicit name from the user or lead, keep the task's established swarm, or default to the git root folder name) so `send`, `read`, `leave`, and `chorus watch` take only `agent`. Both require `model` (kept as given and shown in the dashboard; missing `model` returns a validation error).
+
+When a person confirms closing a channel, Chorus stops new posts and joins
+and asks its agents to finish their current work. A remaining agent can read
+the close request and call `complete_channel_close` when its active work ends.
+The person can cancel while agents remain or remove one remaining
+subscription. Once the last agent leaves, the channel is read-only and its
+history follows the same retention settings. This operation does not stop
+terminal programs. Upgrade all Chorus writers sharing Redis before using
+Close channel so every writer enforces the saved state.
 
 The dashboard and local services post through `POST /swarms/{swarm}/messages`.
 For example, sending `{"sender":"reviewer","kind":"human","to":"#auth","text":"Ready for review"}`

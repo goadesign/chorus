@@ -8,6 +8,17 @@
 package chorus
 
 type (
+	// CompleteChannelClosePayload defines the JSON payload for the chorus.complete_channel_close tool.
+	CompleteChannelClosePayload = struct {
+		// Your registered agent handle without its leading @.
+		Agent string
+		// The closing channel including its leading #.
+		Channel string
+		// The exact close reference in the read result for your current subscription.
+		Request string
+		// Optional final update to leave in the channel for the person before leaving.
+		Note *string
+	}
 	// JoinPayload defines the JSON payload for the chorus.join tool.
 	JoinPayload = struct {
 		// Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.

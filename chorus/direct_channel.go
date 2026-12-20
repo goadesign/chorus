@@ -5,6 +5,7 @@ package chorus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -18,7 +19,7 @@ type (
 	// Chorus, choosing on its own, left the message in no channel.
 	directPlacement struct {
 		// channel is the association to store, or nil for none.
-		channel *channelAssociation
+		channel string
 		// notice is the line the sender's result gains when Chorus left the
 		// message in no channel on its own: the two agents share several
 		// channels, or the shared channel could not be checked. It is empty
@@ -51,9 +52,8 @@ func newCurrentChannels(sw *swarmHandle) *currentChannels {
 // cannot be opened, is refused, and nothing is sent. When requested is empty,
 // Chorus chooses (see placeByDefault) and never refuses: clients that loaded
 // the send tool before channel existed cannot pass it. The caller holds
-// sender's registration lease with synchronized state. Opening the chosen
-// channel's stream records its current generation, establishing one for a
-// channel nobody has posted in yet.
+// sender's registration lease with synchronized state. The publication
+// verifies the selected channel under its lease before storing the message.
 func (s *swarmHandle) placeDirectMessage(
 	ctx context.Context, sender, recipient, requested string,
 ) (directPlacement, error) {
@@ -70,11 +70,7 @@ func (s *swarmHandle) placeDirectMessage(
 			errInvalidCallerState, sender, requested,
 		)
 	}
-	generation, err := s.openChannelGeneration(ctx, requested)
-	if err != nil {
-		return directPlacement{}, fmt.Errorf("the direct message was not sent: %w", err)
-	}
-	return directPlacement{channel: &channelAssociation{Name: requested, Generation: generation}}, nil
+	return directPlacement{channel: requested}, nil
 }
 
 // placeByDefault chooses for a direct message whose sender named no channel:
@@ -94,10 +90,7 @@ func (s *swarmHandle) placeByDefault(ctx context.Context, sender, recipient stri
 	case len(shared) > 1:
 		return directPlacement{notice: formatUnplacedLine(recipient, shared)}
 	default:
-		var generation string
-		if generation, err = s.openChannelGeneration(ctx, shared[0]); err == nil {
-			return directPlacement{channel: &channelAssociation{Name: shared[0], Generation: generation}}
-		}
+		return directPlacement{channel: shared[0]}
 	}
 	err = fmt.Errorf("choose the channel of a direct message to @%s: %w", recipient, err)
 	trace.SpanFromContext(ctx).RecordError(err)
@@ -120,7 +113,14 @@ func (s *swarmHandle) sharedAgentChannels(ctx context.Context, sender, recipient
 	mine, _ := s.state.GetValues(subMapKey(sender))
 	var shared []string
 	for _, channel := range mine {
-		if slices.Contains(theirs, channel) {
+		if !slices.Contains(theirs, channel) {
+			continue
+		}
+		close, err := s.channelClose(channel)
+		if err != nil {
+			return nil, err
+		}
+		if !close.readOnly() {
 			shared = append(shared, channel)
 		}
 	}
@@ -193,16 +193,61 @@ func formatUnplacedLine(recipient string, shared []string) string {
 	)
 }
 
-// inheritChannel gives a person's direct reply the channel of the original
-// it answers, when that channel can be confirmed to still exist as it was;
-// otherwise the reply belongs to none and is sent all the same. The person may
-// not count as subscribed to the channel, and it is only looked up, never
-// opened: opening a removed channel's stream would start the generation a
-// channel created later under the same name adopts.
-func (s *swarmHandle) inheritChannel(
-	ctx context.Context, event *messageEvent, association *channelAssociation,
-) {
-	if newCurrentChannels(s).name(ctx, association) != "" {
-		event.Channel = association
+// lockDirectChannel orders a direct message's optional placement against
+// channel closing, before the caller takes the recipient's publication lease.
+// expected is set for an inherited reply, which cannot establish a lifetime.
+func (s *swarmHandle) lockDirectChannel(
+	ctx context.Context, name, expected string, explicit bool,
+) (context.Context, func(), *channelAssociation, string, error) {
+	done := func() {}
+	if name == "" {
+		return ctx, done, nil, "", nil
 	}
+	leaseCtx, unlock, err := s.acquireTargetLease(ctx, name)
+	if err == nil {
+		association, checkErr := s.directChannelUnderLease(leaseCtx, name, expected)
+		if checkErr == nil {
+			return leaseCtx, unlock, association, "", nil
+		}
+		unlock()
+		err = checkErr
+	}
+	if explicit {
+		return ctx, done, nil, "", fmt.Errorf("the direct message was not sent: %w", err)
+	}
+	if errors.Is(err, errChannelClosed) || errors.Is(err, errChannelChanged) {
+		return ctx, done, nil, "", nil
+	}
+	trace.SpanFromContext(ctx).RecordError(err)
+	return ctx, done, nil, uncheckedChannelLine, nil
+}
+
+// directChannelUnderLease records a new placement only in a channel that
+// still accepts work. Inherited placement also requires its exact stream.
+func (s *swarmHandle) directChannelUnderLease(
+	ctx context.Context, name, expected string,
+) (*channelAssociation, error) {
+	if err := s.state.Sync(ctx); err != nil {
+		return nil, fmt.Errorf("sync %s before placing a direct message: %w", name, err)
+	}
+	if _, exists := s.state.Get(channelMapKey(name)); !exists {
+		return nil, errChannelChanged
+	}
+	if err := s.requireOpenChannel(ctx, name); err != nil {
+		return nil, err
+	}
+	var generation string
+	var err error
+	if expected == "" {
+		generation, err = s.openChannelGeneration(ctx, name)
+	} else {
+		generation, err = s.currentChannelGeneration(ctx, name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if expected != "" && generation != expected {
+		return nil, errChannelChanged
+	}
+	return &channelAssociation{Name: name, Generation: generation}, nil
 }

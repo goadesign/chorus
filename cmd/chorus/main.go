@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -139,9 +140,10 @@ func dispatch(args []string, out io.Writer) error {
 				return runUpdate(args[1:], os.Stdin, out, defaultReleaseSource(), exe)
 			case "serve":
 				return serve(args[1:])
-			case "who", "join", "leave", "send", "read":
-				return fmt.Errorf("%q is a Chorus MCP tool, not a CLI subcommand; call the %q Chorus MCP tool directly and follow the wake instructions in the join result", args[0], args[0])
 			default:
+				if slices.Contains(genchorus.MethodNames[:], args[0]) {
+					return fmt.Errorf("%q is a Chorus MCP tool, not a CLI subcommand; call the %q Chorus MCP tool directly and follow the wake instructions in the join result", args[0], args[0])
+				}
 				return fmt.Errorf("unknown subcommand %q (expected: up, down, status, ui, demo, stdio, setup, watch, team, update, version, serve)", args[0])
 			}
 		}

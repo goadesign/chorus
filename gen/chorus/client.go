@@ -15,22 +15,35 @@ import (
 
 // Client is the "chorus" service client.
 type Client struct {
-	WhoEndpoint   goa.Endpoint
-	JoinEndpoint  goa.Endpoint
-	LeaveEndpoint goa.Endpoint
-	SendEndpoint  goa.Endpoint
-	ReadEndpoint  goa.Endpoint
+	CompleteChannelCloseEndpoint goa.Endpoint
+	WhoEndpoint                  goa.Endpoint
+	JoinEndpoint                 goa.Endpoint
+	LeaveEndpoint                goa.Endpoint
+	SendEndpoint                 goa.Endpoint
+	ReadEndpoint                 goa.Endpoint
 }
 
 // NewClient initializes a "chorus" service client given the endpoints.
-func NewClient(who, join, leave, send, read goa.Endpoint) *Client {
+func NewClient(completeChannelClose, who, join, leave, send, read goa.Endpoint) *Client {
 	return &Client{
-		WhoEndpoint:   who,
-		JoinEndpoint:  join,
-		LeaveEndpoint: leave,
-		SendEndpoint:  send,
-		ReadEndpoint:  read,
+		CompleteChannelCloseEndpoint: completeChannelClose,
+		WhoEndpoint:                  who,
+		JoinEndpoint:                 join,
+		LeaveEndpoint:                leave,
+		SendEndpoint:                 send,
+		ReadEndpoint:                 read,
 	}
+}
+
+// CompleteChannelClose calls the "complete_channel_close" endpoint of the
+// "chorus" service.
+func (c *Client) CompleteChannelClose(ctx context.Context, p *CompleteChannelClosePayload) (res *TextResult, err error) {
+	var ires any
+	ires, err = c.CompleteChannelCloseEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*TextResult), nil
 }
 
 // Who calls the "who" endpoint of the "chorus" service.

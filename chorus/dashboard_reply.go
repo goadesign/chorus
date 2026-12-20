@@ -34,7 +34,7 @@ func (s *swarmHandle) resolveDashboardReply(
 	}
 	parent, ok := decodeStoredEntry(ctx, entry, source)
 	head, _ := s.state.Get(headMapKey(source))
-	if !ok || parent.Seq <= 0 || parent.Seq > parseSeq(head) || parent.Gone != "" || parent.Departure != nil ||
+	if !ok || parent.Seq <= 0 || parent.Seq > parseSeq(head) || parent.writtenByChorus() || parent.Departure != nil ||
 		parent.Sender == "" || parent.Text == "" || direct && target != "@"+parent.Sender {
 		return nil, nil, errInvalidReply
 	}

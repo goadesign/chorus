@@ -323,7 +323,7 @@ func addUnreadMentions(
 			if !searched {
 				mentions, searched = extractMentionedHandles(msg.Text), true
 			}
-			if !addressed(mentions, msg.ReplyToSender, handle) {
+			if msg.ChannelClose == nil && !addressed(mentions, msg.ReplyToSender, handle) {
 				continue
 			}
 			backlog := backlogs[handle]
@@ -965,6 +965,19 @@ func (s *swarmHandle) joinChannel(
 	}
 
 	chKey := channelMapKey(channel)
+	subs, _ := s.state.GetValues(subMapKey(agent))
+	close, err := s.channelClose(channel)
+	if err != nil {
+		return joinedChannel{}, err
+	}
+	if close.readOnly() && (!close.closing() || initial != nil || !slices.Contains(subs, channel)) {
+		return joinedChannel{}, errChannelClosed
+	}
+	if close.readOnly() {
+		// A returning subscriber can still read its closing channel,
+		// but its Join cannot rewrite the topic or establish a new lifetime.
+		topic = ""
+	}
 	if initial != nil {
 		if _, exists := s.state.Get(chKey); !exists {
 			return joinedChannel{}, initialChannelClosed(channel)
@@ -986,7 +999,7 @@ func (s *swarmHandle) joinChannel(
 	if initial != nil && generation != initial.Generation {
 		return joinedChannel{}, initialChannelClosed(channel)
 	}
-	if generation == "" {
+	if generation == "" && !close.readOnly() {
 		// A channel has a lifetime before its first post. On rejoin this
 		// also initializes channels created before the stream was required.
 		if _, err := s.openChannelGeneration(ctx, channel); err != nil {
@@ -1002,7 +1015,6 @@ func (s *swarmHandle) joinChannel(
 	}
 	jc := joinedChannel{name: channel, headSeq: headSeq, lines: lines}
 
-	subs, _ := s.state.GetValues(subMapKey(agent))
 	if slices.Contains(subs, channel) {
 		jc.unread = max(0, headSeq-parseSeq(snap[cursorMapKey(agent, channel)]))
 		return jc, nil
@@ -1312,6 +1324,16 @@ func (s *swarmHandle) announceDeparture(ctx context.Context, handle, channel, go
 	if err := s.state.Sync(ctx); err != nil {
 		return fmt.Errorf("sync swarm state before announcing in %s: %w", channel, err)
 	}
+	close, err := s.channelClose(channel)
+	if err != nil || close.ArchivedAt != 0 {
+		return err
+	}
+	if close.closing() {
+		generation, err := s.currentChannelGeneration(ctx, channel)
+		if err != nil || generation != close.Generation {
+			return err
+		}
+	}
 	// A call resumes a dormant agent without this lease, so the agent may
 	// have resumed while this waited for the channel. Only a dormancy that
 	// still stands is announced.
@@ -1539,6 +1561,10 @@ func (s *swarmHandle) dropSubscription(ctx context.Context, handle, channel stri
 	if err := s.state.Sync(ctx); err != nil {
 		return fmt.Errorf("sync swarm state before unsubscribing %q from %s: %w", handle, channel, err)
 	}
+	close, err := s.channelClose(channel)
+	if err != nil {
+		return err
+	}
 	snap := s.state.Map()
 	bindings, err := s.rosterBindings(ctx, snap)
 	if err != nil {
@@ -1546,7 +1572,7 @@ func (s *swarmHandle) dropSubscription(ctx context.Context, handle, channel stri
 	}
 	subsByAgent := s.channelSubscriptions(snap, s.clock(), bindings)
 	delete(subsByAgent, handle)
-	if !hasChannelSubscribers(channel, subsByAgent) {
+	if !close.readOnly() && !hasChannelSubscribers(channel, subsByAgent) {
 		// handle's own subscription is removed only after the channel is,
 		// so a purge that fails partway is found and finished by the next
 		// attempt. Purging a channel that is already gone changes nothing.
@@ -1559,7 +1585,10 @@ func (s *swarmHandle) dropSubscription(ctx context.Context, handle, channel stri
 	if _, _, err := s.state.RemoveValues(ctx, subMapKey(handle), channel); err != nil {
 		return fmt.Errorf("unsubscribe %q from %s: %w", handle, channel, err)
 	}
-	return nil
+	if close.closing() {
+		_, err = s.settleChannelClose(ctx, channel, close)
+	}
+	return err
 }
 
 // dropMembership deletes the role, model, subscriptions and channel read
@@ -1656,11 +1685,20 @@ func (s *swarmHandle) leaveChannel(
 	raw, leaving := s.state.Get(leavingMapKey(agent, channel))
 	rec := parseLeaveRecord(raw)
 	if subs, _ := s.state.GetValues(subMapKey(agent)); slices.Contains(subs, channel) {
-		requestID, err := s.checkRequestedLeave(ctx, agent, channel)
+		close, err := s.channelClose(channel)
 		if err != nil {
 			return nil, err
 		}
-		rec, leaving = leaveRecord{LeftUnix: now.Unix(), RequestID: requestID}, true
+		if close.closing() {
+			rec = s.closingLeaveRecord(s.state.Map(), agent, channel, close, "", nil)
+		} else {
+			requestID, err := s.checkRequestedLeave(ctx, agent, channel)
+			if err != nil {
+				return nil, err
+			}
+			rec = leaveRecord{LeftUnix: now.Unix(), RequestID: requestID}
+		}
+		leaving = true
 		if err := s.setLeaveRecord(ctx, agent, channel, rec); err != nil {
 			return nil, err
 		}
@@ -1776,6 +1814,13 @@ func (s *swarmHandle) finishLeave(
 ) error {
 	if rec.ChannelRemoved {
 		return nil
+	}
+	if rec.Close != nil {
+		return s.finishClosingLeave(ctx, agent, channel, rec)
+	}
+	close, err := s.channelClose(channel)
+	if err != nil || close.readOnly() {
+		return err
 	}
 	snap := s.state.Map()
 	bindings, err := s.rosterBindings(ctx, snap)
@@ -1917,6 +1962,7 @@ func (s *swarmHandle) purgeChannel(ctx context.Context, channel string, snap map
 		channelMapKey(channel),
 		headMapKey(channel),
 		seqMapKey(channel),
+		channelCloseKey(channel),
 	}
 	channelSuffix := ":" + channel
 	for k := range snap {
@@ -2027,11 +2073,22 @@ func (s *swarmHandle) publish(
 		if readErr == nil && len(pending.cursors) > 0 {
 			readErr = s.verifyReadTargets(ctx, sender, pending.cursors)
 		}
-		// Acquire only the destination lease, which append releases before
-		// we save any unread positions. Never hold a recipient registration.
+		// Acquire a DM's optional channel lease before its inbox. Release
+		// both before saving any unread positions or reading a reply.
+		event := messageEvent{Sender: sender, Text: text, ReplyTo: replyTo}
+		leaseCtx, unlock, association, notice, err := s.lockDirectChannel(
+			ctx, placement.channel, "", channel != "" && channel != "none",
+		)
+		if err != nil {
+			return err
+		}
+		event.Channel = association
+		if notice != "" {
+			placement.notice = notice
+		}
 		var appendErr error
-		event := messageEvent{Sender: sender, Text: text, ReplyTo: replyTo, Channel: placement.channel}
-		sent, appendErr = s.appendUnderSemaphore(ctx, target, event, nil, pin, "agent", advanceOwnSend)
+		sent, appendErr = s.appendUnderSemaphore(leaseCtx, target, event, nil, pin, "agent", advanceOwnSend)
+		unlock()
 		if appendErr != nil {
 			return appendErr
 		}
@@ -2126,18 +2183,18 @@ func (s *swarmHandle) appendUnderSemaphore(
 	event.Human = senderModel == humanModel
 
 	channel := strings.HasPrefix(target, "#")
+	if channel {
+		if err := s.requireOpenChannel(ctx, target); err != nil {
+			return nil, err
+		}
+	}
 	if parent != nil {
-		var association *channelAssociation
-		event.Reply, association, err = s.resolveDashboardReply(ctx, event.Sender, target, *parent)
+		event.Reply, _, err = s.resolveDashboardReply(ctx, event.Sender, target, *parent)
 		if err != nil {
 			return nil, err
 		}
-		if channel {
-			event.ReplyTo = event.Reply.Seq
-			event.ReplyToSender = event.Reply.Sender
-		} else {
-			s.inheritChannel(ctx, &event, association)
-		}
+		event.ReplyTo = event.Reply.Seq
+		event.ReplyToSender = event.Reply.Sender
 	}
 
 	var mentions []string
@@ -2750,7 +2807,7 @@ func (s *swarmHandle) waitForUnread(
 func (s *swarmHandle) drainUnread(requestCtx context.Context, guard commitGuard) getUnread {
 	return func(ctx context.Context, agent, from string, limit int, mentionsOnly bool) (unreadBatch, error) {
 		batch, err := s.collectUnread(ctx, agent, from, limit, mentionsOnly)
-		if err != nil || len(batch.cursors) == 0 {
+		if err != nil || len(batch.cursors) == 0 && len(batch.lines) == 0 {
 			return batch, err
 		}
 		var committed unreadBatch
@@ -2844,6 +2901,10 @@ func (s *swarmHandle) collectUnread(
 	mentionsOnly bool,
 ) (unreadBatch, error) {
 	snap := s.state.Map()
+	instructions, err := s.closeInstructions(snap, agent, from)
+	if err != nil {
+		return unreadBatch{}, err
+	}
 	targets := s.readTargets(agent, from)
 	agentLower := strings.ToLower(agent)
 
@@ -2895,6 +2956,7 @@ func (s *swarmHandle) collectUnread(
 			})
 		}
 	}
+	batch.lines = append(batch.lines, instructions...)
 	return batch, nil
 }
 

@@ -14,6 +14,205 @@ import (
 	goa "goa.design/goa/v3/pkg"
 )
 
+// ChannelPhase holds exactly one of its branch values.
+type ChannelPhase struct {
+	kind     ChannelPhaseKind
+	open     *OpenChannel
+	closing  *ClosingChannel
+	archived *ArchivedChannel
+}
+
+// ChannelPhaseKind records which ChannelPhase branch is selected.
+type ChannelPhaseKind string
+
+const (
+	// ChannelPhaseKindOpen identifies the open branch.
+	ChannelPhaseKindOpen ChannelPhaseKind = "open"
+	// ChannelPhaseKindClosing identifies the closing branch.
+	ChannelPhaseKindClosing ChannelPhaseKind = "closing"
+	// ChannelPhaseKindArchived identifies the archived branch.
+	ChannelPhaseKindArchived ChannelPhaseKind = "archived"
+)
+
+// Kind returns the selected branch.
+func (u ChannelPhase) Kind() ChannelPhaseKind {
+	return u.kind
+}
+
+// NewChannelPhaseOpen constructs ChannelPhase with the open branch set.
+func NewChannelPhaseOpen(v *OpenChannel) ChannelPhase {
+	return ChannelPhase{
+		kind: ChannelPhaseKindOpen,
+		open: v,
+	}
+}
+
+// AsOpen returns the value when the open branch is selected.
+func (u ChannelPhase) AsOpen() (_ *OpenChannel, ok bool) {
+	if u.kind != ChannelPhaseKindOpen {
+		return
+	}
+	return u.open, true
+}
+
+// SetOpen selects the open branch and stores v.
+func (u *ChannelPhase) SetOpen(v *OpenChannel) {
+	*u = ChannelPhase{
+		kind: ChannelPhaseKindOpen,
+		open: v,
+	}
+}
+
+// NewChannelPhaseClosing constructs ChannelPhase with the closing branch set.
+func NewChannelPhaseClosing(v *ClosingChannel) ChannelPhase {
+	return ChannelPhase{
+		kind:    ChannelPhaseKindClosing,
+		closing: v,
+	}
+}
+
+// AsClosing returns the value when the closing branch is selected.
+func (u ChannelPhase) AsClosing() (_ *ClosingChannel, ok bool) {
+	if u.kind != ChannelPhaseKindClosing {
+		return
+	}
+	return u.closing, true
+}
+
+// SetClosing selects the closing branch and stores v.
+func (u *ChannelPhase) SetClosing(v *ClosingChannel) {
+	*u = ChannelPhase{
+		kind:    ChannelPhaseKindClosing,
+		closing: v,
+	}
+}
+
+// NewChannelPhaseArchived constructs ChannelPhase with the archived branch set.
+func NewChannelPhaseArchived(v *ArchivedChannel) ChannelPhase {
+	return ChannelPhase{
+		kind:     ChannelPhaseKindArchived,
+		archived: v,
+	}
+}
+
+// AsArchived returns the value when the archived branch is selected.
+func (u ChannelPhase) AsArchived() (_ *ArchivedChannel, ok bool) {
+	if u.kind != ChannelPhaseKindArchived {
+		return
+	}
+	return u.archived, true
+}
+
+// SetArchived selects the archived branch and stores v.
+func (u *ChannelPhase) SetArchived(v *ArchivedChannel) {
+	*u = ChannelPhase{
+		kind:     ChannelPhaseKindArchived,
+		archived: v,
+	}
+}
+
+// Validate ensures exactly one valid branch is selected.
+func (u ChannelPhase) Validate() error {
+	_, err := u.Value()
+	return err
+}
+
+// Value returns the selected branch value, or the same selection error as Validate.
+// Go templates can read this method directly; an invalid selection stops execution.
+func (u ChannelPhase) Value() (any, error) {
+	switch u.kind {
+	case "":
+		return nil, goa.InvalidEnumValueError("kind", "", []any{
+			string(ChannelPhaseKindOpen),
+			string(ChannelPhaseKindClosing),
+			string(ChannelPhaseKindArchived),
+		})
+	case ChannelPhaseKindOpen:
+		if u.open == nil {
+			return nil, goa.MissingFieldError("value", "ChannelPhase")
+		}
+		return u.open, nil
+	case ChannelPhaseKindClosing:
+		if u.closing == nil {
+			return nil, goa.MissingFieldError("value", "ChannelPhase")
+		}
+		return u.closing, nil
+	case ChannelPhaseKindArchived:
+		if u.archived == nil {
+			return nil, goa.MissingFieldError("value", "ChannelPhase")
+		}
+		return u.archived, nil
+	default:
+		return nil, goa.InvalidEnumValueError("kind", u.kind, []any{
+			string(ChannelPhaseKindOpen),
+			string(ChannelPhaseKindClosing),
+			string(ChannelPhaseKindArchived),
+		})
+	}
+}
+
+// MarshalJSON marshals the union into the canonical {type,value} JSON shape.
+func (u ChannelPhase) MarshalJSON() ([]byte, error) {
+	value, err := u.Value()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{
+		Type:  string(u.kind),
+		Value: value,
+	})
+}
+
+// UnmarshalJSON unmarshals the union from the canonical {type,value} JSON shape.
+func (u *ChannelPhase) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "ChannelPhase")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(ChannelPhaseKindOpen):
+		var v *OpenChannel
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetOpen(v)
+	case string(ChannelPhaseKindClosing):
+		var v *ClosingChannel
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetClosing(v)
+	case string(ChannelPhaseKindArchived):
+		var v *ArchivedChannel
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetArchived(v)
+	default:
+		if raw.Type == "" {
+			return goa.MissingFieldError("kind", "ChannelPhase")
+		}
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{
+			string(ChannelPhaseKindOpen),
+			string(ChannelPhaseKindClosing),
+			string(ChannelPhaseKindArchived),
+		})
+	}
+	return nil
+}
+
 // Event holds exactly one of its branch values.
 type Event struct {
 	kind   EventKind

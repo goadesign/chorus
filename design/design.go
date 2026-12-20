@@ -1,7 +1,7 @@
 // Package design declares the Goa and Goa-AI MCP 2026-07-28 contract for the
 // Chorus multi-agent coordination service.
 //
-// Chorus exposes five tools (who, join, leave, send, read) at a single static
+// Chorus exposes its tools at a single static
 // endpoint (POST /mcp). Agents specify their handle ("agent") and swarm name
 // ("swarm") when calling join or who, which binds the handle to that swarm so
 // send, read, and leave require only "agent". All tools return TextResult via
@@ -68,6 +68,8 @@ var _ = Service("chorus", func() {
 	JSONRPC(func() {
 		POST("/mcp")
 	})
+
+	channelCloseTool()
 
 	Method("who", func() {
 		Description("List present participants, dormant agents (still subscribed, not reachable), agents that left, channels, subscriptions, and unread counts in the swarm. Present means the participant is registered and reachable.")
@@ -333,6 +335,7 @@ var MessageType = Type("Message", func() {
 		Example(1793467312)
 	})
 	Attribute("departure", DepartureRequestEvent, "Present only on a line Chorus appends to a channel about a person's request that an agent leave it. It is never a member's own words and never answers a question.")
+	Attribute("channel_close", ChannelCloseEvent, "The close request described by a Chorus system notice in this channel.")
 	Required("seq", "sender", "text", "sent_at_ms", "position")
 })
 
@@ -528,6 +531,7 @@ var Departed = Type("Departed", func() {
 // messages.
 var Channel = Type("Channel", func() {
 	Description("A channel and its retained messages.")
+	Extend(ChannelLifecycle)
 	Attribute("name", String, "Channel name including '#'.", func() {
 		Example("#arch")
 	})
@@ -687,6 +691,7 @@ var _ = Service("view", func() {
 	Description("Serves the dashboard and accepts posts from people and local services. Only requests addressed to a loopback host are accepted.")
 
 	agentLaunchMethods()
+	channelCloseMethods()
 
 	Method("swarms", func() {
 		Description("List swarms with at least one participant who is active within the online window or watching, sorted by name.")
@@ -741,7 +746,7 @@ var _ = Service("view", func() {
 	})
 
 	Method("post_message", func() {
-		Description("Publish as a person or local service and return the saved message. Posting to a channel creates it if needed and subscribes the sender.")
+		Description("Publish as a person or local service and return the saved message. Posting to an open channel creates it if needed and subscribes the sender. A closing or archived channel refuses new messages.")
 		Payload(func() {
 			Attribute("swarm", String, "Swarm containing the sender and target.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
@@ -774,12 +779,14 @@ var _ = Service("view", func() {
 		Result(PostMessageResult)
 		Error("invalid_target", ErrorResult, "Only a channel can have a pinned message.")
 		Error("invalid_reply", ErrorResult, "The original message is unavailable in this conversation, or the request supplied two reply targets.")
+		Error("channel_closed", ErrorResult, "The channel is closing or archived and has stopped accepting posts.")
 		Error("handle_in_use", ErrorResult, "The sender handle is active in a different swarm or belongs to a different participant kind.")
 		HTTP(func() {
 			POST("/swarms/{swarm}/messages")
 			Response(StatusCreated)
 			Response("invalid_target", StatusBadRequest)
 			Response("invalid_reply", StatusUnprocessableEntity)
+			Response("channel_closed", StatusConflict)
 			Response("handle_in_use", StatusConflict)
 		})
 	})
@@ -842,12 +849,14 @@ var _ = Service("view", func() {
 			Required("swarm", "viewer", "id")
 		})
 		Error("invalid_viewer", ErrorResult, "The viewer handle is reserved or belongs to an active agent or local service.")
+		Error("channel_closed", ErrorResult, "The channel is closing or archived and has stopped accepting individual departure decisions.")
 		Error("request_ended", ErrorResult, "No pending request has this ID: the agent left, the request was withdrawn, another session registered the handle, or the swarm forgot it.")
 		HTTP(func() {
 			DELETE("/swarms/{swarm}/departures/{id}")
 			Header("viewer:Chorus-Viewer")
 			Response(StatusNoContent)
 			Response("invalid_viewer", StatusConflict)
+			Response("channel_closed", StatusConflict)
 			Response("request_ended", StatusConflict)
 		})
 	})

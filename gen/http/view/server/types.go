@@ -36,6 +36,22 @@ type PrepareAgentJoinRequestBody struct {
 	Agent *string `form:"agent,omitempty" json:"agent,omitempty" xml:"agent,omitempty"`
 }
 
+// CloseChannelRequestBody is the type of the "view" service "close_channel"
+// endpoint HTTP request body.
+type CloseChannelRequestBody struct {
+	// The open revision returned by the dashboard view.
+	Revision *string `form:"revision,omitempty" json:"revision,omitempty" xml:"revision,omitempty"`
+}
+
+// RemoveChannelClosingMemberRequestBody is the type of the "view" service
+// "remove_channel_closing_member" endpoint HTTP request body.
+type RemoveChannelClosingMemberRequestBody struct {
+	// The subscribed agent to remove, without its leading @.
+	Handle *string `form:"handle,omitempty" json:"handle,omitempty" xml:"handle,omitempty"`
+	// The registration shown for the selected member.
+	RegistrationID *string `form:"registration_id,omitempty" json:"registration_id,omitempty" xml:"registration_id,omitempty"`
+}
+
 // PostMessageRequestBody is the type of the "view" service "post_message"
 // endpoint HTTP request body.
 type PostMessageRequestBody struct {
@@ -97,6 +113,27 @@ type HerdrTeamsResponseBody struct {
 	// Pulse generation of the selected channel. Omit when first listing teams and
 	// return it unchanged when opening or confirming the chooser.
 	Generation string `form:"generation" json:"generation" xml:"generation"`
+}
+
+// CloseChannelResponseBody is the type of the "view" service "close_channel"
+// endpoint HTTP response body.
+type CloseChannelResponseBody struct {
+	// The current channel phase.
+	Lifecycle ChannelPhaseResponseBody `form:"lifecycle" json:"lifecycle" xml:"lifecycle"`
+}
+
+// CancelChannelCloseResponseBody is the type of the "view" service
+// "cancel_channel_close" endpoint HTTP response body.
+type CancelChannelCloseResponseBody struct {
+	// The current channel phase.
+	Lifecycle ChannelPhaseResponseBody `form:"lifecycle" json:"lifecycle" xml:"lifecycle"`
+}
+
+// RemoveChannelClosingMemberResponseBody is the type of the "view" service
+// "remove_channel_closing_member" endpoint HTTP response body.
+type RemoveChannelClosingMemberResponseBody struct {
+	// The current channel phase.
+	Lifecycle ChannelPhaseResponseBody `form:"lifecycle" json:"lifecycle" xml:"lifecycle"`
 }
 
 // SwarmsResponseBody is the type of the "view" service "swarms" endpoint HTTP
@@ -333,6 +370,173 @@ type PrepareAgentJoinUnavailableResponseBody struct {
 	Fault bool `form:"fault" json:"fault" xml:"fault"`
 }
 
+// CloseChannelInvalidViewerResponseBody is the type of the "view" service
+// "close_channel" endpoint HTTP response body for the "invalid_viewer" error.
+type CloseChannelInvalidViewerResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// CloseChannelChannelChangedResponseBody is the type of the "view" service
+// "close_channel" endpoint HTTP response body for the "channel_changed" error.
+type CloseChannelChannelChangedResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// CloseChannelNotFoundResponseBody is the type of the "view" service
+// "close_channel" endpoint HTTP response body for the "not_found" error.
+type CloseChannelNotFoundResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// CancelChannelCloseInvalidViewerResponseBody is the type of the "view"
+// service "cancel_channel_close" endpoint HTTP response body for the
+// "invalid_viewer" error.
+type CancelChannelCloseInvalidViewerResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// CancelChannelCloseChannelChangedResponseBody is the type of the "view"
+// service "cancel_channel_close" endpoint HTTP response body for the
+// "channel_changed" error.
+type CancelChannelCloseChannelChangedResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// CancelChannelCloseNotFoundResponseBody is the type of the "view" service
+// "cancel_channel_close" endpoint HTTP response body for the "not_found" error.
+type CancelChannelCloseNotFoundResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// RemoveChannelClosingMemberInvalidViewerResponseBody is the type of the
+// "view" service "remove_channel_closing_member" endpoint HTTP response body
+// for the "invalid_viewer" error.
+type RemoveChannelClosingMemberInvalidViewerResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// RemoveChannelClosingMemberChannelChangedResponseBody is the type of the
+// "view" service "remove_channel_closing_member" endpoint HTTP response body
+// for the "channel_changed" error.
+type RemoveChannelClosingMemberChannelChangedResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// RemoveChannelClosingMemberNotFoundResponseBody is the type of the "view"
+// service "remove_channel_closing_member" endpoint HTTP response body for the
+// "not_found" error.
+type RemoveChannelClosingMemberNotFoundResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
 // PostMessageInvalidTargetResponseBody is the type of the "view" service
 // "post_message" endpoint HTTP response body for the "invalid_target" error.
 type PostMessageInvalidTargetResponseBody struct {
@@ -354,6 +558,24 @@ type PostMessageInvalidTargetResponseBody struct {
 // PostMessageInvalidReplyResponseBody is the type of the "view" service
 // "post_message" endpoint HTTP response body for the "invalid_reply" error.
 type PostMessageInvalidReplyResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// PostMessageChannelClosedResponseBody is the type of the "view" service
+// "post_message" endpoint HTTP response body for the "channel_closed" error.
+type PostMessageChannelClosedResponseBody struct {
 	// Name is the name of this class of errors.
 	Name string `form:"name" json:"name" xml:"name"`
 	// ID is a unique identifier for this particular occurrence of the problem.
@@ -448,6 +670,25 @@ type RequestDepartureChannelChangedResponseBody struct {
 // "withdraw_departure" endpoint HTTP response body for the "invalid_viewer"
 // error.
 type WithdrawDepartureInvalidViewerResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// WithdrawDepartureChannelClosedResponseBody is the type of the "view" service
+// "withdraw_departure" endpoint HTTP response body for the "channel_closed"
+// error.
+type WithdrawDepartureChannelClosedResponseBody struct {
 	// Name is the name of this class of errors.
 	Name string `form:"name" json:"name" xml:"name"`
 	// ID is a unique identifier for this particular occurrence of the problem.
@@ -585,6 +826,41 @@ type HerdrTeamResponseBody struct {
 	Folder string `form:"folder" json:"folder" xml:"folder"`
 }
 
+// OpenChannelResponseBody is used to define fields on response body types.
+type OpenChannelResponseBody struct {
+	// The current revision to submit when confirming Close channel.
+	Revision string `form:"revision" json:"revision" xml:"revision"`
+}
+
+// ClosingChannelResponseBody is used to define fields on response body types.
+type ClosingChannelResponseBody struct {
+	// Identifier of the close request to finish or cancel.
+	RequestID string `form:"request_id" json:"request_id" xml:"request_id"`
+	// Handle of the person who confirmed the close.
+	RequestedBy string `form:"requested_by" json:"requested_by" xml:"requested_by"`
+	// When Chorus received the close request, in Unix milliseconds.
+	RequestedAtMs int64 `form:"requested_at_ms" json:"requested_at_ms" xml:"requested_at_ms"`
+	// Remaining subscribed agents, sorted by handle.
+	Remaining []*ChannelClosingMemberResponseBody `form:"remaining" json:"remaining" xml:"remaining"`
+}
+
+// ChannelClosingMemberResponseBody is used to define fields on response body
+// types.
+type ChannelClosingMemberResponseBody struct {
+	// Handle without its leading @.
+	Handle string `form:"handle" json:"handle" xml:"handle"`
+	// The registration shown for this member. A legacy registration can have an
+	// empty identifier.
+	RegistrationID string `form:"registration_id" json:"registration_id" xml:"registration_id"`
+}
+
+// ArchivedChannelResponseBody is used to define fields on response body types.
+type ArchivedChannelResponseBody struct {
+	// When the last agent left, or when an empty channel was closed, in Unix
+	// milliseconds.
+	ArchivedAtMs int64 `form:"archived_at_ms" json:"archived_at_ms" xml:"archived_at_ms"`
+}
+
 // AgentResponseBody is used to define fields on response body types.
 type AgentResponseBody struct {
 	// Participant handle (without '@').
@@ -678,6 +954,8 @@ type ChannelResponseBody struct {
 	// Absent when the pin identifies no agent, and when the lead is the channel's
 	// only agent.
 	LeadWithTeam *string `form:"lead_with_team,omitempty" json:"lead_with_team,omitempty" xml:"lead_with_team,omitempty"`
+	// The current channel phase.
+	Lifecycle ChannelPhaseResponseBody `form:"lifecycle" json:"lifecycle" xml:"lifecycle"`
 }
 
 // PinResponseBody is used to define fields on response body types.
@@ -773,6 +1051,8 @@ type MessageResponseBody struct {
 	// that an agent leave it. It is never a member's own words and never answers a
 	// question.
 	Departure *DepartureRequestEventResponseBody `form:"departure,omitempty" json:"departure,omitempty" xml:"departure,omitempty"`
+	// The close request described by a Chorus system notice in this channel.
+	ChannelClose *ChannelCloseEventResponseBody `form:"channel_close,omitempty" json:"channel_close,omitempty" xml:"channel_close,omitempty"`
 }
 
 // MessagePositionResponseBody is used to define fields on response body types.
@@ -795,6 +1075,17 @@ type DepartureRequestEventResponseBody struct {
 	// 'dropped' when the request ended because another session registered the
 	// handle or the agent was forgotten, 'completed' on the agent's own departure
 	// line when its leave fulfilled the request.
+	State string `form:"state" json:"state" xml:"state"`
+}
+
+// ChannelCloseEventResponseBody is used to define fields on response body
+// types.
+type ChannelCloseEventResponseBody struct {
+	// Identifier of the close described in the notice.
+	RequestID string `form:"request_id" json:"request_id" xml:"request_id"`
+	// The person who confirmed the action.
+	By string `form:"by" json:"by" xml:"by"`
+	// Whether the person requested or cancelled the close.
 	State string `form:"state" json:"state" xml:"state"`
 }
 
@@ -936,6 +1227,205 @@ type QuestionPositionRequestBody struct {
 type TerminalCreditStreamingBody struct {
 	// Number of terminal output bytes rendered.
 	Bytes *uint32 `form:"bytes,omitempty" json:"bytes,omitempty" xml:"bytes,omitempty"`
+}
+
+// ChannelPhaseResponseBody holds exactly one of its branch values.
+type ChannelPhaseResponseBody struct {
+	kind     ChannelPhaseResponseBodyKind
+	open     *OpenChannelResponseBody
+	closing  *ClosingChannelResponseBody
+	archived *ArchivedChannelResponseBody
+}
+
+// ChannelPhaseResponseBodyKind records which ChannelPhaseResponseBody branch is selected.
+type ChannelPhaseResponseBodyKind string
+
+const (
+	// ChannelPhaseResponseBodyKindOpen identifies the open branch.
+	ChannelPhaseResponseBodyKindOpen ChannelPhaseResponseBodyKind = "open"
+	// ChannelPhaseResponseBodyKindClosing identifies the closing branch.
+	ChannelPhaseResponseBodyKindClosing ChannelPhaseResponseBodyKind = "closing"
+	// ChannelPhaseResponseBodyKindArchived identifies the archived branch.
+	ChannelPhaseResponseBodyKindArchived ChannelPhaseResponseBodyKind = "archived"
+)
+
+// Kind returns the selected branch.
+func (u ChannelPhaseResponseBody) Kind() ChannelPhaseResponseBodyKind {
+	return u.kind
+}
+
+// NewChannelPhaseResponseBodyOpen constructs ChannelPhaseResponseBody with the open branch set.
+func NewChannelPhaseResponseBodyOpen(v *OpenChannelResponseBody) ChannelPhaseResponseBody {
+	return ChannelPhaseResponseBody{
+		kind: ChannelPhaseResponseBodyKindOpen,
+		open: v,
+	}
+}
+
+// AsOpen returns the value when the open branch is selected.
+func (u ChannelPhaseResponseBody) AsOpen() (_ *OpenChannelResponseBody, ok bool) {
+	if u.kind != ChannelPhaseResponseBodyKindOpen {
+		return
+	}
+	return u.open, true
+}
+
+// SetOpen selects the open branch and stores v.
+func (u *ChannelPhaseResponseBody) SetOpen(v *OpenChannelResponseBody) {
+	*u = ChannelPhaseResponseBody{
+		kind: ChannelPhaseResponseBodyKindOpen,
+		open: v,
+	}
+}
+
+// NewChannelPhaseResponseBodyClosing constructs ChannelPhaseResponseBody with the closing branch set.
+func NewChannelPhaseResponseBodyClosing(v *ClosingChannelResponseBody) ChannelPhaseResponseBody {
+	return ChannelPhaseResponseBody{
+		kind:    ChannelPhaseResponseBodyKindClosing,
+		closing: v,
+	}
+}
+
+// AsClosing returns the value when the closing branch is selected.
+func (u ChannelPhaseResponseBody) AsClosing() (_ *ClosingChannelResponseBody, ok bool) {
+	if u.kind != ChannelPhaseResponseBodyKindClosing {
+		return
+	}
+	return u.closing, true
+}
+
+// SetClosing selects the closing branch and stores v.
+func (u *ChannelPhaseResponseBody) SetClosing(v *ClosingChannelResponseBody) {
+	*u = ChannelPhaseResponseBody{
+		kind:    ChannelPhaseResponseBodyKindClosing,
+		closing: v,
+	}
+}
+
+// NewChannelPhaseResponseBodyArchived constructs ChannelPhaseResponseBody with the archived branch set.
+func NewChannelPhaseResponseBodyArchived(v *ArchivedChannelResponseBody) ChannelPhaseResponseBody {
+	return ChannelPhaseResponseBody{
+		kind:     ChannelPhaseResponseBodyKindArchived,
+		archived: v,
+	}
+}
+
+// AsArchived returns the value when the archived branch is selected.
+func (u ChannelPhaseResponseBody) AsArchived() (_ *ArchivedChannelResponseBody, ok bool) {
+	if u.kind != ChannelPhaseResponseBodyKindArchived {
+		return
+	}
+	return u.archived, true
+}
+
+// SetArchived selects the archived branch and stores v.
+func (u *ChannelPhaseResponseBody) SetArchived(v *ArchivedChannelResponseBody) {
+	*u = ChannelPhaseResponseBody{
+		kind:     ChannelPhaseResponseBodyKindArchived,
+		archived: v,
+	}
+}
+
+// Validate ensures exactly one valid branch is selected.
+func (u ChannelPhaseResponseBody) Validate() error {
+	_, err := u.Value()
+	return err
+}
+
+// Value returns the selected branch value, or the same selection error as Validate.
+// Go templates can read this method directly; an invalid selection stops execution.
+func (u ChannelPhaseResponseBody) Value() (any, error) {
+	switch u.kind {
+	case "":
+		return nil, goa.InvalidEnumValueError("kind", "", []any{
+			string(ChannelPhaseResponseBodyKindOpen),
+			string(ChannelPhaseResponseBodyKindClosing),
+			string(ChannelPhaseResponseBodyKindArchived),
+		})
+	case ChannelPhaseResponseBodyKindOpen:
+		if u.open == nil {
+			return nil, goa.MissingFieldError("value", "ChannelPhaseResponseBody")
+		}
+		return u.open, nil
+	case ChannelPhaseResponseBodyKindClosing:
+		if u.closing == nil {
+			return nil, goa.MissingFieldError("value", "ChannelPhaseResponseBody")
+		}
+		return u.closing, nil
+	case ChannelPhaseResponseBodyKindArchived:
+		if u.archived == nil {
+			return nil, goa.MissingFieldError("value", "ChannelPhaseResponseBody")
+		}
+		return u.archived, nil
+	default:
+		return nil, goa.InvalidEnumValueError("kind", u.kind, []any{
+			string(ChannelPhaseResponseBodyKindOpen),
+			string(ChannelPhaseResponseBodyKindClosing),
+			string(ChannelPhaseResponseBodyKindArchived),
+		})
+	}
+}
+
+// MarshalJSON marshals the union into the canonical {type,value} JSON shape.
+func (u ChannelPhaseResponseBody) MarshalJSON() ([]byte, error) {
+	value, err := u.Value()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{
+		Type:  string(u.kind),
+		Value: value,
+	})
+}
+
+// UnmarshalJSON unmarshals the union from the canonical {type,value} JSON shape.
+func (u *ChannelPhaseResponseBody) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "ChannelPhaseResponseBody")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(ChannelPhaseResponseBodyKindOpen):
+		var v *OpenChannelResponseBody
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetOpen(v)
+	case string(ChannelPhaseResponseBodyKindClosing):
+		var v *ClosingChannelResponseBody
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetClosing(v)
+	case string(ChannelPhaseResponseBodyKindArchived):
+		var v *ArchivedChannelResponseBody
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetArchived(v)
+	default:
+		if raw.Type == "" {
+			return goa.MissingFieldError("kind", "ChannelPhaseResponseBody")
+		}
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{
+			string(ChannelPhaseResponseBodyKindOpen),
+			string(ChannelPhaseResponseBodyKindClosing),
+			string(ChannelPhaseResponseBodyKindArchived),
+		})
+	}
+	return nil
 }
 
 // EventResponseBody holds exactly one of its branch values.
@@ -1113,6 +1603,121 @@ func NewHerdrTeamsResponseBody(res *view.HerdrTeamsResult) *HerdrTeamsResponseBo
 		}
 	} else {
 		body.Teams = []*HerdrTeamResponseBody{}
+	}
+	return body
+}
+
+// NewCloseChannelResponseBody builds the HTTP response body from the result of
+// the "close_channel" endpoint of the "view" service.
+func NewCloseChannelResponseBody(res *view.ChannelLifecycle) *CloseChannelResponseBody {
+	body := &CloseChannelResponseBody{}
+	if res.Lifecycle.Kind() != "" {
+		switch string(res.Lifecycle.Kind()) {
+		case "open":
+			actual, _ := res.Lifecycle.AsOpen()
+			var obj *OpenChannelResponseBody
+			if actual != nil {
+				obj = marshalViewOpenChannelToOpenChannelResponseBody(actual)
+			}
+			u := body.Lifecycle
+			u.SetOpen((*OpenChannelResponseBody)(obj))
+			body.Lifecycle = u
+		case "closing":
+			actual, _ := res.Lifecycle.AsClosing()
+			var obj *ClosingChannelResponseBody
+			if actual != nil {
+				obj = marshalViewClosingChannelToClosingChannelResponseBody(actual)
+			}
+			u := body.Lifecycle
+			u.SetClosing((*ClosingChannelResponseBody)(obj))
+			body.Lifecycle = u
+		case "archived":
+			actual, _ := res.Lifecycle.AsArchived()
+			var obj *ArchivedChannelResponseBody
+			if actual != nil {
+				obj = marshalViewArchivedChannelToArchivedChannelResponseBody(actual)
+			}
+			u := body.Lifecycle
+			u.SetArchived((*ArchivedChannelResponseBody)(obj))
+			body.Lifecycle = u
+		}
+	}
+	return body
+}
+
+// NewCancelChannelCloseResponseBody builds the HTTP response body from the
+// result of the "cancel_channel_close" endpoint of the "view" service.
+func NewCancelChannelCloseResponseBody(res *view.ChannelLifecycle) *CancelChannelCloseResponseBody {
+	body := &CancelChannelCloseResponseBody{}
+	if res.Lifecycle.Kind() != "" {
+		switch string(res.Lifecycle.Kind()) {
+		case "open":
+			actual, _ := res.Lifecycle.AsOpen()
+			var obj *OpenChannelResponseBody
+			if actual != nil {
+				obj = marshalViewOpenChannelToOpenChannelResponseBody(actual)
+			}
+			u := body.Lifecycle
+			u.SetOpen((*OpenChannelResponseBody)(obj))
+			body.Lifecycle = u
+		case "closing":
+			actual, _ := res.Lifecycle.AsClosing()
+			var obj *ClosingChannelResponseBody
+			if actual != nil {
+				obj = marshalViewClosingChannelToClosingChannelResponseBody(actual)
+			}
+			u := body.Lifecycle
+			u.SetClosing((*ClosingChannelResponseBody)(obj))
+			body.Lifecycle = u
+		case "archived":
+			actual, _ := res.Lifecycle.AsArchived()
+			var obj *ArchivedChannelResponseBody
+			if actual != nil {
+				obj = marshalViewArchivedChannelToArchivedChannelResponseBody(actual)
+			}
+			u := body.Lifecycle
+			u.SetArchived((*ArchivedChannelResponseBody)(obj))
+			body.Lifecycle = u
+		}
+	}
+	return body
+}
+
+// NewRemoveChannelClosingMemberResponseBody builds the HTTP response body from
+// the result of the "remove_channel_closing_member" endpoint of the "view"
+// service.
+func NewRemoveChannelClosingMemberResponseBody(res *view.ChannelLifecycle) *RemoveChannelClosingMemberResponseBody {
+	body := &RemoveChannelClosingMemberResponseBody{}
+	if res.Lifecycle.Kind() != "" {
+		switch string(res.Lifecycle.Kind()) {
+		case "open":
+			actual, _ := res.Lifecycle.AsOpen()
+			var obj *OpenChannelResponseBody
+			if actual != nil {
+				obj = marshalViewOpenChannelToOpenChannelResponseBody(actual)
+			}
+			u := body.Lifecycle
+			u.SetOpen((*OpenChannelResponseBody)(obj))
+			body.Lifecycle = u
+		case "closing":
+			actual, _ := res.Lifecycle.AsClosing()
+			var obj *ClosingChannelResponseBody
+			if actual != nil {
+				obj = marshalViewClosingChannelToClosingChannelResponseBody(actual)
+			}
+			u := body.Lifecycle
+			u.SetClosing((*ClosingChannelResponseBody)(obj))
+			body.Lifecycle = u
+		case "archived":
+			actual, _ := res.Lifecycle.AsArchived()
+			var obj *ArchivedChannelResponseBody
+			if actual != nil {
+				obj = marshalViewArchivedChannelToArchivedChannelResponseBody(actual)
+			}
+			u := body.Lifecycle
+			u.SetArchived((*ArchivedChannelResponseBody)(obj))
+			body.Lifecycle = u
+		}
 	}
 	return body
 }
@@ -1376,6 +1981,136 @@ func NewPrepareAgentJoinUnavailableResponseBody(res *goa.ServiceError) *PrepareA
 	return body
 }
 
+// NewCloseChannelInvalidViewerResponseBody builds the HTTP response body from
+// the result of the "close_channel" endpoint of the "view" service.
+func NewCloseChannelInvalidViewerResponseBody(res *goa.ServiceError) *CloseChannelInvalidViewerResponseBody {
+	body := &CloseChannelInvalidViewerResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewCloseChannelChannelChangedResponseBody builds the HTTP response body from
+// the result of the "close_channel" endpoint of the "view" service.
+func NewCloseChannelChannelChangedResponseBody(res *goa.ServiceError) *CloseChannelChannelChangedResponseBody {
+	body := &CloseChannelChannelChangedResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewCloseChannelNotFoundResponseBody builds the HTTP response body from the
+// result of the "close_channel" endpoint of the "view" service.
+func NewCloseChannelNotFoundResponseBody(res *goa.ServiceError) *CloseChannelNotFoundResponseBody {
+	body := &CloseChannelNotFoundResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewCancelChannelCloseInvalidViewerResponseBody builds the HTTP response body
+// from the result of the "cancel_channel_close" endpoint of the "view" service.
+func NewCancelChannelCloseInvalidViewerResponseBody(res *goa.ServiceError) *CancelChannelCloseInvalidViewerResponseBody {
+	body := &CancelChannelCloseInvalidViewerResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewCancelChannelCloseChannelChangedResponseBody builds the HTTP response
+// body from the result of the "cancel_channel_close" endpoint of the "view"
+// service.
+func NewCancelChannelCloseChannelChangedResponseBody(res *goa.ServiceError) *CancelChannelCloseChannelChangedResponseBody {
+	body := &CancelChannelCloseChannelChangedResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewCancelChannelCloseNotFoundResponseBody builds the HTTP response body from
+// the result of the "cancel_channel_close" endpoint of the "view" service.
+func NewCancelChannelCloseNotFoundResponseBody(res *goa.ServiceError) *CancelChannelCloseNotFoundResponseBody {
+	body := &CancelChannelCloseNotFoundResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewRemoveChannelClosingMemberInvalidViewerResponseBody builds the HTTP
+// response body from the result of the "remove_channel_closing_member"
+// endpoint of the "view" service.
+func NewRemoveChannelClosingMemberInvalidViewerResponseBody(res *goa.ServiceError) *RemoveChannelClosingMemberInvalidViewerResponseBody {
+	body := &RemoveChannelClosingMemberInvalidViewerResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewRemoveChannelClosingMemberChannelChangedResponseBody builds the HTTP
+// response body from the result of the "remove_channel_closing_member"
+// endpoint of the "view" service.
+func NewRemoveChannelClosingMemberChannelChangedResponseBody(res *goa.ServiceError) *RemoveChannelClosingMemberChannelChangedResponseBody {
+	body := &RemoveChannelClosingMemberChannelChangedResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewRemoveChannelClosingMemberNotFoundResponseBody builds the HTTP response
+// body from the result of the "remove_channel_closing_member" endpoint of the
+// "view" service.
+func NewRemoveChannelClosingMemberNotFoundResponseBody(res *goa.ServiceError) *RemoveChannelClosingMemberNotFoundResponseBody {
+	body := &RemoveChannelClosingMemberNotFoundResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
 // NewPostMessageInvalidTargetResponseBody builds the HTTP response body from
 // the result of the "post_message" endpoint of the "view" service.
 func NewPostMessageInvalidTargetResponseBody(res *goa.ServiceError) *PostMessageInvalidTargetResponseBody {
@@ -1394,6 +2129,20 @@ func NewPostMessageInvalidTargetResponseBody(res *goa.ServiceError) *PostMessage
 // the result of the "post_message" endpoint of the "view" service.
 func NewPostMessageInvalidReplyResponseBody(res *goa.ServiceError) *PostMessageInvalidReplyResponseBody {
 	body := &PostMessageInvalidReplyResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewPostMessageChannelClosedResponseBody builds the HTTP response body from
+// the result of the "post_message" endpoint of the "view" service.
+func NewPostMessageChannelClosedResponseBody(res *goa.ServiceError) *PostMessageChannelClosedResponseBody {
+	body := &PostMessageChannelClosedResponseBody{
 		Name:      res.Name,
 		ID:        res.ID,
 		Message:   res.Message,
@@ -1465,6 +2214,20 @@ func NewRequestDepartureChannelChangedResponseBody(res *goa.ServiceError) *Reque
 // from the result of the "withdraw_departure" endpoint of the "view" service.
 func NewWithdrawDepartureInvalidViewerResponseBody(res *goa.ServiceError) *WithdrawDepartureInvalidViewerResponseBody {
 	body := &WithdrawDepartureInvalidViewerResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewWithdrawDepartureChannelClosedResponseBody builds the HTTP response body
+// from the result of the "withdraw_departure" endpoint of the "view" service.
+func NewWithdrawDepartureChannelClosedResponseBody(res *goa.ServiceError) *WithdrawDepartureChannelClosedResponseBody {
+	body := &WithdrawDepartureChannelClosedResponseBody{
 		Name:      res.Name,
 		ID:        res.ID,
 		Message:   res.Message,
@@ -1592,6 +2355,45 @@ func NewPrepareAgentJoinPayload(body *PrepareAgentJoinRequestBody, swarm string,
 	}
 	v.Swarm = swarm
 	v.Channel = channel
+
+	return v
+}
+
+// NewCloseChannelPayload builds a view service close_channel endpoint payload.
+func NewCloseChannelPayload(body *CloseChannelRequestBody, swarm string, channel string, viewer string) *view.CloseChannelPayload {
+	v := &view.CloseChannelPayload{
+		Revision: *body.Revision,
+	}
+	v.Swarm = swarm
+	v.Channel = channel
+	v.Viewer = viewer
+
+	return v
+}
+
+// NewCancelChannelClosePayload builds a view service cancel_channel_close
+// endpoint payload.
+func NewCancelChannelClosePayload(swarm string, channel string, requestID string, viewer string) *view.CancelChannelClosePayload {
+	v := &view.CancelChannelClosePayload{}
+	v.Swarm = swarm
+	v.Channel = channel
+	v.RequestID = requestID
+	v.Viewer = viewer
+
+	return v
+}
+
+// NewRemoveChannelClosingMemberPayload builds a view service
+// remove_channel_closing_member endpoint payload.
+func NewRemoveChannelClosingMemberPayload(body *RemoveChannelClosingMemberRequestBody, swarm string, channel string, requestID string, viewer string) *view.RemoveChannelClosingMemberPayload {
+	v := &view.RemoveChannelClosingMemberPayload{
+		Handle:         *body.Handle,
+		RegistrationID: *body.RegistrationID,
+	}
+	v.Swarm = swarm
+	v.Channel = channel
+	v.RequestID = requestID
+	v.Viewer = viewer
 
 	return v
 }
@@ -1744,6 +2546,35 @@ func ValidatePrepareAgentJoinRequestBody(body *PrepareAgentJoinRequestBody) (err
 	}
 	if body.Agent != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.agent", *body.Agent, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	return
+}
+
+// ValidateCloseChannelRequestBody runs the validations defined on
+// CloseChannelRequestBody
+func ValidateCloseChannelRequestBody(body *CloseChannelRequestBody) (err error) {
+	if body.Revision == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("revision", "body"))
+	}
+	if body.Revision != nil {
+		if utf8.RuneCountInString(*body.Revision) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.revision", *body.Revision, utf8.RuneCountInString(*body.Revision), 1, true))
+		}
+	}
+	return
+}
+
+// ValidateRemoveChannelClosingMemberRequestBody runs the validations defined
+// on RemoveChannelClosingMemberRequestBody
+func ValidateRemoveChannelClosingMemberRequestBody(body *RemoveChannelClosingMemberRequestBody) (err error) {
+	if body.Handle == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("handle", "body"))
+	}
+	if body.RegistrationID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("registration_id", "body"))
+	}
+	if body.Handle != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.handle", *body.Handle, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
 	}
 	return
 }

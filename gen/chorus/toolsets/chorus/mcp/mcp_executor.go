@@ -23,6 +23,8 @@ import (
 func NewMCPExecutor(caller mcpruntime.Caller) runtime.ToolCallExecutor {
 	return runtime.ToolCallExecutorFunc(func(ctx context.Context, _ *runtime.ToolCallMeta, call *runtime.ToolCall) (*runtime.ToolExecutionResult, error) {
 		switch call.Name {
+		case genchorus.CompleteChannelClose:
+			return runtime.ExecuteMCPTool(ctx, caller, call, "complete_channel_close", genchorus.SpecCompleteChannelClose())
 		case genchorus.Join:
 			return runtime.ExecuteMCPTool(ctx, caller, call, "join", genchorus.SpecJoin())
 		case genchorus.Leave:

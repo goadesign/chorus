@@ -15,33 +15,39 @@ import (
 
 // Client is the "view" service client.
 type Client struct {
-	HerdrTeamsEndpoint        goa.Endpoint
-	OpenAgentChooserEndpoint  goa.Endpoint
-	PrepareAgentJoinEndpoint  goa.Endpoint
-	SwarmsEndpoint            goa.Endpoint
-	ViewEndpoint              goa.Endpoint
-	PostMessageEndpoint       goa.Endpoint
-	RequestDepartureEndpoint  goa.Endpoint
-	WithdrawDepartureEndpoint goa.Endpoint
-	SeenEndpoint              goa.Endpoint
-	DismissQuestionsEndpoint  goa.Endpoint
-	ObserveTerminalEndpoint   goa.Endpoint
+	HerdrTeamsEndpoint                 goa.Endpoint
+	OpenAgentChooserEndpoint           goa.Endpoint
+	PrepareAgentJoinEndpoint           goa.Endpoint
+	CloseChannelEndpoint               goa.Endpoint
+	CancelChannelCloseEndpoint         goa.Endpoint
+	RemoveChannelClosingMemberEndpoint goa.Endpoint
+	SwarmsEndpoint                     goa.Endpoint
+	ViewEndpoint                       goa.Endpoint
+	PostMessageEndpoint                goa.Endpoint
+	RequestDepartureEndpoint           goa.Endpoint
+	WithdrawDepartureEndpoint          goa.Endpoint
+	SeenEndpoint                       goa.Endpoint
+	DismissQuestionsEndpoint           goa.Endpoint
+	ObserveTerminalEndpoint            goa.Endpoint
 }
 
 // NewClient initializes a "view" service client given the endpoints.
-func NewClient(herdrTeams, openAgentChooser, prepareAgentJoin, swarms, view, postMessage, requestDeparture, withdrawDeparture, seen, dismissQuestions, observeTerminal goa.Endpoint) *Client {
+func NewClient(herdrTeams, openAgentChooser, prepareAgentJoin, closeChannel, cancelChannelClose, removeChannelClosingMember, swarms, view, postMessage, requestDeparture, withdrawDeparture, seen, dismissQuestions, observeTerminal goa.Endpoint) *Client {
 	return &Client{
-		HerdrTeamsEndpoint:        herdrTeams,
-		OpenAgentChooserEndpoint:  openAgentChooser,
-		PrepareAgentJoinEndpoint:  prepareAgentJoin,
-		SwarmsEndpoint:            swarms,
-		ViewEndpoint:              view,
-		PostMessageEndpoint:       postMessage,
-		RequestDepartureEndpoint:  requestDeparture,
-		WithdrawDepartureEndpoint: withdrawDeparture,
-		SeenEndpoint:              seen,
-		DismissQuestionsEndpoint:  dismissQuestions,
-		ObserveTerminalEndpoint:   observeTerminal,
+		HerdrTeamsEndpoint:                 herdrTeams,
+		OpenAgentChooserEndpoint:           openAgentChooser,
+		PrepareAgentJoinEndpoint:           prepareAgentJoin,
+		CloseChannelEndpoint:               closeChannel,
+		CancelChannelCloseEndpoint:         cancelChannelClose,
+		RemoveChannelClosingMemberEndpoint: removeChannelClosingMember,
+		SwarmsEndpoint:                     swarms,
+		ViewEndpoint:                       view,
+		PostMessageEndpoint:                postMessage,
+		RequestDepartureEndpoint:           requestDeparture,
+		WithdrawDepartureEndpoint:          withdrawDeparture,
+		SeenEndpoint:                       seen,
+		DismissQuestionsEndpoint:           dismissQuestions,
+		ObserveTerminalEndpoint:            observeTerminal,
 	}
 }
 
@@ -84,6 +90,53 @@ func (c *Client) PrepareAgentJoin(ctx context.Context, p *PrepareAgentJoinPayloa
 	return
 }
 
+// CloseChannel calls the "close_channel" endpoint of the "view" service.
+// CloseChannel may return the following errors:
+//   - "invalid_viewer" (type *goa.ServiceError): The viewer handle is reserved or belongs to an active agent or local service.
+//   - "not_found" (type *goa.ServiceError): The selected channel no longer has readable history.
+//   - "channel_changed" (type *goa.ServiceError): The channel or the selected registration changed. Refresh before trying again.
+//   - error: internal error
+func (c *Client) CloseChannel(ctx context.Context, p *CloseChannelPayload) (res *ChannelLifecycle, err error) {
+	var ires any
+	ires, err = c.CloseChannelEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*ChannelLifecycle), nil
+}
+
+// CancelChannelClose calls the "cancel_channel_close" endpoint of the "view"
+// service.
+// CancelChannelClose may return the following errors:
+//   - "invalid_viewer" (type *goa.ServiceError): The viewer handle is reserved or belongs to an active agent or local service.
+//   - "not_found" (type *goa.ServiceError): The selected channel no longer has readable history.
+//   - "channel_changed" (type *goa.ServiceError): The channel or the selected registration changed. Refresh before trying again.
+//   - error: internal error
+func (c *Client) CancelChannelClose(ctx context.Context, p *CancelChannelClosePayload) (res *ChannelLifecycle, err error) {
+	var ires any
+	ires, err = c.CancelChannelCloseEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*ChannelLifecycle), nil
+}
+
+// RemoveChannelClosingMember calls the "remove_channel_closing_member"
+// endpoint of the "view" service.
+// RemoveChannelClosingMember may return the following errors:
+//   - "invalid_viewer" (type *goa.ServiceError): The viewer handle is reserved or belongs to an active agent or local service.
+//   - "not_found" (type *goa.ServiceError): The selected channel no longer has readable history.
+//   - "channel_changed" (type *goa.ServiceError): The channel or the selected registration changed. Refresh before trying again.
+//   - error: internal error
+func (c *Client) RemoveChannelClosingMember(ctx context.Context, p *RemoveChannelClosingMemberPayload) (res *ChannelLifecycle, err error) {
+	var ires any
+	ires, err = c.RemoveChannelClosingMemberEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*ChannelLifecycle), nil
+}
+
 // Swarms calls the "swarms" endpoint of the "view" service.
 func (c *Client) Swarms(ctx context.Context) (res *SwarmsResult, err error) {
 	var ires any
@@ -111,6 +164,7 @@ func (c *Client) View(ctx context.Context, p *ViewPayload) (res *SwarmView, err 
 // PostMessage may return the following errors:
 //   - "invalid_target" (type *goa.ServiceError): Only a channel can have a pinned message.
 //   - "invalid_reply" (type *goa.ServiceError): The original message is unavailable in this conversation, or the request supplied two reply targets.
+//   - "channel_closed" (type *goa.ServiceError): The channel is closing or archived and has stopped accepting posts.
 //   - "handle_in_use" (type *goa.ServiceError): The sender handle is active in a different swarm or belongs to a different participant kind.
 //   - error: internal error
 func (c *Client) PostMessage(ctx context.Context, p *PostMessagePayload) (res *PostMessageResult, err error) {
@@ -142,6 +196,7 @@ func (c *Client) RequestDeparture(ctx context.Context, p *RequestDeparturePayloa
 // service.
 // WithdrawDeparture may return the following errors:
 //   - "invalid_viewer" (type *goa.ServiceError): The viewer handle is reserved or belongs to an active agent or local service.
+//   - "channel_closed" (type *goa.ServiceError): The channel is closing or archived and has stopped accepting individual departure decisions.
 //   - "request_ended" (type *goa.ServiceError): No pending request has this ID: the agent left, the request was withdrawn, another session registered the handle, or the swarm forgot it.
 //   - error: internal error
 func (c *Client) WithdrawDeparture(ctx context.Context, p *WithdrawDeparturePayload) (err error) {

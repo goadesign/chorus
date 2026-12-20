@@ -65,9 +65,10 @@ type (
 
 	// viewChannel mirrors one channel in the view body.
 	viewChannel struct {
-		Name       string `json:"name"`
-		Generation string `json:"generation"`
-		HeadSeq    int    `json:"head_seq"`
+		Name       string     `json:"name"`
+		Generation string     `json:"generation"`
+		Lifecycle  closePhase `json:"lifecycle"`
+		HeadSeq    int        `json:"head_seq"`
 		Pin        *struct {
 			Seq   int     `json:"seq"`
 			Text  string  `json:"text"`

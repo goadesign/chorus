@@ -102,6 +102,8 @@ func (v *viewService) PostMessage(
 		return nil, genview.MakeInvalidReply(err)
 	case errors.Is(err, errHandleInUse):
 		return nil, genview.MakeHandleInUse(err)
+	case errors.Is(err, errChannelClosed):
+		return nil, genview.MakeChannelClosed(err)
 	default:
 		return res, err
 	}
@@ -225,6 +227,24 @@ func (v *viewService) postMessage(
 	var parent *messagePosition
 	if p.ReplyPosition != nil {
 		parent = &messagePosition{Generation: p.ReplyPosition.Generation, Anchor: p.ReplyPosition.Anchor}
+	}
+	if parent != nil && !channel {
+		// Resolve the immutable original from the viewer's inbox. If the
+		// reply belongs to a channel, order placement before the inbox write.
+		var original *channelAssociation
+		event.Reply, original, err = sw.resolveDashboardReply(ctx, p.Sender, p.To, *parent)
+		if err != nil {
+			return nil, err
+		}
+		parent = nil
+		if original != nil {
+			leaseCtx, unlock, association, _, err := sw.lockDirectChannel(ctx, original.Name, original.Generation, false)
+			if err != nil {
+				return nil, err
+			}
+			defer unlock()
+			ctx, event.Channel = leaseCtx, association
+		}
 	}
 	sent, err := sw.appendUnderSemaphore(ctx, p.To, event, parent, p.Pin, p.Kind, true)
 	if err != nil {
@@ -437,8 +457,13 @@ func (v *viewService) registeredSwarmNames(ctx context.Context) ([]string, error
 			names = append(names, name)
 		}
 	}
+	retained, err := v.svc.retainedCloseSwarms(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	names = append(names, retained...)
 	slices.Sort(names)
-	return names, nil
+	return slices.Compact(names), nil
 }
 
 // openBoundSwarm returns the handle for name when at least one agent is bound
@@ -449,7 +474,10 @@ func (v *viewService) openBoundSwarm(ctx context.Context, name string) (*swarmHa
 		return nil, err
 	}
 	if _, found := slices.BinarySearch(names, name); !found {
-		return nil, nil
+		retained, err := v.svc.retainedCloseSwarms(ctx, name)
+		if err != nil || len(retained) == 0 {
+			return nil, err
+		}
 	}
 	return v.svc.swarm(ctx, name)
 }
@@ -559,6 +587,24 @@ func (v *viewService) build(
 		if err != nil {
 			return nil, err
 		}
+		close, err := readChannelClose(snap[channelCloseKey(name)])
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case close.ArchivedAt != 0 && (close.Generation != generation || len(events) == 0):
+			continue
+		case close.closing() && generation != "" && close.Generation != generation:
+			continue
+		case !close.readOnly() && generation == "":
+			events, generation, err = sw.legacyChannelHistory(ctx, name)
+			if err != nil {
+				return nil, err
+			}
+			if generation == "" {
+				continue
+			}
+		}
 		current.record(name, generation)
 		msgs, undecoded, err := channelMessages(ctx, events, name, snap[pinMapKey(name)])
 		if err != nil {
@@ -566,6 +612,11 @@ func (v *viewService) build(
 		}
 		lifetime := ChannelLifetime{Name: name, Generation: generation}
 		channel := viewChannel(snap, subsByAgent, lifetime, topic, msgs, undecoded, requested[name])
+		var remaining []*genview.ChannelClosingMember
+		if close.closing() {
+			remaining = sw.closingMembers(snap, subsByAgent, name)
+		}
+		channel.Lifecycle = channelPhase(generation, close, remaining)
 		addUnreadMentions(backlogs, msgs, channel.HeadSeq, readers[name])
 		channels = append(channels, channel)
 		if attention != nil && len(msgs) > 0 {
@@ -806,6 +857,9 @@ func viewMessage(m messageEvent, position messagePosition, sentAt int64) *genvie
 	if m.Gone != "" {
 		msg.Gone = &m.Gone
 		msg.LastSeenUnix = &m.LastSeenUnix
+	}
+	if c := m.ChannelClose; c != nil {
+		msg.ChannelClose = &genview.ChannelCloseEvent{RequestID: c.RequestID, By: c.By, State: c.State}
 	}
 	if d := m.Departure; d != nil {
 		msg.Departure = &genview.DepartureRequestEvent{RequestID: d.RequestID, Handle: d.Handle, State: d.State}

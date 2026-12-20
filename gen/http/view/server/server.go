@@ -18,18 +18,21 @@ import (
 
 // Server lists the view service endpoint HTTP handlers.
 type Server struct {
-	Mounts            []*MountPoint
-	HerdrTeams        http.Handler
-	OpenAgentChooser  http.Handler
-	PrepareAgentJoin  http.Handler
-	Swarms            http.Handler
-	View              http.Handler
-	PostMessage       http.Handler
-	RequestDeparture  http.Handler
-	WithdrawDeparture http.Handler
-	Seen              http.Handler
-	DismissQuestions  http.Handler
-	ObserveTerminal   http.Handler
+	Mounts                     []*MountPoint
+	HerdrTeams                 http.Handler
+	OpenAgentChooser           http.Handler
+	PrepareAgentJoin           http.Handler
+	CloseChannel               http.Handler
+	CancelChannelClose         http.Handler
+	RemoveChannelClosingMember http.Handler
+	Swarms                     http.Handler
+	View                       http.Handler
+	PostMessage                http.Handler
+	RequestDeparture           http.Handler
+	WithdrawDeparture          http.Handler
+	Seen                       http.Handler
+	DismissQuestions           http.Handler
+	ObserveTerminal            http.Handler
 }
 
 // MountPoint holds information about the mounted endpoints.
@@ -67,6 +70,9 @@ func New(
 			{"HerdrTeams", "GET", "/swarms/{swarm}/channels/{channel}/herdr-teams"},
 			{"OpenAgentChooser", "POST", "/swarms/{swarm}/channels/{channel}/agent-chooser"},
 			{"PrepareAgentJoin", "POST", "/swarms/{swarm}/channels/{channel}/prepare-agent-join"},
+			{"CloseChannel", "POST", "/swarms/{swarm}/channels/{channel}/close"},
+			{"CancelChannelClose", "POST", "/swarms/{swarm}/channels/{channel}/close/{request_id}/cancel"},
+			{"RemoveChannelClosingMember", "POST", "/swarms/{swarm}/channels/{channel}/close/{request_id}/remove"},
 			{"Swarms", "GET", "/swarms"},
 			{"View", "GET", "/swarms/{swarm}/view"},
 			{"PostMessage", "POST", "/swarms/{swarm}/messages"},
@@ -76,17 +82,20 @@ func New(
 			{"DismissQuestions", "POST", "/swarms/{swarm}/questions/dismiss"},
 			{"ObserveTerminal", "GET", "/swarms/{swarm}/agents/{handle}/terminal"},
 		},
-		HerdrTeams:        NewHerdrTeamsHandler(e.HerdrTeams, mux, decoder, encoder, errhandler, formatter),
-		OpenAgentChooser:  NewOpenAgentChooserHandler(e.OpenAgentChooser, mux, decoder, encoder, errhandler, formatter),
-		PrepareAgentJoin:  NewPrepareAgentJoinHandler(e.PrepareAgentJoin, mux, decoder, encoder, errhandler, formatter),
-		Swarms:            NewSwarmsHandler(e.Swarms, mux, decoder, encoder, errhandler, formatter),
-		View:              NewViewHandler(e.View, mux, decoder, encoder, errhandler, formatter),
-		PostMessage:       NewPostMessageHandler(e.PostMessage, mux, decoder, encoder, errhandler, formatter),
-		RequestDeparture:  NewRequestDepartureHandler(e.RequestDeparture, mux, decoder, encoder, errhandler, formatter),
-		WithdrawDeparture: NewWithdrawDepartureHandler(e.WithdrawDeparture, mux, decoder, encoder, errhandler, formatter),
-		Seen:              NewSeenHandler(e.Seen, mux, decoder, encoder, errhandler, formatter),
-		DismissQuestions:  NewDismissQuestionsHandler(e.DismissQuestions, mux, decoder, encoder, errhandler, formatter),
-		ObserveTerminal:   NewObserveTerminalHandler(e.ObserveTerminal, mux, decoder, encoder, errhandler, formatter, upgrader, configurer.ObserveTerminalFn),
+		HerdrTeams:                 NewHerdrTeamsHandler(e.HerdrTeams, mux, decoder, encoder, errhandler, formatter),
+		OpenAgentChooser:           NewOpenAgentChooserHandler(e.OpenAgentChooser, mux, decoder, encoder, errhandler, formatter),
+		PrepareAgentJoin:           NewPrepareAgentJoinHandler(e.PrepareAgentJoin, mux, decoder, encoder, errhandler, formatter),
+		CloseChannel:               NewCloseChannelHandler(e.CloseChannel, mux, decoder, encoder, errhandler, formatter),
+		CancelChannelClose:         NewCancelChannelCloseHandler(e.CancelChannelClose, mux, decoder, encoder, errhandler, formatter),
+		RemoveChannelClosingMember: NewRemoveChannelClosingMemberHandler(e.RemoveChannelClosingMember, mux, decoder, encoder, errhandler, formatter),
+		Swarms:                     NewSwarmsHandler(e.Swarms, mux, decoder, encoder, errhandler, formatter),
+		View:                       NewViewHandler(e.View, mux, decoder, encoder, errhandler, formatter),
+		PostMessage:                NewPostMessageHandler(e.PostMessage, mux, decoder, encoder, errhandler, formatter),
+		RequestDeparture:           NewRequestDepartureHandler(e.RequestDeparture, mux, decoder, encoder, errhandler, formatter),
+		WithdrawDeparture:          NewWithdrawDepartureHandler(e.WithdrawDeparture, mux, decoder, encoder, errhandler, formatter),
+		Seen:                       NewSeenHandler(e.Seen, mux, decoder, encoder, errhandler, formatter),
+		DismissQuestions:           NewDismissQuestionsHandler(e.DismissQuestions, mux, decoder, encoder, errhandler, formatter),
+		ObserveTerminal:            NewObserveTerminalHandler(e.ObserveTerminal, mux, decoder, encoder, errhandler, formatter, upgrader, configurer.ObserveTerminalFn),
 	}
 }
 
@@ -98,6 +107,9 @@ func (s *Server) Use(m func(http.Handler) http.Handler) {
 	s.HerdrTeams = m(s.HerdrTeams)
 	s.OpenAgentChooser = m(s.OpenAgentChooser)
 	s.PrepareAgentJoin = m(s.PrepareAgentJoin)
+	s.CloseChannel = m(s.CloseChannel)
+	s.CancelChannelClose = m(s.CancelChannelClose)
+	s.RemoveChannelClosingMember = m(s.RemoveChannelClosingMember)
 	s.Swarms = m(s.Swarms)
 	s.View = m(s.View)
 	s.PostMessage = m(s.PostMessage)
@@ -116,6 +128,9 @@ func Mount(mux goahttp.Muxer, h *Server) {
 	MountHerdrTeamsHandler(mux, h.HerdrTeams)
 	MountOpenAgentChooserHandler(mux, h.OpenAgentChooser)
 	MountPrepareAgentJoinHandler(mux, h.PrepareAgentJoin)
+	MountCloseChannelHandler(mux, h.CloseChannel)
+	MountCancelChannelCloseHandler(mux, h.CancelChannelClose)
+	MountRemoveChannelClosingMemberHandler(mux, h.RemoveChannelClosingMember)
 	MountSwarmsHandler(mux, h.Swarms)
 	MountViewHandler(mux, h.View)
 	MountPostMessageHandler(mux, h.PostMessage)
@@ -267,6 +282,166 @@ func NewPrepareAgentJoinHandler(
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
 		ctx = context.WithValue(ctx, goa.MethodKey, "prepare_agent_join")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "view")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountCloseChannelHandler configures the mux to serve the "view" service
+// "close_channel" endpoint.
+func MountCloseChannelHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("POST", "/swarms/{swarm}/channels/{channel}/close", f)
+}
+
+// NewCloseChannelHandler creates a HTTP handler which loads the HTTP request
+// and calls the "view" service "close_channel" endpoint.
+func NewCloseChannelHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeCloseChannelRequest(mux, decoder)
+		encodeResponse = EncodeCloseChannelResponse(encoder)
+		encodeError    = EncodeCloseChannelError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "close_channel")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "view")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountCancelChannelCloseHandler configures the mux to serve the "view"
+// service "cancel_channel_close" endpoint.
+func MountCancelChannelCloseHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("POST", "/swarms/{swarm}/channels/{channel}/close/{request_id}/cancel", f)
+}
+
+// NewCancelChannelCloseHandler creates a HTTP handler which loads the HTTP
+// request and calls the "view" service "cancel_channel_close" endpoint.
+func NewCancelChannelCloseHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeCancelChannelCloseRequest(mux, decoder)
+		encodeResponse = EncodeCancelChannelCloseResponse(encoder)
+		encodeError    = EncodeCancelChannelCloseError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "cancel_channel_close")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "view")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountRemoveChannelClosingMemberHandler configures the mux to serve the
+// "view" service "remove_channel_closing_member" endpoint.
+func MountRemoveChannelClosingMemberHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("POST", "/swarms/{swarm}/channels/{channel}/close/{request_id}/remove", f)
+}
+
+// NewRemoveChannelClosingMemberHandler creates a HTTP handler which loads the
+// HTTP request and calls the "view" service "remove_channel_closing_member"
+// endpoint.
+func NewRemoveChannelClosingMemberHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeRemoveChannelClosingMemberRequest(mux, decoder)
+		encodeResponse = EncodeRemoveChannelClosingMemberResponse(encoder)
+		encodeError    = EncodeRemoveChannelClosingMemberError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "remove_channel_closing_member")
 		ctx = context.WithValue(ctx, goa.ServiceKey, "view")
 		payload, err := decodeRequest(r)
 		if err != nil {

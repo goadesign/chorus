@@ -34,6 +34,17 @@ type Service interface {
 	// verifies the new local terminal, then uses this channel for the agent's
 	// first join. The agent is listed only after it declares its model and joins.
 	PrepareAgentJoin(context.Context, *PrepareAgentJoinPayload) (err error)
+	// Ask the current agents to finish and leave the selected channel, or archive
+	// it immediately when there are no agents. The result describes the saved
+	// channel phase.
+	CloseChannel(context.Context, *CloseChannelPayload) (res *ChannelLifecycle, err error)
+	// Cancel the current close while agents still belong to the channel. Agents
+	// that already left stay out. The result describes the saved open phase.
+	CancelChannelClose(context.Context, *CancelChannelClosePayload) (res *ChannelLifecycle, err error)
+	// Remove one agent from the exact closing request after the person confirms.
+	// The agent's process stays running. The result describes the saved channel
+	// phase.
+	RemoveChannelClosingMember(context.Context, *RemoveChannelClosingMemberPayload) (res *ChannelLifecycle, err error)
 	// List swarms with at least one participant who is active within the online
 	// window or watching, sorted by name.
 	Swarms(context.Context) (res *SwarmsResult, err error)
@@ -44,7 +55,8 @@ type Service interface {
 	// or the wait ends.
 	View(context.Context, *ViewPayload) (res *SwarmView, err error)
 	// Publish as a person or local service and return the saved message. Posting
-	// to a channel creates it if needed and subscribes the sender.
+	// to an open channel creates it if needed and subscribes the sender. A closing
+	// or archived channel refuses new messages.
 	PostMessage(context.Context, *PostMessagePayload) (res *PostMessageResult, err error)
 	// Ask one agent to finish its work in the channel shown and leave it, as the
 	// named person. Chorus checks that the channel and agent registration match
@@ -86,7 +98,7 @@ const ServiceName = "view"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [11]string{"herdr_teams", "open_agent_chooser", "prepare_agent_join", "swarms", "view", "post_message", "request_departure", "withdraw_departure", "seen", "dismiss_questions", "observe_terminal"}
+var MethodNames = [14]string{"herdr_teams", "open_agent_chooser", "prepare_agent_join", "close_channel", "cancel_channel_close", "remove_channel_closing_member", "swarms", "view", "post_message", "request_departure", "withdraw_departure", "seen", "dismiss_questions", "observe_terminal"}
 
 // ObserveTerminalServerStream allows streaming instances of *TerminalEvent to
 // the client.
@@ -157,6 +169,27 @@ type Agent struct {
 	OldestUnreadMentionMs *int64
 }
 
+// A read-only channel whose retained messages remain at their original
+// positions.
+type ArchivedChannel struct {
+	// When the last agent left, or when an empty channel was closed, in Unix
+	// milliseconds.
+	ArchivedAtMs int64
+}
+
+// CancelChannelClosePayload is the payload type of the view service
+// cancel_channel_close method.
+type CancelChannelClosePayload struct {
+	// Swarm containing the channel.
+	Swarm string
+	// Existing channel name without its leading number sign.
+	Channel string
+	// The local dashboard viewer confirming the channel action.
+	Viewer string
+	// The close request the dashboard showed before confirmation.
+	RequestID string
+}
+
 // A channel and its retained messages.
 type Channel struct {
 	// Channel name including '#'.
@@ -186,6 +219,59 @@ type Channel struct {
 	// Absent when the pin identifies no agent, and when the lead is the channel's
 	// only agent.
 	LeadWithTeam *string
+	// The current channel phase.
+	Lifecycle ChannelPhase
+}
+
+// A system notice about a person confirming or cancelling a channel close.
+type ChannelCloseEvent struct {
+	// Identifier of the close described in the notice.
+	RequestID string
+	// The person who confirmed the action.
+	By string
+	// Whether the person requested or cancelled the close.
+	State string
+}
+
+// An agent still subscribed to a closing channel, including when the agent is
+// unreachable.
+type ChannelClosingMember struct {
+	// Handle without its leading @.
+	Handle string
+	// The registration shown for this member. A legacy registration can have an
+	// empty identifier.
+	RegistrationID string
+}
+
+// ChannelLifecycle is the result type of the view service close_channel method.
+type ChannelLifecycle struct {
+	// The current channel phase.
+	Lifecycle ChannelPhase
+}
+
+// CloseChannelPayload is the payload type of the view service close_channel
+// method.
+type CloseChannelPayload struct {
+	// Swarm containing the channel.
+	Swarm string
+	// Existing channel name without its leading number sign.
+	Channel string
+	// The local dashboard viewer confirming the channel action.
+	Viewer string
+	// The open revision returned by the dashboard view.
+	Revision string
+}
+
+// The current request to close a channel and the agents who still belong to it.
+type ClosingChannel struct {
+	// Identifier of the close request to finish or cancel.
+	RequestID string
+	// Handle of the person who confirmed the close.
+	RequestedBy string
+	// When Chorus received the close request, in Unix milliseconds.
+	RequestedAtMs int64
+	// Remaining subscribed agents, sorted by handle.
+	Remaining []*ChannelClosingMember
 }
 
 type ConversationAttention struct {
@@ -390,6 +476,8 @@ type Message struct {
 	// that an agent leave it. It is never a member's own words and never answers a
 	// question.
 	Departure *DepartureRequestEvent
+	// The close request described by a Chorus system notice in this channel.
+	ChannelClose *ChannelCloseEvent
 }
 
 // Exact entry the dashboard displays in a channel or inbox.
@@ -421,6 +509,12 @@ type OpenAgentChooserPayload struct {
 	Generation string
 	// Identifier of the Herdr team and checkout the person selected.
 	Team string
+}
+
+// A channel that currently accepts joins and posts.
+type OpenChannel struct {
+	// The current revision to submit when confirming Close channel.
+	Revision string
 }
 
 // The channel's active pinned message.
@@ -519,6 +613,23 @@ type QuestionPosition struct {
 	Source string
 	// Stream generation and entry of the original message.
 	Position *MessagePosition
+}
+
+// RemoveChannelClosingMemberPayload is the payload type of the view service
+// remove_channel_closing_member method.
+type RemoveChannelClosingMemberPayload struct {
+	// Swarm containing the channel.
+	Swarm string
+	// Existing channel name without its leading number sign.
+	Channel string
+	// The local dashboard viewer confirming the channel action.
+	Viewer string
+	// The close request the dashboard showed before confirmation.
+	RequestID string
+	// The subscribed agent to remove, without its leading @.
+	Handle string
+	// The registration shown for the selected member.
+	RegistrationID string
 }
 
 // RequestDeparturePayload is the payload type of the view service
@@ -660,6 +771,16 @@ func MakeUnavailable(err error) *goa.ServiceError {
 	return goa.NewServiceError(err, "unavailable", false, false, false)
 }
 
+// MakeInvalidViewer builds a goa.ServiceError from an error.
+func MakeInvalidViewer(err error) *goa.ServiceError {
+	return goa.NewServiceError(err, "invalid_viewer", false, false, false)
+}
+
+// MakeChannelChanged builds a goa.ServiceError from an error.
+func MakeChannelChanged(err error) *goa.ServiceError {
+	return goa.NewServiceError(err, "channel_changed", false, false, false)
+}
+
 // MakeNotModified builds a goa.ServiceError from an error.
 func MakeNotModified(err error) *goa.ServiceError {
 	return goa.NewServiceError(err, "not_modified", false, false, false)
@@ -675,24 +796,19 @@ func MakeInvalidReply(err error) *goa.ServiceError {
 	return goa.NewServiceError(err, "invalid_reply", false, false, false)
 }
 
+// MakeChannelClosed builds a goa.ServiceError from an error.
+func MakeChannelClosed(err error) *goa.ServiceError {
+	return goa.NewServiceError(err, "channel_closed", false, false, false)
+}
+
 // MakeHandleInUse builds a goa.ServiceError from an error.
 func MakeHandleInUse(err error) *goa.ServiceError {
 	return goa.NewServiceError(err, "handle_in_use", false, false, false)
 }
 
-// MakeInvalidViewer builds a goa.ServiceError from an error.
-func MakeInvalidViewer(err error) *goa.ServiceError {
-	return goa.NewServiceError(err, "invalid_viewer", false, false, false)
-}
-
 // MakeAgentUnavailable builds a goa.ServiceError from an error.
 func MakeAgentUnavailable(err error) *goa.ServiceError {
 	return goa.NewServiceError(err, "agent_unavailable", false, false, false)
-}
-
-// MakeChannelChanged builds a goa.ServiceError from an error.
-func MakeChannelChanged(err error) *goa.ServiceError {
-	return goa.NewServiceError(err, "channel_changed", false, false, false)
 }
 
 // MakeRequestEnded builds a goa.ServiceError from an error.
@@ -746,6 +862,26 @@ func (value *agentIntTransport) UnmarshalJSON(data []byte) error {
 
 // ValidateagentIntTransport checks decoded JSON before it becomes a service value.
 func ValidateagentIntTransport(value agentIntTransport) (err error) {
+
+	return err
+}
+
+// archivedChannelInt64Transport stores JSON fields until they have been validated.
+type archivedChannelInt64Transport int64
+
+// UnmarshalJSON reads an exact whole JSON number and stores it within this type's
+// declared range. Decimal and exponent spellings do not change its value.
+func (value *archivedChannelInt64Transport) UnmarshalJSON(data []byte) error {
+	number, err := rawjson.DecodeInteger[int64](data)
+	if err != nil {
+		return fmt.Errorf("decode archivedChannelInt64Transport integer: %w", err)
+	}
+	*value = archivedChannelInt64Transport(number)
+	return nil
+}
+
+// ValidatearchivedChannelInt64Transport checks decoded JSON before it becomes a service value.
+func ValidatearchivedChannelInt64Transport(value archivedChannelInt64Transport) (err error) {
 
 	return err
 }
@@ -943,6 +1079,127 @@ func validatejsonAgentTransport(value *jsonAgentTransport) (err error) {
 	return err
 }
 
+// jsonArchivedChannelTransport stores JSON fields until they have been validated.
+type jsonArchivedChannelTransport struct {
+	// When the last agent left, or when an empty channel was closed, in Unix
+	// milliseconds.
+	ArchivedAtMs *archivedChannelInt64Transport `json:"archived_at_ms"`
+}
+
+// validatejsonArchivedChannelTransport checks decoded JSON before it becomes a service value.
+func validatejsonArchivedChannelTransport(value *jsonArchivedChannelTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.ArchivedAtMs == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("archived_at_ms", "body"))
+	}
+	return err
+}
+
+// jsonChannelCloseEventTransport stores JSON fields until they have been validated.
+type jsonChannelCloseEventTransport struct {
+	// Identifier of the close described in the notice.
+	RequestID *string `json:"request_id"`
+	// The person who confirmed the action.
+	By *string `json:"by"`
+	// Whether the person requested or cancelled the close.
+	State *string `json:"state"`
+}
+
+// validatejsonChannelCloseEventTransport checks decoded JSON before it becomes a service value.
+func validatejsonChannelCloseEventTransport(value *jsonChannelCloseEventTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.RequestID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("request_id", "body"))
+	}
+	if value.By == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("by", "body"))
+	}
+	if value.State == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("state", "body"))
+	}
+	if value.State != nil {
+		if !(*value.State == "requested" || *value.State == "cancelled") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.state", *value.State, []any{"requested", "cancelled"}))
+		}
+	}
+	return err
+}
+
+// jsonChannelClosingMemberTransport stores JSON fields until they have been validated.
+type jsonChannelClosingMemberTransport struct {
+	// Handle without its leading @.
+	Handle *string `json:"handle"`
+	// The registration shown for this member. A legacy registration can have an
+	// empty identifier.
+	RegistrationID *string `json:"registration_id"`
+}
+
+// validatejsonChannelClosingMemberTransport checks decoded JSON before it becomes a service value.
+func validatejsonChannelClosingMemberTransport(value *jsonChannelClosingMemberTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Handle == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("handle", "body"))
+	}
+	if value.RegistrationID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("registration_id", "body"))
+	}
+	return err
+}
+
+// jsonChannelLifecycleTransport stores JSON fields until they have been validated.
+type jsonChannelLifecycleTransport struct {
+	// The current channel phase.
+	Lifecycle *jsonChannelPhaseTransport `json:"lifecycle"`
+}
+
+// validatejsonChannelLifecycleTransport checks decoded JSON before it becomes a service value.
+func validatejsonChannelLifecycleTransport(value *jsonChannelLifecycleTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Lifecycle == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("lifecycle", "body"))
+	}
+	if value.Lifecycle != nil {
+
+		if err2 := value.Lifecycle.Validate(); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		} else {
+			switch string(value.Lifecycle.Kind()) {
+			case "open":
+				actual, _ := value.Lifecycle.AsOpen()
+				if actual != nil {
+					if err2 := validatejsonOpenChannelTransport(actual); err2 != nil {
+						err = goa.MergeErrors(err, err2)
+					}
+				}
+			case "closing":
+				actual, _ := value.Lifecycle.AsClosing()
+				if actual != nil {
+					if err2 := validatejsonClosingChannelTransport(actual); err2 != nil {
+						err = goa.MergeErrors(err, err2)
+					}
+				}
+			case "archived":
+				actual, _ := value.Lifecycle.AsArchived()
+				if actual != nil {
+					if err2 := validatejsonArchivedChannelTransport(actual); err2 != nil {
+						err = goa.MergeErrors(err, err2)
+					}
+				}
+			}
+		}
+
+	}
+	return err
+}
+
 // jsonChannelTransport stores JSON fields until they have been validated.
 type jsonChannelTransport struct {
 	// Channel name including '#'.
@@ -972,6 +1229,8 @@ type jsonChannelTransport struct {
 	// Absent when the pin identifies no agent, and when the lead is the channel's
 	// only agent.
 	LeadWithTeam *string `json:"lead_with_team,omitempty"`
+	// The current channel phase.
+	Lifecycle *jsonChannelPhaseTransport `json:"lifecycle"`
 }
 
 // validatejsonChannelTransport checks decoded JSON before it becomes a service value.
@@ -996,6 +1255,9 @@ func validatejsonChannelTransport(value *jsonChannelTransport) (err error) {
 	}
 	if value.Departures == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("departures", "body"))
+	}
+	if value.Lifecycle == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("lifecycle", "body"))
 	}
 	if value.Generation != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.generation", *value.Generation, "^[1-9][0-9]*$"))
@@ -1038,6 +1300,76 @@ func validatejsonChannelTransport(value *jsonChannelTransport) (err error) {
 	}
 	if value.LeadWithTeam != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.lead_with_team", *value.LeadWithTeam, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if value.Lifecycle != nil {
+
+		if err2 := value.Lifecycle.Validate(); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		} else {
+			switch string(value.Lifecycle.Kind()) {
+			case "open":
+				actual, _ := value.Lifecycle.AsOpen()
+				if actual != nil {
+					if err2 := validatejsonOpenChannelTransport(actual); err2 != nil {
+						err = goa.MergeErrors(err, err2)
+					}
+				}
+			case "closing":
+				actual, _ := value.Lifecycle.AsClosing()
+				if actual != nil {
+					if err2 := validatejsonClosingChannelTransport(actual); err2 != nil {
+						err = goa.MergeErrors(err, err2)
+					}
+				}
+			case "archived":
+				actual, _ := value.Lifecycle.AsArchived()
+				if actual != nil {
+					if err2 := validatejsonArchivedChannelTransport(actual); err2 != nil {
+						err = goa.MergeErrors(err, err2)
+					}
+				}
+			}
+		}
+
+	}
+	return err
+}
+
+// jsonClosingChannelTransport stores JSON fields until they have been validated.
+type jsonClosingChannelTransport struct {
+	// Identifier of the close request to finish or cancel.
+	RequestID *string `json:"request_id"`
+	// Handle of the person who confirmed the close.
+	RequestedBy *string `json:"requested_by"`
+	// When Chorus received the close request, in Unix milliseconds.
+	RequestedAtMs *channelInt64Transport `json:"requested_at_ms"`
+	// Remaining subscribed agents, sorted by handle.
+	Remaining []*jsonChannelClosingMemberTransport `json:"remaining"`
+}
+
+// validatejsonClosingChannelTransport checks decoded JSON before it becomes a service value.
+func validatejsonClosingChannelTransport(value *jsonClosingChannelTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.RequestID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("request_id", "body"))
+	}
+	if value.RequestedBy == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("requested_by", "body"))
+	}
+	if value.RequestedAtMs == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("requested_at_ms", "body"))
+	}
+	if value.Remaining == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("remaining", "body"))
+	}
+	for _, e := range value.Remaining {
+		if e != nil {
+			if err2 := validatejsonChannelClosingMemberTransport(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
 	}
 	return err
 }
@@ -1515,6 +1847,8 @@ type jsonMessageTransport struct {
 	// that an agent leave it. It is never a member's own words and never answers a
 	// question.
 	Departure *jsonDepartureRequestEventTransport `json:"departure,omitempty"`
+	// The close request described by a Chorus system notice in this channel.
+	ChannelClose *jsonChannelCloseEventTransport `json:"channel_close,omitempty"`
 }
 
 // validatejsonMessageTransport checks decoded JSON before it becomes a service value.
@@ -1569,6 +1903,28 @@ func validatejsonMessageTransport(value *jsonMessageTransport) (err error) {
 		if err2 := validatejsonDepartureRequestEventTransport(value.Departure); err2 != nil {
 			err = goa.MergeErrors(err, err2)
 		}
+	}
+	if value.ChannelClose != nil {
+		if err2 := validatejsonChannelCloseEventTransport(value.ChannelClose); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	return err
+}
+
+// jsonOpenChannelTransport stores JSON fields until they have been validated.
+type jsonOpenChannelTransport struct {
+	// The current revision to submit when confirming Close channel.
+	Revision *string `json:"revision"`
+}
+
+// validatejsonOpenChannelTransport checks decoded JSON before it becomes a service value.
+func validatejsonOpenChannelTransport(value *jsonOpenChannelTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Revision == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("revision", "body"))
 	}
 	return err
 }
@@ -2065,6 +2421,9 @@ func validateChannelOriginal(value *Channel) (err error) {
 	if value.Departures == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("departures", "value"))
 	}
+	if value.Lifecycle.Kind() == "" {
+		err = goa.MergeErrors(err, goa.MissingFieldError("lifecycle", "value"))
+	}
 	if value.Generation != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("value.generation", *value.Generation, "^[1-9][0-9]*$"))
 	}
@@ -2103,6 +2462,21 @@ func validateChannelOriginal(value *Channel) (err error) {
 	if value.LeadWithTeam != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("value.lead_with_team", *value.LeadWithTeam, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
 	}
+
+	if err2 := value.Lifecycle.Validate(); err2 != nil {
+		err = goa.MergeErrors(err, err2)
+	} else {
+		switch string(value.Lifecycle.Kind()) {
+		case "closing":
+			actual, _ := value.Lifecycle.AsClosing()
+			if actual != nil {
+				if err2 := validateClosingChannelOriginal(actual); err2 != nil {
+					err = goa.MergeErrors(err, err2)
+				}
+			}
+		}
+	}
+
 	return err
 }
 
@@ -2164,6 +2538,11 @@ func validateMessageOriginal(value *Message) (err error) {
 			err = goa.MergeErrors(err, err2)
 		}
 	}
+	if value.ChannelClose != nil {
+		if err2 := validateChannelCloseEventOriginal(value.ChannelClose); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
 	return err
 }
 
@@ -2188,6 +2567,14 @@ func validateDepartureRequestEventOriginal(value *DepartureRequestEvent) (err er
 	return err
 }
 
+// validateChannelCloseEventOriginal checks the original typed value before JSON conversion.
+func validateChannelCloseEventOriginal(value *ChannelCloseEvent) (err error) {
+	if !(value.State == "requested" || value.State == "cancelled") {
+		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.state", value.State, []any{"requested", "cancelled"}))
+	}
+	return err
+}
+
 // validateDepartureRequestOriginal checks the original typed value before JSON conversion.
 func validateDepartureRequestOriginal(value *DepartureRequest) (err error) {
 	err = goa.MergeErrors(err, goa.ValidatePattern("value.channel", value.Channel, "^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
@@ -2199,6 +2586,37 @@ func validateDepartureRequestOriginal(value *DepartureRequest) (err error) {
 	if !(value.WaitingFor == "report" || value.WaitingFor == "new_lead" || value.WaitingFor == "leave") {
 		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.waiting_for", value.WaitingFor, []any{"report", "new_lead", "leave"}))
 	}
+	return err
+}
+
+// validateClosingChannelOriginal checks the original typed value before JSON conversion.
+func validateClosingChannelOriginal(value *ClosingChannel) (err error) {
+	if value.Remaining == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("remaining", "value"))
+	}
+	return err
+}
+
+// validateChannelLifecycleOriginal checks the original typed value before JSON conversion.
+func validateChannelLifecycleOriginal(value *ChannelLifecycle) (err error) {
+	if value.Lifecycle.Kind() == "" {
+		err = goa.MergeErrors(err, goa.MissingFieldError("lifecycle", "value"))
+	}
+
+	if err2 := value.Lifecycle.Validate(); err2 != nil {
+		err = goa.MergeErrors(err, err2)
+	} else {
+		switch string(value.Lifecycle.Kind()) {
+		case "closing":
+			actual, _ := value.Lifecycle.AsClosing()
+			if actual != nil {
+				if err2 := validateClosingChannelOriginal(actual); err2 != nil {
+					err = goa.MergeErrors(err, err2)
+				}
+			}
+		}
+	}
+
 	return err
 }
 
@@ -2466,6 +2884,192 @@ func validateTerminalSizeOriginal(value *TerminalSize) (err error) {
 		err = goa.MergeErrors(err, goa.InvalidRangeError("value.rows", value.Rows, 1, true))
 	}
 	return err
+}
+
+// jsonChannelPhaseTransport stores exactly one selected Goa OneOf branch.
+type jsonChannelPhaseTransport struct {
+	kind     jsonChannelPhaseTransportKind
+	Open     *jsonOpenChannelTransport
+	Closing  *jsonClosingChannelTransport
+	Archived *jsonArchivedChannelTransport
+}
+
+// jsonChannelPhaseTransportKind identifies the selected branch of jsonChannelPhaseTransport.
+type jsonChannelPhaseTransportKind string
+
+const (
+	jsonChannelPhaseTransportKindOpen     jsonChannelPhaseTransportKind = "open"
+	jsonChannelPhaseTransportKindClosing  jsonChannelPhaseTransportKind = "closing"
+	jsonChannelPhaseTransportKindArchived jsonChannelPhaseTransportKind = "archived"
+)
+
+// Kind returns the selected branch.
+func (u jsonChannelPhaseTransport) Kind() jsonChannelPhaseTransportKind {
+	return u.kind
+}
+
+// newjsonChannelPhaseTransportOpen creates jsonChannelPhaseTransport with its open branch selected.
+func newjsonChannelPhaseTransportOpen(value *jsonOpenChannelTransport) jsonChannelPhaseTransport {
+	return jsonChannelPhaseTransport{kind: jsonChannelPhaseTransportKindOpen, Open: value}
+}
+
+// AsOpen returns the open branch when it is selected.
+func (u jsonChannelPhaseTransport) AsOpen() (_ *jsonOpenChannelTransport, ok bool) {
+	if u.kind != jsonChannelPhaseTransportKindOpen {
+		return
+	}
+	return u.Open, true
+}
+
+// SetOpen selects the open branch.
+func (u *jsonChannelPhaseTransport) SetOpen(value *jsonOpenChannelTransport) {
+	u.kind = jsonChannelPhaseTransportKindOpen
+	u.Open = value
+}
+
+// newjsonChannelPhaseTransportClosing creates jsonChannelPhaseTransport with its closing branch selected.
+func newjsonChannelPhaseTransportClosing(value *jsonClosingChannelTransport) jsonChannelPhaseTransport {
+	return jsonChannelPhaseTransport{kind: jsonChannelPhaseTransportKindClosing, Closing: value}
+}
+
+// AsClosing returns the closing branch when it is selected.
+func (u jsonChannelPhaseTransport) AsClosing() (_ *jsonClosingChannelTransport, ok bool) {
+	if u.kind != jsonChannelPhaseTransportKindClosing {
+		return
+	}
+	return u.Closing, true
+}
+
+// SetClosing selects the closing branch.
+func (u *jsonChannelPhaseTransport) SetClosing(value *jsonClosingChannelTransport) {
+	u.kind = jsonChannelPhaseTransportKindClosing
+	u.Closing = value
+}
+
+// newjsonChannelPhaseTransportArchived creates jsonChannelPhaseTransport with its archived branch selected.
+func newjsonChannelPhaseTransportArchived(value *jsonArchivedChannelTransport) jsonChannelPhaseTransport {
+	return jsonChannelPhaseTransport{kind: jsonChannelPhaseTransportKindArchived, Archived: value}
+}
+
+// AsArchived returns the archived branch when it is selected.
+func (u jsonChannelPhaseTransport) AsArchived() (_ *jsonArchivedChannelTransport, ok bool) {
+	if u.kind != jsonChannelPhaseTransportKindArchived {
+		return
+	}
+	return u.Archived, true
+}
+
+// SetArchived selects the archived branch.
+func (u *jsonChannelPhaseTransport) SetArchived(value *jsonArchivedChannelTransport) {
+	u.kind = jsonChannelPhaseTransportKindArchived
+	u.Archived = value
+}
+
+// Validate checks that one complete branch is selected.
+func (u jsonChannelPhaseTransport) Validate() error {
+	switch u.kind {
+	case jsonChannelPhaseTransportKindOpen:
+		if u.Open == nil {
+			return goa.MissingFieldError("value", "jsonChannelPhaseTransport")
+		}
+		return nil
+	case jsonChannelPhaseTransportKindClosing:
+		if u.Closing == nil {
+			return goa.MissingFieldError("value", "jsonChannelPhaseTransport")
+		}
+		return nil
+	case jsonChannelPhaseTransportKindArchived:
+		if u.Archived == nil {
+			return goa.MissingFieldError("value", "jsonChannelPhaseTransport")
+		}
+		return nil
+	case "":
+		return goa.MissingFieldError("kind", "jsonChannelPhaseTransport")
+	default:
+		return goa.InvalidEnumValueError("kind", u.kind, []any{string(jsonChannelPhaseTransportKindOpen), string(jsonChannelPhaseTransportKindClosing), string(jsonChannelPhaseTransportKindArchived)})
+	}
+}
+
+// MarshalJSON writes the selected branch name and value.
+func (u jsonChannelPhaseTransport) MarshalJSON() ([]byte, error) {
+	if err := u.Validate(); err != nil {
+		return nil, err
+	}
+	var value any
+	switch u.kind {
+	case jsonChannelPhaseTransportKindOpen:
+		value = u.Open
+	case jsonChannelPhaseTransportKindClosing:
+		value = u.Closing
+	case jsonChannelPhaseTransportKindArchived:
+		value = u.Archived
+	default:
+		return nil, fmt.Errorf("unexpected jsonChannelPhaseTransport branch %q", u.kind)
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{Type: string(u.kind), Value: value})
+}
+
+// UnmarshalJSON reads one complete branch name and value.
+func (u *jsonChannelPhaseTransport) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&raw); err != nil {
+		return err
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("decode jsonChannelPhaseTransport JSON: multiple JSON values")
+		}
+		return err
+	}
+	if raw.Type == "" {
+		return goa.MissingFieldError("kind", "jsonChannelPhaseTransport")
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "jsonChannelPhaseTransport")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(jsonChannelPhaseTransportKindOpen):
+		var value *jsonOpenChannelTransport
+		decoder := json.NewDecoder(bytes.NewReader(raw.Value))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		u.kind = jsonChannelPhaseTransportKindOpen
+		u.Open = value
+	case string(jsonChannelPhaseTransportKindClosing):
+		var value *jsonClosingChannelTransport
+		decoder := json.NewDecoder(bytes.NewReader(raw.Value))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		u.kind = jsonChannelPhaseTransportKindClosing
+		u.Closing = value
+	case string(jsonChannelPhaseTransportKindArchived):
+		var value *jsonArchivedChannelTransport
+		decoder := json.NewDecoder(bytes.NewReader(raw.Value))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		u.kind = jsonChannelPhaseTransportKindArchived
+		u.Archived = value
+	default:
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{string(jsonChannelPhaseTransportKindOpen), string(jsonChannelPhaseTransportKindClosing), string(jsonChannelPhaseTransportKindArchived)})
+	}
+	return u.Validate()
 }
 
 // jsonEventTransport stores exactly one selected Goa OneOf branch.
@@ -2749,6 +3353,83 @@ func DecodeAgent(data []byte) (out *Agent, err error) {
 	return out, nil
 }
 
+// EncodeArchivedChannel turns a service value into JSON using the field names in the Goa design.
+func EncodeArchivedChannel(in *ArchivedChannel) ([]byte, error) {
+	if err := checkArchivedChannelValue(in); err != nil {
+		return nil, fmt.Errorf("encode ArchivedChannel JSON: %w", err)
+	}
+	var body *jsonArchivedChannelTransport
+	{
+		body = &jsonArchivedChannelTransport{}
+		archivedAtMs := archivedChannelInt64Transport(in.ArchivedAtMs)
+		body.ArchivedAtMs = &archivedAtMs
+	}
+	if err := validatejsonArchivedChannelTransport(body); err != nil {
+		return nil, fmt.Errorf("validate ArchivedChannel JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode ArchivedChannel JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateArchivedChannelValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateArchivedChannelValue(in *ArchivedChannel) error {
+	if err := checkArchivedChannelValue(in); err != nil {
+		return fmt.Errorf("validate ArchivedChannel value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "ArchivedChannel")
+	}
+
+	var body *jsonArchivedChannelTransport
+	{
+		body = &jsonArchivedChannelTransport{}
+		archivedAtMs := archivedChannelInt64Transport(in.ArchivedAtMs)
+		body.ArchivedAtMs = &archivedAtMs
+	}
+	if err := validatejsonArchivedChannelTransport(body); err != nil {
+		return fmt.Errorf("validate ArchivedChannel value: %w", err)
+	}
+	return nil
+}
+
+// DecodeArchivedChannel checks JSON field names from the Goa design and returns a service value.
+func DecodeArchivedChannel(data []byte) (out *ArchivedChannel, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode ArchivedChannel JSON: %w", err)
+	}
+	if err := validateArchivedChannelJSONValue("", root, ""); err != nil {
+		return out, fmt.Errorf("decode ArchivedChannel JSON: %w", err)
+	}
+	var body *jsonArchivedChannelTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode ArchivedChannel JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode ArchivedChannel JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode ArchivedChannel JSON after first value: %w", err)
+	}
+	if err := validatejsonArchivedChannelTransport(body); err != nil {
+		return out, fmt.Errorf("validate ArchivedChannel JSON: %w", err)
+	}
+	{
+		out = &ArchivedChannel{
+			ArchivedAtMs: int64(*body.ArchivedAtMs),
+		}
+	}
+	return out, nil
+}
+
 // EncodeChannel turns a service value into JSON using the field names in the Goa design.
 func EncodeChannel(in *Channel) ([]byte, error) {
 	if err := checkChannelValue(in); err != nil {
@@ -2796,6 +3477,37 @@ func EncodeChannel(in *Channel) ([]byte, error) {
 			}
 			body.Departures[i] = encodeDepartureRequestToDepartureRequestTransport(val)
 		}
+		var lifecycleValue jsonChannelPhaseTransport
+		switch string(in.Lifecycle.Kind()) {
+		case "open":
+			actual, _ := in.Lifecycle.AsOpen()
+			var obj *jsonOpenChannelTransport
+			if actual != nil {
+				obj = encodeOpenChannelToOpenChannelTransport(actual)
+			}
+			u := lifecycleValue
+			u.SetOpen((*jsonOpenChannelTransport)(obj))
+			lifecycleValue = u
+		case "closing":
+			actual, _ := in.Lifecycle.AsClosing()
+			var obj *jsonClosingChannelTransport
+			if actual != nil {
+				obj = encodeClosingChannelToClosingChannelTransport(actual)
+			}
+			u := lifecycleValue
+			u.SetClosing((*jsonClosingChannelTransport)(obj))
+			lifecycleValue = u
+		case "archived":
+			actual, _ := in.Lifecycle.AsArchived()
+			var obj *jsonArchivedChannelTransport
+			if actual != nil {
+				obj = encodeArchivedChannelToArchivedChannelTransport(actual)
+			}
+			u := lifecycleValue
+			u.SetArchived((*jsonArchivedChannelTransport)(obj))
+			lifecycleValue = u
+		}
+		body.Lifecycle = &lifecycleValue
 	}
 	if err := validatejsonChannelTransport(body); err != nil {
 		return nil, fmt.Errorf("validate Channel JSON: %w", err)
@@ -2861,6 +3573,37 @@ func ValidateChannelValue(in *Channel) error {
 			}
 			body.Departures[i] = encodeDepartureRequestToDepartureRequestTransport(val)
 		}
+		var lifecycleValue jsonChannelPhaseTransport
+		switch string(in.Lifecycle.Kind()) {
+		case "open":
+			actual, _ := in.Lifecycle.AsOpen()
+			var obj *jsonOpenChannelTransport
+			if actual != nil {
+				obj = encodeOpenChannelToOpenChannelTransport(actual)
+			}
+			u := lifecycleValue
+			u.SetOpen((*jsonOpenChannelTransport)(obj))
+			lifecycleValue = u
+		case "closing":
+			actual, _ := in.Lifecycle.AsClosing()
+			var obj *jsonClosingChannelTransport
+			if actual != nil {
+				obj = encodeClosingChannelToClosingChannelTransport(actual)
+			}
+			u := lifecycleValue
+			u.SetClosing((*jsonClosingChannelTransport)(obj))
+			lifecycleValue = u
+		case "archived":
+			actual, _ := in.Lifecycle.AsArchived()
+			var obj *jsonArchivedChannelTransport
+			if actual != nil {
+				obj = encodeArchivedChannelToArchivedChannelTransport(actual)
+			}
+			u := lifecycleValue
+			u.SetArchived((*jsonArchivedChannelTransport)(obj))
+			lifecycleValue = u
+		}
+		body.Lifecycle = &lifecycleValue
 	}
 	if err := validatejsonChannelTransport(body); err != nil {
 		return fmt.Errorf("validate Channel value: %w", err)
@@ -2927,6 +3670,487 @@ func DecodeChannel(data []byte) (out *Channel, err error) {
 				continue
 			}
 			out.Departures[i] = decodeDepartureRequestTransportToDepartureRequest(val)
+		}
+		switch string(body.Lifecycle.Kind()) {
+		case "open":
+			actual, _ := body.Lifecycle.AsOpen()
+			var obj *OpenChannel
+			if actual != nil {
+				obj = decodeOpenChannelTransportToOpenChannel(actual)
+			}
+			u := out.Lifecycle
+			u.SetOpen((*OpenChannel)(obj))
+			out.Lifecycle = u
+		case "closing":
+			actual, _ := body.Lifecycle.AsClosing()
+			var obj *ClosingChannel
+			if actual != nil {
+				obj = decodeClosingChannelTransportToClosingChannel(actual)
+			}
+			u := out.Lifecycle
+			u.SetClosing((*ClosingChannel)(obj))
+			out.Lifecycle = u
+		case "archived":
+			actual, _ := body.Lifecycle.AsArchived()
+			var obj *ArchivedChannel
+			if actual != nil {
+				obj = decodeArchivedChannelTransportToArchivedChannel(actual)
+			}
+			u := out.Lifecycle
+			u.SetArchived((*ArchivedChannel)(obj))
+			out.Lifecycle = u
+		}
+	}
+	return out, nil
+}
+
+// EncodeChannelCloseEvent turns a service value into JSON using the field names in the Goa design.
+func EncodeChannelCloseEvent(in *ChannelCloseEvent) ([]byte, error) {
+	if err := checkChannelCloseEventValue(in); err != nil {
+		return nil, fmt.Errorf("encode ChannelCloseEvent JSON: %w", err)
+	}
+	if err := validateChannelCloseEventOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate ChannelCloseEvent value: %w", err)
+	}
+	var body *jsonChannelCloseEventTransport
+	{
+		body = &jsonChannelCloseEventTransport{
+			RequestID: &in.RequestID,
+			By:        &in.By,
+			State:     &in.State,
+		}
+	}
+	if err := validatejsonChannelCloseEventTransport(body); err != nil {
+		return nil, fmt.Errorf("validate ChannelCloseEvent JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode ChannelCloseEvent JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateChannelCloseEventValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateChannelCloseEventValue(in *ChannelCloseEvent) error {
+	if err := checkChannelCloseEventValue(in); err != nil {
+		return fmt.Errorf("validate ChannelCloseEvent value: %w", err)
+	}
+	if err := validateChannelCloseEventOriginal(in); err != nil {
+		return fmt.Errorf("validate ChannelCloseEvent value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "ChannelCloseEvent")
+	}
+
+	var body *jsonChannelCloseEventTransport
+	{
+		body = &jsonChannelCloseEventTransport{
+			RequestID: &in.RequestID,
+			By:        &in.By,
+			State:     &in.State,
+		}
+	}
+	if err := validatejsonChannelCloseEventTransport(body); err != nil {
+		return fmt.Errorf("validate ChannelCloseEvent value: %w", err)
+	}
+	return nil
+}
+
+// DecodeChannelCloseEvent checks JSON field names from the Goa design and returns a service value.
+func DecodeChannelCloseEvent(data []byte) (out *ChannelCloseEvent, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode ChannelCloseEvent JSON: %w", err)
+	}
+	if err := validateChannelJSONValue3("", root, ""); err != nil {
+		return out, fmt.Errorf("decode ChannelCloseEvent JSON: %w", err)
+	}
+	var body *jsonChannelCloseEventTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode ChannelCloseEvent JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode ChannelCloseEvent JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode ChannelCloseEvent JSON after first value: %w", err)
+	}
+	if err := validatejsonChannelCloseEventTransport(body); err != nil {
+		return out, fmt.Errorf("validate ChannelCloseEvent JSON: %w", err)
+	}
+	{
+		out = &ChannelCloseEvent{
+			RequestID: *body.RequestID,
+			By:        *body.By,
+			State:     *body.State,
+		}
+	}
+	return out, nil
+}
+
+// EncodeChannelClosingMember turns a service value into JSON using the field names in the Goa design.
+func EncodeChannelClosingMember(in *ChannelClosingMember) ([]byte, error) {
+	if err := checkChannelClosingMemberValue(in); err != nil {
+		return nil, fmt.Errorf("encode ChannelClosingMember JSON: %w", err)
+	}
+	var body *jsonChannelClosingMemberTransport
+	{
+		body = &jsonChannelClosingMemberTransport{
+			Handle:         &in.Handle,
+			RegistrationID: &in.RegistrationID,
+		}
+	}
+	if err := validatejsonChannelClosingMemberTransport(body); err != nil {
+		return nil, fmt.Errorf("validate ChannelClosingMember JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode ChannelClosingMember JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateChannelClosingMemberValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateChannelClosingMemberValue(in *ChannelClosingMember) error {
+	if err := checkChannelClosingMemberValue(in); err != nil {
+		return fmt.Errorf("validate ChannelClosingMember value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "ChannelClosingMember")
+	}
+
+	var body *jsonChannelClosingMemberTransport
+	{
+		body = &jsonChannelClosingMemberTransport{
+			Handle:         &in.Handle,
+			RegistrationID: &in.RegistrationID,
+		}
+	}
+	if err := validatejsonChannelClosingMemberTransport(body); err != nil {
+		return fmt.Errorf("validate ChannelClosingMember value: %w", err)
+	}
+	return nil
+}
+
+// DecodeChannelClosingMember checks JSON field names from the Goa design and returns a service value.
+func DecodeChannelClosingMember(data []byte) (out *ChannelClosingMember, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode ChannelClosingMember JSON: %w", err)
+	}
+	if err := validateChannelJSONValue14("", root, ""); err != nil {
+		return out, fmt.Errorf("decode ChannelClosingMember JSON: %w", err)
+	}
+	var body *jsonChannelClosingMemberTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode ChannelClosingMember JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode ChannelClosingMember JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode ChannelClosingMember JSON after first value: %w", err)
+	}
+	if err := validatejsonChannelClosingMemberTransport(body); err != nil {
+		return out, fmt.Errorf("validate ChannelClosingMember JSON: %w", err)
+	}
+	{
+		out = &ChannelClosingMember{
+			Handle:         *body.Handle,
+			RegistrationID: *body.RegistrationID,
+		}
+	}
+	return out, nil
+}
+
+// EncodeChannelLifecycle turns a service value into JSON using the field names in the Goa design.
+func EncodeChannelLifecycle(in *ChannelLifecycle) ([]byte, error) {
+	if err := checkChannelLifecycleValue(in); err != nil {
+		return nil, fmt.Errorf("encode ChannelLifecycle JSON: %w", err)
+	}
+	if err := validateChannelLifecycleOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate ChannelLifecycle value: %w", err)
+	}
+	var body *jsonChannelLifecycleTransport
+	{
+		body = &jsonChannelLifecycleTransport{}
+		var lifecycleValue jsonChannelPhaseTransport
+		switch string(in.Lifecycle.Kind()) {
+		case "open":
+			actual, _ := in.Lifecycle.AsOpen()
+			var obj *jsonOpenChannelTransport
+			if actual != nil {
+				obj = encodeOpenChannelToOpenChannelTransport(actual)
+			}
+			u := lifecycleValue
+			u.SetOpen((*jsonOpenChannelTransport)(obj))
+			lifecycleValue = u
+		case "closing":
+			actual, _ := in.Lifecycle.AsClosing()
+			var obj *jsonClosingChannelTransport
+			if actual != nil {
+				obj = encodeClosingChannelToClosingChannelTransport(actual)
+			}
+			u := lifecycleValue
+			u.SetClosing((*jsonClosingChannelTransport)(obj))
+			lifecycleValue = u
+		case "archived":
+			actual, _ := in.Lifecycle.AsArchived()
+			var obj *jsonArchivedChannelTransport
+			if actual != nil {
+				obj = encodeArchivedChannelToArchivedChannelTransport(actual)
+			}
+			u := lifecycleValue
+			u.SetArchived((*jsonArchivedChannelTransport)(obj))
+			lifecycleValue = u
+		}
+		body.Lifecycle = &lifecycleValue
+	}
+	if err := validatejsonChannelLifecycleTransport(body); err != nil {
+		return nil, fmt.Errorf("validate ChannelLifecycle JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode ChannelLifecycle JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateChannelLifecycleValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateChannelLifecycleValue(in *ChannelLifecycle) error {
+	if err := checkChannelLifecycleValue(in); err != nil {
+		return fmt.Errorf("validate ChannelLifecycle value: %w", err)
+	}
+	if err := validateChannelLifecycleOriginal(in); err != nil {
+		return fmt.Errorf("validate ChannelLifecycle value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "ChannelLifecycle")
+	}
+
+	var body *jsonChannelLifecycleTransport
+	{
+		body = &jsonChannelLifecycleTransport{}
+		var lifecycleValue jsonChannelPhaseTransport
+		switch string(in.Lifecycle.Kind()) {
+		case "open":
+			actual, _ := in.Lifecycle.AsOpen()
+			var obj *jsonOpenChannelTransport
+			if actual != nil {
+				obj = encodeOpenChannelToOpenChannelTransport(actual)
+			}
+			u := lifecycleValue
+			u.SetOpen((*jsonOpenChannelTransport)(obj))
+			lifecycleValue = u
+		case "closing":
+			actual, _ := in.Lifecycle.AsClosing()
+			var obj *jsonClosingChannelTransport
+			if actual != nil {
+				obj = encodeClosingChannelToClosingChannelTransport(actual)
+			}
+			u := lifecycleValue
+			u.SetClosing((*jsonClosingChannelTransport)(obj))
+			lifecycleValue = u
+		case "archived":
+			actual, _ := in.Lifecycle.AsArchived()
+			var obj *jsonArchivedChannelTransport
+			if actual != nil {
+				obj = encodeArchivedChannelToArchivedChannelTransport(actual)
+			}
+			u := lifecycleValue
+			u.SetArchived((*jsonArchivedChannelTransport)(obj))
+			lifecycleValue = u
+		}
+		body.Lifecycle = &lifecycleValue
+	}
+	if err := validatejsonChannelLifecycleTransport(body); err != nil {
+		return fmt.Errorf("validate ChannelLifecycle value: %w", err)
+	}
+	return nil
+}
+
+// DecodeChannelLifecycle checks JSON field names from the Goa design and returns a service value.
+func DecodeChannelLifecycle(data []byte) (out *ChannelLifecycle, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode ChannelLifecycle JSON: %w", err)
+	}
+	if err := validateChannelLifecycleJSONValue("", root, ""); err != nil {
+		return out, fmt.Errorf("decode ChannelLifecycle JSON: %w", err)
+	}
+	var body *jsonChannelLifecycleTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode ChannelLifecycle JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode ChannelLifecycle JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode ChannelLifecycle JSON after first value: %w", err)
+	}
+	if err := validatejsonChannelLifecycleTransport(body); err != nil {
+		return out, fmt.Errorf("validate ChannelLifecycle JSON: %w", err)
+	}
+	{
+		out = &ChannelLifecycle{}
+		switch string(body.Lifecycle.Kind()) {
+		case "open":
+			actual, _ := body.Lifecycle.AsOpen()
+			var obj *OpenChannel
+			if actual != nil {
+				obj = decodeOpenChannelTransportToOpenChannel(actual)
+			}
+			u := out.Lifecycle
+			u.SetOpen((*OpenChannel)(obj))
+			out.Lifecycle = u
+		case "closing":
+			actual, _ := body.Lifecycle.AsClosing()
+			var obj *ClosingChannel
+			if actual != nil {
+				obj = decodeClosingChannelTransportToClosingChannel(actual)
+			}
+			u := out.Lifecycle
+			u.SetClosing((*ClosingChannel)(obj))
+			out.Lifecycle = u
+		case "archived":
+			actual, _ := body.Lifecycle.AsArchived()
+			var obj *ArchivedChannel
+			if actual != nil {
+				obj = decodeArchivedChannelTransportToArchivedChannel(actual)
+			}
+			u := out.Lifecycle
+			u.SetArchived((*ArchivedChannel)(obj))
+			out.Lifecycle = u
+		}
+	}
+	return out, nil
+}
+
+// EncodeClosingChannel turns a service value into JSON using the field names in the Goa design.
+func EncodeClosingChannel(in *ClosingChannel) ([]byte, error) {
+	if err := checkClosingChannelValue(in); err != nil {
+		return nil, fmt.Errorf("encode ClosingChannel JSON: %w", err)
+	}
+	if err := validateClosingChannelOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate ClosingChannel value: %w", err)
+	}
+	var body *jsonClosingChannelTransport
+	{
+		body = &jsonClosingChannelTransport{
+			RequestID:   &in.RequestID,
+			RequestedBy: &in.RequestedBy,
+		}
+		requestedAtMs := channelInt64Transport(in.RequestedAtMs)
+		body.RequestedAtMs = &requestedAtMs
+		body.Remaining = make([]*jsonChannelClosingMemberTransport, len(in.Remaining))
+		for i, val := range in.Remaining {
+			if val == nil {
+				body.Remaining[i] = nil
+				continue
+			}
+			body.Remaining[i] = encodeChannelClosingMemberToChannelClosingMemberTransport(val)
+		}
+	}
+	if err := validatejsonClosingChannelTransport(body); err != nil {
+		return nil, fmt.Errorf("validate ClosingChannel JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode ClosingChannel JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateClosingChannelValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateClosingChannelValue(in *ClosingChannel) error {
+	if err := checkClosingChannelValue(in); err != nil {
+		return fmt.Errorf("validate ClosingChannel value: %w", err)
+	}
+	if err := validateClosingChannelOriginal(in); err != nil {
+		return fmt.Errorf("validate ClosingChannel value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "ClosingChannel")
+	}
+
+	var body *jsonClosingChannelTransport
+	{
+		body = &jsonClosingChannelTransport{
+			RequestID:   &in.RequestID,
+			RequestedBy: &in.RequestedBy,
+		}
+		requestedAtMs := channelInt64Transport(in.RequestedAtMs)
+		body.RequestedAtMs = &requestedAtMs
+		body.Remaining = make([]*jsonChannelClosingMemberTransport, len(in.Remaining))
+		for i, val := range in.Remaining {
+			if val == nil {
+				body.Remaining[i] = nil
+				continue
+			}
+			body.Remaining[i] = encodeChannelClosingMemberToChannelClosingMemberTransport(val)
+		}
+	}
+	if err := validatejsonClosingChannelTransport(body); err != nil {
+		return fmt.Errorf("validate ClosingChannel value: %w", err)
+	}
+	return nil
+}
+
+// DecodeClosingChannel checks JSON field names from the Goa design and returns a service value.
+func DecodeClosingChannel(data []byte) (out *ClosingChannel, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode ClosingChannel JSON: %w", err)
+	}
+	if err := validateChannelJSONValue12("", root, ""); err != nil {
+		return out, fmt.Errorf("decode ClosingChannel JSON: %w", err)
+	}
+	var body *jsonClosingChannelTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode ClosingChannel JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode ClosingChannel JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode ClosingChannel JSON after first value: %w", err)
+	}
+	if err := validatejsonClosingChannelTransport(body); err != nil {
+		return out, fmt.Errorf("validate ClosingChannel JSON: %w", err)
+	}
+	{
+		out = &ClosingChannel{
+			RequestID:     *body.RequestID,
+			RequestedBy:   *body.RequestedBy,
+			RequestedAtMs: int64(*body.RequestedAtMs),
+		}
+		out.Remaining = make([]*ChannelClosingMember, len(body.Remaining))
+		for i, val := range body.Remaining {
+			if val == nil {
+				out.Remaining[i] = nil
+				continue
+			}
+			out.Remaining[i] = decodeChannelClosingMemberTransportToChannelClosingMember(val)
 		}
 	}
 	return out, nil
@@ -3453,7 +4677,7 @@ func DecodeDepartureRequest(data []byte) (out *DepartureRequest, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode DepartureRequest JSON: %w", err)
 	}
-	if err := validateChannelJSONValue3("", root, ""); err != nil {
+	if err := validateChannelJSONValue9("", root, ""); err != nil {
 		return out, fmt.Errorf("decode DepartureRequest JSON: %w", err)
 	}
 	var body *jsonDepartureRequestTransport
@@ -3546,7 +4770,7 @@ func DecodeDepartureRequestEvent(data []byte) (out *DepartureRequestEvent, err e
 	if err != nil {
 		return out, fmt.Errorf("decode DepartureRequestEvent JSON: %w", err)
 	}
-	if err := validateChannelJSONValue6("", root, ""); err != nil {
+	if err := validateChannelJSONValue4("", root, ""); err != nil {
 		return out, fmt.Errorf("decode DepartureRequestEvent JSON: %w", err)
 	}
 	var body *jsonDepartureRequestEventTransport
@@ -3818,6 +5042,9 @@ func EncodeMessage(in *Message) ([]byte, error) {
 		if in.Departure != nil {
 			body.Departure = encodeDepartureRequestEventToDepartureRequestEventTransport(in.Departure)
 		}
+		if in.ChannelClose != nil {
+			body.ChannelClose = encodeChannelCloseEventToChannelCloseEventTransport(in.ChannelClose)
+		}
 	}
 	if err := validatejsonMessageTransport(body); err != nil {
 		return nil, fmt.Errorf("validate Message JSON: %w", err)
@@ -3875,6 +5102,9 @@ func ValidateMessageValue(in *Message) error {
 		if in.Departure != nil {
 			body.Departure = encodeDepartureRequestEventToDepartureRequestEventTransport(in.Departure)
 		}
+		if in.ChannelClose != nil {
+			body.ChannelClose = encodeChannelCloseEventToChannelCloseEventTransport(in.ChannelClose)
+		}
 	}
 	if err := validatejsonMessageTransport(body); err != nil {
 		return fmt.Errorf("validate Message value: %w", err)
@@ -3888,7 +5118,7 @@ func DecodeMessage(data []byte) (out *Message, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode Message JSON: %w", err)
 	}
-	if err := validateChannelJSONValue5("", root, ""); err != nil {
+	if err := validateChannelJSONValue16("", root, ""); err != nil {
 		return out, fmt.Errorf("decode Message JSON: %w", err)
 	}
 	var body *jsonMessageTransport
@@ -3933,6 +5163,9 @@ func DecodeMessage(data []byte) (out *Message, err error) {
 		}
 		if body.Departure != nil {
 			out.Departure = decodeDepartureRequestEventTransportToDepartureRequestEvent(body.Departure)
+		}
+		if body.ChannelClose != nil {
+			out.ChannelClose = decodeChannelCloseEventTransportToChannelCloseEvent(body.ChannelClose)
 		}
 	}
 	return out, nil
@@ -3997,7 +5230,7 @@ func DecodeMessagePosition(data []byte) (out *MessagePosition, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode MessagePosition JSON: %w", err)
 	}
-	if err := validateChannelJSONValue7("", root, ""); err != nil {
+	if err := validateChannelJSONValue5("", root, ""); err != nil {
 		return out, fmt.Errorf("decode MessagePosition JSON: %w", err)
 	}
 	var body *jsonMessagePositionTransport
@@ -4019,6 +5252,83 @@ func DecodeMessagePosition(data []byte) (out *MessagePosition, err error) {
 		out = &MessagePosition{
 			Generation: *body.Generation,
 			Anchor:     *body.Anchor,
+		}
+	}
+	return out, nil
+}
+
+// EncodeOpenChannel turns a service value into JSON using the field names in the Goa design.
+func EncodeOpenChannel(in *OpenChannel) ([]byte, error) {
+	if err := checkOpenChannelValue(in); err != nil {
+		return nil, fmt.Errorf("encode OpenChannel JSON: %w", err)
+	}
+	var body *jsonOpenChannelTransport
+	{
+		body = &jsonOpenChannelTransport{
+			Revision: &in.Revision,
+		}
+	}
+	if err := validatejsonOpenChannelTransport(body); err != nil {
+		return nil, fmt.Errorf("validate OpenChannel JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode OpenChannel JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateOpenChannelValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateOpenChannelValue(in *OpenChannel) error {
+	if err := checkOpenChannelValue(in); err != nil {
+		return fmt.Errorf("validate OpenChannel value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "OpenChannel")
+	}
+
+	var body *jsonOpenChannelTransport
+	{
+		body = &jsonOpenChannelTransport{
+			Revision: &in.Revision,
+		}
+	}
+	if err := validatejsonOpenChannelTransport(body); err != nil {
+		return fmt.Errorf("validate OpenChannel value: %w", err)
+	}
+	return nil
+}
+
+// DecodeOpenChannel checks JSON field names from the Goa design and returns a service value.
+func DecodeOpenChannel(data []byte) (out *OpenChannel, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode OpenChannel JSON: %w", err)
+	}
+	if err := validateChannelJSONValue11("", root, ""); err != nil {
+		return out, fmt.Errorf("decode OpenChannel JSON: %w", err)
+	}
+	var body *jsonOpenChannelTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode OpenChannel JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode OpenChannel JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode OpenChannel JSON after first value: %w", err)
+	}
+	if err := validatejsonOpenChannelTransport(body); err != nil {
+		return out, fmt.Errorf("validate OpenChannel JSON: %w", err)
+	}
+	{
+		out = &OpenChannel{
+			Revision: *body.Revision,
 		}
 	}
 	return out, nil
@@ -4093,7 +5403,7 @@ func DecodePin(data []byte) (out *Pin, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode Pin JSON: %w", err)
 	}
-	if err := validateChannelJSONValue8("", root, ""); err != nil {
+	if err := validateChannelJSONValue6("", root, ""); err != nil {
 		return out, fmt.Errorf("decode Pin JSON: %w", err)
 	}
 	var body *jsonPinTransport
@@ -4191,7 +5501,7 @@ func DecodePosition(data []byte) (out *Position, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode Position JSON: %w", err)
 	}
-	if err := validateChannelJSONValue10("", root, ""); err != nil {
+	if err := validateChannelJSONValue8("", root, ""); err != nil {
 		return out, fmt.Errorf("decode Position JSON: %w", err)
 	}
 	var body *jsonPositionTransport
@@ -5127,6 +6437,33 @@ func decodeAgentTransportToAgent(v *jsonAgentTransport) *Agent {
 	return res
 }
 
+func decodeArchivedChannelTransportToArchivedChannel(v *jsonArchivedChannelTransport) *ArchivedChannel {
+	res := &ArchivedChannel{
+		ArchivedAtMs: int64(*v.ArchivedAtMs),
+	}
+
+	return res
+}
+
+func decodeChannelCloseEventTransportToChannelCloseEvent(v *jsonChannelCloseEventTransport) *ChannelCloseEvent {
+	res := &ChannelCloseEvent{
+		RequestID: *v.RequestID,
+		By:        *v.By,
+		State:     *v.State,
+	}
+
+	return res
+}
+
+func decodeChannelClosingMemberTransportToChannelClosingMember(v *jsonChannelClosingMemberTransport) *ChannelClosingMember {
+	res := &ChannelClosingMember{
+		Handle:         *v.Handle,
+		RegistrationID: *v.RegistrationID,
+	}
+
+	return res
+}
+
 func decodeChannelTransportToChannel(v *jsonChannelTransport) *Channel {
 	res := &Channel{
 		Name:         *v.Name,
@@ -5162,6 +6499,53 @@ func decodeChannelTransportToChannel(v *jsonChannelTransport) *Channel {
 			continue
 		}
 		res.Departures[i] = decodeDepartureRequestTransportToDepartureRequest(val)
+	}
+	switch string(v.Lifecycle.Kind()) {
+	case "open":
+		actual, _ := v.Lifecycle.AsOpen()
+		var obj *OpenChannel
+		if actual != nil {
+			obj = decodeOpenChannelTransportToOpenChannel(actual)
+		}
+		u := res.Lifecycle
+		u.SetOpen((*OpenChannel)(obj))
+		res.Lifecycle = u
+	case "closing":
+		actual, _ := v.Lifecycle.AsClosing()
+		var obj *ClosingChannel
+		if actual != nil {
+			obj = decodeClosingChannelTransportToClosingChannel(actual)
+		}
+		u := res.Lifecycle
+		u.SetClosing((*ClosingChannel)(obj))
+		res.Lifecycle = u
+	case "archived":
+		actual, _ := v.Lifecycle.AsArchived()
+		var obj *ArchivedChannel
+		if actual != nil {
+			obj = decodeArchivedChannelTransportToArchivedChannel(actual)
+		}
+		u := res.Lifecycle
+		u.SetArchived((*ArchivedChannel)(obj))
+		res.Lifecycle = u
+	}
+
+	return res
+}
+
+func decodeClosingChannelTransportToClosingChannel(v *jsonClosingChannelTransport) *ClosingChannel {
+	res := &ClosingChannel{
+		RequestID:     *v.RequestID,
+		RequestedBy:   *v.RequestedBy,
+		RequestedAtMs: int64(*v.RequestedAtMs),
+	}
+	res.Remaining = make([]*ChannelClosingMember, len(v.Remaining))
+	for i, val := range v.Remaining {
+		if val == nil {
+			res.Remaining[i] = nil
+			continue
+		}
+		res.Remaining[i] = decodeChannelClosingMemberTransportToChannelClosingMember(val)
 	}
 
 	return res
@@ -5315,6 +6699,17 @@ func decodeMessageTransportToMessage(v *jsonMessageTransport) *Message {
 	if v.Departure != nil {
 		res.Departure = decodeDepartureRequestEventTransportToDepartureRequestEvent(v.Departure)
 	}
+	if v.ChannelClose != nil {
+		res.ChannelClose = decodeChannelCloseEventTransportToChannelCloseEvent(v.ChannelClose)
+	}
+
+	return res
+}
+
+func decodeOpenChannelTransportToOpenChannel(v *jsonOpenChannelTransport) *OpenChannel {
+	res := &OpenChannel{
+		Revision: *v.Revision,
+	}
 
 	return res
 }
@@ -5397,6 +6792,33 @@ func encodeAgentToAgentTransport(v *Agent) *jsonAgentTransport {
 	return res
 }
 
+func encodeArchivedChannelToArchivedChannelTransport(v *ArchivedChannel) *jsonArchivedChannelTransport {
+	res := &jsonArchivedChannelTransport{}
+	archivedAtMs := archivedChannelInt64Transport(v.ArchivedAtMs)
+	res.ArchivedAtMs = &archivedAtMs
+
+	return res
+}
+
+func encodeChannelCloseEventToChannelCloseEventTransport(v *ChannelCloseEvent) *jsonChannelCloseEventTransport {
+	res := &jsonChannelCloseEventTransport{
+		RequestID: &v.RequestID,
+		By:        &v.By,
+		State:     &v.State,
+	}
+
+	return res
+}
+
+func encodeChannelClosingMemberToChannelClosingMemberTransport(v *ChannelClosingMember) *jsonChannelClosingMemberTransport {
+	res := &jsonChannelClosingMemberTransport{
+		Handle:         &v.Handle,
+		RegistrationID: &v.RegistrationID,
+	}
+
+	return res
+}
+
 func encodeChannelToChannelTransport(v *Channel) *jsonChannelTransport {
 	res := &jsonChannelTransport{
 		Name:         &v.Name,
@@ -5434,6 +6856,56 @@ func encodeChannelToChannelTransport(v *Channel) *jsonChannelTransport {
 			continue
 		}
 		res.Departures[i] = encodeDepartureRequestToDepartureRequestTransport(val)
+	}
+	var lifecycleValue jsonChannelPhaseTransport
+	switch string(v.Lifecycle.Kind()) {
+	case "open":
+		actual, _ := v.Lifecycle.AsOpen()
+		var obj *jsonOpenChannelTransport
+		if actual != nil {
+			obj = encodeOpenChannelToOpenChannelTransport(actual)
+		}
+		u := lifecycleValue
+		u.SetOpen((*jsonOpenChannelTransport)(obj))
+		lifecycleValue = u
+	case "closing":
+		actual, _ := v.Lifecycle.AsClosing()
+		var obj *jsonClosingChannelTransport
+		if actual != nil {
+			obj = encodeClosingChannelToClosingChannelTransport(actual)
+		}
+		u := lifecycleValue
+		u.SetClosing((*jsonClosingChannelTransport)(obj))
+		lifecycleValue = u
+	case "archived":
+		actual, _ := v.Lifecycle.AsArchived()
+		var obj *jsonArchivedChannelTransport
+		if actual != nil {
+			obj = encodeArchivedChannelToArchivedChannelTransport(actual)
+		}
+		u := lifecycleValue
+		u.SetArchived((*jsonArchivedChannelTransport)(obj))
+		lifecycleValue = u
+	}
+	res.Lifecycle = &lifecycleValue
+
+	return res
+}
+
+func encodeClosingChannelToClosingChannelTransport(v *ClosingChannel) *jsonClosingChannelTransport {
+	res := &jsonClosingChannelTransport{
+		RequestID:   &v.RequestID,
+		RequestedBy: &v.RequestedBy,
+	}
+	requestedAtMs := channelInt64Transport(v.RequestedAtMs)
+	res.RequestedAtMs = &requestedAtMs
+	res.Remaining = make([]*jsonChannelClosingMemberTransport, len(v.Remaining))
+	for i, val := range v.Remaining {
+		if val == nil {
+			res.Remaining[i] = nil
+			continue
+		}
+		res.Remaining[i] = encodeChannelClosingMemberToChannelClosingMemberTransport(val)
 	}
 
 	return res
@@ -5616,6 +7088,9 @@ func encodeMessageToMessageTransport(v *Message) *jsonMessageTransport {
 	if v.Departure != nil {
 		res.Departure = encodeDepartureRequestEventToDepartureRequestEventTransport(v.Departure)
 	}
+	if v.ChannelClose != nil {
+		res.ChannelClose = encodeChannelCloseEventToChannelCloseEventTransport(v.ChannelClose)
+	}
 
 	return res
 }
@@ -5649,6 +7124,17 @@ func encodeMessageToMessageTransport2(v *Message) *jsonMessageTransport {
 	}
 	if v.Departure != nil {
 		res.Departure = encodeDepartureRequestEventToDepartureRequestEventTransport(v.Departure)
+	}
+	if v.ChannelClose != nil {
+		res.ChannelClose = encodeChannelCloseEventToChannelCloseEventTransport(v.ChannelClose)
+	}
+
+	return res
+}
+
+func encodeOpenChannelToOpenChannelTransport(v *OpenChannel) *jsonOpenChannelTransport {
+	res := &jsonOpenChannelTransport{
+		Revision: &v.Revision,
 	}
 
 	return res
@@ -5914,6 +7400,42 @@ func validateAgentJSONValue6(path string, value any, description string) error {
 	return nil
 }
 
+// validateArchivedChannelJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
+func validateArchivedChannelJSONValue(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "archived_at_ms":
+			if err := validateAgentJSONValue4(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "When the last agent left, or when an empty channel was closed, in Unix milliseconds.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"archived_at_ms",
+			})
+		}
+	}
+	return nil
+}
+
 // validateChannelJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
 func validateChannelJSONValue(path string, value any, description string) error {
 	field := path
@@ -5962,8 +7484,15 @@ func validateChannelJSONValue(path string, value any, description string) error 
 			); err != nil {
 				return err
 			}
+		case "lifecycle":
+			if err := validateChannelJSONValue10(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The current channel phase.",
+			); err != nil {
+				return err
+			}
 		case "messages":
-			if err := validateChannelJSONValue4(
+			if err := validateChannelJSONValue15(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Every retained message, oldest first. Older messages may have been trimmed.",
 			); err != nil {
@@ -5977,14 +7506,14 @@ func validateChannelJSONValue(path string, value any, description string) error 
 				return err
 			}
 		case "pin":
-			if err := validateChannelJSONValue8(
+			if err := validateChannelJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Active pinned message. Absent when the channel has no pin.",
 			); err != nil {
 				return err
 			}
 		case "positions":
-			if err := validateChannelJSONValue9(
+			if err := validateChannelJSONValue7(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Read position of every subscribed member, sorted by handle.",
 			); err != nil {
@@ -6010,6 +7539,7 @@ func validateChannelJSONValue(path string, value any, description string) error 
 				"generation",
 				"head_seq",
 				"lead_with_team",
+				"lifecycle",
 				"messages",
 				"name",
 				"pin",
@@ -6039,7 +7569,7 @@ func validateChannelJSONValue2(path string, value any, description string) error
 		if item == nil {
 			continue
 		}
-		if err := validateChannelJSONValue3(
+		if err := validateChannelJSONValue9(
 			generatedJSONChildPath(path, strconv.Itoa(index), true),
 			item, description,
 		); err != nil {
@@ -6049,8 +7579,8 @@ func validateChannelJSONValue2(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue3 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue3(path string, value any, description string) error {
+// validateChannelJSONValue9 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue9(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -6133,8 +7663,142 @@ func validateChannelJSONValue3(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue4 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue4(path string, value any, description string) error {
+// validateChannelJSONValue10 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue10(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	for key := range typed {
+		if key != "kind" && key != "value" {
+			return unknownJSONFieldError(path, key, []string{"kind", "value"})
+		}
+	}
+	discriminator, ok := typed["kind"].(string)
+	if !ok {
+		return fmt.Errorf("%s: missing or invalid union discriminator", field)
+	}
+	branch, exists := typed["value"]
+	if !exists {
+		return fmt.Errorf("%s: missing union value", field)
+	}
+	switch discriminator {
+	case "open":
+		return validateChannelJSONValue11(generatedJSONChildPath(path, "value", false), branch, "The channel accepts joins and posts.")
+	case "closing":
+		return validateChannelJSONValue12(generatedJSONChildPath(path, "value", false), branch, "The channel is waiting for its remaining agents to leave.")
+	case "archived":
+		return validateArchivedChannelJSONValue(generatedJSONChildPath(path, "value", false), branch, "The channel retains readable history after its last agent left.")
+	default:
+		return fmt.Errorf("%s: unknown union discriminator %q", field, discriminator)
+	}
+}
+
+// validateChannelJSONValue11 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue11(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "revision":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The current revision to submit when confirming Close channel.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"revision",
+			})
+		}
+	}
+	return nil
+}
+
+// validateChannelJSONValue12 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue12(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "remaining":
+			if err := validateChannelJSONValue13(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Remaining subscribed agents, sorted by handle.",
+			); err != nil {
+				return err
+			}
+		case "request_id":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Identifier of the close request to finish or cancel.",
+			); err != nil {
+				return err
+			}
+		case "requested_at_ms":
+			if err := validateAgentJSONValue4(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "When Chorus received the close request, in Unix milliseconds.",
+			); err != nil {
+				return err
+			}
+		case "requested_by":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Handle of the person who confirmed the close.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"remaining",
+				"request_id",
+				"requested_at_ms",
+				"requested_by",
+			})
+		}
+	}
+	return nil
+}
+
+// validateChannelJSONValue13 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue13(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -6150,7 +7814,7 @@ func validateChannelJSONValue4(path string, value any, description string) error
 		if item == nil {
 			continue
 		}
-		if err := validateChannelJSONValue5(
+		if err := validateChannelJSONValue14(
 			generatedJSONChildPath(path, strconv.Itoa(index), true),
 			item, description,
 		); err != nil {
@@ -6160,8 +7824,79 @@ func validateChannelJSONValue4(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue5 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue5(path string, value any, description string) error {
+// validateChannelJSONValue14 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue14(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "handle":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Handle without its leading @.",
+			); err != nil {
+				return err
+			}
+		case "registration_id":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The registration shown for this member. A legacy registration can have an empty identifier.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"handle",
+				"registration_id",
+			})
+		}
+	}
+	return nil
+}
+
+// validateChannelJSONValue15 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue15(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "array", "null", description)
+	}
+	typed, ok := value.([]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "array", decodedJSONType(value), description)
+	}
+	for index, item := range typed {
+		if item == nil {
+			continue
+		}
+		if err := validateChannelJSONValue16(
+			generatedJSONChildPath(path, strconv.Itoa(index), true),
+			item, description,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateChannelJSONValue16 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue16(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -6187,8 +7922,15 @@ func validateChannelJSONValue5(path string, value any, description string) error
 			); err != nil {
 				return err
 			}
+		case "channel_close":
+			if err := validateChannelJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The close request described by a Chorus system notice in this channel.",
+			); err != nil {
+				return err
+			}
 		case "departure":
-			if err := validateChannelJSONValue6(
+			if err := validateChannelJSONValue4(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Present only on a line Chorus appends to a channel about a person's request that an agent leave it. It is never a member's own words and never answers a question.",
 			); err != nil {
@@ -6223,14 +7965,14 @@ func validateChannelJSONValue5(path string, value any, description string) error
 				return err
 			}
 		case "position":
-			if err := validateChannelJSONValue7(
+			if err := validateChannelJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Position of this published message in the displayed channel or inbox.",
 			); err != nil {
 				return err
 			}
 		case "reply_position":
-			if err := validateChannelJSONValue7(
+			if err := validateChannelJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Position of the original message the person answered. A direct reply names an entry in the person's incoming inbox.",
 			); err != nil {
@@ -6288,6 +8030,7 @@ func validateChannelJSONValue5(path string, value any, description string) error
 		default:
 			return unknownJSONFieldError(path, key, []string{
 				"channel",
+				"channel_close",
 				"departure",
 				"gone",
 				"human",
@@ -6308,8 +8051,60 @@ func validateChannelJSONValue5(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue6 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue6(path string, value any, description string) error {
+// validateChannelJSONValue3 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue3(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "by":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The person who confirmed the action.",
+			); err != nil {
+				return err
+			}
+		case "request_id":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Identifier of the close described in the notice.",
+			); err != nil {
+				return err
+			}
+		case "state":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Whether the person requested or cancelled the close.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"by",
+				"request_id",
+				"state",
+			})
+		}
+	}
+	return nil
+}
+
+// validateChannelJSONValue4 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue4(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -6360,8 +8155,8 @@ func validateChannelJSONValue6(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue7 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue7(path string, value any, description string) error {
+// validateChannelJSONValue5 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue5(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -6404,8 +8199,8 @@ func validateChannelJSONValue7(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue8 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue8(path string, value any, description string) error {
+// validateChannelJSONValue6 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue6(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -6480,8 +8275,8 @@ func validateChannelJSONValue8(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue9 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue9(path string, value any, description string) error {
+// validateChannelJSONValue7 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue7(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -6497,7 +8292,7 @@ func validateChannelJSONValue9(path string, value any, description string) error
 		if item == nil {
 			continue
 		}
-		if err := validateChannelJSONValue10(
+		if err := validateChannelJSONValue8(
 			generatedJSONChildPath(path, strconv.Itoa(index), true),
 			item, description,
 		); err != nil {
@@ -6507,8 +8302,8 @@ func validateChannelJSONValue9(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue10 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue10(path string, value any, description string) error {
+// validateChannelJSONValue8 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue8(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -6561,6 +8356,42 @@ func validateChannelJSONValue10(path string, value any, description string) erro
 				"handle",
 				"mentioned",
 				"read_seq",
+			})
+		}
+	}
+	return nil
+}
+
+// validateChannelLifecycleJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelLifecycleJSONValue(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "lifecycle":
+			if err := validateChannelJSONValue10(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The current channel phase.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"lifecycle",
 			})
 		}
 	}
@@ -6877,7 +8708,7 @@ func validateDashboardAttentionJSONValue4(path string, value any, description st
 	for _, key := range keys {
 		switch key {
 		case "position":
-			if err := validateChannelJSONValue7(
+			if err := validateChannelJSONValue5(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Stream generation and entry of the original message.",
 			); err != nil {
@@ -7121,7 +8952,7 @@ func validateInboxJSONValue2(path string, value any, description string) error {
 		if item == nil {
 			continue
 		}
-		if err := validateChannelJSONValue5(
+		if err := validateChannelJSONValue16(
 			generatedJSONChildPath(path, strconv.Itoa(index), true),
 			item, description,
 		); err != nil {
@@ -7152,7 +8983,7 @@ func validatePostMessageResultJSONValue(path string, value any, description stri
 	for _, key := range keys {
 		switch key {
 		case "message":
-			if err := validateChannelJSONValue5(
+			if err := validateChannelJSONValue16(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "The published message.",
 			); err != nil {
@@ -7860,6 +9691,33 @@ func checkAgentAgentValue(in *Agent, active map[any]bool) (string, error) {
 	return "", nil
 }
 
+// checkArchivedChannelValue checks text and cycles before conversion.
+func checkArchivedChannelValue(in *ArchivedChannel) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkArchivedChannelArchivedChannelValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
+// checkArchivedChannelArchivedChannelValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkArchivedChannelArchivedChannelValue(in *ArchivedChannel, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+	}
+	return "", nil
+}
+
 // checkChannelValue checks text and cycles before conversion.
 func checkChannelValue(in *Channel) error {
 	if in == nil {
@@ -7923,6 +9781,24 @@ func checkChannelChannelValue(in *Channel, active map[any]bool) (string, error) 
 		if in.LeadWithTeam != nil {
 			if !utf8.ValidString(string(*in.LeadWithTeam)) {
 				return generatedJSONChildPath("", "lead_with_team", false), fmt.Errorf("invalid UTF-8")
+			}
+		}
+		if branch1, ok := in.Lifecycle.AsOpen(); ok {
+			_ = branch1
+			if suffix, err := checkChannelOpenChannelValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "lifecycle", false), "value", false) + suffix, err
+			}
+		}
+		if branch1, ok := in.Lifecycle.AsClosing(); ok {
+			_ = branch1
+			if suffix, err := checkChannelClosingChannelValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "lifecycle", false), "value", false) + suffix, err
+			}
+		}
+		if branch1, ok := in.Lifecycle.AsArchived(); ok {
+			_ = branch1
+			if suffix, err := checkArchivedChannelArchivedChannelValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "lifecycle", false), "value", false) + suffix, err
 			}
 		}
 	}
@@ -8024,6 +9900,9 @@ func checkChannelMessageValue(in *Message, active map[any]bool) (string, error) 
 		if suffix, err := checkChannelDepartureRequestEventValue(in.Departure, active); err != nil {
 			return generatedJSONChildPath("", "departure", false) + suffix, err
 		}
+		if suffix, err := checkChannelChannelCloseEventValue(in.ChannelClose, active); err != nil {
+			return generatedJSONChildPath("", "channel_close", false) + suffix, err
+		}
 	}
 	return "", nil
 }
@@ -8073,6 +9952,30 @@ func checkChannelDepartureRequestEventValue(in *DepartureRequestEvent, active ma
 	return "", nil
 }
 
+// checkChannelChannelCloseEventValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkChannelChannelCloseEventValue(in *ChannelCloseEvent, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.RequestID)) {
+			return generatedJSONChildPath("", "request_id", false), fmt.Errorf("invalid UTF-8")
+		}
+		if !utf8.ValidString(string(in.By)) {
+			return generatedJSONChildPath("", "by", false), fmt.Errorf("invalid UTF-8")
+		}
+		if !utf8.ValidString(string(in.State)) {
+			return generatedJSONChildPath("", "state", false), fmt.Errorf("invalid UTF-8")
+		}
+	}
+	return "", nil
+}
+
 // checkChannelDepartureRequestValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
 func checkChannelDepartureRequestValue(in *DepartureRequest, active map[any]bool) (string, error) {
 	if in == nil {
@@ -8101,6 +10004,154 @@ func checkChannelDepartureRequestValue(in *DepartureRequest, active map[any]bool
 		}
 	}
 	return "", nil
+}
+
+// checkChannelOpenChannelValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkChannelOpenChannelValue(in *OpenChannel, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.Revision)) {
+			return generatedJSONChildPath("", "revision", false), fmt.Errorf("invalid UTF-8")
+		}
+	}
+	return "", nil
+}
+
+// checkChannelClosingChannelValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkChannelClosingChannelValue(in *ClosingChannel, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.RequestID)) {
+			return generatedJSONChildPath("", "request_id", false), fmt.Errorf("invalid UTF-8")
+		}
+		if !utf8.ValidString(string(in.RequestedBy)) {
+			return generatedJSONChildPath("", "requested_by", false), fmt.Errorf("invalid UTF-8")
+		}
+		for index1, item1 := range in.Remaining {
+			_ = index1
+			_ = item1
+			if suffix, err := checkChannelChannelClosingMemberValue(item1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "remaining", false), strconv.Itoa(index1), true) + suffix, err
+			}
+		}
+	}
+	return "", nil
+}
+
+// checkChannelChannelClosingMemberValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkChannelChannelClosingMemberValue(in *ChannelClosingMember, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.Handle)) {
+			return generatedJSONChildPath("", "handle", false), fmt.Errorf("invalid UTF-8")
+		}
+		if !utf8.ValidString(string(in.RegistrationID)) {
+			return generatedJSONChildPath("", "registration_id", false), fmt.Errorf("invalid UTF-8")
+		}
+	}
+	return "", nil
+}
+
+// checkChannelCloseEventValue checks text and cycles before conversion.
+func checkChannelCloseEventValue(in *ChannelCloseEvent) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkChannelChannelCloseEventValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
+// checkChannelClosingMemberValue checks text and cycles before conversion.
+func checkChannelClosingMemberValue(in *ChannelClosingMember) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkChannelChannelClosingMemberValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
+// checkChannelLifecycleValue checks text and cycles before conversion.
+func checkChannelLifecycleValue(in *ChannelLifecycle) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkChannelLifecycleChannelLifecycleValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
+// checkChannelLifecycleChannelLifecycleValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkChannelLifecycleChannelLifecycleValue(in *ChannelLifecycle, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if branch1, ok := in.Lifecycle.AsOpen(); ok {
+			_ = branch1
+			if suffix, err := checkChannelOpenChannelValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "lifecycle", false), "value", false) + suffix, err
+			}
+		}
+		if branch1, ok := in.Lifecycle.AsClosing(); ok {
+			_ = branch1
+			if suffix, err := checkChannelClosingChannelValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "lifecycle", false), "value", false) + suffix, err
+			}
+		}
+		if branch1, ok := in.Lifecycle.AsArchived(); ok {
+			_ = branch1
+			if suffix, err := checkArchivedChannelArchivedChannelValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "lifecycle", false), "value", false) + suffix, err
+			}
+		}
+	}
+	return "", nil
+}
+
+// checkClosingChannelValue checks text and cycles before conversion.
+func checkClosingChannelValue(in *ClosingChannel) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkChannelClosingChannelValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
 }
 
 // checkConversationAttentionValue checks text and cycles before conversion.
@@ -8420,6 +10471,18 @@ func checkMessagePositionValue(in *MessagePosition) error {
 	}
 	active := make(map[any]bool)
 	if suffix, err := checkChannelMessagePositionValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
+// checkOpenChannelValue checks text and cycles before conversion.
+func checkOpenChannelValue(in *OpenChannel) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkChannelOpenChannelValue(in, active); err != nil {
 		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil

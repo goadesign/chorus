@@ -24,7 +24,7 @@ import (
 //	command (subcommand1|subcommand2|...)
 func UsageCommands() []string {
 	return []string{
-		"view (herdr-teams|open-agent-chooser|prepare-agent-join|swarms|view|post-message|request-departure|withdraw-departure|seen|dismiss-questions|observe-terminal)",
+		"view (herdr-teams|open-agent-chooser|prepare-agent-join|close-channel|cancel-channel-close|remove-channel-closing-member|swarms|view|post-message|request-departure|withdraw-departure|seen|dismiss-questions|observe-terminal)",
 		"watch (collect|confirm|claim-wake)",
 	}
 }
@@ -84,6 +84,25 @@ func ParseEndpoint(
 		viewPrepareAgentJoinSwarmFlag   = new(cliStringFlag)
 		viewPrepareAgentJoinChannelFlag = new(cliStringFlag)
 
+		viewCloseChannelFlags       = flag.NewFlagSet("close-channel", flag.ExitOnError)
+		viewCloseChannelBodyFlag    = new(cliStringFlag)
+		viewCloseChannelSwarmFlag   = new(cliStringFlag)
+		viewCloseChannelChannelFlag = new(cliStringFlag)
+		viewCloseChannelViewerFlag  = new(cliStringFlag)
+
+		viewCancelChannelCloseFlags         = flag.NewFlagSet("cancel-channel-close", flag.ExitOnError)
+		viewCancelChannelCloseSwarmFlag     = new(cliStringFlag)
+		viewCancelChannelCloseChannelFlag   = new(cliStringFlag)
+		viewCancelChannelCloseRequestIDFlag = new(cliStringFlag)
+		viewCancelChannelCloseViewerFlag    = new(cliStringFlag)
+
+		viewRemoveChannelClosingMemberFlags         = flag.NewFlagSet("remove-channel-closing-member", flag.ExitOnError)
+		viewRemoveChannelClosingMemberBodyFlag      = new(cliStringFlag)
+		viewRemoveChannelClosingMemberSwarmFlag     = new(cliStringFlag)
+		viewRemoveChannelClosingMemberChannelFlag   = new(cliStringFlag)
+		viewRemoveChannelClosingMemberRequestIDFlag = new(cliStringFlag)
+		viewRemoveChannelClosingMemberViewerFlag    = new(cliStringFlag)
+
 		viewSwarmsFlags = flag.NewFlagSet("swarms", flag.ExitOnError)
 
 		viewViewFlags           = flag.NewFlagSet("view", flag.ExitOnError)
@@ -141,6 +160,19 @@ func ParseEndpoint(
 	viewPrepareAgentJoinFlags.Var(viewPrepareAgentJoinBodyFlag, "body", "")
 	viewPrepareAgentJoinFlags.Var(viewPrepareAgentJoinSwarmFlag, "swarm", "Swarm containing the channel.")
 	viewPrepareAgentJoinFlags.Var(viewPrepareAgentJoinChannelFlag, "channel", "Existing channel name without its leading number sign.")
+	viewCloseChannelFlags.Var(viewCloseChannelBodyFlag, "body", "")
+	viewCloseChannelFlags.Var(viewCloseChannelSwarmFlag, "swarm", "Swarm containing the channel.")
+	viewCloseChannelFlags.Var(viewCloseChannelChannelFlag, "channel", "Existing channel name without its leading number sign.")
+	viewCloseChannelFlags.Var(viewCloseChannelViewerFlag, "viewer", "")
+	viewCancelChannelCloseFlags.Var(viewCancelChannelCloseSwarmFlag, "swarm", "Swarm containing the channel.")
+	viewCancelChannelCloseFlags.Var(viewCancelChannelCloseChannelFlag, "channel", "Existing channel name without its leading number sign.")
+	viewCancelChannelCloseFlags.Var(viewCancelChannelCloseRequestIDFlag, "request-id", "The close request the dashboard showed before confirmation.")
+	viewCancelChannelCloseFlags.Var(viewCancelChannelCloseViewerFlag, "viewer", "")
+	viewRemoveChannelClosingMemberFlags.Var(viewRemoveChannelClosingMemberBodyFlag, "body", "")
+	viewRemoveChannelClosingMemberFlags.Var(viewRemoveChannelClosingMemberSwarmFlag, "swarm", "Swarm containing the channel.")
+	viewRemoveChannelClosingMemberFlags.Var(viewRemoveChannelClosingMemberChannelFlag, "channel", "Existing channel name without its leading number sign.")
+	viewRemoveChannelClosingMemberFlags.Var(viewRemoveChannelClosingMemberRequestIDFlag, "request-id", "The close request the dashboard showed before confirmation.")
+	viewRemoveChannelClosingMemberFlags.Var(viewRemoveChannelClosingMemberViewerFlag, "viewer", "")
 	viewViewFlags.Var(viewViewSwarmFlag, "swarm", "Swarm name.")
 	viewViewFlags.Var(viewViewIfNoneMatchFlag, "if-none-match", "")
 	viewViewFlags.Var(viewViewViewerFlag, "viewer", "")
@@ -169,6 +201,9 @@ func ParseEndpoint(
 	viewHerdrTeamsFlags.Usage = viewHerdrTeamsUsage
 	viewOpenAgentChooserFlags.Usage = viewOpenAgentChooserUsage
 	viewPrepareAgentJoinFlags.Usage = viewPrepareAgentJoinUsage
+	viewCloseChannelFlags.Usage = viewCloseChannelUsage
+	viewCancelChannelCloseFlags.Usage = viewCancelChannelCloseUsage
+	viewRemoveChannelClosingMemberFlags.Usage = viewRemoveChannelClosingMemberUsage
 	viewSwarmsFlags.Usage = viewSwarmsUsage
 	viewViewFlags.Usage = viewViewUsage
 	viewPostMessageFlags.Usage = viewPostMessageUsage
@@ -227,6 +262,15 @@ func ParseEndpoint(
 
 			case "prepare-agent-join":
 				epf = viewPrepareAgentJoinFlags
+
+			case "close-channel":
+				epf = viewCloseChannelFlags
+
+			case "cancel-channel-close":
+				epf = viewCancelChannelCloseFlags
+
+			case "remove-channel-closing-member":
+				epf = viewRemoveChannelClosingMemberFlags
 
 			case "swarms":
 				epf = viewSwarmsFlags
@@ -299,6 +343,15 @@ func ParseEndpoint(
 			case "prepare-agent-join":
 				endpoint = c.PrepareAgentJoin()
 				data, err = viewc.BuildPrepareAgentJoinPayload(viewPrepareAgentJoinBodyFlag.value, viewPrepareAgentJoinSwarmFlag.value, viewPrepareAgentJoinChannelFlag.value)
+			case "close-channel":
+				endpoint = c.CloseChannel()
+				data, err = viewc.BuildCloseChannelPayload(viewCloseChannelBodyFlag.value, viewCloseChannelSwarmFlag.value, viewCloseChannelChannelFlag.value, viewCloseChannelViewerFlag.value)
+			case "cancel-channel-close":
+				endpoint = c.CancelChannelClose()
+				data, err = viewc.BuildCancelChannelClosePayload(viewCancelChannelCloseSwarmFlag.value, viewCancelChannelCloseChannelFlag.value, viewCancelChannelCloseRequestIDFlag.value, viewCancelChannelCloseViewerFlag.value)
+			case "remove-channel-closing-member":
+				endpoint = c.RemoveChannelClosingMember()
+				data, err = viewc.BuildRemoveChannelClosingMemberPayload(viewRemoveChannelClosingMemberBodyFlag.value, viewRemoveChannelClosingMemberSwarmFlag.value, viewRemoveChannelClosingMemberChannelFlag.value, viewRemoveChannelClosingMemberRequestIDFlag.value, viewRemoveChannelClosingMemberViewerFlag.value)
 			case "swarms":
 				endpoint = c.Swarms()
 			case "view":
@@ -353,9 +406,12 @@ func viewUsage() {
 	fmt.Fprintln(os.Stderr, `    herdr-teams: List the local Herdr teams that can add an agent to the selected channel. An empty list means the person must first open a subscribed team in Herdr.`)
 	fmt.Fprintln(os.Stderr, `    open-agent-chooser: Open the local Herdr chooser for a subscribed team's checkout. Herdr starts an agent only after the person confirms its settings.`)
 	fmt.Fprintln(os.Stderr, `    prepare-agent-join: Record the channel selected in Herdr before starting its new agent. Chorus verifies the new local terminal, then uses this channel for the agent's first join. The agent is listed only after it declares its model and joins.`)
+	fmt.Fprintln(os.Stderr, `    close-channel: Ask the current agents to finish and leave the selected channel, or archive it immediately when there are no agents. The result describes the saved channel phase.`)
+	fmt.Fprintln(os.Stderr, `    cancel-channel-close: Cancel the current close while agents still belong to the channel. Agents that already left stay out. The result describes the saved open phase.`)
+	fmt.Fprintln(os.Stderr, `    remove-channel-closing-member: Remove one agent from the exact closing request after the person confirms. The agent's process stays running. The result describes the saved channel phase.`)
 	fmt.Fprintln(os.Stderr, `    swarms: List swarms with at least one participant who is active within the online window or watching, sorted by name.`)
 	fmt.Fprintln(os.Stderr, `    view: Return one swarm's agents, channels, inboxes, and retained messages. A local viewer can request their own unseen addressed message counts. The view omits those counts if the handle is reserved or belongs to an active agent or local service. With If-None-Match and wait, block until the snapshot differs or the wait ends.`)
-	fmt.Fprintln(os.Stderr, `    post-message: Publish as a person or local service and return the saved message. Posting to a channel creates it if needed and subscribes the sender.`)
+	fmt.Fprintln(os.Stderr, `    post-message: Publish as a person or local service and return the saved message. Posting to an open channel creates it if needed and subscribes the sender. A closing or archived channel refuses new messages.`)
 	fmt.Fprintln(os.Stderr, `    request-departure: Ask one agent to finish its work in the channel shown and leave it, as the named person. Chorus checks that the channel and agent registration match the confirmation before subscribing the person, saving the request, and publishing the line that wakes the agent. Leaving then needs a handoff report and, if the agent leads the channel, a teammate who re-pinned the plan as the new lead. Asking again for the same channel and registration returns the pending request.`)
 	fmt.Fprintln(os.Stderr, `    withdraw-departure: Withdraw one pending departure request by its ID, as the named person. Chorus deletes the request and appends a line to the channel saying it was withdrawn, so the agent stops. A request that already ended is left as it is.`)
 	fmt.Fprintln(os.Stderr, `    seen: Acknowledge only the exact messages the local dashboard displayed for the named person. Repeated, trimmed or replaced entries succeed without changing other messages.`)
@@ -431,6 +487,80 @@ func viewPrepareAgentJoinUsage() {
 	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view prepare-agent-join --body '{\n      \"agent\": \"2Sp\",\n      \"generation\": \"48\"\n   }' --swarm \"Vy\" --channel \"wHw\"")
 }
 
+func viewCloseChannelUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] view close-channel", os.Args[0])
+	fmt.Fprint(os.Stderr, " -body JSON")
+	fmt.Fprint(os.Stderr, " -swarm STRING")
+	fmt.Fprint(os.Stderr, " -channel STRING")
+	fmt.Fprint(os.Stderr, " -viewer STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Ask the current agents to finish and leave the selected channel, or archive it immediately when there are no agents. The result describes the saved channel phase.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -body JSON: `)
+	fmt.Fprintln(os.Stderr, `    -swarm STRING: Swarm containing the channel.`)
+	fmt.Fprintln(os.Stderr, `    -channel STRING: Existing channel name without its leading number sign.`)
+	fmt.Fprintln(os.Stderr, `    -viewer STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view close-channel --body '{\n      \"revision\": \"q\"\n   }' --swarm \"9\" --channel \"gy\" --viewer \"P\"")
+}
+
+func viewCancelChannelCloseUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] view cancel-channel-close", os.Args[0])
+	fmt.Fprint(os.Stderr, " -swarm STRING")
+	fmt.Fprint(os.Stderr, " -channel STRING")
+	fmt.Fprint(os.Stderr, " -request-id STRING")
+	fmt.Fprint(os.Stderr, " -viewer STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Cancel the current close while agents still belong to the channel. Agents that already left stay out. The result describes the saved open phase.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -swarm STRING: Swarm containing the channel.`)
+	fmt.Fprintln(os.Stderr, `    -channel STRING: Existing channel name without its leading number sign.`)
+	fmt.Fprintln(os.Stderr, `    -request-id STRING: The close request the dashboard showed before confirmation.`)
+	fmt.Fprintln(os.Stderr, `    -viewer STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view cancel-channel-close --swarm \"m\" --channel \"i\" --request-id \"f9a27275-ec19-46ff-abce-a55e1885637d\" --viewer \"UH9\"")
+}
+
+func viewRemoveChannelClosingMemberUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] view remove-channel-closing-member", os.Args[0])
+	fmt.Fprint(os.Stderr, " -body JSON")
+	fmt.Fprint(os.Stderr, " -swarm STRING")
+	fmt.Fprint(os.Stderr, " -channel STRING")
+	fmt.Fprint(os.Stderr, " -request-id STRING")
+	fmt.Fprint(os.Stderr, " -viewer STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Remove one agent from the exact closing request after the person confirms. The agent's process stays running. The result describes the saved channel phase.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -body JSON: `)
+	fmt.Fprintln(os.Stderr, `    -swarm STRING: Swarm containing the channel.`)
+	fmt.Fprintln(os.Stderr, `    -channel STRING: Existing channel name without its leading number sign.`)
+	fmt.Fprintln(os.Stderr, `    -request-id STRING: The close request the dashboard showed before confirmation.`)
+	fmt.Fprintln(os.Stderr, `    -viewer STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view remove-channel-closing-member --body '{\n      \"handle\": \"Lw\",\n      \"registration_id\": \"Ducimus ullam veniam quisquam eos.\"\n   }' --swarm \"8\" --channel \"Y\" --request-id \"7895837b-1bfe-47e2-b287-809b164270fb\" --viewer \"Ln\"")
+}
+
 func viewSwarmsUsage() {
 	// Header with flags
 	fmt.Fprintf(os.Stderr, "%s [flags] view swarms", os.Args[0])
@@ -480,7 +610,7 @@ func viewPostMessageUsage() {
 
 	// Description
 	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, `Publish as a person or local service and return the saved message. Posting to a channel creates it if needed and subscribes the sender.`)
+	fmt.Fprintln(os.Stderr, `Publish as a person or local service and return the saved message. Posting to an open channel creates it if needed and subscribes the sender. A closing or archived channel refuses new messages.`)
 
 	// Flags list
 	fmt.Fprintln(os.Stderr, `    -body JSON: `)

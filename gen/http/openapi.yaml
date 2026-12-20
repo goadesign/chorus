@@ -139,6 +139,219 @@ paths:
                             timeout: false
             schemes:
                 - http
+    /swarms/{swarm}/channels/{channel}/close:
+        post:
+            tags:
+                - view
+            summary: close_channel view
+            description: Ask the current agents to finish and leave the selected channel, or archive it immediately when there are no agents. The result describes the saved channel phase.
+            operationId: view#close_channel
+            parameters:
+                - name: swarm
+                  in: path
+                  description: Swarm containing the channel.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                - name: channel
+                  in: path
+                  description: Existing channel name without its leading number sign.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                - name: Chorus-Viewer
+                  in: header
+                  description: The local dashboard viewer confirming the channel action.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                - name: close_channel_request_body
+                  in: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/ViewCloseChannelRequestBody'
+                    required:
+                        - revision
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/ChannelLifecycle'
+                        required:
+                            - lifecycle
+                "404":
+                    description: 'not_found: The selected channel no longer has readable history.'
+                    schema:
+                        $ref: '#/definitions/ViewCloseChannelNotFoundResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: not_found
+                            temporary: false
+                            timeout: false
+                "409":
+                    description: |-
+                        invalid_viewer: The viewer handle is reserved or belongs to an active agent or local service.
+
+                        channel_changed: The channel or the selected registration changed. Refresh before trying again.
+                    schema:
+                        $ref: '#/definitions/ViewCloseChannelInvalidViewerResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: invalid_viewer
+                            temporary: false
+                            timeout: false
+            schemes:
+                - http
+    /swarms/{swarm}/channels/{channel}/close/{request_id}/cancel:
+        post:
+            tags:
+                - view
+            summary: cancel_channel_close view
+            description: Cancel the current close while agents still belong to the channel. Agents that already left stay out. The result describes the saved open phase.
+            operationId: view#cancel_channel_close
+            parameters:
+                - name: swarm
+                  in: path
+                  description: Swarm containing the channel.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                - name: channel
+                  in: path
+                  description: Existing channel name without its leading number sign.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                - name: request_id
+                  in: path
+                  description: The close request the dashboard showed before confirmation.
+                  required: true
+                  type: string
+                  format: uuid
+                - name: Chorus-Viewer
+                  in: header
+                  description: The local dashboard viewer confirming the channel action.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/ChannelLifecycle'
+                        required:
+                            - lifecycle
+                "404":
+                    description: 'not_found: The selected channel no longer has readable history.'
+                    schema:
+                        $ref: '#/definitions/ViewCancelChannelCloseNotFoundResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: not_found
+                            temporary: false
+                            timeout: false
+                "409":
+                    description: |-
+                        invalid_viewer: The viewer handle is reserved or belongs to an active agent or local service.
+
+                        channel_changed: The channel or the selected registration changed. Refresh before trying again.
+                    schema:
+                        $ref: '#/definitions/ViewCancelChannelCloseInvalidViewerResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: invalid_viewer
+                            temporary: false
+                            timeout: false
+            schemes:
+                - http
+    /swarms/{swarm}/channels/{channel}/close/{request_id}/remove:
+        post:
+            tags:
+                - view
+            summary: remove_channel_closing_member view
+            description: Remove one agent from the exact closing request after the person confirms. The agent's process stays running. The result describes the saved channel phase.
+            operationId: view#remove_channel_closing_member
+            parameters:
+                - name: swarm
+                  in: path
+                  description: Swarm containing the channel.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                - name: channel
+                  in: path
+                  description: Existing channel name without its leading number sign.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                - name: request_id
+                  in: path
+                  description: The close request the dashboard showed before confirmation.
+                  required: true
+                  type: string
+                  format: uuid
+                - name: Chorus-Viewer
+                  in: header
+                  description: The local dashboard viewer confirming the channel action.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                - name: remove_channel_closing_member_request_body
+                  in: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/ViewRemoveChannelClosingMemberRequestBody'
+                    required:
+                        - handle
+                        - registration_id
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/ChannelLifecycle'
+                        required:
+                            - lifecycle
+                "404":
+                    description: 'not_found: The selected channel no longer has readable history.'
+                    schema:
+                        $ref: '#/definitions/ViewRemoveChannelClosingMemberNotFoundResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: not_found
+                            temporary: false
+                            timeout: false
+                "409":
+                    description: |-
+                        invalid_viewer: The viewer handle is reserved or belongs to an active agent or local service.
+
+                        channel_changed: The channel or the selected registration changed. Refresh before trying again.
+                    schema:
+                        $ref: '#/definitions/ViewRemoveChannelClosingMemberInvalidViewerResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: invalid_viewer
+                            temporary: false
+                            timeout: false
+            schemes:
+                - http
     /swarms/{swarm}/channels/{channel}/herdr-teams:
         get:
             tags:
@@ -375,6 +588,8 @@ paths:
                     description: |-
                         invalid_viewer: The viewer handle is reserved or belongs to an active agent or local service.
 
+                        channel_closed: The channel is closing or archived and has stopped accepting individual departure decisions.
+
                         request_ended: No pending request has this ID: the agent left, the request was withdrawn, another session registered the handle, or the swarm forgot it.
                     schema:
                         $ref: '#/definitions/ViewWithdrawDepartureInvalidViewerResponseBody'
@@ -393,7 +608,7 @@ paths:
             tags:
                 - view
             summary: post_message view
-            description: Publish as a person or local service and return the saved message. Posting to a channel creates it if needed and subscribes the sender.
+            description: Publish as a person or local service and return the saved message. Posting to an open channel creates it if needed and subscribes the sender. A closing or archived channel refuses new messages.
             operationId: view#post_message
             parameters:
                 - name: swarm
@@ -433,15 +648,18 @@ paths:
                             temporary: false
                             timeout: false
                 "409":
-                    description: 'handle_in_use: The sender handle is active in a different swarm or belongs to a different participant kind.'
+                    description: |-
+                        channel_closed: The channel is closing or archived and has stopped accepting posts.
+
+                        handle_in_use: The sender handle is active in a different swarm or belongs to a different participant kind.
                     schema:
-                        $ref: '#/definitions/ViewPostMessageHandleInUseResponseBody'
+                        $ref: '#/definitions/ViewPostMessageChannelClosedResponseBody'
                     examples:
                         application/vnd.goa.error:
                             fault: false
                             id: 123abc
                             message: parameter 'p' must be an integer
-                            name: handle_in_use
+                            name: channel_closed
                             temporary: false
                             timeout: false
                 "422":
@@ -864,6 +1082,20 @@ definitions:
             - watching_on_this_server
             - terminal_available
             - unread_mentions
+    ArchivedChannel:
+        title: ArchivedChannel
+        type: object
+        properties:
+            archived_at_ms:
+                type: integer
+                description: When the last agent left, or when an empty channel was closed, in Unix milliseconds.
+                example: 3460935443424399125
+                format: int64
+        description: A read-only channel whose retained messages remain at their original positions.
+        example:
+            archived_at_ms: 3460935443424399125
+        required:
+            - archived_at_ms
     Channel:
         title: Channel
         type: object
@@ -918,6 +1150,47 @@ definitions:
                 description: The agent the pin identifies as the channel's lead, as described for the pin's lead, when the channel has at least one other agent. Asked to leave, this agent first waits for a teammate to re-pin the board as the lead. Absent when the pin identifies no agent, and when the lead is the channel's only agent.
                 example: lead
                 pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+            lifecycle:
+                type: object
+                description: The current channel phase.
+                example:
+                    kind: archived
+                    value:
+                        archived_at_ms: 3460935443424399125
+                anyOf:
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - open
+                        value:
+                            $ref: '#/definitions/OpenChannel'
+                      required:
+                        - kind
+                        - value
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - closing
+                        value:
+                            $ref: '#/definitions/ClosingChannel'
+                      required:
+                        - kind
+                        - value
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - archived
+                        value:
+                            $ref: '#/definitions/ArchivedChannel'
+                      required:
+                        - kind
+                        - value
             messages:
                 type: array
                 items:
@@ -925,6 +1198,10 @@ definitions:
                 description: Every retained message, oldest first. Older messages may have been trimmed.
                 example:
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -946,6 +1223,10 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -967,6 +1248,10 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -1051,8 +1336,16 @@ definitions:
             generation: "5"
             head_seq: 14
             lead_with_team: lead
+            lifecycle:
+                kind: archived
+                value:
+                    archived_at_ms: 3460935443424399125
             messages:
                 - channel: '#h'
+                  channel_close:
+                    by: Fugit consequatur.
+                    request_id: Labore et.
+                    state: requested
                   departure:
                     handle: api
                     request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -1074,6 +1367,10 @@ definitions:
                   standalone: true
                   text: migration 004 applied
                 - channel: '#h'
+                  channel_close:
+                    by: Fugit consequatur.
+                    request_id: Labore et.
+                    state: requested
                   departure:
                     handle: api
                     request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -1095,6 +1392,10 @@ definitions:
                   standalone: true
                   text: migration 004 applied
                 - channel: '#h'
+                  channel_close:
+                    by: Fugit consequatur.
+                    request_id: Labore et.
+                    state: requested
                   departure:
                     handle: api
                     request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -1141,6 +1442,171 @@ definitions:
             - messages
             - undecoded
             - departures
+            - lifecycle
+    ChannelCloseEvent:
+        title: ChannelCloseEvent
+        type: object
+        properties:
+            by:
+                type: string
+                description: The person who confirmed the action.
+                example: Fugit consequatur.
+            request_id:
+                type: string
+                description: Identifier of the close described in the notice.
+                example: Labore et.
+            state:
+                type: string
+                description: Whether the person requested or cancelled the close.
+                example: requested
+                enum:
+                    - requested
+                    - cancelled
+        description: A system notice about a person confirming or cancelling a channel close.
+        example:
+            by: Fugit consequatur.
+            request_id: Labore et.
+            state: requested
+        required:
+            - request_id
+            - by
+            - state
+    ChannelClosingMember:
+        title: ChannelClosingMember
+        type: object
+        properties:
+            handle:
+                type: string
+                description: Handle without its leading @.
+                example: Eum ut.
+            registration_id:
+                type: string
+                description: The registration shown for this member. A legacy registration can have an empty identifier.
+                example: Excepturi et soluta similique.
+        description: An agent still subscribed to a closing channel, including when the agent is unreachable.
+        example:
+            handle: Eum ut.
+            registration_id: Excepturi et soluta similique.
+        required:
+            - handle
+            - registration_id
+    ChannelLifecycle:
+        title: ChannelLifecycle
+        type: object
+        properties:
+            lifecycle:
+                type: object
+                description: The current channel phase.
+                example:
+                    kind: closing
+                    value:
+                        remaining:
+                            - handle: Eum ut.
+                              registration_id: Excepturi et soluta similique.
+                            - handle: Eum ut.
+                              registration_id: Excepturi et soluta similique.
+                            - handle: Eum ut.
+                              registration_id: Excepturi et soluta similique.
+                        request_id: Quos omnis.
+                        requested_at_ms: 490467884334378270
+                        requested_by: Vitae quidem distinctio.
+                anyOf:
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - open
+                        value:
+                            $ref: '#/definitions/OpenChannel'
+                      required:
+                        - kind
+                        - value
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - closing
+                        value:
+                            $ref: '#/definitions/ClosingChannel'
+                      required:
+                        - kind
+                        - value
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - archived
+                        value:
+                            $ref: '#/definitions/ArchivedChannel'
+                      required:
+                        - kind
+                        - value
+        description: The saved phase of a channel, with the exact revision or request needed to change it.
+        example:
+            lifecycle:
+                kind: closing
+                value:
+                    remaining:
+                        - handle: Eum ut.
+                          registration_id: Excepturi et soluta similique.
+                        - handle: Eum ut.
+                          registration_id: Excepturi et soluta similique.
+                        - handle: Eum ut.
+                          registration_id: Excepturi et soluta similique.
+                    request_id: Quos omnis.
+                    requested_at_ms: 490467884334378270
+                    requested_by: Vitae quidem distinctio.
+        required:
+            - lifecycle
+    ClosingChannel:
+        title: ClosingChannel
+        type: object
+        properties:
+            remaining:
+                type: array
+                items:
+                    $ref: '#/definitions/ChannelClosingMember'
+                description: Remaining subscribed agents, sorted by handle.
+                example:
+                    - handle: Eum ut.
+                      registration_id: Excepturi et soluta similique.
+                    - handle: Eum ut.
+                      registration_id: Excepturi et soluta similique.
+                    - handle: Eum ut.
+                      registration_id: Excepturi et soluta similique.
+            request_id:
+                type: string
+                description: Identifier of the close request to finish or cancel.
+                example: Quos omnis.
+            requested_at_ms:
+                type: integer
+                description: When Chorus received the close request, in Unix milliseconds.
+                example: 490467884334378270
+                format: int64
+            requested_by:
+                type: string
+                description: Handle of the person who confirmed the close.
+                example: Vitae quidem distinctio.
+        description: The current request to close a channel and the agents who still belong to it.
+        example:
+            remaining:
+                - handle: Eum ut.
+                  registration_id: Excepturi et soluta similique.
+                - handle: Eum ut.
+                  registration_id: Excepturi et soluta similique.
+                - handle: Eum ut.
+                  registration_id: Excepturi et soluta similique.
+            request_id: Quos omnis.
+            requested_at_ms: 490467884334378270
+            requested_by: Vitae quidem distinctio.
+        required:
+            - request_id
+            - requested_by
+            - requested_at_ms
+            - remaining
     ConversationAttention:
         title: ConversationAttention
         type: object
@@ -1525,6 +1991,10 @@ definitions:
                 description: Every retained message, oldest first. Older messages may have been trimmed.
                 example:
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -1546,6 +2016,10 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -1567,6 +2041,10 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -1603,6 +2081,10 @@ definitions:
             head_seq: 3
             messages:
                 - channel: '#h'
+                  channel_close:
+                    by: Fugit consequatur.
+                    request_id: Labore et.
+                    state: requested
                   departure:
                     handle: api
                     request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -1624,6 +2106,10 @@ definitions:
                   standalone: true
                   text: migration 004 applied
                 - channel: '#h'
+                  channel_close:
+                    by: Fugit consequatur.
+                    request_id: Labore et.
+                    state: requested
                   departure:
                     handle: api
                     request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -1645,6 +2131,10 @@ definitions:
                   standalone: true
                   text: migration 004 applied
                 - channel: '#h'
+                  channel_close:
+                    by: Fugit consequatur.
+                    request_id: Labore et.
+                    state: requested
                   departure:
                     handle: api
                     request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -1682,6 +2172,8 @@ definitions:
                 description: 'On a direct message, the channel whose view also shows it: the channel the sender chose or Chorus assigned, or the channel of the original a dashboard reply answers. Absent when the message belongs to no channel, and once that channel has been removed, even if a channel with the same name exists again.'
                 example: '#h'
                 pattern: ^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+            channel_close:
+                $ref: '#/definitions/ChannelCloseEvent'
             departure:
                 $ref: '#/definitions/DepartureRequestEvent'
             gone:
@@ -1743,6 +2235,10 @@ definitions:
         description: A retained channel post or direct message.
         example:
             channel: '#h'
+            channel_close:
+                by: Fugit consequatur.
+                request_id: Labore et.
+                state: requested
             departure:
                 handle: api
                 request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -1791,6 +2287,19 @@ definitions:
         required:
             - generation
             - anchor
+    OpenChannel:
+        title: OpenChannel
+        type: object
+        properties:
+            revision:
+                type: string
+                description: The current revision to submit when confirming Close channel.
+                example: Laboriosam non molestiae est.
+        description: A channel that currently accepts joins and posts.
+        example:
+            revision: Laboriosam non molestiae est.
+        required:
+            - revision
     Pin:
         title: Pin
         type: object
@@ -1882,6 +2391,10 @@ definitions:
         example:
             message:
                 channel: '#h'
+                channel_close:
+                    by: Fugit consequatur.
+                    request_id: Labore et.
+                    state: requested
                 departure:
                     handle: api
                     request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2087,8 +2600,16 @@ definitions:
                       generation: "5"
                       head_seq: 14
                       lead_with_team: lead
+                      lifecycle:
+                        kind: archived
+                        value:
+                            archived_at_ms: 3460935443424399125
                       messages:
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2110,6 +2631,10 @@ definitions:
                           standalone: true
                           text: migration 004 applied
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2131,6 +2656,10 @@ definitions:
                           standalone: true
                           text: migration 004 applied
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2202,8 +2731,16 @@ definitions:
                       generation: "5"
                       head_seq: 14
                       lead_with_team: lead
+                      lifecycle:
+                        kind: archived
+                        value:
+                            archived_at_ms: 3460935443424399125
                       messages:
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2225,6 +2762,10 @@ definitions:
                           standalone: true
                           text: migration 004 applied
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2246,6 +2787,10 @@ definitions:
                           standalone: true
                           text: migration 004 applied
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2317,8 +2862,16 @@ definitions:
                       generation: "5"
                       head_seq: 14
                       lead_with_team: lead
+                      lifecycle:
+                        kind: archived
+                        value:
+                            archived_at_ms: 3460935443424399125
                       messages:
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2340,6 +2893,10 @@ definitions:
                           standalone: true
                           text: migration 004 applied
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2361,6 +2918,10 @@ definitions:
                           standalone: true
                           text: migration 004 applied
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2437,6 +2998,10 @@ definitions:
                       head_seq: 3
                       messages:
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2458,6 +3023,10 @@ definitions:
                           standalone: true
                           text: migration 004 applied
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2479,74 +3048,10 @@ definitions:
                           standalone: true
                           text: migration 004 applied
                         - channel: '#h'
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
                             state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                      read_seq: 2
-                      recipient: api
-                    - behind: 1
-                      head_seq: 3
-                      messages:
-                        - channel: '#h'
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                        - channel: '#h'
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                        - channel: '#h'
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2573,6 +3078,10 @@ definitions:
                       head_seq: 3
                       messages:
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2594,6 +3103,10 @@ definitions:
                           standalone: true
                           text: migration 004 applied
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2615,6 +3128,10 @@ definitions:
                           standalone: true
                           text: migration 004 applied
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2641,6 +3158,10 @@ definitions:
                       head_seq: 3
                       messages:
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2662,6 +3183,10 @@ definitions:
                           standalone: true
                           text: migration 004 applied
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2683,6 +3208,90 @@ definitions:
                           standalone: true
                           text: migration 004 applied
                         - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                      read_seq: 2
+                      recipient: api
+                    - behind: 1
+                      head_seq: 3
+                      messages:
+                        - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                        - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                        - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
                           departure:
                             handle: api
                             request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2835,8 +3444,16 @@ definitions:
                   generation: "5"
                   head_seq: 14
                   lead_with_team: lead
+                  lifecycle:
+                    kind: archived
+                    value:
+                        archived_at_ms: 3460935443424399125
                   messages:
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2858,6 +3475,10 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2879,6 +3500,10 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2950,8 +3575,16 @@ definitions:
                   generation: "5"
                   head_seq: 14
                   lead_with_team: lead
+                  lifecycle:
+                    kind: archived
+                    value:
+                        archived_at_ms: 3460935443424399125
                   messages:
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2973,6 +3606,10 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -2994,6 +3631,10 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -3065,8 +3706,16 @@ definitions:
                   generation: "5"
                   head_seq: 14
                   lead_with_team: lead
+                  lifecycle:
+                    kind: archived
+                    value:
+                        archived_at_ms: 3460935443424399125
                   messages:
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -3088,6 +3737,10 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -3109,6 +3762,10 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -3175,6 +3832,10 @@ definitions:
                   head_seq: 3
                   messages:
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -3196,6 +3857,10 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -3217,74 +3882,10 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
-                      departure:
-                        handle: api
-                        request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
                         state: requested
-                      gone: expired
-                      human: true
-                      last_seen_unix: 1793467312
-                      model: human
-                      position:
-                        anchor: 9-0
-                        generation: "1"
-                      reply_position:
-                        anchor: 9-0
-                        generation: "1"
-                      reply_to: 12
-                      sender: db
-                      sent_at_ms: 1793467612968
-                      seq: 14
-                      standalone: true
-                      text: migration 004 applied
-                  read_seq: 2
-                  recipient: api
-                - behind: 1
-                  head_seq: 3
-                  messages:
-                    - channel: '#h'
-                      departure:
-                        handle: api
-                        request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                        state: requested
-                      gone: expired
-                      human: true
-                      last_seen_unix: 1793467312
-                      model: human
-                      position:
-                        anchor: 9-0
-                        generation: "1"
-                      reply_position:
-                        anchor: 9-0
-                        generation: "1"
-                      reply_to: 12
-                      sender: db
-                      sent_at_ms: 1793467612968
-                      seq: 14
-                      standalone: true
-                      text: migration 004 applied
-                    - channel: '#h'
-                      departure:
-                        handle: api
-                        request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                        state: requested
-                      gone: expired
-                      human: true
-                      last_seen_unix: 1793467312
-                      model: human
-                      position:
-                        anchor: 9-0
-                        generation: "1"
-                      reply_position:
-                        anchor: 9-0
-                        generation: "1"
-                      reply_to: 12
-                      sender: db
-                      sent_at_ms: 1793467612968
-                      seq: 14
-                      standalone: true
-                      text: migration 004 applied
-                    - channel: '#h'
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -3311,6 +3912,10 @@ definitions:
                   head_seq: 3
                   messages:
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -3332,6 +3937,10 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -3353,6 +3962,10 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -3379,6 +3992,10 @@ definitions:
                   head_seq: 3
                   messages:
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -3400,6 +4017,10 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -3421,6 +4042,90 @@ definitions:
                       standalone: true
                       text: migration 004 applied
                     - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
+                      departure:
+                        handle: api
+                        request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                        state: requested
+                      gone: expired
+                      human: true
+                      last_seen_unix: 1793467312
+                      model: human
+                      position:
+                        anchor: 9-0
+                        generation: "1"
+                      reply_position:
+                        anchor: 9-0
+                        generation: "1"
+                      reply_to: 12
+                      sender: db
+                      sent_at_ms: 1793467612968
+                      seq: 14
+                      standalone: true
+                      text: migration 004 applied
+                  read_seq: 2
+                  recipient: api
+                - behind: 1
+                  head_seq: 3
+                  messages:
+                    - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
+                      departure:
+                        handle: api
+                        request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                        state: requested
+                      gone: expired
+                      human: true
+                      last_seen_unix: 1793467312
+                      model: human
+                      position:
+                        anchor: 9-0
+                        generation: "1"
+                      reply_position:
+                        anchor: 9-0
+                        generation: "1"
+                      reply_to: 12
+                      sender: db
+                      sent_at_ms: 1793467612968
+                      seq: 14
+                      standalone: true
+                      text: migration 004 applied
+                    - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
+                      departure:
+                        handle: api
+                        request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                        state: requested
+                      gone: expired
+                      human: true
+                      last_seen_unix: 1793467312
+                      model: human
+                      position:
+                        anchor: 9-0
+                        generation: "1"
+                      reply_position:
+                        anchor: 9-0
+                        generation: "1"
+                      reply_to: 12
+                      sender: db
+                      sent_at_ms: 1793467612968
+                      seq: 14
+                      standalone: true
+                      text: migration 004 applied
+                    - channel: '#h'
+                      channel_close:
+                        by: Fugit consequatur.
+                        request_id: Labore et.
+                        state: requested
                       departure:
                         handle: api
                         request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
@@ -3515,6 +4220,277 @@ definitions:
         required:
             - cols
             - rows
+    ViewCancelChannelCloseChannelChangedResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewCancelChannelCloseInvalidViewerResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: true
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: true
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewCancelChannelCloseNotFoundResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: true
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: true
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewCloseChannelChannelChangedResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewCloseChannelInvalidViewerResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: true
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: true
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewCloseChannelNotFoundResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewCloseChannelRequestBody:
+        title: ViewCloseChannelRequestBody
+        type: object
+        properties:
+            revision:
+                type: string
+                description: The open revision returned by the dashboard view.
+                example: q
+                minLength: 1
+        example:
+            revision: q
+        required:
+            - revision
     ViewDismissQuestionsInvalidPositionResponseBody:
         title: 'Mediatype identifier: application/vnd.goa.error; view=default'
         type: object
@@ -3994,6 +4970,49 @@ definitions:
             - temporary
             - timeout
             - fault
+    ViewPostMessageChannelClosedResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: true
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: true
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
     ViewPostMessageHandleInUseResponseBody:
         title: 'Mediatype identifier: application/vnd.goa.error; view=default'
         type: object
@@ -4333,6 +5352,154 @@ definitions:
             - temporary
             - timeout
             - fault
+    ViewRemoveChannelClosingMemberChannelChangedResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: true
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: true
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewRemoveChannelClosingMemberInvalidViewerResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewRemoveChannelClosingMemberNotFoundResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewRemoveChannelClosingMemberRequestBody:
+        title: ViewRemoveChannelClosingMemberRequestBody
+        type: object
+        properties:
+            handle:
+                type: string
+                description: The subscribed agent to remove, without its leading @.
+                example: Lw
+                pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+            registration_id:
+                type: string
+                description: The registration shown for the selected member.
+                example: Ducimus ullam veniam quisquam eos.
+        example:
+            handle: Lw
+            registration_id: Ducimus ullam veniam quisquam eos.
+        required:
+            - handle
+            - registration_id
     ViewRequestDepartureAgentUnavailableResponseBody:
         title: 'Mediatype identifier: application/vnd.goa.error; view=default'
         type: object
@@ -4662,6 +5829,49 @@ definitions:
                 - chorus
         required:
             - swarms
+    ViewWithdrawDepartureChannelClosedResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: true
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: true
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
     ViewWithdrawDepartureInvalidViewerResponseBody:
         title: 'Mediatype identifier: application/vnd.goa.error; view=default'
         type: object
