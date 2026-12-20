@@ -2208,11 +2208,13 @@ html, body {
   text-decoration: underline;
 }
 
+/* A block, so a long channel name ends in an ellipsis; a flex box would
+   cut it mid-word. Its line height keeps the 22px pill. */
 .message-source-btn {
-  display: inline-flex;
-  align-items: center;
+  display: block;
   min-block-size: 22px;
   max-inline-size: min(26ch, 48vw);
+  min-inline-size: 0;
   padding: 1px 7px;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -2221,7 +2223,7 @@ html, body {
   font-family: var(--font-mono);
   font-size: 11.5px;
   font-weight: 550;
-  line-height: 1.35;
+  line-height: 18px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2985,6 +2987,18 @@ input[type="search"]::-webkit-search-decoration {
   min-inline-size: 2.5em;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* The author is laid out as a block with its logo inline, so its handle
+   can end in an ellipsis too. */
+.reply-context-address .handle-with-logo {
+  display: block;
+}
+
+.reply-context-address .inline-brand-logo {
+  display: inline-block;
+  margin-inline-end: 4px;
+  vertical-align: -2px;
 }
 
 .reply-context-target {
