@@ -159,6 +159,7 @@
     const options = document.getElementById("catch-up-options");
     const feedback = document.getElementById("catch-up-feedback");
     const sent = document.getElementById("catch-up-sent");
+    const posting = "Posting your request…";
     let selection = null;
     let sending = false;
     let shownTrigger = "";
@@ -196,6 +197,9 @@
     // The button discloses the choices unless one click asks at once; an
     // open panel, such as after a failed ask, is disclosed either way.
     function syncDisclosure() {
+      // Keep keyboard focus available while the closed action waits for its post.
+      if (sending && panel.hidden) trigger.setAttribute("aria-disabled", "true");
+      else trigger.removeAttribute("aria-disabled");
       if (oneClick && panel.hidden) {
         trigger.removeAttribute("aria-expanded");
         trigger.removeAttribute("aria-controls");
@@ -208,7 +212,8 @@
     function close(restoreFocus) {
       selection = null;
       panel.hidden = true;
-      syncDisclosure();
+      if (sending) sent.textContent = posting;
+      update();
       if (restoreFocus) trigger.focus({ preventScroll: true });
     }
 
@@ -222,21 +227,21 @@
     // never a surprise. While a request waits it says so and offers options.
     // Its content changes only when that answer changes.
     function drawTrigger({ channels, channel, lead, waiting }) {
-      const key = waiting ? `waiting:${channel.name}:${waiting.seq}:${waiting.recipient}:${lead?.handle ?? ""}`
+      const pending = sending && panel.hidden;
+      const key = pending ? "posting" : waiting ? `waiting:${channel.name}:${waiting.seq}:${waiting.recipient}:${lead?.handle ?? ""}`
         : lead ? `lead:${channel.name}:${lead.handle}` : channel ? `who:${channel.name}` : "which";
       if (key === shownTrigger) return;
       shownTrigger = key;
       oneClick = Boolean(lead) && !waiting;
-      syncDisclosure();
-      const label = waiting ? `Catch me up. Your request to @${waiting.recipient} is waiting. Show options`
+      const label = pending ? posting : waiting ? `Catch me up. Your request to @${waiting.recipient} is waiting. Show options`
         : lead ? `Catch me up: ask @${lead.handle}, the lead of ${channel.name}, for a plain summary`
           : channel ? `Catch me up: choose who to ask in ${channel.name}` : "Catch me up: choose a channel";
       trigger.setAttribute("aria-label", label);
-      trigger.title = waiting ? `Your request to @${waiting.recipient} is waiting`
+      trigger.title = pending ? posting : waiting ? `Your request to @${waiting.recipient} is waiting`
         : lead ? `Ask @${lead.handle}, the lead of ${channel.name}`
           : channel ? `Choose who to ask in ${channel.name}` : "Choose a channel";
-      trigger.replaceChildren(...(lead ? [avatar(lead)] : []), "Catch me up",
-        ...(channels.length > 1 || waiting ? [el("span", { className: "catch-up-chevron", "aria-hidden": "true" }, "⌄")] : []));
+      trigger.replaceChildren(...(lead && !pending ? [avatar(lead)] : []), pending ? "Posting…" : "Catch me up",
+        ...(!pending && (channels.length > 1 || waiting) ? [el("span", { className: "catch-up-chevron", "aria-hidden": "true" }, "⌄")] : []));
     }
 
     // Live updates only close a panel whose conversation changed. A person
@@ -245,11 +250,12 @@
       const current = context();
       const next = plan(current);
       action.hidden = next.channels.length === 0;
-      trigger.disabled = sending;
       if (!action.hidden) drawTrigger(next);
       if (selection && (action.hidden || selection.swarm !== current.swarm || selection.scope !== current.scope)) {
         close(false);
+        return;
       }
+      syncDisclosure();
     }
 
     // showChoices draws the open panel's current step: the menu of a waiting
@@ -371,14 +377,19 @@
       const place = notePlace();
       sending = true;
       update();
-      for (const button of options.querySelectorAll("button")) button.disabled = true;
-      feedback.textContent = "Posting your request…";
-      sent.textContent = "";
+      if (options.contains(document.activeElement)) trigger.focus({ preventScroll: true });
+      options.replaceChildren();
+      feedback.textContent = posting;
+      sent.textContent = panel.hidden ? posting : "";
       let posted;
       try {
         posted = await publish(shown.swarm, name, `@${handle} ${prompt}`);
       } catch (error) {
-        if (selection !== shown) {
+        sending = false;
+        sent.textContent = "";
+        const active = document.activeElement;
+        if (selection !== shown || (active && active !== document.body && !action.contains(active))) {
+          if (selection === shown) close(false);
           onFailed(shown.swarm, name, handle);
         } else if (error.name === "DeliveryUnconfirmed") {
           showUnconfirmed(shown.swarm, name);
@@ -386,23 +397,24 @@
           selection.menu = false;
           open(error.message);
         }
-        sending = false;
         update();
         return;
       }
       // Chorus accepted the request: it is final. Nothing below reopens the
       // choices or offers to ask again.
       sending = false;
+      sent.textContent = "";
       const { sender, target, seq, generation } = posted;
       saveRequest(requestKey(shown.swarm, sender, target), { generation, seq, recipient: handle, askedAtMs: Date.now() });
-      // Focus on a menu item the panel now hides returns to the button; a
-      // reader who moved elsewhere keeps their focus.
-      if (selection === shown) close(action.contains(document.activeElement));
-      onPosted(shown.swarm, { target, seq, generation }, place, () => { sent.textContent = `Request posted in ${name}.`; });
+      // Dismissing the menu lets the send finish but ends its automatic reveal.
+      const revealFrom = selection === shown ? place : undefined;
+      if (revealFrom) close(action.contains(document.activeElement));
+      else update();
+      onPosted(shown.swarm, { target, seq, generation }, revealFrom, () => { sent.textContent = `Request posted in ${name}.`; });
     }
 
     trigger.addEventListener("click", () => {
-      if (selection) {
+      if (!panel.hidden) {
         close(true);
         return;
       }

@@ -5140,8 +5140,12 @@
       // which every render runs, including this one for a view that already
       // holds it).
       onPosted: (swarm, position, place, announce) => {
-        hideShownRequest();
-        requestReveal = { swarm, position, place, announce };
+        if (place) {
+          hideShownRequest();
+          requestReveal = { swarm, position, place, announce };
+        } else {
+          announce();
+        }
         if (state.activeSwarm === swarm) void startSwarmLoop(swarm);
         renderAll();
       },
