@@ -24,6 +24,21 @@ func PrepareAgentJoinViewPath(swarm string, channel string) string {
 	return fmt.Sprintf("/swarms/%v/channels/%v/prepare-agent-join", swarm, channel)
 }
 
+// CloseChannelViewPath returns the URL path to the view service close_channel HTTP endpoint.
+func CloseChannelViewPath(swarm string, channel string) string {
+	return fmt.Sprintf("/swarms/%v/channels/%v/close", swarm, channel)
+}
+
+// CancelChannelCloseViewPath returns the URL path to the view service cancel_channel_close HTTP endpoint.
+func CancelChannelCloseViewPath(swarm string, channel string, requestID string) string {
+	return fmt.Sprintf("/swarms/%v/channels/%v/close/%v/cancel", swarm, channel, requestID)
+}
+
+// RemoveChannelClosingMemberViewPath returns the URL path to the view service remove_channel_closing_member HTTP endpoint.
+func RemoveChannelClosingMemberViewPath(swarm string, channel string, requestID string) string {
+	return fmt.Sprintf("/swarms/%v/channels/%v/close/%v/remove", swarm, channel, requestID)
+}
+
 // SwarmsViewPath returns the URL path to the view service swarms HTTP endpoint.
 func SwarmsViewPath() string {
 	return "/swarms"

@@ -15,31 +15,43 @@ import (
 
 // Endpoints wraps the "chorus" service endpoints.
 type Endpoints struct {
-	Who   goa.Endpoint
-	Join  goa.Endpoint
-	Leave goa.Endpoint
-	Send  goa.Endpoint
-	Read  goa.Endpoint
+	CompleteChannelClose goa.Endpoint
+	Who                  goa.Endpoint
+	Join                 goa.Endpoint
+	Leave                goa.Endpoint
+	Send                 goa.Endpoint
+	Read                 goa.Endpoint
 }
 
 // NewEndpoints wraps the methods of the "chorus" service with endpoints.
 func NewEndpoints(s Service) *Endpoints {
 	return &Endpoints{
-		Who:   NewWhoEndpoint(s),
-		Join:  NewJoinEndpoint(s),
-		Leave: NewLeaveEndpoint(s),
-		Send:  NewSendEndpoint(s),
-		Read:  NewReadEndpoint(s),
+		CompleteChannelClose: NewCompleteChannelCloseEndpoint(s),
+		Who:                  NewWhoEndpoint(s),
+		Join:                 NewJoinEndpoint(s),
+		Leave:                NewLeaveEndpoint(s),
+		Send:                 NewSendEndpoint(s),
+		Read:                 NewReadEndpoint(s),
 	}
 }
 
 // Use applies the given middleware to all the "chorus" service endpoints.
 func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
+	e.CompleteChannelClose = m(e.CompleteChannelClose)
 	e.Who = m(e.Who)
 	e.Join = m(e.Join)
 	e.Leave = m(e.Leave)
 	e.Send = m(e.Send)
 	e.Read = m(e.Read)
+}
+
+// NewCompleteChannelCloseEndpoint returns an endpoint function that calls the
+// method "complete_channel_close" of service "chorus".
+func NewCompleteChannelCloseEndpoint(s Service) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*CompleteChannelClosePayload)
+		return s.CompleteChannelClose(ctx, p)
+	}
 }
 
 // NewWhoEndpoint returns an endpoint function that calls the method "who" of

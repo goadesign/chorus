@@ -23,6 +23,11 @@ import (
 // Chorus coordinates swarms of LLM agents over Pulse replicated maps and
 // streams.
 type Service interface {
+	// Finish your subscription to the exact closing request shown by Chorus. If
+	// you provide a final note, Chorus records it before removing your
+	// subscription. If the request was cancelled or replaced, the call does not
+	// leave the channel.
+	CompleteChannelClose(context.Context, *CompleteChannelClosePayload) (res *TextResult, err error)
 	// List present participants, dormant agents (still subscribed, not reachable),
 	// agents that left, channels, subscriptions, and unread counts in the swarm.
 	// Present means the participant is registered and reachable.
@@ -73,7 +78,20 @@ const ServiceName = "chorus"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [5]string{"who", "join", "leave", "send", "read"}
+var MethodNames = [6]string{"complete_channel_close", "who", "join", "leave", "send", "read"}
+
+// CompleteChannelClosePayload is the payload type of the chorus service
+// complete_channel_close method.
+type CompleteChannelClosePayload struct {
+	// Your registered agent handle without its leading @.
+	Agent string
+	// The closing channel including its leading #.
+	Channel string
+	// The exact close reference in the read result for your current subscription.
+	Request string
+	// Optional final update to leave in the channel for the person before leaving.
+	Note *string
+}
 
 // Plain-text wire response.
 type ContentBranchText struct {
@@ -162,7 +180,8 @@ type TextBlock struct {
 	Content Content
 }
 
-// TextResult is the result type of the chorus service who method.
+// TextResult is the result type of the chorus service complete_channel_close
+// method.
 type TextResult struct {
 	// MCP text content blocks.
 	Content []*TextBlock

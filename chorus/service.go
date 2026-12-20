@@ -226,6 +226,9 @@ func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 	viewSrv.OpenAgentChooser = localAgentLauncher(viewSrv.OpenAgentChooser)
 	viewSrv.PrepareAgentJoin = localAgentLauncher(terminalRequest(viewSrv.PrepareAgentJoin))
 	viewSrv.PostMessage = localDashboardPeer(viewSrv.PostMessage)
+	viewSrv.CloseChannel = localDashboardPeer(viewSrv.CloseChannel)
+	viewSrv.CancelChannelClose = localDashboardPeer(viewSrv.CancelChannelClose)
+	viewSrv.RemoveChannelClosingMember = localDashboardPeer(viewSrv.RemoveChannelClosingMember)
 	viewSrv.Seen = localDashboardPeer(viewSrv.Seen)
 	viewSrv.DismissQuestions = localDashboardPeer(viewSrv.DismissQuestions)
 	viewSrv.ObserveTerminal = localDashboardPeer(terminalObservationRequest(viewSrv.ObserveTerminal))
@@ -492,6 +495,10 @@ func (s *Service) CheckDepartures(ctx context.Context) {
 			err = fmt.Errorf("read swarm bindings: %w", bindingsErr)
 		}
 		finishSpan(span, errors.Join(err, sw.settleDepartures(spanCtx, now, expired, leaving, forgotten)))
+	}
+	if err := s.checkChannelCloses(ctx); err != nil {
+		_, span := s.tracer.Start(ctx, "chorus.recover_channel_closes")
+		finishSpan(span, err)
 	}
 }
 

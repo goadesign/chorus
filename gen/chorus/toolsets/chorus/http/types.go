@@ -8,6 +8,20 @@
 package http
 
 type (
+	// CompleteChannelClosePayloadTransport is the internal JSON transport type for CompleteChannelClosePayload.
+	// It lives in the toolset-local http package and is used only for JSON
+	// decode + validation (missing-field detection) before transforming into
+	// the public tool type.
+	CompleteChannelClosePayloadTransport struct {
+		// Your registered agent handle without its leading @.
+		Agent *string `json:"agent"`
+		// The closing channel including its leading #.
+		Channel *string `json:"channel"`
+		// The exact close reference in the read result for your current subscription.
+		Request *string `json:"request"`
+		// Optional final update to leave in the channel for the person before leaving.
+		Note *string `json:"note,omitempty"`
+	}
 	// JoinPayloadTransport is the internal JSON transport type for JoinPayload.
 	// It lives in the toolset-local http package and is used only for JSON
 	// decode + validation (missing-field detection) before transforming into

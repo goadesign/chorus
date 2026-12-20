@@ -336,6 +336,357 @@ func EncodePrepareAgentJoinError(encoder func(context.Context, http.ResponseWrit
 	}
 }
 
+// EncodeCloseChannelResponse returns an encoder for responses returned by the
+// view close_channel endpoint.
+func EncodeCloseChannelResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
+	return func(ctx context.Context, w http.ResponseWriter, v any) error {
+		res, _ := v.(*view.ChannelLifecycle)
+		enc := encoder(ctx, w)
+		body := NewCloseChannelResponseBody(res)
+		w.WriteHeader(http.StatusOK)
+		return enc.Encode(body)
+	}
+}
+
+// DecodeCloseChannelRequest returns a decoder for requests sent to the view
+// close_channel endpoint.
+func DecodeCloseChannelRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*view.CloseChannelPayload, error) {
+	return func(r *http.Request) (*view.CloseChannelPayload, error) {
+		var payload *view.CloseChannelPayload
+		var (
+			body CloseChannelRequestBody
+			err  error
+		)
+		err = decoder(r).Decode(&body)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return payload, goa.MissingPayloadError()
+			}
+			var gerr *goa.ServiceError
+			if errors.As(err, &gerr) {
+				return payload, gerr
+			}
+			return payload, goa.DecodePayloadError(err.Error())
+		}
+		err = ValidateCloseChannelRequestBody(&body)
+		if err != nil {
+			return payload, err
+		}
+
+		var (
+			swarm   string
+			channel string
+			viewer  string
+
+			params = mux.Vars(r)
+		)
+		swarm = params["swarm"]
+		err = goa.MergeErrors(err, goa.ValidatePattern("swarm", swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
+		channel = params["channel"]
+		err = goa.MergeErrors(err, goa.ValidatePattern("channel", channel, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		viewer = r.Header.Get("Chorus-Viewer")
+		if viewer == "" {
+			err = goa.MergeErrors(err, goa.MissingFieldError("viewer", "header"))
+		}
+		err = goa.MergeErrors(err, goa.ValidatePattern("viewer", viewer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return payload, err
+		}
+		payload = NewCloseChannelPayload(&body, swarm, channel, viewer)
+
+		return payload, nil
+	}
+}
+
+// EncodeCloseChannelError returns an encoder for errors returned by the
+// close_channel view endpoint.
+func EncodeCloseChannelError(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder, formatter func(ctx context.Context, err error) goahttp.Statuser) func(context.Context, http.ResponseWriter, error) error {
+	encodeError := goahttp.ErrorEncoder(encoder, formatter)
+	return func(ctx context.Context, w http.ResponseWriter, v error) error {
+		var en goa.GoaErrorNamer
+		if !errors.As(v, &en) {
+			return encodeError(ctx, w, v)
+		}
+		switch en.GoaErrorName() {
+		case "invalid_viewer":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewCloseChannelInvalidViewerResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusConflict)
+			return enc.Encode(body)
+		case "channel_changed":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewCloseChannelChannelChangedResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusConflict)
+			return enc.Encode(body)
+		case "protected_channel":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewCloseChannelProtectedChannelResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusConflict)
+			return enc.Encode(body)
+		case "not_found":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewCloseChannelNotFoundResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusNotFound)
+			return enc.Encode(body)
+		default:
+			return encodeError(ctx, w, v)
+		}
+	}
+}
+
+// EncodeCancelChannelCloseResponse returns an encoder for responses returned
+// by the view cancel_channel_close endpoint.
+func EncodeCancelChannelCloseResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
+	return func(ctx context.Context, w http.ResponseWriter, v any) error {
+		res, _ := v.(*view.ChannelLifecycle)
+		enc := encoder(ctx, w)
+		body := NewCancelChannelCloseResponseBody(res)
+		w.WriteHeader(http.StatusOK)
+		return enc.Encode(body)
+	}
+}
+
+// DecodeCancelChannelCloseRequest returns a decoder for requests sent to the
+// view cancel_channel_close endpoint.
+func DecodeCancelChannelCloseRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*view.CancelChannelClosePayload, error) {
+	return func(r *http.Request) (*view.CancelChannelClosePayload, error) {
+		var payload *view.CancelChannelClosePayload
+		var (
+			swarm     string
+			channel   string
+			requestID string
+			viewer    string
+			err       error
+
+			params = mux.Vars(r)
+		)
+		swarm = params["swarm"]
+		err = goa.MergeErrors(err, goa.ValidatePattern("swarm", swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
+		channel = params["channel"]
+		err = goa.MergeErrors(err, goa.ValidatePattern("channel", channel, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		requestID = params["request_id"]
+		err = goa.MergeErrors(err, goa.ValidateFormat("request_id", requestID, goa.FormatUUID))
+		viewer = r.Header.Get("Chorus-Viewer")
+		if viewer == "" {
+			err = goa.MergeErrors(err, goa.MissingFieldError("viewer", "header"))
+		}
+		err = goa.MergeErrors(err, goa.ValidatePattern("viewer", viewer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return payload, err
+		}
+		payload = NewCancelChannelClosePayload(swarm, channel, requestID, viewer)
+
+		return payload, nil
+	}
+}
+
+// EncodeCancelChannelCloseError returns an encoder for errors returned by the
+// cancel_channel_close view endpoint.
+func EncodeCancelChannelCloseError(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder, formatter func(ctx context.Context, err error) goahttp.Statuser) func(context.Context, http.ResponseWriter, error) error {
+	encodeError := goahttp.ErrorEncoder(encoder, formatter)
+	return func(ctx context.Context, w http.ResponseWriter, v error) error {
+		var en goa.GoaErrorNamer
+		if !errors.As(v, &en) {
+			return encodeError(ctx, w, v)
+		}
+		switch en.GoaErrorName() {
+		case "invalid_viewer":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewCancelChannelCloseInvalidViewerResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusConflict)
+			return enc.Encode(body)
+		case "channel_changed":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewCancelChannelCloseChannelChangedResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusConflict)
+			return enc.Encode(body)
+		case "not_found":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewCancelChannelCloseNotFoundResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusNotFound)
+			return enc.Encode(body)
+		default:
+			return encodeError(ctx, w, v)
+		}
+	}
+}
+
+// EncodeRemoveChannelClosingMemberResponse returns an encoder for responses
+// returned by the view remove_channel_closing_member endpoint.
+func EncodeRemoveChannelClosingMemberResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
+	return func(ctx context.Context, w http.ResponseWriter, v any) error {
+		res, _ := v.(*view.ChannelLifecycle)
+		enc := encoder(ctx, w)
+		body := NewRemoveChannelClosingMemberResponseBody(res)
+		w.WriteHeader(http.StatusOK)
+		return enc.Encode(body)
+	}
+}
+
+// DecodeRemoveChannelClosingMemberRequest returns a decoder for requests sent
+// to the view remove_channel_closing_member endpoint.
+func DecodeRemoveChannelClosingMemberRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*view.RemoveChannelClosingMemberPayload, error) {
+	return func(r *http.Request) (*view.RemoveChannelClosingMemberPayload, error) {
+		var payload *view.RemoveChannelClosingMemberPayload
+		var (
+			body RemoveChannelClosingMemberRequestBody
+			err  error
+		)
+		err = decoder(r).Decode(&body)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return payload, goa.MissingPayloadError()
+			}
+			var gerr *goa.ServiceError
+			if errors.As(err, &gerr) {
+				return payload, gerr
+			}
+			return payload, goa.DecodePayloadError(err.Error())
+		}
+		err = ValidateRemoveChannelClosingMemberRequestBody(&body)
+		if err != nil {
+			return payload, err
+		}
+
+		var (
+			swarm     string
+			channel   string
+			requestID string
+			viewer    string
+
+			params = mux.Vars(r)
+		)
+		swarm = params["swarm"]
+		err = goa.MergeErrors(err, goa.ValidatePattern("swarm", swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
+		channel = params["channel"]
+		err = goa.MergeErrors(err, goa.ValidatePattern("channel", channel, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		requestID = params["request_id"]
+		err = goa.MergeErrors(err, goa.ValidateFormat("request_id", requestID, goa.FormatUUID))
+		viewer = r.Header.Get("Chorus-Viewer")
+		if viewer == "" {
+			err = goa.MergeErrors(err, goa.MissingFieldError("viewer", "header"))
+		}
+		err = goa.MergeErrors(err, goa.ValidatePattern("viewer", viewer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return payload, err
+		}
+		payload = NewRemoveChannelClosingMemberPayload(&body, swarm, channel, requestID, viewer)
+
+		return payload, nil
+	}
+}
+
+// EncodeRemoveChannelClosingMemberError returns an encoder for errors returned
+// by the remove_channel_closing_member view endpoint.
+func EncodeRemoveChannelClosingMemberError(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder, formatter func(ctx context.Context, err error) goahttp.Statuser) func(context.Context, http.ResponseWriter, error) error {
+	encodeError := goahttp.ErrorEncoder(encoder, formatter)
+	return func(ctx context.Context, w http.ResponseWriter, v error) error {
+		var en goa.GoaErrorNamer
+		if !errors.As(v, &en) {
+			return encodeError(ctx, w, v)
+		}
+		switch en.GoaErrorName() {
+		case "invalid_viewer":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewRemoveChannelClosingMemberInvalidViewerResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusConflict)
+			return enc.Encode(body)
+		case "channel_changed":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewRemoveChannelClosingMemberChannelChangedResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusConflict)
+			return enc.Encode(body)
+		case "not_found":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewRemoveChannelClosingMemberNotFoundResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusNotFound)
+			return enc.Encode(body)
+		default:
+			return encodeError(ctx, w, v)
+		}
+	}
+}
+
 // EncodeSwarmsResponse returns an encoder for responses returned by the view
 // swarms endpoint.
 func EncodeSwarmsResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
@@ -542,6 +893,19 @@ func EncodePostMessageError(encoder func(context.Context, http.ResponseWriter) g
 			w.Header().Set("goa-error", res.GoaErrorName())
 			w.WriteHeader(http.StatusUnprocessableEntity)
 			return enc.Encode(body)
+		case "channel_closed":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewPostMessageChannelClosedResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusConflict)
+			return enc.Encode(body)
 		case "handle_in_use":
 			var res *goa.ServiceError
 			errors.As(v, &res)
@@ -736,6 +1100,19 @@ func EncodeWithdrawDepartureError(encoder func(context.Context, http.ResponseWri
 				body = formatter(ctx, res)
 			} else {
 				body = NewWithdrawDepartureInvalidViewerResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusConflict)
+			return enc.Encode(body)
+		case "channel_closed":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewWithdrawDepartureChannelClosedResponseBody(res)
 			}
 			w.Header().Set("goa-error", res.GoaErrorName())
 			w.WriteHeader(http.StatusConflict)
@@ -1023,6 +1400,63 @@ func marshalViewHerdrTeamToHerdrTeamResponseBody(v *view.HerdrTeam) *HerdrTeamRe
 	return res
 }
 
+// marshalViewOpenChannelToOpenChannelResponseBody builds a value of type
+// *OpenChannelResponseBody from a value of type *view.OpenChannel.
+func marshalViewOpenChannelToOpenChannelResponseBody(v *view.OpenChannel) *OpenChannelResponseBody {
+	res := &OpenChannelResponseBody{
+		Revision: v.Revision,
+		CanClose: v.CanClose,
+	}
+
+	return res
+}
+
+// marshalViewClosingChannelToClosingChannelResponseBody builds a value of type
+// *ClosingChannelResponseBody from a value of type *view.ClosingChannel.
+func marshalViewClosingChannelToClosingChannelResponseBody(v *view.ClosingChannel) *ClosingChannelResponseBody {
+	res := &ClosingChannelResponseBody{
+		RequestID:     v.RequestID,
+		RequestedBy:   v.RequestedBy,
+		RequestedAtMs: v.RequestedAtMs,
+	}
+	if v.Remaining != nil {
+		res.Remaining = make([]*ChannelClosingMemberResponseBody, len(v.Remaining))
+		for i, val := range v.Remaining {
+			if val == nil {
+				res.Remaining[i] = nil
+				continue
+			}
+			res.Remaining[i] = marshalViewChannelClosingMemberToChannelClosingMemberResponseBody(val)
+		}
+	} else {
+		res.Remaining = []*ChannelClosingMemberResponseBody{}
+	}
+
+	return res
+}
+
+// marshalViewChannelClosingMemberToChannelClosingMemberResponseBody builds a
+// value of type *ChannelClosingMemberResponseBody from a value of type
+// *view.ChannelClosingMember.
+func marshalViewChannelClosingMemberToChannelClosingMemberResponseBody(v *view.ChannelClosingMember) *ChannelClosingMemberResponseBody {
+	res := &ChannelClosingMemberResponseBody{
+		Handle:         v.Handle,
+		RegistrationID: v.RegistrationID,
+	}
+
+	return res
+}
+
+// marshalViewArchivedChannelToArchivedChannelResponseBody builds a value of
+// type *ArchivedChannelResponseBody from a value of type *view.ArchivedChannel.
+func marshalViewArchivedChannelToArchivedChannelResponseBody(v *view.ArchivedChannel) *ArchivedChannelResponseBody {
+	res := &ArchivedChannelResponseBody{
+		ArchivedAtMs: v.ArchivedAtMs,
+	}
+
+	return res
+}
+
 // marshalViewAgentToAgentResponseBody builds a value of type
 // *AgentResponseBody from a value of type *view.Agent.
 func marshalViewAgentToAgentResponseBody(v *view.Agent) *AgentResponseBody {
@@ -1116,6 +1550,37 @@ func marshalViewChannelToChannelResponseBody(v *view.Channel) *ChannelResponseBo
 	} else {
 		res.Departures = []*DepartureRequestResponseBody{}
 	}
+	if v.Lifecycle.Kind() != "" {
+		switch string(v.Lifecycle.Kind()) {
+		case "open":
+			actual, _ := v.Lifecycle.AsOpen()
+			var obj *OpenChannelResponseBody
+			if actual != nil {
+				obj = marshalViewOpenChannelToOpenChannelResponseBody(actual)
+			}
+			u := res.Lifecycle
+			u.SetOpen((*OpenChannelResponseBody)(obj))
+			res.Lifecycle = u
+		case "closing":
+			actual, _ := v.Lifecycle.AsClosing()
+			var obj *ClosingChannelResponseBody
+			if actual != nil {
+				obj = marshalViewClosingChannelToClosingChannelResponseBody(actual)
+			}
+			u := res.Lifecycle
+			u.SetClosing((*ClosingChannelResponseBody)(obj))
+			res.Lifecycle = u
+		case "archived":
+			actual, _ := v.Lifecycle.AsArchived()
+			var obj *ArchivedChannelResponseBody
+			if actual != nil {
+				obj = marshalViewArchivedChannelToArchivedChannelResponseBody(actual)
+			}
+			u := res.Lifecycle
+			u.SetArchived((*ArchivedChannelResponseBody)(obj))
+			res.Lifecycle = u
+		}
+	}
 
 	return res
 }
@@ -1174,6 +1639,9 @@ func marshalViewMessageToMessageResponseBody(v *view.Message) *MessageResponseBo
 	if v.Departure != nil {
 		res.Departure = marshalViewDepartureRequestEventToDepartureRequestEventResponseBody(v.Departure)
 	}
+	if v.ChannelClose != nil {
+		res.ChannelClose = marshalViewChannelCloseEventToChannelCloseEventResponseBody(v.ChannelClose)
+	}
 
 	return res
 }
@@ -1196,6 +1664,19 @@ func marshalViewDepartureRequestEventToDepartureRequestEventResponseBody(v *view
 	res := &DepartureRequestEventResponseBody{
 		RequestID: v.RequestID,
 		Handle:    v.Handle,
+		State:     v.State,
+	}
+
+	return res
+}
+
+// marshalViewChannelCloseEventToChannelCloseEventResponseBody builds a value
+// of type *ChannelCloseEventResponseBody from a value of type
+// *view.ChannelCloseEvent.
+func marshalViewChannelCloseEventToChannelCloseEventResponseBody(v *view.ChannelCloseEvent) *ChannelCloseEventResponseBody {
+	res := &ChannelCloseEventResponseBody{
+		RequestID: v.RequestID,
+		By:        v.By,
 		State:     v.State,
 	}
 

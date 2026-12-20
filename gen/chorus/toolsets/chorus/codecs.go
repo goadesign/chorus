@@ -22,6 +22,14 @@ import (
 	goa "goa.design/goa/v3/pkg"
 )
 
+// CompleteChannelClosePayloadCodec returns a fresh codec for *CompleteChannelClosePayload.
+func CompleteChannelClosePayloadCodec() tools.JSONCodec[*CompleteChannelClosePayload] {
+	return tools.JSONCodec[*CompleteChannelClosePayload]{
+		ToJSON:   MarshalCompleteChannelClosePayload,
+		FromJSON: UnmarshalCompleteChannelClosePayload,
+	}
+}
+
 // JoinPayloadCodec returns a fresh codec for *JoinPayload.
 func JoinPayloadCodec() tools.JSONCodec[*JoinPayload] {
 	return tools.JSONCodec[*JoinPayload]{
@@ -63,6 +71,19 @@ func WhoPayloadCodec() tools.JSONCodec[*WhoPayload] {
 }
 
 var (
+	// completeChannelClosePayloadCodec provides an untyped codec for *CompleteChannelClosePayload.
+	completeChannelClosePayloadCodec = tools.JSONCodec[any]{
+		ToJSON: func(v any) ([]byte, error) {
+			// Prefer typed marshal when the value matches the expected type.
+			if typed, ok := v.(*CompleteChannelClosePayload); ok {
+				return MarshalCompleteChannelClosePayload(typed)
+			}
+			return nil, fmt.Errorf("invalid value type for *CompleteChannelClosePayload: %T", v)
+		},
+		FromJSON: func(data []byte) (any, error) {
+			return UnmarshalCompleteChannelClosePayload(data)
+		},
+	}
 	// joinPayloadCodec provides an untyped codec for *JoinPayload.
 	joinPayloadCodec = tools.JSONCodec[any]{
 		ToJSON: func(v any) ([]byte, error) {
@@ -129,6 +150,31 @@ var (
 		},
 	}
 )
+var completeChannelClosePayloadFields = []tools.FieldMetadata{
+	{
+		JSONType: "object",
+	},
+	{
+		Path:        []tools.FieldPathSegment{tools.FixedField("agent")},
+		JSONType:    "string",
+		Description: "Your registered agent handle without its leading @.",
+	},
+	{
+		Path:        []tools.FieldPathSegment{tools.FixedField("channel")},
+		JSONType:    "string",
+		Description: "The closing channel including its leading #.",
+	},
+	{
+		Path:        []tools.FieldPathSegment{tools.FixedField("request")},
+		JSONType:    "string",
+		Description: "The exact close reference in the read result for your current subscription.",
+	},
+	{
+		Path:        []tools.FieldPathSegment{tools.FixedField("note")},
+		JSONType:    "string",
+		Description: "Optional final update to leave in the channel for the person before leaving.",
+	},
+}
 var joinPayloadFields = []tools.FieldMetadata{
 	{
 		JSONType: "object",
@@ -321,6 +367,23 @@ func newValidationError(err error) error {
 	}
 	return tools.NewValidationError(err.Error(), issues, nil)
 }
+func enrichCompleteChannelClosePayloadValidationError(err error) error {
+	var ve *tools.ValidationError
+	if !errors.As(err, &ve) {
+		return err
+	}
+	issues := ve.Issues()
+	if len(issues) == 0 {
+		return err
+	}
+	m := make(map[string]string)
+	for _, is := range issues {
+		if field, ok := tools.LookupFieldMetadata(completeChannelClosePayloadFields, is.Field); ok && field.Description != "" {
+			m[is.Field] = field.Description
+		}
+	}
+	return tools.NewValidationError(ve.Error(), issues, m)
+}
 func enrichJoinPayloadValidationError(err error) error {
 	var ve *tools.ValidationError
 	if !errors.As(err, &ve) {
@@ -405,6 +468,37 @@ func enrichWhoPayloadValidationError(err error) error {
 		}
 	}
 	return tools.NewValidationError(ve.Error(), issues, m)
+}
+func invalidCompleteChannelClosePayloadFieldTypeError(err error) error {
+	var typeErr *json.UnmarshalTypeError
+	if !errors.As(err, &typeErr) {
+		return err
+	}
+	field := typeErr.Field
+	field = strings.TrimPrefix(field, "CompleteChannelClosePayloadTransport.")
+	if field == "" {
+		field = "$payload"
+	}
+	metadata, ok := tools.LookupFieldMetadata(completeChannelClosePayloadFields, field)
+	if !ok || metadata.JSONType == "" {
+		return err
+	}
+	actual := generatedUnmarshalJSONType(typeErr.Value)
+	if actual == "" {
+		return err
+	}
+	return tools.NewValidationError(
+		err.Error(),
+		[]*tools.FieldIssue{
+			{
+				Field:            field,
+				Constraint:       "invalid_field_type",
+				ExpectedJSONType: metadata.JSONType,
+				ActualJSONType:   actual,
+			},
+		},
+		nil,
+	)
 }
 func invalidJoinPayloadFieldTypeError(err error) error {
 	var typeErr *json.UnmarshalTypeError
@@ -560,6 +654,52 @@ func invalidWhoPayloadFieldTypeError(err error) error {
 		},
 		nil,
 	)
+}
+
+// MarshalCompleteChannelClosePayload serializes *CompleteChannelClosePayload into JSON.
+func MarshalCompleteChannelClosePayload(v *CompleteChannelClosePayload) ([]byte, error) {
+	if v == nil {
+		return nil, fmt.Errorf("completeChannelClosePayload is nil")
+	}
+	in := v
+	_ = in
+	var out *toolhttp.CompleteChannelClosePayloadTransport
+	out = &toolhttp.CompleteChannelClosePayloadTransport{
+		Agent:   &in.Agent,
+		Channel: &in.Channel,
+		Request: &in.Request,
+		Note:    in.Note,
+	}
+	return json.Marshal(out)
+}
+
+// UnmarshalCompleteChannelClosePayload deserializes JSON into *CompleteChannelClosePayload.
+func UnmarshalCompleteChannelClosePayload(data []byte) (*CompleteChannelClosePayload, error) {
+	if len(data) == 0 {
+		return nil, fmt.Errorf("completeChannelClosePayload JSON is empty")
+	}
+	var tv toolhttp.CompleteChannelClosePayloadTransport
+	if err := validateCompleteChannelClosePayloadJSON(data); err != nil {
+		return nil, invalidCompleteChannelClosePayloadFieldTypeError(err)
+	}
+	if err := json.Unmarshal(data, &tv); err != nil {
+		return nil, invalidCompleteChannelClosePayloadFieldTypeError(err)
+	}
+	if err := toolhttp.ValidateCompleteChannelClosePayloadTransport(&tv); err != nil {
+		err = newValidationError(err)
+		err = enrichCompleteChannelClosePayloadValidationError(err)
+		return nil, err
+	}
+	in := &tv
+	_ = in
+	var out *CompleteChannelClosePayload
+	out = &CompleteChannelClosePayload{
+		Agent:   *in.Agent,
+		Channel: *in.Channel,
+		Request: *in.Request,
+		Note:    in.Note,
+	}
+	return out, nil
 }
 
 // MarshalJoinPayload serializes *JoinPayload into JSON.
@@ -844,6 +984,16 @@ func UnmarshalWhoPayload(data []byte) (*WhoPayload, error) {
 	return out, nil
 }
 
+// validateCompleteChannelClosePayloadJSON parses one JSON document and checks the exact value
+// shapes known from this generated Goa type.
+func validateCompleteChannelClosePayloadJSON(data []byte) error {
+	root, err := readStrictToolJSON(data)
+	if err != nil {
+		return err
+	}
+	return validateCompleteChannelClosePayloadJSONValue("", root, "")
+}
+
 // validateWhoPayloadJSON parses one JSON document and checks the exact value
 // shapes known from this generated Goa type.
 func validateWhoPayloadJSON(data []byte) error {
@@ -1016,6 +1166,82 @@ func validateToolJSONText(data []byte) error {
 	return nil
 }
 
+// validateCompleteChannelClosePayloadJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
+func validateCompleteChannelClosePayloadJSONValue(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "agent":
+			if err := validateStringJSONValue(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Your registered agent handle without its leading @.",
+			); err != nil {
+				return err
+			}
+		case "channel":
+			if err := validateStringJSONValue(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The closing channel including its leading #.",
+			); err != nil {
+				return err
+			}
+		case "note":
+			if err := validateStringJSONValue(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Optional final update to leave in the channel for the person before leaving.",
+			); err != nil {
+				return err
+			}
+		case "request":
+			if err := validateStringJSONValue(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The exact close reference in the read result for your current subscription.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"agent",
+				"channel",
+				"note",
+				"request",
+			})
+		}
+	}
+	return nil
+}
+
+// validateStringJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
+func validateStringJSONValue(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "string", "null", description)
+	}
+	_, ok := value.(string)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "string", decodedJSONType(value), description)
+	}
+	return nil
+}
+
 // validateWhoPayloadJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
 func validateWhoPayloadJSONValue(path string, value any, description string) error {
 	field := path
@@ -1072,22 +1298,6 @@ func validateWhoPayloadJSONValue(path string, value any, description string) err
 				"swarm",
 			})
 		}
-	}
-	return nil
-}
-
-// validateStringJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
-func validateStringJSONValue(path string, value any, description string) error {
-	field := path
-	if field == "" {
-		field = "$payload"
-	}
-	if value == nil {
-		return invalidGeneratedFieldTypeError(field, "string", "null", description)
-	}
-	_, ok := value.(string)
-	if !ok {
-		return invalidGeneratedFieldTypeError(field, "string", decodedJSONType(value), description)
 	}
 	return nil
 }

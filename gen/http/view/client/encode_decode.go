@@ -433,6 +433,500 @@ func DecodePrepareAgentJoinResponse(decoder func(*http.Response) goahttp.Decoder
 	}
 }
 
+// BuildCloseChannelRequest instantiates a HTTP request object with method and
+// path set to call the "view" service "close_channel" endpoint
+func (c *Client) BuildCloseChannelRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		swarm   string
+		channel string
+	)
+	{
+		p, ok := v.(*view.CloseChannelPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("view", "close_channel", "*view.CloseChannelPayload", v)
+		}
+		swarm = p.Swarm
+		channel = p.Channel
+	}
+
+	rawPath := fmt.Sprintf("/swarms/%v/channels/%v/close", url.PathEscape(fmt.Sprint(swarm)), url.PathEscape(fmt.Sprint(channel)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: CloseChannelViewPath(swarm, channel), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("POST", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("view", "close_channel", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeCloseChannelRequest returns an encoder for requests sent to the view
+// close_channel server.
+func EncodeCloseChannelRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*view.CloseChannelPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("view", "close_channel", "*view.CloseChannelPayload", v)
+		}
+		{
+			head := p.Viewer
+			req.Header.Set("Chorus-Viewer", head)
+		}
+		body := NewCloseChannelRequestBody(p)
+		if err := encoder(req).Encode(&body); err != nil {
+			return goahttp.ErrEncodingError("view", "close_channel", err)
+		}
+		return nil
+	}
+}
+
+// DecodeCloseChannelResponse returns a decoder for responses returned by the
+// view close_channel endpoint. restoreBody controls whether the response body
+// should be restored after having been read.
+// DecodeCloseChannelResponse may return the following errors:
+//   - "invalid_viewer" (type *goa.ServiceError): http.StatusConflict
+//   - "channel_changed" (type *goa.ServiceError): http.StatusConflict
+//   - "protected_channel" (type *goa.ServiceError): http.StatusConflict
+//   - "not_found" (type *goa.ServiceError): http.StatusNotFound
+//   - error: internal error
+func DecodeCloseChannelResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("view", "close_channel", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("view", "close_channel", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body CloseChannelResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "close_channel", err)
+			}
+			err = ValidateCloseChannelResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "close_channel", err)
+			}
+			res := NewCloseChannelChannelLifecycleOK(&body)
+			return res, nil
+		case http.StatusConflict:
+			en := resp.Header.Get("goa-error")
+			switch en {
+			case "invalid_viewer":
+				var (
+					body CloseChannelInvalidViewerResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "close_channel", err)
+				}
+				err = ValidateCloseChannelInvalidViewerResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("view", "close_channel", err)
+				}
+				return nil, NewCloseChannelInvalidViewer(&body)
+			case "channel_changed":
+				var (
+					body CloseChannelChannelChangedResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "close_channel", err)
+				}
+				err = ValidateCloseChannelChannelChangedResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("view", "close_channel", err)
+				}
+				return nil, NewCloseChannelChannelChanged(&body)
+			case "protected_channel":
+				var (
+					body CloseChannelProtectedChannelResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "close_channel", err)
+				}
+				err = ValidateCloseChannelProtectedChannelResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("view", "close_channel", err)
+				}
+				return nil, NewCloseChannelProtectedChannel(&body)
+			default:
+				body, err := io.ReadAll(resp.Body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "close_channel", err)
+				}
+				return nil, goahttp.ErrInvalidResponse("view", "close_channel", resp.StatusCode, string(body))
+			}
+		case http.StatusNotFound:
+			var (
+				body CloseChannelNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "close_channel", err)
+			}
+			err = ValidateCloseChannelNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "close_channel", err)
+			}
+			return nil, NewCloseChannelNotFound(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "close_channel", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("view", "close_channel", resp.StatusCode, string(body))
+		}
+	}
+}
+
+// BuildCancelChannelCloseRequest instantiates a HTTP request object with
+// method and path set to call the "view" service "cancel_channel_close"
+// endpoint
+func (c *Client) BuildCancelChannelCloseRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		swarm     string
+		channel   string
+		requestID string
+	)
+	{
+		p, ok := v.(*view.CancelChannelClosePayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("view", "cancel_channel_close", "*view.CancelChannelClosePayload", v)
+		}
+		swarm = p.Swarm
+		channel = p.Channel
+		requestID = p.RequestID
+	}
+
+	rawPath := fmt.Sprintf("/swarms/%v/channels/%v/close/%v/cancel", url.PathEscape(fmt.Sprint(swarm)), url.PathEscape(fmt.Sprint(channel)), url.PathEscape(fmt.Sprint(requestID)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: CancelChannelCloseViewPath(swarm, channel, requestID), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("POST", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("view", "cancel_channel_close", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeCancelChannelCloseRequest returns an encoder for requests sent to the
+// view cancel_channel_close server.
+func EncodeCancelChannelCloseRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*view.CancelChannelClosePayload)
+		if !ok {
+			return goahttp.ErrInvalidType("view", "cancel_channel_close", "*view.CancelChannelClosePayload", v)
+		}
+		{
+			head := p.Viewer
+			req.Header.Set("Chorus-Viewer", head)
+		}
+		return nil
+	}
+}
+
+// DecodeCancelChannelCloseResponse returns a decoder for responses returned by
+// the view cancel_channel_close endpoint. restoreBody controls whether the
+// response body should be restored after having been read.
+// DecodeCancelChannelCloseResponse may return the following errors:
+//   - "invalid_viewer" (type *goa.ServiceError): http.StatusConflict
+//   - "channel_changed" (type *goa.ServiceError): http.StatusConflict
+//   - "not_found" (type *goa.ServiceError): http.StatusNotFound
+//   - error: internal error
+func DecodeCancelChannelCloseResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("view", "cancel_channel_close", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("view", "cancel_channel_close", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body CancelChannelCloseResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "cancel_channel_close", err)
+			}
+			err = ValidateCancelChannelCloseResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "cancel_channel_close", err)
+			}
+			res := NewCancelChannelCloseChannelLifecycleOK(&body)
+			return res, nil
+		case http.StatusConflict:
+			en := resp.Header.Get("goa-error")
+			switch en {
+			case "invalid_viewer":
+				var (
+					body CancelChannelCloseInvalidViewerResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "cancel_channel_close", err)
+				}
+				err = ValidateCancelChannelCloseInvalidViewerResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("view", "cancel_channel_close", err)
+				}
+				return nil, NewCancelChannelCloseInvalidViewer(&body)
+			case "channel_changed":
+				var (
+					body CancelChannelCloseChannelChangedResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "cancel_channel_close", err)
+				}
+				err = ValidateCancelChannelCloseChannelChangedResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("view", "cancel_channel_close", err)
+				}
+				return nil, NewCancelChannelCloseChannelChanged(&body)
+			default:
+				body, err := io.ReadAll(resp.Body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "cancel_channel_close", err)
+				}
+				return nil, goahttp.ErrInvalidResponse("view", "cancel_channel_close", resp.StatusCode, string(body))
+			}
+		case http.StatusNotFound:
+			var (
+				body CancelChannelCloseNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "cancel_channel_close", err)
+			}
+			err = ValidateCancelChannelCloseNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "cancel_channel_close", err)
+			}
+			return nil, NewCancelChannelCloseNotFound(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "cancel_channel_close", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("view", "cancel_channel_close", resp.StatusCode, string(body))
+		}
+	}
+}
+
+// BuildRemoveChannelClosingMemberRequest instantiates a HTTP request object
+// with method and path set to call the "view" service
+// "remove_channel_closing_member" endpoint
+func (c *Client) BuildRemoveChannelClosingMemberRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		swarm     string
+		channel   string
+		requestID string
+	)
+	{
+		p, ok := v.(*view.RemoveChannelClosingMemberPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("view", "remove_channel_closing_member", "*view.RemoveChannelClosingMemberPayload", v)
+		}
+		swarm = p.Swarm
+		channel = p.Channel
+		requestID = p.RequestID
+	}
+
+	rawPath := fmt.Sprintf("/swarms/%v/channels/%v/close/%v/remove", url.PathEscape(fmt.Sprint(swarm)), url.PathEscape(fmt.Sprint(channel)), url.PathEscape(fmt.Sprint(requestID)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: RemoveChannelClosingMemberViewPath(swarm, channel, requestID), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("POST", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("view", "remove_channel_closing_member", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeRemoveChannelClosingMemberRequest returns an encoder for requests sent
+// to the view remove_channel_closing_member server.
+func EncodeRemoveChannelClosingMemberRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*view.RemoveChannelClosingMemberPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("view", "remove_channel_closing_member", "*view.RemoveChannelClosingMemberPayload", v)
+		}
+		{
+			head := p.Viewer
+			req.Header.Set("Chorus-Viewer", head)
+		}
+		body := NewRemoveChannelClosingMemberRequestBody(p)
+		if err := encoder(req).Encode(&body); err != nil {
+			return goahttp.ErrEncodingError("view", "remove_channel_closing_member", err)
+		}
+		return nil
+	}
+}
+
+// DecodeRemoveChannelClosingMemberResponse returns a decoder for responses
+// returned by the view remove_channel_closing_member endpoint. restoreBody
+// controls whether the response body should be restored after having been read.
+// DecodeRemoveChannelClosingMemberResponse may return the following errors:
+//   - "invalid_viewer" (type *goa.ServiceError): http.StatusConflict
+//   - "channel_changed" (type *goa.ServiceError): http.StatusConflict
+//   - "not_found" (type *goa.ServiceError): http.StatusNotFound
+//   - error: internal error
+func DecodeRemoveChannelClosingMemberResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("view", "remove_channel_closing_member", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("view", "remove_channel_closing_member", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body RemoveChannelClosingMemberResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "remove_channel_closing_member", err)
+			}
+			err = ValidateRemoveChannelClosingMemberResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "remove_channel_closing_member", err)
+			}
+			res := NewRemoveChannelClosingMemberChannelLifecycleOK(&body)
+			return res, nil
+		case http.StatusConflict:
+			en := resp.Header.Get("goa-error")
+			switch en {
+			case "invalid_viewer":
+				var (
+					body RemoveChannelClosingMemberInvalidViewerResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "remove_channel_closing_member", err)
+				}
+				err = ValidateRemoveChannelClosingMemberInvalidViewerResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("view", "remove_channel_closing_member", err)
+				}
+				return nil, NewRemoveChannelClosingMemberInvalidViewer(&body)
+			case "channel_changed":
+				var (
+					body RemoveChannelClosingMemberChannelChangedResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "remove_channel_closing_member", err)
+				}
+				err = ValidateRemoveChannelClosingMemberChannelChangedResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("view", "remove_channel_closing_member", err)
+				}
+				return nil, NewRemoveChannelClosingMemberChannelChanged(&body)
+			default:
+				body, err := io.ReadAll(resp.Body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "remove_channel_closing_member", err)
+				}
+				return nil, goahttp.ErrInvalidResponse("view", "remove_channel_closing_member", resp.StatusCode, string(body))
+			}
+		case http.StatusNotFound:
+			var (
+				body RemoveChannelClosingMemberNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "remove_channel_closing_member", err)
+			}
+			err = ValidateRemoveChannelClosingMemberNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "remove_channel_closing_member", err)
+			}
+			return nil, NewRemoveChannelClosingMemberNotFound(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "remove_channel_closing_member", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("view", "remove_channel_closing_member", resp.StatusCode, string(body))
+		}
+	}
+}
+
 // BuildSwarmsRequest instantiates a HTTP request object with method and path
 // set to call the "view" service "swarms" endpoint
 func (c *Client) BuildSwarmsRequest(ctx context.Context, v any) (*http.Request, error) {
@@ -732,6 +1226,7 @@ func EncodePostMessageRequest(encoder func(*http.Request) goahttp.Encoder) func(
 // DecodePostMessageResponse may return the following errors:
 //   - "invalid_target" (type *goa.ServiceError): http.StatusBadRequest
 //   - "invalid_reply" (type *goa.ServiceError): http.StatusUnprocessableEntity
+//   - "channel_closed" (type *goa.ServiceError): http.StatusConflict
 //   - "handle_in_use" (type *goa.ServiceError): http.StatusConflict
 //   - error: internal error
 func DecodePostMessageResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
@@ -799,19 +1294,43 @@ func DecodePostMessageResponse(decoder func(*http.Response) goahttp.Decoder, res
 			}
 			return nil, NewPostMessageInvalidReply(&body)
 		case http.StatusConflict:
-			var (
-				body PostMessageHandleInUseResponseBody
-				err  error
-			)
-			err = decoder(resp).Decode(&body)
-			if err != nil {
-				return nil, goahttp.ErrDecodingError("view", "post_message", err)
+			en := resp.Header.Get("goa-error")
+			switch en {
+			case "channel_closed":
+				var (
+					body PostMessageChannelClosedResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "post_message", err)
+				}
+				err = ValidatePostMessageChannelClosedResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("view", "post_message", err)
+				}
+				return nil, NewPostMessageChannelClosed(&body)
+			case "handle_in_use":
+				var (
+					body PostMessageHandleInUseResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "post_message", err)
+				}
+				err = ValidatePostMessageHandleInUseResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("view", "post_message", err)
+				}
+				return nil, NewPostMessageHandleInUse(&body)
+			default:
+				body, err := io.ReadAll(resp.Body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "post_message", err)
+				}
+				return nil, goahttp.ErrInvalidResponse("view", "post_message", resp.StatusCode, string(body))
 			}
-			err = ValidatePostMessageHandleInUseResponseBody(&body)
-			if err != nil {
-				return nil, goahttp.ErrValidationError("view", "post_message", err)
-			}
-			return nil, NewPostMessageHandleInUse(&body)
 		default:
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
@@ -1033,6 +1552,7 @@ func EncodeWithdrawDepartureRequest(encoder func(*http.Request) goahttp.Encoder)
 // response body should be restored after having been read.
 // DecodeWithdrawDepartureResponse may return the following errors:
 //   - "invalid_viewer" (type *goa.ServiceError): http.StatusConflict
+//   - "channel_closed" (type *goa.ServiceError): http.StatusConflict
 //   - "request_ended" (type *goa.ServiceError): http.StatusConflict
 //   - error: internal error
 func DecodeWithdrawDepartureResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
@@ -1075,6 +1595,20 @@ func DecodeWithdrawDepartureResponse(decoder func(*http.Response) goahttp.Decode
 					return nil, goahttp.ErrValidationError("view", "withdraw_departure", err)
 				}
 				return nil, NewWithdrawDepartureInvalidViewer(&body)
+			case "channel_closed":
+				var (
+					body WithdrawDepartureChannelClosedResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "withdraw_departure", err)
+				}
+				err = ValidateWithdrawDepartureChannelClosedResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("view", "withdraw_departure", err)
+				}
+				return nil, NewWithdrawDepartureChannelClosed(&body)
 			case "request_ended":
 				var (
 					body WithdrawDepartureRequestEndedResponseBody
@@ -1464,6 +1998,59 @@ func unmarshalHerdrTeamResponseBodyToViewHerdrTeam(v *HerdrTeamResponseBody) *vi
 	return res
 }
 
+// unmarshalOpenChannelResponseBodyToViewOpenChannel builds a value of type
+// *view.OpenChannel from a value of type *OpenChannelResponseBody.
+func unmarshalOpenChannelResponseBodyToViewOpenChannel(v *OpenChannelResponseBody) *view.OpenChannel {
+	res := &view.OpenChannel{
+		Revision: *v.Revision,
+		CanClose: *v.CanClose,
+	}
+
+	return res
+}
+
+// unmarshalClosingChannelResponseBodyToViewClosingChannel builds a value of
+// type *view.ClosingChannel from a value of type *ClosingChannelResponseBody.
+func unmarshalClosingChannelResponseBodyToViewClosingChannel(v *ClosingChannelResponseBody) *view.ClosingChannel {
+	res := &view.ClosingChannel{
+		RequestID:     *v.RequestID,
+		RequestedBy:   *v.RequestedBy,
+		RequestedAtMs: *v.RequestedAtMs,
+	}
+	res.Remaining = make([]*view.ChannelClosingMember, len(v.Remaining))
+	for i, val := range v.Remaining {
+		if val == nil {
+			res.Remaining[i] = nil
+			continue
+		}
+		res.Remaining[i] = unmarshalChannelClosingMemberResponseBodyToViewChannelClosingMember(val)
+	}
+
+	return res
+}
+
+// unmarshalChannelClosingMemberResponseBodyToViewChannelClosingMember builds a
+// value of type *view.ChannelClosingMember from a value of type
+// *ChannelClosingMemberResponseBody.
+func unmarshalChannelClosingMemberResponseBodyToViewChannelClosingMember(v *ChannelClosingMemberResponseBody) *view.ChannelClosingMember {
+	res := &view.ChannelClosingMember{
+		Handle:         *v.Handle,
+		RegistrationID: *v.RegistrationID,
+	}
+
+	return res
+}
+
+// unmarshalArchivedChannelResponseBodyToViewArchivedChannel builds a value of
+// type *view.ArchivedChannel from a value of type *ArchivedChannelResponseBody.
+func unmarshalArchivedChannelResponseBodyToViewArchivedChannel(v *ArchivedChannelResponseBody) *view.ArchivedChannel {
+	res := &view.ArchivedChannel{
+		ArchivedAtMs: *v.ArchivedAtMs,
+	}
+
+	return res
+}
+
 // unmarshalAgentResponseBodyToViewAgent builds a value of type *view.Agent
 // from a value of type *AgentResponseBody.
 func unmarshalAgentResponseBodyToViewAgent(v *AgentResponseBody) *view.Agent {
@@ -1541,6 +2128,35 @@ func unmarshalChannelResponseBodyToViewChannel(v *ChannelResponseBody) *view.Cha
 		}
 		res.Departures[i] = unmarshalDepartureRequestResponseBodyToViewDepartureRequest(val)
 	}
+	switch string(v.Lifecycle.Kind()) {
+	case "open":
+		actual, _ := v.Lifecycle.AsOpen()
+		var obj *view.OpenChannel
+		if actual != nil {
+			obj = unmarshalOpenChannelResponseBodyToViewOpenChannel(actual)
+		}
+		u := res.Lifecycle
+		u.SetOpen((*view.OpenChannel)(obj))
+		res.Lifecycle = u
+	case "closing":
+		actual, _ := v.Lifecycle.AsClosing()
+		var obj *view.ClosingChannel
+		if actual != nil {
+			obj = unmarshalClosingChannelResponseBodyToViewClosingChannel(actual)
+		}
+		u := res.Lifecycle
+		u.SetClosing((*view.ClosingChannel)(obj))
+		res.Lifecycle = u
+	case "archived":
+		actual, _ := v.Lifecycle.AsArchived()
+		var obj *view.ArchivedChannel
+		if actual != nil {
+			obj = unmarshalArchivedChannelResponseBodyToViewArchivedChannel(actual)
+		}
+		u := res.Lifecycle
+		u.SetArchived((*view.ArchivedChannel)(obj))
+		res.Lifecycle = u
+	}
 
 	return res
 }
@@ -1597,6 +2213,9 @@ func unmarshalMessageResponseBodyToViewMessage(v *MessageResponseBody) *view.Mes
 	if v.Departure != nil {
 		res.Departure = unmarshalDepartureRequestEventResponseBodyToViewDepartureRequestEvent(v.Departure)
 	}
+	if v.ChannelClose != nil {
+		res.ChannelClose = unmarshalChannelCloseEventResponseBodyToViewChannelCloseEvent(v.ChannelClose)
+	}
 
 	return res
 }
@@ -1619,6 +2238,19 @@ func unmarshalDepartureRequestEventResponseBodyToViewDepartureRequestEvent(v *De
 	res := &view.DepartureRequestEvent{
 		RequestID: *v.RequestID,
 		Handle:    *v.Handle,
+		State:     *v.State,
+	}
+
+	return res
+}
+
+// unmarshalChannelCloseEventResponseBodyToViewChannelCloseEvent builds a value
+// of type *view.ChannelCloseEvent from a value of type
+// *ChannelCloseEventResponseBody.
+func unmarshalChannelCloseEventResponseBodyToViewChannelCloseEvent(v *ChannelCloseEventResponseBody) *view.ChannelCloseEvent {
+	res := &view.ChannelCloseEvent{
+		RequestID: *v.RequestID,
+		By:        *v.By,
 		State:     *v.State,
 	}
 

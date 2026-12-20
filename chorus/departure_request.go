@@ -127,7 +127,7 @@ func (v *viewService) RequestDeparture(
 		return nil, genview.MakeInvalidViewer(err)
 	case errors.Is(err, errDepartureAgentUnavailable):
 		return nil, genview.MakeAgentUnavailable(err)
-	case errors.Is(err, errDepartureChannelChanged):
+	case errors.Is(err, errDepartureChannelChanged), errors.Is(err, errChannelClosed):
 		return nil, genview.MakeChannelChanged(err)
 	default:
 		return res, err
@@ -146,6 +146,8 @@ func (v *viewService) WithdrawDeparture(ctx context.Context, p *genview.Withdraw
 		return genview.MakeInvalidViewer(err)
 	case errors.Is(err, errDepartureRequestEnded):
 		return genview.MakeRequestEnded(err)
+	case errors.Is(err, errChannelClosed):
+		return genview.MakeChannelClosed(err)
 	default:
 		return err
 	}
@@ -254,11 +256,6 @@ func (s *swarmHandle) requestDeparture(
 	if err := s.endDepartures(ctx, handle, "another session registered "+handle); err != nil {
 		return nil, err
 	}
-	// The agent is subscribed and its lease is held, so the channel exists
-	// and cannot be removed while the person subscribes to it.
-	if err := s.subscribePoster(ctx, by, channel); err != nil {
-		return nil, err
-	}
 	rec := departureRecord{
 		ID:             uuid.NewString(),
 		RegistrationID: registrationID,
@@ -287,6 +284,15 @@ func (s *swarmHandle) announceDepartureRequest(
 		return departureRecord{}, err
 	}
 	defer release()
+	if err := s.state.Sync(ctx); err != nil {
+		return departureRecord{}, fmt.Errorf("sync swarm before publishing to %s: %w", channel, err)
+	}
+	if err := s.requireOpenChannel(ctx, channel); err != nil {
+		return departureRecord{}, err
+	}
+	if err := s.subscribePoster(ctx, rec.By, channel); err != nil {
+		return departureRecord{}, err
+	}
 	event := messageEvent{
 		Sender:    rec.By,
 		Human:     true,
@@ -322,6 +328,9 @@ func (s *swarmHandle) republishDepartureRequest(
 	if err := s.state.Sync(ctx); err != nil {
 		return fmt.Errorf("sync swarm before publishing to %s: %w", channel, err)
 	}
+	if err := s.requireOpenChannel(ctx, channel); err != nil {
+		return err
+	}
 	return s.republishMessage(ctx, channel, rec.Seq, []string{strings.ToLower(handle)})
 }
 
@@ -336,8 +345,16 @@ func (s *swarmHandle) withdrawDeparture(ctx context.Context, viewer, key, id str
 		return err
 	}
 	defer release()
+	ctx, unlockChannel, err := s.acquireTargetLease(ctx, channel)
+	if err != nil {
+		return err
+	}
+	defer unlockChannel()
 	if err := s.state.Sync(ctx); err != nil {
 		return fmt.Errorf("sync swarm before withdrawing a departure request: %w", err)
+	}
+	if err := s.requireOpenChannel(ctx, channel); err != nil {
+		return err
 	}
 	snap := s.state.Map()
 	rec, pending := pendingDeparture(snap, handle, channel)
@@ -354,7 +371,7 @@ func (s *swarmHandle) withdrawDeparture(ctx context.Context, viewer, key, id str
 	if err := s.subscribePoster(ctx, viewer, channel); err != nil {
 		return err
 	}
-	return s.publishDepartureLine(ctx, channel, messageEvent{
+	return s.storeDepartureLine(ctx, channel, messageEvent{
 		Sender:    viewer,
 		Human:     true,
 		Model:     humanModel,
@@ -445,6 +462,10 @@ func (s *swarmHandle) departureInstruction(
 	line := msg.Departure
 	if line == nil || line.State != departureRequested || line.Handle != agent {
 		return "", nil
+	}
+	close, err := readChannelClose(snap[channelCloseKey(channel)])
+	if err != nil || close.readOnly() {
+		return "", err
 	}
 	rec, pending := pendingDeparture(snap, agent, channel)
 	if !pending || rec.ID != line.RequestID {
@@ -544,10 +565,21 @@ func (s *swarmHandle) publishDepartureLine(
 	if err := s.state.Sync(ctx); err != nil {
 		return fmt.Errorf("sync swarm before publishing to %s: %w", channel, err)
 	}
+	return s.storeDepartureLine(ctx, channel, event, wake)
+}
+
+// storeDepartureLine publishes a departure event while holding the channel lease.
+func (s *swarmHandle) storeDepartureLine(
+	ctx context.Context, channel string, event messageEvent, wake []string,
+) error {
 	if _, exists := s.state.Get(channelMapKey(channel)); !exists {
 		return nil
 	}
-	if _, _, err := s.storeMessage(ctx, channel, &event); err != nil {
+	close, err := s.channelClose(channel)
+	if err != nil {
+		return err
+	}
+	if saved, err := s.storeDepartureMessage(ctx, channel, &event, close); err != nil || !saved {
 		return err
 	}
 	if event.Human {

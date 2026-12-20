@@ -15,17 +15,20 @@ import (
 
 // Endpoints wraps the "view" service endpoints.
 type Endpoints struct {
-	HerdrTeams        goa.Endpoint
-	OpenAgentChooser  goa.Endpoint
-	PrepareAgentJoin  goa.Endpoint
-	Swarms            goa.Endpoint
-	View              goa.Endpoint
-	PostMessage       goa.Endpoint
-	RequestDeparture  goa.Endpoint
-	WithdrawDeparture goa.Endpoint
-	Seen              goa.Endpoint
-	DismissQuestions  goa.Endpoint
-	ObserveTerminal   goa.Endpoint
+	HerdrTeams                 goa.Endpoint
+	OpenAgentChooser           goa.Endpoint
+	PrepareAgentJoin           goa.Endpoint
+	CloseChannel               goa.Endpoint
+	CancelChannelClose         goa.Endpoint
+	RemoveChannelClosingMember goa.Endpoint
+	Swarms                     goa.Endpoint
+	View                       goa.Endpoint
+	PostMessage                goa.Endpoint
+	RequestDeparture           goa.Endpoint
+	WithdrawDeparture          goa.Endpoint
+	Seen                       goa.Endpoint
+	DismissQuestions           goa.Endpoint
+	ObserveTerminal            goa.Endpoint
 }
 
 // ObserveTerminalEndpointInput holds both the payload and the server stream of
@@ -41,17 +44,20 @@ type ObserveTerminalEndpointInput struct {
 // NewEndpoints wraps the methods of the "view" service with endpoints.
 func NewEndpoints(s Service) *Endpoints {
 	return &Endpoints{
-		HerdrTeams:        NewHerdrTeamsEndpoint(s),
-		OpenAgentChooser:  NewOpenAgentChooserEndpoint(s),
-		PrepareAgentJoin:  NewPrepareAgentJoinEndpoint(s),
-		Swarms:            NewSwarmsEndpoint(s),
-		View:              NewViewEndpoint(s),
-		PostMessage:       NewPostMessageEndpoint(s),
-		RequestDeparture:  NewRequestDepartureEndpoint(s),
-		WithdrawDeparture: NewWithdrawDepartureEndpoint(s),
-		Seen:              NewSeenEndpoint(s),
-		DismissQuestions:  NewDismissQuestionsEndpoint(s),
-		ObserveTerminal:   NewObserveTerminalEndpoint(s),
+		HerdrTeams:                 NewHerdrTeamsEndpoint(s),
+		OpenAgentChooser:           NewOpenAgentChooserEndpoint(s),
+		PrepareAgentJoin:           NewPrepareAgentJoinEndpoint(s),
+		CloseChannel:               NewCloseChannelEndpoint(s),
+		CancelChannelClose:         NewCancelChannelCloseEndpoint(s),
+		RemoveChannelClosingMember: NewRemoveChannelClosingMemberEndpoint(s),
+		Swarms:                     NewSwarmsEndpoint(s),
+		View:                       NewViewEndpoint(s),
+		PostMessage:                NewPostMessageEndpoint(s),
+		RequestDeparture:           NewRequestDepartureEndpoint(s),
+		WithdrawDeparture:          NewWithdrawDepartureEndpoint(s),
+		Seen:                       NewSeenEndpoint(s),
+		DismissQuestions:           NewDismissQuestionsEndpoint(s),
+		ObserveTerminal:            NewObserveTerminalEndpoint(s),
 	}
 }
 
@@ -60,6 +66,9 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.HerdrTeams = m(e.HerdrTeams)
 	e.OpenAgentChooser = m(e.OpenAgentChooser)
 	e.PrepareAgentJoin = m(e.PrepareAgentJoin)
+	e.CloseChannel = m(e.CloseChannel)
+	e.CancelChannelClose = m(e.CancelChannelClose)
+	e.RemoveChannelClosingMember = m(e.RemoveChannelClosingMember)
 	e.Swarms = m(e.Swarms)
 	e.View = m(e.View)
 	e.PostMessage = m(e.PostMessage)
@@ -94,6 +103,33 @@ func NewPrepareAgentJoinEndpoint(s Service) goa.Endpoint {
 	return func(ctx context.Context, req any) (any, error) {
 		p := req.(*PrepareAgentJoinPayload)
 		return nil, s.PrepareAgentJoin(ctx, p)
+	}
+}
+
+// NewCloseChannelEndpoint returns an endpoint function that calls the method
+// "close_channel" of service "view".
+func NewCloseChannelEndpoint(s Service) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*CloseChannelPayload)
+		return s.CloseChannel(ctx, p)
+	}
+}
+
+// NewCancelChannelCloseEndpoint returns an endpoint function that calls the
+// method "cancel_channel_close" of service "view".
+func NewCancelChannelCloseEndpoint(s Service) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*CancelChannelClosePayload)
+		return s.CancelChannelClose(ctx, p)
+	}
+}
+
+// NewRemoveChannelClosingMemberEndpoint returns an endpoint function that
+// calls the method "remove_channel_closing_member" of service "view".
+func NewRemoveChannelClosingMemberEndpoint(s Service) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*RemoveChannelClosingMemberPayload)
+		return s.RemoveChannelClosingMember(ctx, p)
 	}
 }
 

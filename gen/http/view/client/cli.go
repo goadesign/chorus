@@ -163,6 +163,200 @@ func BuildPrepareAgentJoinPayload(viewPrepareAgentJoinBody *string, viewPrepareA
 	return v, nil
 }
 
+// BuildCloseChannelPayload builds the payload for the view close_channel
+// endpoint from CLI flags.
+func BuildCloseChannelPayload(viewCloseChannelBody *string, viewCloseChannelSwarm *string, viewCloseChannelChannel *string, viewCloseChannelViewer *string) (*view.CloseChannelPayload, error) {
+	var err error
+	var body CloseChannelRequestBody
+	{
+		if viewCloseChannelBody == nil {
+			return nil, fmt.Errorf("missing required flag --body")
+		}
+		err = json.Unmarshal([]byte(*viewCloseChannelBody), &body)
+		if err != nil {
+			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"revision\": \"q\"\n   }'")
+		}
+		if utf8.RuneCountInString(body.Revision) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.revision", body.Revision, utf8.RuneCountInString(body.Revision), 1, true))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var swarm string
+	{
+		if viewCloseChannelSwarm == nil {
+			return nil, fmt.Errorf("missing required flag --swarm")
+		}
+		swarm = *viewCloseChannelSwarm
+		err = goa.MergeErrors(err, goa.ValidatePattern("swarm", swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var channel string
+	{
+		if viewCloseChannelChannel == nil {
+			return nil, fmt.Errorf("missing required flag --channel")
+		}
+		channel = *viewCloseChannelChannel
+		err = goa.MergeErrors(err, goa.ValidatePattern("channel", channel, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var viewer string
+	{
+		if viewCloseChannelViewer == nil {
+			return nil, fmt.Errorf("missing required flag --viewer")
+		}
+		viewer = *viewCloseChannelViewer
+		err = goa.MergeErrors(err, goa.ValidatePattern("viewer", viewer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	v := &view.CloseChannelPayload{
+		Revision: body.Revision,
+	}
+	v.Swarm = swarm
+	v.Channel = channel
+	v.Viewer = viewer
+
+	return v, nil
+}
+
+// BuildCancelChannelClosePayload builds the payload for the view
+// cancel_channel_close endpoint from CLI flags.
+func BuildCancelChannelClosePayload(viewCancelChannelCloseSwarm *string, viewCancelChannelCloseChannel *string, viewCancelChannelCloseRequestID *string, viewCancelChannelCloseViewer *string) (*view.CancelChannelClosePayload, error) {
+	var err error
+	var swarm string
+	{
+		if viewCancelChannelCloseSwarm == nil {
+			return nil, fmt.Errorf("missing required flag --swarm")
+		}
+		swarm = *viewCancelChannelCloseSwarm
+		err = goa.MergeErrors(err, goa.ValidatePattern("swarm", swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var channel string
+	{
+		if viewCancelChannelCloseChannel == nil {
+			return nil, fmt.Errorf("missing required flag --channel")
+		}
+		channel = *viewCancelChannelCloseChannel
+		err = goa.MergeErrors(err, goa.ValidatePattern("channel", channel, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var requestID string
+	{
+		if viewCancelChannelCloseRequestID == nil {
+			return nil, fmt.Errorf("missing required flag --request-id")
+		}
+		requestID = *viewCancelChannelCloseRequestID
+		err = goa.MergeErrors(err, goa.ValidateFormat("request_id", requestID, goa.FormatUUID))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var viewer string
+	{
+		if viewCancelChannelCloseViewer == nil {
+			return nil, fmt.Errorf("missing required flag --viewer")
+		}
+		viewer = *viewCancelChannelCloseViewer
+		err = goa.MergeErrors(err, goa.ValidatePattern("viewer", viewer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	v := &view.CancelChannelClosePayload{}
+	v.Swarm = swarm
+	v.Channel = channel
+	v.RequestID = requestID
+	v.Viewer = viewer
+
+	return v, nil
+}
+
+// BuildRemoveChannelClosingMemberPayload builds the payload for the view
+// remove_channel_closing_member endpoint from CLI flags.
+func BuildRemoveChannelClosingMemberPayload(viewRemoveChannelClosingMemberBody *string, viewRemoveChannelClosingMemberSwarm *string, viewRemoveChannelClosingMemberChannel *string, viewRemoveChannelClosingMemberRequestID *string, viewRemoveChannelClosingMemberViewer *string) (*view.RemoveChannelClosingMemberPayload, error) {
+	var err error
+	var body RemoveChannelClosingMemberRequestBody
+	{
+		if viewRemoveChannelClosingMemberBody == nil {
+			return nil, fmt.Errorf("missing required flag --body")
+		}
+		err = json.Unmarshal([]byte(*viewRemoveChannelClosingMemberBody), &body)
+		if err != nil {
+			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"handle\": \"Lw\",\n      \"registration_id\": \"Ducimus ullam veniam quisquam eos.\"\n   }'")
+		}
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.handle", body.Handle, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var swarm string
+	{
+		if viewRemoveChannelClosingMemberSwarm == nil {
+			return nil, fmt.Errorf("missing required flag --swarm")
+		}
+		swarm = *viewRemoveChannelClosingMemberSwarm
+		err = goa.MergeErrors(err, goa.ValidatePattern("swarm", swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var channel string
+	{
+		if viewRemoveChannelClosingMemberChannel == nil {
+			return nil, fmt.Errorf("missing required flag --channel")
+		}
+		channel = *viewRemoveChannelClosingMemberChannel
+		err = goa.MergeErrors(err, goa.ValidatePattern("channel", channel, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var requestID string
+	{
+		if viewRemoveChannelClosingMemberRequestID == nil {
+			return nil, fmt.Errorf("missing required flag --request-id")
+		}
+		requestID = *viewRemoveChannelClosingMemberRequestID
+		err = goa.MergeErrors(err, goa.ValidateFormat("request_id", requestID, goa.FormatUUID))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var viewer string
+	{
+		if viewRemoveChannelClosingMemberViewer == nil {
+			return nil, fmt.Errorf("missing required flag --viewer")
+		}
+		viewer = *viewRemoveChannelClosingMemberViewer
+		err = goa.MergeErrors(err, goa.ValidatePattern("viewer", viewer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	v := &view.RemoveChannelClosingMemberPayload{
+		Handle:         body.Handle,
+		RegistrationID: body.RegistrationID,
+	}
+	v.Swarm = swarm
+	v.Channel = channel
+	v.RequestID = requestID
+	v.Viewer = viewer
+
+	return v, nil
+}
+
 // BuildViewPayload builds the payload for the view view endpoint from CLI
 // flags.
 func BuildViewPayload(viewViewSwarm *string, viewViewWait string, viewViewIfNoneMatch *string, viewViewViewer *string) (*view.ViewPayload, error) {

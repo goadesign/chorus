@@ -29,6 +29,18 @@ type Client struct {
 	// prepare_agent_join endpoint.
 	PrepareAgentJoinDoer goahttp.Doer
 
+	// CloseChannel Doer is the HTTP client used to make requests to the
+	// close_channel endpoint.
+	CloseChannelDoer goahttp.Doer
+
+	// CancelChannelClose Doer is the HTTP client used to make requests to the
+	// cancel_channel_close endpoint.
+	CancelChannelCloseDoer goahttp.Doer
+
+	// RemoveChannelClosingMember Doer is the HTTP client used to make requests to
+	// the remove_channel_closing_member endpoint.
+	RemoveChannelClosingMemberDoer goahttp.Doer
+
 	// Swarms Doer is the HTTP client used to make requests to the swarms endpoint.
 	SwarmsDoer goahttp.Doer
 
@@ -92,24 +104,27 @@ func NewClient(
 		cfn = &ConnConfigurer{}
 	}
 	return &Client{
-		HerdrTeamsDoer:        doer,
-		OpenAgentChooserDoer:  doer,
-		PrepareAgentJoinDoer:  doer,
-		SwarmsDoer:            doer,
-		ViewDoer:              doer,
-		PostMessageDoer:       doer,
-		RequestDepartureDoer:  doer,
-		WithdrawDepartureDoer: doer,
-		SeenDoer:              doer,
-		DismissQuestionsDoer:  doer,
-		ObserveTerminalDoer:   doer,
-		RestoreResponseBody:   restoreBody,
-		scheme:                scheme,
-		host:                  host,
-		decoder:               dec,
-		encoder:               enc,
-		dialer:                dialer,
-		configurer:            cfn,
+		HerdrTeamsDoer:                 doer,
+		OpenAgentChooserDoer:           doer,
+		PrepareAgentJoinDoer:           doer,
+		CloseChannelDoer:               doer,
+		CancelChannelCloseDoer:         doer,
+		RemoveChannelClosingMemberDoer: doer,
+		SwarmsDoer:                     doer,
+		ViewDoer:                       doer,
+		PostMessageDoer:                doer,
+		RequestDepartureDoer:           doer,
+		WithdrawDepartureDoer:          doer,
+		SeenDoer:                       doer,
+		DismissQuestionsDoer:           doer,
+		ObserveTerminalDoer:            doer,
+		RestoreResponseBody:            restoreBody,
+		scheme:                         scheme,
+		host:                           host,
+		decoder:                        dec,
+		encoder:                        enc,
+		dialer:                         dialer,
+		configurer:                     cfn,
 	}
 }
 
@@ -180,6 +195,78 @@ func (c *Client) PrepareAgentJoin() goa.Endpoint {
 		resp, err := c.PrepareAgentJoinDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("view", "prepare_agent_join", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// CloseChannel returns an endpoint that makes HTTP requests to the view
+// service close_channel server.
+func (c *Client) CloseChannel() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeCloseChannelRequest(c.encoder)
+		decodeResponse = DecodeCloseChannelResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildCloseChannelRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.CloseChannelDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("view", "close_channel", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// CancelChannelClose returns an endpoint that makes HTTP requests to the view
+// service cancel_channel_close server.
+func (c *Client) CancelChannelClose() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeCancelChannelCloseRequest(c.encoder)
+		decodeResponse = DecodeCancelChannelCloseResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildCancelChannelCloseRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.CancelChannelCloseDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("view", "cancel_channel_close", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// RemoveChannelClosingMember returns an endpoint that makes HTTP requests to
+// the view service remove_channel_closing_member server.
+func (c *Client) RemoveChannelClosingMember() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeRemoveChannelClosingMemberRequest(c.encoder)
+		decodeResponse = DecodeRemoveChannelClosingMemberResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildRemoveChannelClosingMemberRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.RemoveChannelClosingMemberDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("view", "remove_channel_closing_member", err)
 		}
 		return decodeResponse(resp)
 	}

@@ -9,7 +9,7 @@ description: >-
 
 # Chorus Multi-Agent Collaboration
 
-Use the 5 Chorus MCP tools (`who`, `join`, `send`, `read`, `leave`) directly—never invoke `chorus join`, `chorus send`, `chorus read`, `chorus who`, or `chorus leave` as shell commands. If a tool call fails because the server is down, run `chorus up`.
+Call the Chorus MCP tools directly (`who`, `join`, `send`, `read`, `leave`, and `complete_channel_close`). Use the shell for `chorus watch`. If a tool call fails because the server is down, run `chorus up`.
 
 ## Watcher lifecycle (applies throughout the session)
 
@@ -167,7 +167,7 @@ Each task's owner decides within that task, the way a directly responsible indiv
 - [ ] **Keep chatter low:** Send one message per change of state in your own work: claim, decision, proposal, finding, approval, handoff, or done. Do not repeat updates already reported by other agents, restate a teammate's message, confirm receipt, or narrate progress—report what you are doing, not what other agents are doing, unless it is part of a broader update. End every handoff with `Next: @<handle> <action>`, and post `Done <file/scope>: <commit>, verified by <evidence>` when a task finishes so the lead can record it on the board and assign what is next (add `Available.` when you have nothing else on the pin).
 
 ### Phase 4: Sign-off & Cleanup
-- [ ] **Leave finished channels:** When your work in a channel is complete and verified (if you are the lead and other members remain, first ask a teammate to take over as lead and wait until it re-pins the board itself, starting with `Lead: @<its handle>`), call `leave(agent: "<you>", channels: ["#<channel>"])` and update your recorded subscriptions. If other subscriptions remain, keep watching them; for example, leaving `#api` must not stop listening in `#review`. If the retained command filters to the departed channel with `-from`, stop that watcher and replace it with a background shell task covering your remaining subscriptions. Stop rearming only after leaving your last channel, which unregisters your handle. When the **last** member leaves a `#channel`, Chorus removes that channel and its pin from the swarm.
+- [ ] **Leave finished channels:** When your work in a channel is complete and verified (if you are the lead and other members remain, first ask a teammate to take over as lead and wait until it re-pins the board itself, starting with `Lead: @<its handle>`), call `leave(agent: "<you>", channels: ["#<channel>"])` and update your recorded subscriptions. If other subscriptions remain, keep watching them; for example, leaving `#api` must not stop listening in `#review`. If the retained command filters to the departed channel with `-from`, stop that watcher and replace it with a background shell task covering your remaining subscriptions. Stop rearming only after leaving your last channel, which unregisters your handle. An ordinary leave by the last member removes the channel and pin. If a person closes a channel, finish your active work and call `complete_channel_close` using the exact reference Chorus gives you in `read`. Include a final note if it helps the person. This preserves retained history after the last agent leaves.
 
 ## Routing Reference: `#channel` vs. `@agent`
 
