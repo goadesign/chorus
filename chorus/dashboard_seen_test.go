@@ -188,6 +188,77 @@ func TestDashboardSeenPreservesGapsAndEarlierReads(t *testing.T) {
 	assert.Len(t, strings.Fields(receipts), 2, "only retained exact entry identifiers remain after another acknowledgement")
 }
 
+// TestDashboardSeenKeepsTheSuccessfulPrefix proves that repeated peers use
+// earlier receipts and a bad group stops a later write even across sources.
+func TestDashboardSeenKeepsTheSuccessfulPrefix(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm, viewer, channel = "seen-prefix", "viewer", "#review"
+	base := c.replicas[0].httpServer.URL
+	lead := c.newAgent(0, swarm, "lead")
+	lead.call("join", map[string]any{"channels": []string{channel}})
+	lead.send("@viewer", "first incoming", 0)
+	lead.send("@viewer", "second incoming", 0)
+	postLocalMessage(t, base, swarm, "peer", "human", "@viewer", "another conversation", "")
+	lead.send(channel, "@viewer channel update", 0)
+
+	before, _ := scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
+	require.Len(t, before.Conversations, 3)
+	channelView, leadView, peerView := before.Conversations[0], before.Conversations[1], before.Conversations[2]
+	require.Equal(t, channel, channelView.Position.Source)
+	require.Equal(t, "lead", *leadView.Position.Peer)
+	require.Equal(t, "peer", *peerView.Position.Peer)
+	require.Len(t, leadView.Unseen, 2)
+	groups := []any{
+		seenConversation(leadView.Position, leadView.Unseen[:1]),
+		seenConversation(leadView.Position, leadView.Unseen[1:]),
+		seenConversation(channelView.Position, channelView.Unseen),
+		seenConversation(peerView.Position, leadView.Unseen[:1]),
+		seenConversation(peerView.Position, peerView.Unseen),
+	}
+	assert.Equal(t, "invalid_position", sendSeenRequest(t, base, swarm, viewer,
+		map[string]any{"conversations": groups}, http.StatusBadRequest))
+
+	after, _ := scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
+	assert.Equal(t, before.Conversations[2:], after.Conversations,
+		"both receipts for the repeated peer and the channel are saved before the bad group")
+	acknowledgeConversation(t, base, swarm, viewer, peerView, http.StatusNoContent)
+	after, _ = scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
+	assert.Empty(t, after.Conversations)
+}
+
+// TestDashboardSeenSkipsAnInboxThatExpiresBetweenGroups preserves receipts
+// already saved before Redis expires the source's data in the same request.
+func TestDashboardSeenSkipsAnInboxThatExpiresBetweenGroups(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm, viewer, source = "seen-expiring-batch", "viewer", "@viewer"
+	base := c.replicas[0].httpServer.URL
+	postLocalMessage(t, base, swarm, "first", "human", source, "first visible message", "")
+	postLocalMessage(t, base, swarm, "second", "human", source, "second visible message", "")
+	before, _ := scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
+	require.Len(t, before.Conversations, 2)
+	first, second := before.Conversations[0], before.Conversations[1]
+	require.Equal(t, "first", *first.Position.Peer)
+	require.Equal(t, "second", *second.Position.Peer)
+
+	stateKey := "map:chorus:" + swarm + ":state:content"
+	firstReceipt, secondReceipt := "seen:entries:viewer:@viewer:first", "seen:entries:viewer:@viewer:second"
+	c.rdb.AddHook(&redisFault{
+		arg: firstReceipt,
+		after: func(ctx context.Context) {
+			streamKey := "pulse:stream:chorus:" + swarm + ":dm:viewer"
+			expired, err := c.rdb.PExpireAt(ctx, streamKey, time.Unix(1, 0)).Result()
+			assert.NoError(t, err)
+			assert.True(t, expired)
+		},
+	})
+	groups := []any{seenConversation(first.Position, first.Unseen), seenConversation(second.Position, second.Unseen)}
+	sendSeenRequest(t, base, swarm, viewer, map[string]any{"conversations": groups}, http.StatusNoContent)
+	saved, err := c.rdb.HGetAll(t.Context(), stateKey).Result()
+	require.NoError(t, err)
+	assert.NotEmpty(t, saved[firstReceipt])
+	assert.NotContains(t, saved, secondReceipt)
+}
+
 // TestDashboardSeenDistinguishesHumanHandleSpellings checks channel authors
 // and reply recipients by their registered handles. Text mentions still
 // address both spellings.
@@ -595,11 +666,16 @@ func acknowledgeEntries(
 	entries []*genviewsrv.DashboardMessageResponseBody, status int,
 ) string {
 	t.Helper()
+	return sendSeenRequest(t, base, swarm, viewer, map[string]any{"conversations": []any{seenConversation(position, entries)}}, status)
+}
+
+// seenConversation builds the wire payload for one exact conversation.
+func seenConversation(position *genviewsrv.SeenPositionResponseBody, entries []*genviewsrv.DashboardMessageResponseBody) map[string]any {
 	group := map[string]any{"source": position.Source, "generation": position.Generation, "messages": entries}
 	if position.Peer != nil {
 		group["peer"] = *position.Peer
 	}
-	return sendSeenRequest(t, base, swarm, viewer, map[string]any{"conversations": []any{group}}, status)
+	return group
 }
 
 // sendSeenRequest returns the typed failure name or an empty string after a 204.
