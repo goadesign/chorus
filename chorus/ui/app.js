@@ -46,6 +46,27 @@
   const sending = new Set();
   // catchUp is the independent channel action that leaves composer drafts alone.
   let catchUp;
+  // requestReveal is a Catch me up request the server accepted, waiting for
+  // the view that shows it: {swarm, target, seq, place, announce}. It comes to
+  // the reader only if they stayed where place records them; null otherwise.
+  let requestReveal = null;
+  // returnPlace is where the reader was before a request came to them, while
+  // "Back to where you were" offers it: {targetSig, snapshot, selection}.
+  let returnPlace = null;
+  // scrollInputs counts the reader's own scrolling of the stream (wheel,
+  // touch, scroll keys, scrollbar), so a scroll that new messages or a reveal
+  // cause is never taken for the reader moving on.
+  let scrollInputs = 0;
+
+  // DeliveryUnconfirmed reports a post whose outcome the dashboard cannot
+  // know: the connection failed, or the answer could not be read, so the
+  // message may have been stored. Nothing resends it.
+  class DeliveryUnconfirmed extends Error {
+    constructor() {
+      super("Couldn’t confirm delivery. Check the conversation before sending again.");
+      this.name = "DeliveryUnconfirmed";
+    }
+  }
   // mapFollowFrame is the animation frame already asked for to bring the
   // timeline in step with the stream, so a burst of scroll events updates
   // the timeline once per frame; 0 when none is pending.
@@ -1858,6 +1879,85 @@
     document.getElementById("active-title")?.focus?.({ preventScroll: true });
   }
 
+  // noteReadingPlace records where the reader is when they ask Catch me up,
+  // so the request comes to them only if they stay there. The selected
+  // message, if any, decides which rows of a long conversation are drawn.
+  function noteReadingPlace() {
+    const streamEl = document.getElementById("message-stream");
+    return {
+      targetSig: targetSigFor(state.activeSwarm, state.selectedTarget),
+      atBottom: state.pinnedToBottom,
+      snapshot: window.ChorusStream.captureScrollSnapshot(streamEl, streamEl),
+      selection: state.selectedMessage,
+      scrollInputs,
+    };
+  }
+
+  // readerMovedOn reports whether, since place was noted, the reader opened
+  // another conversation, scrolled, or moved focus to a field or a control
+  // other than Catch me up's own.
+  function readerMovedOn(place) {
+    const active = document.activeElement;
+    return targetSigFor(state.activeSwarm, state.selectedTarget) !== place.targetSig ||
+      scrollInputs !== place.scrollInputs ||
+      Boolean(active && active !== document.body && !document.getElementById("catch-up-action").contains(active));
+  }
+
+  // streamRow returns the stream's row for a message key ("#orders:42").
+  function streamRow(key) {
+    return [...document.getElementById("message-stream").querySelectorAll("[data-message-key]")]
+      .find((row) => row.dataset.messageKey === key) || null;
+  }
+
+  // settleRequestReveal brings an accepted Catch me up request to the reader
+  // once the view shows it. A reader who moved on since asking keeps their
+  // focus and position, and the live region announces the request instead.
+  function settleRequestReveal() {
+    const pending = requestReveal;
+    if (!pending) return;
+    if (pending.swarm !== state.activeSwarm || readerMovedOn(pending.place)) {
+      requestReveal = null;
+      pending.announce();
+      return;
+    }
+    if (!streamRow(`${pending.target}:${pending.seq}`)) return;
+    requestReveal = null;
+    bringRequest(pending.target, pending.seq, pending.place);
+  }
+
+  // bringRequest reveals a Catch me up request, selects it and moves focus to
+  // it. A reader who was not at the newest messages gets "Back to where you
+  // were", which returns to place.
+  function bringRequest(target, seq, place) {
+    revealSelectedMessage(target, seq, findViewMessage(state.view, target, seq));
+    streamRow(`${target}:${seq}`)?.focus({ preventScroll: true });
+    if (place.atBottom) return;
+    returnPlace = { targetSig: place.targetSig, snapshot: place.snapshot, selection: place.selection };
+    document.getElementById("btn-return-place").hidden = false;
+  }
+
+  // hideReturnPlace withdraws "Back to where you were".
+  function hideReturnPlace() {
+    if (!returnPlace) return;
+    returnPlace = null;
+    document.getElementById("btn-return-place").hidden = true;
+  }
+
+  // returnToPlace scrolls back to where the reader was before a request came
+  // to them, and gives focus back to Catch me up. Their earlier selection
+  // comes back first, so the rows they were reading are drawn again.
+  function returnToPlace() {
+    const place = returnPlace;
+    hideReturnPlace();
+    state.selectedMessage = place.selection;
+    state.pinnedToBottom = false;
+    renderAll();
+    const streamEl = document.getElementById("message-stream");
+    window.ChorusStream.restoreScrollSnapshot(streamEl, streamEl, place.snapshot);
+    updateJumpLatestButton({ fromScroll: false });
+    document.getElementById("btn-catch-up")?.focus({ preventScroll: true });
+  }
+
   // replaceSidebarKeepingFocus restores focus to the same conversation, team
   // member, or disclosure when a live update replaces its button.
   function replaceSidebarKeepingFocus(list, rows) {
@@ -2418,6 +2518,7 @@
     // jumpToLatest clears any selected earlier turn, re-arms automatic bottom
     // and map right-edge pinning, and smoothly glides to the newest message.
     jumpToLatest() {
+      hideReturnPlace();
       state.selectedMessage = null;
       state.pinnedToBottom = true;
       state.hasNewBelow = false;
@@ -3660,6 +3761,10 @@
     updateJumpLatestButton({ fromScroll: false });
     scheduleMapFollow();
     scheduleSeen();
+    if (returnPlace && targetSigFor(state.activeSwarm, state.selectedTarget) !== returnPlace.targetSig) {
+      hideReturnPlace();
+    }
+    settleRequestReveal();
   }
 
   // scheduleMapFollow asks the timeline, on the next frame, to mark the
@@ -3922,7 +4027,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ sender: handle, kind: "human", to, text, pin: false, reply_to, reply_position }),
-      });
+      }).catch(() => { throw new DeliveryUnconfirmed(); });
       const payload = await res.json().catch(() => null);
       return { res, payload };
     };
@@ -3939,11 +4044,13 @@
       }
       throw new Error(payload?.message || `Failed to send message (HTTP ${res.status}).`);
     }
+    if (!payload) throw new DeliveryUnconfirmed();
     localStorage.setItem(`chorus_handle:${swarm}`, sender);
     return {
       sender,
       target: payload.target,
       seq: Number(payload.message.seq) || 0,
+      generation: payload.message.position.generation,
       sentKey: `${payload.target}:${payload.message.seq}`,
       sentAtMs: Number(payload.message.sent_at_ms) || 0,
       replyPosition: payload.message.reply_position,
@@ -4553,6 +4660,20 @@
       scheduleMapFollow();
       scheduleSeen();
     }, { passive: true });
+    // The reader's own scrolling ends the way back to an earlier place.
+    const readerScrolled = () => {
+      scrollInputs += 1;
+      hideReturnPlace();
+    };
+    streamEl?.addEventListener("wheel", readerScrolled, { passive: true });
+    streamEl?.addEventListener("touchmove", readerScrolled, { passive: true });
+    streamEl?.addEventListener("keydown", (e) => {
+      if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) readerScrolled();
+    });
+    streamEl?.addEventListener("pointerdown", (e) => {
+      if (e.target === streamEl && streamEl.clientWidth > 0 && e.offsetX >= streamEl.clientWidth) readerScrolled();
+    });
+    document.getElementById("btn-return-place")?.addEventListener("click", returnToPlace);
     streamEl?.addEventListener("toggle", scheduleSeen, true);
     streamEl?.addEventListener("animationend", scheduleSeen);
     streamEl?.addEventListener("load", scheduleSeen, true);
@@ -4760,26 +4881,36 @@
       avatar: (agent) => el("span", {
         className: `team-avatar catch-up-avatar ${agentColorClass(agent.handle, agent.model)}`, "aria-hidden": "true",
       }, agent.handle.slice(0, 2)),
+      clock: window.ChorusStream.clock,
       context: () => ({
         view: state.view,
         swarm: state.activeSwarm,
+        viewer: currentUserHandle(),
         scope: state.selectedTarget?.kind === "channel" ? state.selectedTarget.name
           : state.selectedTarget?.kind === "conversations" && state.conversationFilter === "all" ? "conversations" : "",
         live: state.connectionState === "live",
       }),
       publish: (swarm, to, text) => publishHumanMessage(swarm, { agent: currentUserHandle(), to, text }),
+      notePlace: noteReadingPlace,
       onFailed: (swarm, channel, handle) => {
         const target = { kind: "channel", name: channel };
         addSendFailure(swarm, target, `chorus_draft:${targetSigFor(swarm, target)}`,
           `Couldn’t confirm your request to @${handle} in ${channel}.`);
       },
-      onPosted: (swarm, channel, openChannel) => {
+      // The request appears where it was asked, also on All conversations,
+      // and comes to the reader once the view shows it (settleRequestReveal).
+      onPosted: (swarm, channel, { seq, place, announce }) => {
+        requestReveal = { swarm, target: channel, seq, place, announce };
+        if (state.activeSwarm === swarm) void startSwarmLoop(swarm);
+        settleRequestReveal();
+      },
+      onShowRequest: (swarm, channel, seq) => {
+        if (state.activeSwarm === swarm) bringRequest(channel, seq, noteReadingPlace());
+      },
+      onOpenLatest: (swarm, channel) => {
         if (state.activeSwarm !== swarm) return;
-        if (openChannel) {
-          actions.selectTarget({ kind: "channel", name: channel });
-          focusConversation();
-        }
-        void startSwarmLoop(swarm);
+        actions.selectTarget({ kind: "channel", name: channel });
+        actions.jumpToLatest();
       },
     });
     initEvents();

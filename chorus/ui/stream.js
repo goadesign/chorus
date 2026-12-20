@@ -88,6 +88,9 @@
 
   // Track user-expanded long messages across live poll refreshes.
   const expandedLongMessages = new Set();
+  // Catch me up requests whose full prompt the reader opened, by
+  // "<swarm>:<message key>", across live poll refreshes.
+  const expandedRequests = new Set();
 
   // How long a new message row takes to rise into place, how far apart rows
   // of one batch start, and after how many rows they all start together.
@@ -970,6 +973,7 @@
       me,
       unansweredKeys,
       waitingKeys,
+      requests: window.ChorusCatchUp?.requestsIn(state.view, state.activeSwarm, me) ?? new Map(),
       newForYou,
       scrollEl,
       targetSig: nextTargetSig,
@@ -3406,9 +3410,12 @@
         ? directBadgeInfo(entry, ctx.me)
         : showSource ? channelBadgeInfo(entry) : null;
       const rawText = String(message.text || "");
+      const request = ctx.requests.get(key);
       const rowSig = [
         state.activeSwarm || "",
         key,
+        request ? [request.recipient, request.read, request.advisory, request.terminal,
+          expandedRequests.has(`${state.activeSwarm || ""}:${key}`)].join(":") : "",
         sourceInfo ? sourceInfo.label : "",
         isPeerOnlyTeamDM ? "peerDM" : "own",
         message.sender,
@@ -3786,6 +3793,36 @@
 
     const bodyEl = element("div", `message-body${isLong && !isExpanded ? " is-clamped" : ""}`,
       formattedText(rawText, `msg:${key}`, actions, openMdDetails, { target: entry.target, byTarget: ctx.byTarget, viewer: ctx.me || "" }));
+
+    // This tab's current Catch me up request reads as one line naming its
+    // recipient, with the full prompt behind it, and its status beneath. A
+    // revealed request takes focus, so the row can hold it.
+    const request = ctx.requests.get(key);
+    if (request) {
+      article.classList.add("is-catch-up-request");
+      article.tabIndex = -1;
+      article.dataset.focusKey = `request:${key}`;
+      const expandKey = `${state.activeSwarm || ""}:${key}`;
+      const line = element("button", "request-line",
+        element("span", "request-line-chevron", "▸"),
+        "Asked ", element("b", "", `@${request.recipient}`), " to catch you up");
+      line.type = "button";
+      line.dataset.focusKey = `request-line:${key}`;
+      line.setAttribute("aria-expanded", String(expandedRequests.has(expandKey)));
+      bodyEl.hidden = !expandedRequests.has(expandKey);
+      line.addEventListener("click", () => {
+        const expanding = !expandedRequests.has(expandKey);
+        if (expanding) expandedRequests.add(expandKey);
+        else expandedRequests.delete(expandKey);
+        line.setAttribute("aria-expanded", String(expanding));
+        bodyEl.hidden = !expanding;
+        actions.holdReadingPlace?.();
+        actions.messageLayoutChanged?.();
+      });
+      main.append(line, bodyEl, renderRequestStatus(request, actions));
+      article.append(avatar, main);
+      return article;
+    }
     main.append(bodyEl);
 
     if (isLong) {
@@ -3818,6 +3855,34 @@
 
     article.append(avatar, main);
     return article;
+  }
+
+  // renderRequestStatus says where a Catch me up request stands, on one quiet
+  // line: waiting or read, with a note when the recipient may not see it.
+  // Its only action opens the recipient's terminal, for a recipient who is
+  // not reading or has no watch.
+  function renderRequestStatus(request, actions) {
+    const who = `@${request.recipient}`;
+    const warning = request.advisory === "left" || request.advisory === "not_reading";
+    const label = request.advisory === "left" ? `${who} left this channel.`
+      : request.advisory === "not_reading" ? `${who} was notified and hasn’t read it yet.`
+        : `${request.read ? "Read · waiting for a reply" : "Waiting for a reply"}${
+          request.advisory === "no_watch" ? ` · ${who} isn’t watching Chorus right now` : ""}`;
+    const status = element("div", `request-status${warning ? " is-warning" : ""}${request.read ? " is-read" : ""}`);
+    status.setAttribute("role", "status");
+    if (!warning) {
+      const dots = element("span", "waiting-dots",
+        element("span", "waiting-dot"), element("span", "waiting-dot"), element("span", "waiting-dot"));
+      dots.setAttribute("aria-hidden", "true");
+      status.append(dots);
+    }
+    status.append(element("span", "request-status-label", label));
+    if (request.terminal && (request.advisory === "no_watch" || request.advisory === "not_reading")) {
+      const open = actionButton(`Open ${who}’s terminal`, `request-terminal:${request.recipient}`,
+        () => actions.openTerminal(request.recipient), "stream-action request-terminal");
+      status.append(open);
+    }
+    return status;
   }
 
   // revealExpandedMessage scrolls scroller, without animation, so the long

@@ -458,6 +458,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     makeId('section', 'discussion-map', { hidden: true }),
     makeId('div', 'message-stream'),
     makeId('button', 'btn-jump-latest', { hidden: true }),
+    makeId('button', 'btn-return-place', { hidden: true }),
     makeId('div', 'send-failures'),
     composerDock,
   );
@@ -665,13 +666,21 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
       // Use a server clock intentionally far earlier than Date.now() to verify
       // awaiting compares Redis sent_at_ms to Redis sent_at_ms without skew.
       const serverSentAtMs = 10000 + posted.length * 100;
+      // The server places every message in its stream's generation.
+      const stream = body.to.startsWith('#')
+        ? currentView.channels.find((c) => c.name === body.to)
+        : currentView.inboxes.find((i) => i.recipient === body.to.slice(1));
       const msg = {
         seq, sender: body.sender, human: true, sent_at_ms: serverSentAtMs, text: body.text,
         reply_position: body.reply_position, reply_to: body.reply_to,
+        position: { generation: stream?.generation ?? '1', anchor: `${seq}-0` },
       };
       if (body.to.startsWith('#')) {
         const ch = currentView.channels.find((c) => c.name === body.to);
         if (ch) {
+          // A post opens the channel's stream and becomes its newest message.
+          ch.generation = msg.position.generation;
+          ch.head_seq = seq;
           ch.messages.push(msg);
           if (body.pin) ch.pin = msg;
         }
@@ -864,6 +873,7 @@ test('Catch me up sends only an explicit channel request and keeps drafts throug
   const support = channel('#support', ['mira', 'eli', 'Eli', 'all']);
   const view = {
     swarm: 'deliveries',
+    departed: [],
     channels: [shipping, support],
     agents: [agent('nora', ['#shipping']), agent('eli', ['#shipping', '#support']),
       agent('mira', ['#support'], false), agent('all', ['#support'])],
@@ -955,13 +965,19 @@ test('Catch me up sends only an explicit channel request and keeps drafts throug
   assert.equal(page.posted[0].reply_to, undefined);
   assert.equal(state.selectedTarget.name, '#support');
   assert.equal(message.value, 'Leave this support draft here.');
+  assert.equal(page.byId.get('catch-up-sent').textContent, 'Request posted in #shipping.',
+    'a reader who moved on hears where the request went instead of being moved');
   actions.selectTarget({ kind: 'channel', name: '#shipping' });
   assert.equal(message.value, 'A draft about shipping.');
 
-  // A request that fails after the person moved on is still reported, with a
-  // way back to the channel it was meant for.
+  // While that request waits, the button offers options instead of asking
+  // twice. A request that fails after the person moved on is still
+  // reported, with a way back to the channel it was meant for.
+  assert.equal(trigger.getAttribute('aria-label'), 'Catch me up. Your request to @eli is waiting. Show options');
   const failPost = page.holdPosts();
-  const failing = trigger.dispatch('click');
+  await trigger.dispatch('click');
+  assert.equal(page.posted.length, 1, 'opening the waiting menu posts nothing');
+  const failing = select('Ask @eli again').dispatch('click');
   actions.selectTarget({ kind: 'channel', name: '#support' });
   failPost(new Error('Temporary failure'));
   await failing;
@@ -975,7 +991,7 @@ test('Catch me up sends only an explicit channel request and keeps drafts throug
   assert.equal(page.byId.get('send-failures').children.length, 0, 'opening the channel clears its entry');
 });
 
-test('on the home of a project with one channel, Catch me up asks its lead in one click, and asks only who when there is no lead', async () => {
+test('on the home of a project with one channel, Catch me up asks only who without a lead, and its lead in one click, and the request appears on the home', async () => {
   const billing = (pin) => ({
     name: '#billing', head_seq: 1, pin,
     positions: ['ivy', 'rex'].map((handle) => ({ handle, read_seq: 1, behind: 0, mentioned: false })),
@@ -983,33 +999,288 @@ test('on the home of a project with one channel, Catch me up asks its lead in on
   });
   const view = (pin) => ({
     swarm: 'billing',
+    departed: [],
     agents: ['ivy', 'rex'].map((handle) => ({ handle, model: 'test', channels: ['#billing'], last_seen_unix: 100, watching_on_this_server: true })),
     channels: [billing(pin)],
     inboxes: [{ recipient: 'dana', head_seq: 2, read_seq: 2, messages: [{ seq: 2, sender: 'rex', sent_at_ms: 2000, text: 'The rounding table is in tax/rules.go.' }] }],
   });
   const lead = { seq: 1, sender: 'ivy', lead: 'ivy', text: 'Lead: @ivy | Invoices by currency.' };
-  const h = createWorkspaceHarness({ handle: 'dana', swarms: ['billing'], initialView: view(lead) });
+  const h = createWorkspaceHarness({ handle: 'dana', swarms: ['billing'], initialView: view(null) });
   await h.flush();
+  const { state } = h.window.ChorusUI;
   const trigger = h.byId.get('btn-catch-up');
   const panel = h.byId.get('catch-up-panel');
   const options = h.byId.get('catch-up-options');
-  assert.equal(h.window.ChorusUI.state.selectedTarget.kind, 'conversations');
+  assert.equal(state.selectedTarget.kind, 'conversations');
+  assert.equal(trigger.getAttribute('aria-label'), 'Catch me up: choose who to ask in #billing');
+  await trigger.dispatch('click');
+  assert.equal(panel.hidden, false);
+  assert.match(options.textContent, /^Who should catch you up on #billing\?/);
+  assert.deepEqual(options.querySelectorAll('button').map((button) => button.textContent), ['Ask @ivy', 'Ask @rex']);
+  assert.equal(h.posted.length, 0, 'choosing who to ask posts nothing yet');
+  await trigger.dispatch('click');
+
+  h.pushLiveView(view(lead));
+  await h.flush();
   assert.equal(trigger.getAttribute('aria-label'), 'Catch me up: ask @ivy, the lead of #billing, for a plain summary');
   assert.equal(trigger.querySelector('.catch-up-chevron'), null, 'one channel is no choice');
   await trigger.dispatch('click');
   await h.flush();
   assert.equal(panel.hidden, true, 'no picker and no confirmation');
   assert.deepEqual(h.posted.map(({ to, text }) => [to, text.split(' ')[0]]), [['#billing', '@ivy']]);
+  // The request appears where it was asked, as one line with its status,
+  // and takes focus; a reader at the newest messages needs no way back.
+  assert.equal(state.selectedTarget.kind, 'conversations', 'asking from the home stays on the home');
+  const row = h.byId.get('message-stream').querySelectorAll('[data-message-key]')
+    .find((item) => item.dataset.messageKey === '#billing:100');
+  assert.equal(row.querySelector('.request-line').textContent, '▸Asked @ivy to catch you up');
+  assert.equal(row.querySelector('.message-body').hidden, true, 'the full prompt waits behind the line');
+  assert.equal(row.querySelector('.request-status').textContent, 'Waiting for a reply');
+  assert.equal(h.document.activeElement, row);
+  assert.equal(h.byId.get('btn-return-place').hidden, true);
+});
 
-  await h.byId.get('nav-conversations').click();
-  h.pushLiveView(view(null));
+// ordersProject builds a one-channel project where @nora leads #orders: three
+// messages in stream generation 4, and the person @sam reading it.
+function ordersProject({ messages = [], positions = {}, agents = {}, pin = 'nora', generation = '4', departed = [] } = {}) {
+  const said = (seq, sender, text, more = {}) => ({ seq, sender, sent_at_ms: seq * 1000, text,
+    position: { generation, anchor: `${seq}-0` }, ...more });
+  const history = [said(1, 'nora', 'Lead: @nora | Ship orders.'), said(2, 'kai', 'Labels print.'),
+    said(3, 'nora', 'Carrier API next.'), ...messages.map((m) => said(m.seq, m.sender, m.text, m))];
+  return {
+    swarm: 'orders',
+    departed,
+    agents: ['nora', 'kai'].map((handle) => ({ handle, model: 'test', channels: ['#orders'], last_seen_unix: 100,
+      watching_on_this_server: true, terminal_available: true, ...agents[handle] })),
+    channels: [{
+      name: '#orders', generation, head_seq: history.at(-1).seq, undecoded: 0, departures: [],
+      pin: { seq: 1, sender: 'nora', lead: pin, text: `Lead: @${pin} | Ship orders.` },
+      positions: ['nora', 'kai'].filter((handle) => positions[handle] !== null)
+        .map((handle) => ({ handle, read_seq: positions[handle] ?? 3, behind: 0, mentioned: false })),
+      messages: history,
+    }],
+    inboxes: [],
+  };
+}
+
+test('a Catch me up request says where it stands from the view until its recipient replies in its thread', async () => {
+  const session = new Map();
+  const h = createWorkspaceHarness({ initialView: ordersProject(), swarms: ['orders'], handle: 'sam',
+    hash: '#swarm=orders&target=%23orders', draftStorage: session });
   await h.flush();
-  assert.equal(trigger.getAttribute('aria-label'), 'Catch me up: choose who to ask in #billing');
+  const opened = [];
+  h.window.ChorusTerminal = { mount(root, swarm, handle) { opened.push(handle); return () => {}; } };
+  const trigger = h.byId.get('btn-catch-up');
+  const options = h.byId.get('catch-up-options');
+  const stream = h.byId.get('message-stream');
+  const row = (seq) => stream.querySelectorAll('[data-message-key]').find((item) => item.dataset.messageKey === `#orders:${seq}`);
+  const status = () => row(100).querySelector('.request-status');
   await trigger.dispatch('click');
-  assert.equal(panel.hidden, false);
-  assert.match(options.textContent, /^Who should catch you up on #billing\?/);
-  assert.deepEqual(options.querySelectorAll('button').map((button) => button.textContent), ['Ask @ivy', 'Ask @rex']);
-  assert.equal(h.posted.length, 1, 'choosing who to ask posts nothing yet');
+  await h.flush();
+  assert.equal(h.posted.length, 1);
+  assert.deepEqual(JSON.parse(session.get('chorus_catch_up:orders:sam:#orders')),
+    { generation: '4', seq: 100, recipient: 'nora' }, 'the post’s own result names the request');
+  assert.equal(row(100).querySelector('.request-line').getAttribute('aria-expanded'), 'false');
+  assert.equal(status().textContent, 'Waiting for a reply');
+  assert.equal(h.document.activeElement, row(100), 'the request comes to a reader who stayed put');
+
+  // The line opens the full prompt, and it stays open across a live update.
+  await row(100).querySelector('.request-line').click();
+  assert.equal(row(100).querySelector('.message-body').hidden, false);
+  assert.match(row(100).querySelector('.message-body').textContent, /^@nora Catch me up in plain English/);
+  const asked = { seq: 100, sender: 'sam', human: true, text: h.posted[0].text, sent_at_ms: 10100 };
+  const live = (more = {}) => { h.pushLiveView(ordersProject({ ...more, messages: [asked, ...(more.messages ?? [])] })); return h.flush(); };
+  await live({ positions: { nora: 100 } });
+  assert.equal(row(100).querySelector('.request-line').getAttribute('aria-expanded'), 'true');
+  assert.equal(status().textContent, 'Read · waiting for a reply');
+
+  // While it waits, the button opens options and posts nothing.
+  assert.equal(trigger.getAttribute('aria-label'), 'Catch me up. Your request to @nora is waiting. Show options');
+  assert.ok(trigger.querySelector('.catch-up-chevron'));
+  await trigger.dispatch('click');
+  assert.deepEqual([...options.children].map((child) => child.textContent), [
+    `Waiting for @nora’s reply since ${h.window.ChorusStream.clock(10100)}`,
+    'Show my request', 'Ask @nora again', 'Ask someone else']);
+  assert.equal(h.document.activeElement, options.querySelector('button'));
+  await options.querySelectorAll('button')[2].click();
+  assert.deepEqual(options.querySelectorAll('button').map((button) => button.textContent), ['Ask @nora', 'Ask @kai'],
+    'anyone in the channel can be asked instead');
+  await h.byId.get('catch-up-action').dispatch('keydown', { key: 'Escape' });
+  assert.equal(h.document.activeElement, trigger);
+  assert.equal(h.posted.length, 1);
+
+  // Another agent's threaded reply, or the recipient's unthreaded post, does not answer it.
+  await live({ positions: { nora: 100 }, messages: [{ seq: 101, sender: 'kai', text: 'Labels are done.', reply_to: 100 },
+    { seq: 102, sender: 'nora', text: 'Carrier API is half done.' }] });
+  assert.equal(status().textContent, 'Read · waiting for a reply');
+
+  // A recipient who may not see it is named, with a way to their terminal.
+  await live({ agents: { nora: { wake_problem: 'signalled_not_reading' } } });
+  assert.equal(status().textContent, '@nora was notified and hasn’t read it yet.Open @nora’s terminal');
+  assert.ok(status().classList.contains('is-warning'));
+  await status().querySelector('button').click();
+  assert.deepEqual(opened, ['nora']);
+  await live({ agents: { nora: { wake_problem: 'no_wake_route', terminal_available: false } } });
+  assert.equal(status().textContent, 'Waiting for a reply · @nora isn’t watching Chorus right now',
+    'no terminal action without a terminal');
+  await live({ positions: { nora: null }, departed: [{ handle: 'nora', gone: 'left', last_seen_unix: 100 }] });
+  assert.equal(status().textContent, '@nora left this channel.');
+
+  // The recipient's reply in the request's thread answers it.
+  await live({ messages: [{ seq: 103, sender: 'nora', text: 'Here is where we stand.', reply_to: 100 }] });
+  assert.equal(row(100).querySelector('.request-line'), null, 'an answered request reads as a plain message');
+  assert.equal(trigger.getAttribute('aria-label'), 'Catch me up: ask @nora, the lead of #orders, for a plain summary');
+});
+
+test('each channel keeps one current Catch me up request through a change of lead, an older view, a reload and a new stream', async () => {
+  const session = new Map();
+  const options = { swarms: ['orders'], handle: 'sam', hash: '#swarm=orders&target=%23orders', draftStorage: session };
+  const h = createWorkspaceHarness({ ...options, initialView: ordersProject() });
+  await h.flush();
+  const trigger = h.byId.get('btn-catch-up');
+  const menu = h.byId.get('catch-up-options');
+  const entry = (channel = '#orders') => JSON.parse(session.get(`chorus_catch_up:orders:sam:${channel}`) ?? 'null');
+  await trigger.dispatch('click');
+  await h.flush();
+  const asked = { seq: 100, sender: 'sam', human: true, text: h.posted[0].text };
+
+  // The pin names a new lead while the request waits: asking again goes to
+  // the lead now, and that request replaces the first.
+  h.pushLiveView(ordersProject({ pin: 'kai', messages: [asked] }));
+  await h.flush();
+  assert.equal(trigger.getAttribute('aria-label'), 'Catch me up. Your request to @nora is waiting. Show options');
+  await trigger.dispatch('click');
+  assert.deepEqual(menu.querySelectorAll('button').map((button) => button.textContent),
+    ['Show my request', 'Ask @kai, the lead now', 'Ask someone else']);
+  await menu.querySelectorAll('button')[1].click();
+  await h.flush();
+  assert.equal(h.posted[1].text.split(' ')[0], '@kai');
+  assert.deepEqual(entry(), { generation: '4', seq: 101, recipient: 'kai' });
+  assert.deepEqual(h.byId.get('message-stream').querySelectorAll('.is-catch-up-request').map((row) => row.dataset.messageKey),
+    ['#orders:101'], 'only the current request reads as one');
+
+  // A view fetched before the post, even before its stream opened, is no evidence.
+  const before = ordersProject();
+  h.pushLiveView(before);
+  await h.flush();
+  h.pushLiveView({ ...before, channels: [{ ...before.channels[0], generation: undefined, head_seq: 0, messages: [] }] });
+  await h.flush();
+  assert.deepEqual(entry(), { generation: '4', seq: 101, recipient: 'kai' });
+
+  // A reload in the same tab finds the request again; another channel keeps its own.
+  const reloaded = ordersProject({ pin: 'kai', messages: [asked, { seq: 101, sender: 'sam', human: true, text: h.posted[1].text }] });
+  const billing = { name: '#billing', generation: '2', head_seq: 1, undecoded: 0, departures: [],
+    pin: { seq: 1, sender: 'ivy', lead: 'ivy', text: 'Lead: @ivy' },
+    positions: [{ handle: 'ivy', read_seq: 1, behind: 0, mentioned: false }],
+    messages: [{ seq: 1, sender: 'ivy', sent_at_ms: 1000, text: 'Lead: @ivy', position: { generation: '2', anchor: '1-0' } }] };
+  reloaded.channels.push(billing);
+  reloaded.agents.push({ handle: 'ivy', model: 'test', channels: ['#billing'], last_seen_unix: 100, watching_on_this_server: true });
+  const again = createWorkspaceHarness({ ...options, initialView: structuredClone(reloaded) });
+  await again.flush();
+  const againTrigger = again.byId.get('btn-catch-up');
+  assert.equal(againTrigger.getAttribute('aria-label'), 'Catch me up. Your request to @kai is waiting. Show options');
+  again.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#billing' });
+  await againTrigger.dispatch('click');
+  await again.flush();
+  assert.deepEqual(entry('#billing'), { generation: '2', seq: 100, recipient: 'ivy' });
+  assert.deepEqual(entry(), { generation: '4', seq: 101, recipient: 'kai' });
+
+  // A new stream for #orders, or #billing trimming every message up to its
+  // request, ends that request.
+  const ended = structuredClone(reloaded);
+  ended.channels[0] = { ...ended.channels[0], generation: '5', head_seq: 0, messages: [] };
+  ended.channels[1] = { ...billing, head_seq: 140,
+    messages: [{ seq: 140, sender: 'ivy', sent_at_ms: 140000, text: 'Later.', position: { generation: '2', anchor: '140-0' } }] };
+  again.pushLiveView(ended);
+  await again.flush();
+  assert.equal(entry(), null);
+  assert.equal(entry('#billing'), null);
+  assert.equal(againTrigger.getAttribute('aria-label'), 'Catch me up: ask @ivy, the lead of #billing, for a plain summary');
+});
+
+test('a Catch me up request comes to a reader who stayed put, with a way back, and never pulls one who moved on', async () => {
+  const session = new Map();
+  const h = createWorkspaceHarness({ initialView: ordersProject(), swarms: ['orders'], handle: 'sam',
+    hash: '#swarm=orders&target=%23orders', draftStorage: session });
+  await h.flush();
+  const { state } = h.window.ChorusUI;
+  const trigger = h.byId.get('btn-catch-up');
+  const stream = h.byId.get('message-stream');
+  const back = h.byId.get('btn-return-place');
+  const options = h.byId.get('catch-up-options');
+  const choose = (label) => options.querySelectorAll('button').find((button) => button.textContent === label).click();
+  // Rows sit 40px apart and move with the scroll position; at 600px the
+  // reader sees the first messages.
+  const box = (top) => ({ top, bottom: top + 36, left: 0, right: 800, width: 800, height: 36 });
+  const place = () => {
+    for (const row of stream.querySelectorAll('[data-message-key]')) {
+      const seq = Number(row.dataset.messageKey.split(':')[1]);
+      row.getBoundingClientRect = () => box(seq * 40 - (stream.scrollTop - 600));
+    }
+  };
+  Object.assign(stream, { scrollHeight: 2000, clientHeight: 400, scrollTop: 1600 });
+  stream.getBoundingClientRect = () => ({ top: 0, bottom: 400, left: 0, right: 800, width: 800, height: 400 });
+  await stream.dispatch('scroll');
+  stream.scrollTop = 600;
+  place();
+  await stream.dispatch('scroll');
+  assert.equal(state.pinnedToBottom, false);
+
+  await trigger.dispatch('click');
+  await h.flush();
+  place();
+  assert.equal(h.document.activeElement.dataset.messageKey, '#orders:100');
+  assert.deepEqual({ ...state.selectedMessage }, { target: '#orders', seq: 100 });
+  assert.equal(back.hidden, false, 'a reader brought from history gets a way back');
+  stream.scrollTop = 1600;
+  await back.click();
+  assert.equal(back.hidden, true);
+  assert.equal(stream.scrollTop, 600, 'back to the message they were reading');
+  assert.equal(state.selectedMessage, null);
+  assert.equal(h.document.activeElement, trigger);
+
+  // A reader who starts typing while the request posts keeps their focus
+  // and place, and hears where the request went.
+  const message = h.byId.get('send-text');
+  const typing = h.holdPosts();
+  await trigger.dispatch('click');
+  const second = choose('Ask @nora again');
+  message.focus();
+  typing();
+  await second;
+  await h.flush();
+  assert.equal(h.posted.length, 2);
+  assert.equal(h.document.activeElement, message);
+  assert.equal(state.selectedMessage, null);
+  assert.equal(h.byId.get('catch-up-sent').textContent, 'Request posted in #orders.');
+
+  // So does a reader who scrolls.
+  const scrolling = h.holdPosts();
+  await trigger.dispatch('click');
+  const third = choose('Ask @nora again');
+  await stream.dispatch('wheel', { deltaY: -120 });
+  scrolling();
+  await third;
+  await h.flush();
+  assert.equal(h.posted.length, 3);
+  assert.equal(state.selectedMessage, null);
+  assert.equal(h.byId.get('catch-up-sent').textContent, 'Request posted in #orders.');
+
+  // A post whose outcome is unknown records nothing and offers only the
+  // channel's latest messages, since the request may have been stored.
+  const lost = h.holdPosts();
+  await trigger.dispatch('click');
+  const fourth = choose('Ask @nora again');
+  lost(new TypeError('Failed to fetch'));
+  await fourth;
+  await h.flush();
+  assert.equal(h.byId.get('catch-up-panel').hidden, false);
+  assert.equal(h.byId.get('catch-up-feedback').textContent, 'Couldn’t confirm delivery. Check the channel before asking again.');
+  assert.deepEqual(options.querySelectorAll('button').map((button) => button.textContent), ['Show latest messages']);
+  assert.equal(JSON.parse(session.get('chorus_catch_up:orders:sam:#orders')).seq, 102);
+  await choose('Show latest messages');
+  assert.equal(h.byId.get('catch-up-panel').hidden, true);
+  assert.equal(state.pinnedToBottom, true);
 });
 
 test('Add agent opens a chooser for the channel being read and never posts to chat', async () => {
@@ -2557,12 +2828,12 @@ test('opening an unseen message keeps focus and a late send leaves newer navigat
   await failures.querySelector('button').click();
   assert.equal(state.selectedTarget.name, '#notes');
   assert.equal(textarea.value, 'hold the release');
-  assert.equal(h.byId.get('composer-feedback').textContent, 'Connection lost');
+  assert.equal(h.byId.get('composer-feedback').textContent, 'Couldn’t confirm delivery. Check the conversation before sending again.');
   assert.equal(failures.textContent, '');
   await channelRow('#benchmarks').click();
   assert.equal(h.byId.get('composer-feedback').hidden, true);
   await channelRow('#notes').click();
-  assert.equal(h.byId.get('composer-feedback').textContent, 'Connection lost');
+  assert.equal(h.byId.get('composer-feedback').textContent, 'Couldn’t confirm delivery. Check the conversation before sending again.');
   assert.equal(h.posted.length, 6);
 
   // Sending from a dedicated DM, then switching to All and explicitly picking
@@ -6490,7 +6761,7 @@ test('All conversations composer requires an explicit Send to destination first,
   assert.equal(state.selectedTarget.kind, 'channel');
   assert.equal(state.selectedTarget.name, '#reviews');
   assert.equal(textarea.value, 'Ready to ship #reviews');
-  assert.equal(h.byId.get('composer-feedback').textContent, 'Gateway timeout');
+  assert.equal(h.byId.get('composer-feedback').textContent, 'Couldn’t confirm delivery. Check the conversation before sending again.');
   assert.equal(h.byId.get('send-failures').children.length, 0);
 
   // 7. Grouped Overview hides composer dock; audience pill switch clears recipient.
