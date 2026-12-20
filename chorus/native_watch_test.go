@@ -28,6 +28,121 @@ type terminalProofAfterClaim struct {
 	*terminalInventory
 }
 
+// transientTerminalLookup fails one named lookup after the earlier calls have succeeded.
+type transientTerminalLookup struct {
+	*terminalInventory
+	lookupsBeforeTimeout atomic.Int32
+}
+
+// TestNativeWakeRecoversFromUnverifiedOwner covers the first ownership check,
+// the next request after a quiet wait, and the check immediately before a grant.
+func TestNativeWakeRecoversFromUnverifiedOwner(t *testing.T) {
+	for _, phase := range []string{"initial", "renewal", "before grant"} {
+		t.Run(phase, func(t *testing.T) {
+			const swarm, worker, terminal = "native-wake-owner-timeout", "worker", "t1"
+			const message = "The owner must verify before claiming this work."
+			const pid = 11
+			start := strings.Repeat("1", 64)
+			owner := strconv.Itoa(pid) + ":" + start
+			caller := "22:" + strings.Repeat("2", 64)
+			term := testAgentTerminal(terminal, pid)
+			term.Labels = map[string]string{
+				"chorus.swarm": swarm, "chorus.handle": worker, hcdriver.AssignedIdentityLabel: "true",
+			}
+			inventory := &transientTerminalLookup{terminalInventory: &terminalInventory{
+				records: map[string]hcdriver.Terminal{terminal: term},
+			}}
+			var processReplaced atomic.Bool
+			bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string {
+				if processReplaced.Load() {
+					return strings.Repeat("3", 64)
+				}
+				return start
+			})
+			c := newTestCluster(t, 1, []chorus.Option{
+				chorus.WithTerminalBindings(bindings),
+				chorus.WithWatchProcessMatcher(func(process, bound string) bool {
+					return process == caller && bound == owner
+				}),
+			})
+			lead := c.newAgent(0, swarm, "lead")
+			agent := c.newAgent(0, swarm, worker)
+			join := map[string]any{"channels": []string{"#work"}}
+			lead.call("join", join)
+			server := c.replicas[0].httpServer
+			httpClient := server.Client()
+			transport := httpClient.Transport
+			httpClient.Transport = claimedTerminalTransport{RoundTripper: transport, address: terminal}
+			require.Contains(t, codexCall(t, agent, codexRoot, "join", join, false), "joined #work")
+			httpClient.Transport = transport
+			claim := nativeWatchClient(t, server).ClaimWake()
+			payload := &genwatch.ClaimWakePayload{
+				Agent: worker, ThreadID: codexRoot, ProcessLifetime: &caller, WaitSec: 1,
+			}
+			if phase == "renewal" {
+				result, err := claim(t.Context(), payload)
+				require.NoError(t, err)
+				require.False(t, result.(*genwatch.ClaimWakeResult).Granted)
+			}
+
+			var timeout error
+			if phase == "before grant" {
+				payload.WaitSec = 5
+				claimDone := make(chan error, 1)
+				go func() {
+					_, err := claim(t.Context(), payload)
+					claimDone <- err
+				}()
+				watchKey := "chorus:" + swarm + ":watch:" + worker
+				require.Eventually(t, func() bool {
+					return c.rdb.HGet(t.Context(), watchKey, "owner").Val() != ""
+				}, 3*time.Second, 10*time.Millisecond)
+				inventory.lookupsBeforeTimeout.Store(1)
+				lead.send("@"+worker, message, 0)
+				select {
+				case timeout = <-claimDone:
+				case <-time.After(6 * time.Second):
+					t.Fatal("the watch did not report unavailable ownership")
+				}
+				payload.WaitSec = 1
+			} else {
+				lead.send("@"+worker, message, 0)
+				if phase == "initial" {
+					// A first claim checks the existing terminal binding before verifying its owner.
+					inventory.lookupsBeforeTimeout.Store(2)
+				} else {
+					inventory.lookupsBeforeTimeout.Store(1)
+				}
+				_, timeout = claim(t.Context(), payload)
+			}
+			var unverified *goa.ServiceError
+			require.ErrorAs(t, timeout, &unverified)
+			assert.Equal(t, "watch_owner_unavailable", unverified.Name)
+			assert.True(t, unverified.Temporary, "one failed lookup must allow another claim")
+			assert.Contains(t, unverified.Message, "context deadline exceeded")
+
+			result, err := claim(t.Context(), payload)
+			require.NoError(t, err)
+			require.True(t, result.(*genwatch.ClaimWakeResult).Granted, "the failed check must not save an offer")
+			result, err = claim(t.Context(), payload)
+			require.NoError(t, err)
+			require.False(t, result.(*genwatch.ClaimWakeResult).Granted, "the message was offered exactly once")
+			httpClient.Transport = claimedTerminalTransport{RoundTripper: transport, address: terminal}
+			assert.Contains(t, codexCall(t, agent, codexRoot, "read", nil, false), message)
+			if phase == "renewal" {
+				// This time Herdr answers and proves that the saved program ended.
+				processReplaced.Store(true)
+				httpClient.Transport = transport
+				_, err := claim(t.Context(), payload)
+				var refused *goa.ServiceError
+				require.ErrorAs(t, err, &refused)
+				assert.Equal(t, "invalid_caller", refused.Name)
+				assert.False(t, refused.Temporary)
+			}
+		})
+	}
+}
+
 // TestNativeWakeOfferDoesNotRead proves that one cue can lead to an ordinary
 // read across a burst, and that a second replica cannot re-offer the same work.
 func TestNativeWakeOfferDoesNotRead(t *testing.T) {
@@ -442,6 +557,10 @@ func verifyNativeWakeAfterHerdrRecovers(t *testing.T, rejoin, replaced bool) {
 	if !rejoin {
 		require.ErrorContains(t, err,
 			"Join again from the same Codex conversation on the original Herdr terminal")
+		var refused *goa.ServiceError
+		require.ErrorAs(t, err, &refused)
+		assert.Equal(t, "invalid_caller", refused.Name)
+		assert.False(t, refused.Temporary)
 		assert.Contains(t, err.Error(), "keep this turn active on one plain watch")
 		assert.NotContains(t, err.Error(), "tty omitted or set to false")
 		httpClient.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t2"}
@@ -463,6 +582,14 @@ func (f *terminalProofAfterClaim) SetLabels(ctx context.Context, address string,
 	f.unavailable = true
 	f.mu.Unlock()
 	return nil
+}
+
+// Terminal returns one simulated Herdr deadline, then resumes real fixture lookups.
+func (f *transientTerminalLookup) Terminal(ctx context.Context, address string) (hcdriver.Terminal, bool, error) {
+	if f.lookupsBeforeTimeout.Add(-1) == 0 {
+		return hcdriver.Terminal{}, false, context.DeadlineExceeded
+	}
+	return f.terminalInventory.Terminal(ctx, address)
 }
 
 // nativeWatchClient uses the watch endpoint on a replica of the test service.

@@ -1790,6 +1790,8 @@ paths:
 
                         watch_in_use: Another blocking wait owns the agent's watch.
 
+                        watch_owner_unavailable: Chorus could not check the registered terminal program. The command can wait again. No wake was offered.
+
                         watch_lease_lost: The current wait ended. Its lease lapsed, or the server stopped before taking a lease or released this wait's lease. The command can wait for later work before receiving a grant. Any message already offered remains available through read.
                     content:
                         application/vnd.goa.error:
@@ -1818,6 +1820,14 @@ paths:
                                         id: 123abc
                                         message: parameter 'p' must be an integer
                                         name: watch_lease_lost
+                                        temporary: true
+                                        timeout: false
+                                watch_owner_unavailable:
+                                    value:
+                                        fault: false
+                                        id: 123abc
+                                        message: parameter 'p' must be an integer
+                                        name: watch_owner_unavailable
                                         temporary: true
                                         timeout: false
 components:

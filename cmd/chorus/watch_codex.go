@@ -18,6 +18,7 @@ import (
 	genwatch "github.com/goadesign/chorus/gen/watch"
 	"github.com/google/uuid"
 	goahttp "goa.design/goa/v3/http"
+	goa "goa.design/goa/v3/pkg"
 )
 
 const (
@@ -119,11 +120,16 @@ func runCodexWatch(
 	return writeWatchOutput(out, "Codex accepted a Chorus notification. Messages stay unread until Chorus read.")
 }
 
-// claimCanReconnect keeps the listener through transport failures and lost
-// leases without retrying a refusal of its thread or registration.
+// claimCanReconnect keeps the listener through transport failures, lost
+// leases and temporary failures to check the registered owner. A refusal of
+// the thread or registration ends the watch.
 func claimCanReconnect(err error) bool {
 	if watchLeaseLost(err) || watchInUse(err) {
 		return true
+	}
+	var serviceErr *goa.ServiceError
+	if errors.As(err, &serviceErr) {
+		return serviceErr.Name == "watch_owner_unavailable" && serviceErr.Temporary
 	}
 	var clientErr *goahttp.ClientError
 	return errors.As(err, &clientErr) && clientErr.Retryable()

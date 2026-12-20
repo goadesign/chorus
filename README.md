@@ -293,8 +293,8 @@ tty:false. A plain `chorus watch` may run under a terminal. If Chorus
 refuses the automatic watch, it is not armed: run the correct command again
 in the same conversation, or keep waiting on one ordinary watcher.
 
-If Chorus could not verify the registered process for a Herdr terminal, join
-again from the same Codex conversation on that terminal. Call `read`, then
+If Chorus asks you to join again to verify the registered process, join from
+the same Codex conversation on its original Herdr terminal. Call `read`, then
 arm one native watch. If verification is still unavailable, keep the current
 turn active by waiting on one plain watch.
 
@@ -321,10 +321,13 @@ again before offering a cue. Keep using the same Codex home for the session
 and `codex queue` if you use a custom home.
 
 The idle watcher waits up to 24 hours by default. Use `-wait` for a shorter
-handoff. Before a grant, the watcher can reconnect after a brief server
-restart or lost connection and start a new wait if its lease expired. If
-Chorus saved a grant but its reply was lost, that message remains unread and
-a later directed message can still wake the conversation.
+handoff. Before a grant, the watcher can retry after a brief outage or an
+interruption while Chorus checks the registered terminal process. Retries
+for one continuous interruption use a 30-second reconnect window within the
+original wait. A successful claim request resets that window. The watcher can
+start a new wait if its lease expired. If Chorus saved a grant but its reply
+was lost, that message remains unread and a later directed message can still
+wake the conversation.
 
 After a grant, the watcher makes one queue attempt. If the handoff ends with
 an error or expires, call `read` when you return. To stop future automatic

@@ -306,6 +306,7 @@ func EncodeClaimWakeRequest(encoder func(*http.Request) goahttp.Encoder) func(*h
 // DecodeClaimWakeResponse may return the following errors:
 //   - "invalid_caller" (type *goa.ServiceError): http.StatusConflict
 //   - "watch_in_use" (type *goa.ServiceError): http.StatusConflict
+//   - "watch_owner_unavailable" (type *goa.ServiceError): http.StatusConflict
 //   - "watch_lease_lost" (type *goa.ServiceError): http.StatusConflict
 //   - error: internal error
 func DecodeClaimWakeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
@@ -375,6 +376,20 @@ func DecodeClaimWakeResponse(decoder func(*http.Response) goahttp.Decoder, resto
 					return nil, goahttp.ErrValidationError("watch", "claim_wake", err)
 				}
 				return nil, NewClaimWakeWatchInUse(&body)
+			case "watch_owner_unavailable":
+				var (
+					body ClaimWakeWatchOwnerUnavailableResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("watch", "claim_wake", err)
+				}
+				err = ValidateClaimWakeWatchOwnerUnavailableResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("watch", "claim_wake", err)
+				}
+				return nil, NewClaimWakeWatchOwnerUnavailable(&body)
 			case "watch_lease_lost":
 				var (
 					body ClaimWakeWatchLeaseLostResponseBody
