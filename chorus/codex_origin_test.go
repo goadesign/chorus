@@ -2,6 +2,7 @@
 package chorus_test
 
 import (
+	"context"
 	"encoding/json"
 	"strconv"
 	"testing"
@@ -210,6 +211,14 @@ func TestManagedWhoPreservesRegistrationDuringHerdrFailure(t *testing.T) {
 
 	c.advanceClock(time.Second)
 	inventory.mu.Lock()
+	inventory.lookupErr = context.DeadlineExceeded
+	inventory.mu.Unlock()
+	words, refused := codexTool(t, api, codexRoot, "who", map[string]any{"role": "New role"})
+	require.True(t, refused)
+	assert.Contains(t, words, "verify the managed Chorus terminal: read the terminal from Herdr: context deadline exceeded")
+	assert.Regexp(t, `label guard wait [0-9]+ms`, words)
+	inventory.mu.Lock()
+	inventory.lookupErr = nil
 	inventory.unavailable = true
 	inventory.mu.Unlock()
 	for range 4 {

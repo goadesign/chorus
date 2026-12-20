@@ -4,6 +4,7 @@ package hcdriver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -107,7 +108,8 @@ func (b *Bindings) VerifyBoundProcess(ctx context.Context, swarm, handle string)
 // handle and returns the verified PID and start identity of its program. A
 // PID-only label can still match the claim, but supplies no process proof.
 // An error identifies where the check stopped. One deadline covers both
-// waiting for the label guard and reading the terminal from Herdr.
+// waiting for the label guard and reading the terminal from Herdr. A deadline
+// error reports the time spent waiting for the guard.
 func (b *Bindings) OwnerIdentity(
 	ctx context.Context, address, swarm, handle string,
 ) (string, bool, error) {
@@ -119,13 +121,23 @@ func (b *Bindings) OwnerIdentity(
 	}
 	ctx, cancel := context.WithTimeout(ctx, b.changeTimeout)
 	defer cancel()
+	guardStarted := time.Now()
 	release, err := b.beginCheck(ctx)
+	guardWait := time.Since(guardStarted)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "", false, fmt.Errorf("wait for the terminal label guard: %w (label guard wait %dms)",
+				err, guardWait.Milliseconds())
+		}
 		return "", false, fmt.Errorf("wait for the terminal label guard: %w", err)
 	}
 	defer release()
 	term, found, err := b.hc.Terminal(ctx, address)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "", false, fmt.Errorf("read the terminal from Herdr: %w (label guard wait %dms)",
+				err, guardWait.Milliseconds())
+		}
 		return "", false, fmt.Errorf("read the terminal from Herdr: %w", err)
 	}
 	if !found || !labelsMatch(term, swarm, handle) || !roleRunning(term, b.shell) {

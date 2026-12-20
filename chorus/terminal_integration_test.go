@@ -38,6 +38,8 @@ type terminalInventory struct {
 	records map[string]hcdriver.Terminal
 	// unavailable models a stopped Herdr core while the Chorus server stays up.
 	unavailable bool
+	// lookupErr is a failure returned by a named terminal lookup.
+	lookupErr error
 	// failRelease leaves the old labels in place when a participant leaves.
 	failRelease bool
 }
@@ -1000,6 +1002,9 @@ func testAgentTerminal(address string, pid int) hcdriver.Terminal {
 func (f *terminalInventory) Terminal(_ context.Context, address string) (hcdriver.Terminal, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lookupErr != nil {
+		return hcdriver.Terminal{}, false, f.lookupErr
+	}
 	if f.unavailable {
 		return hcdriver.Terminal{}, false, errors.New("Herdr core stopped")
 	}

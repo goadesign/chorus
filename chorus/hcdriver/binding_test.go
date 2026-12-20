@@ -343,6 +343,11 @@ func TestOwnerIdentityReportsDeadlineStage(t *testing.T) {
 			owner, matched, err := attempt()
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 			assert.ErrorContains(t, err, tc.message)
+			if tc.expiredParent {
+				assert.NotContains(t, err.Error(), "label guard wait")
+			} else {
+				assert.Regexp(t, `label guard wait [0-9]+ms`, err.Error())
+			}
 			assert.Empty(t, owner)
 			assert.False(t, matched)
 			assert.Equal(t, tc.reads, stall.reads.Load())
