@@ -2692,10 +2692,12 @@ test('a close reply that arrives late changes only its own channel, never a newe
   };
   const held = [];
   const decisions = [];
+  const revisions = [];
   const h = createWorkspaceHarness({
     handle: 'dana', swarms: ['billing'], hash: '#swarm=billing&target=%23refunds', initialView: project(),
-    channelCloseFetch: (url) => {
+    channelCloseFetch: (url, opts) => {
       decisions.push(url);
+      if (url.endsWith('/close')) revisions.push(JSON.parse(opts.body).revision);
       return new Promise((resolve) => held.push(resolve));
     },
   });
@@ -2807,6 +2809,60 @@ test('a close reply that arrives late changes only its own channel, never a newe
   await h.flush();
   assert.match(nodeText(notice.querySelector('.channel-phase-status')), /^Closing/);
   assert.equal(outcome(), '');
+
+  // While her Remove of @api in #refunds is held, the list of another closing
+  // channel says nothing about it, and Show agents stays usable.
+  await actions.selectTarget({ kind: 'channel', name: '#refunds' });
+  await h.flush();
+  await button(notice, 'Show agents').click();
+  await h.flush();
+  await dialog().querySelectorAll('button').find((b) => b.attributes['aria-label'] === 'Remove @api from #refunds').click();
+  await h.flush();
+  await button(dialog(), 'Remove').click();
+  await h.flush();
+  await button(dialog(), 'Done').click();
+  await h.flush();
+  await actions.selectTarget({ kind: 'channel', name: '#returns' });
+  await h.flush();
+  assert.equal(button(notice, 'Show agents').attributes['aria-disabled'], undefined);
+  await button(notice, 'Show agents').click();
+  await h.flush();
+  assert.equal(error(), '');
+  assert.equal(dialog().querySelectorAll('.channel-close-member-state').length, 0);
+  held.shift()(refusalReply('channel_changed'));
+  await h.flush();
+  assert.equal(error(), '');
+  assert.equal(outcome(), '');
+  await button(dialog(), 'Done').click();
+  await h.flush();
+
+  // A confirmation answers only for the revision it showed. Her Close of
+  // #returns is held; another tab closes and cancels it, and she opens a
+  // fresh confirmation before the first is refused: the refusal stays out
+  // of it. When the channel comes back under yet another revision while it
+  // is open, it says so, and Close then sends what it shows.
+  const reopened = (revision) => ({ kind: 'open', value: { revision, can_close: true } });
+  h.pushLiveView(project(closing(['api'])), '"returns-open-again"');
+  await h.flush();
+  await chooseClose();
+  await button(dialog(), 'Close channel').click();
+  await h.flush();
+  await escape();
+  h.pushLiveView(project(closing(['api']), reopened('r1:3c9e1f2a')), '"returns-cancelled"');
+  await h.flush();
+  await chooseClose();
+  held.shift()(refusalReply('channel_changed'));
+  await h.flush();
+  assert.equal(dialog().open, true);
+  assert.equal(error(), '');
+  h.pushLiveView(project(closing(['api']), reopened('r1:5d7f0a3b')), '"returns-cancelled-again"');
+  await h.flush();
+  assert.equal(error(), '#returns changed while this was open. Check and confirm again.');
+  await button(dialog(), 'Close channel').click();
+  await h.flush();
+  assert.deepEqual(revisions.slice(-2), ['r1', 'r1:5d7f0a3b']);
+  held.shift()(refusalReply('channel_changed'));
+  await h.flush();
 });
 
 test('a late close reply stays with its own project, even beside a channel of the same name', async () => {
