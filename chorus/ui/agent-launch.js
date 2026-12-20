@@ -52,9 +52,11 @@
   // is hidden or disabled, because the window crossed the narrow breakpoint,
   // the channel stopped offering Add agent, or Add agent waits for a chosen
   // tab to open, focus goes to the next one the person can use: Add agent,
-  // More, then the channel's message box. Focus moves after the page finishes
-  // the update that closed the choice, without scrolling the page. A
-  // dismissed attempt still reports a failure (fail) but no confirmation.
+  // More, then the channel's message box. More counts only on a phone, the
+  // one width where it holds Add agent; wider, it lists only Close channel.
+  // Focus moves after the page finishes the update that closed the choice,
+  // without scrolling the page. A dismissed attempt still reports a failure
+  // (fail) but no confirmation.
   function dismiss() {
     const selectingTeam = dialog.matches(":modal");
     dialog.close();
@@ -62,11 +64,12 @@
     if (!selectingTeam) return;
     const { invoker } = current;
     queueMicrotask(() => {
+      const more = document.getElementById("more-button");
+      const phone = window.matchMedia("(max-width: 767px)").matches;
       // Browsers name the visibility option either way; each ignores the other.
-      const usable = control => control && !control.disabled &&
+      const usable = control => control && !control.disabled && (control !== more || phone) &&
         control.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true });
-      [invoker, button, document.getElementById("more-button"), document.getElementById("send-text")]
-        .find(usable)?.focus({ preventScroll: true });
+      [invoker, button, more, document.getElementById("send-text")].find(usable)?.focus({ preventScroll: true });
     });
   }
 

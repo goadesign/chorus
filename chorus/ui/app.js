@@ -849,7 +849,8 @@
     if (!state.view) return [];
     const me = currentUserHandle() || "you";
     const channels = navigationChannels();
-    const channelEntries = (channels.length > 0 ? channels : [{ name: workspaceChannel() }]).map((ch) => ({
+    const writable = channels.filter((ch) => channelTakesPosts(ch.name));
+    const channelEntries = (writable.length > 0 ? writable : [{ name: workspaceChannel() }]).map((ch) => ({
       target: { kind: "channel", name: ch.name },
       address: ch.name,
       kindLabel: "Channel",
@@ -1141,14 +1142,71 @@
     return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(state.activeSwarm) ? `#${state.activeSwarm}` : "#general";
   }
 
-  // updateSendButtonState disables #btn-send whenever no workspace is active or
-  // #send-text contains only whitespace.
+  // updateSendButtonState disables #btn-send whenever no workspace is active,
+  // #send-text contains only whitespace, or the destination channel has
+  // stopped taking posts.
   function updateSendButtonState() {
     const sendBtn = document.getElementById("btn-send");
     const textInput = document.getElementById("send-text");
     if (!sendBtn) return;
     const hasText = Boolean(textInput && (textInput.value || "").trim().length > 0);
-    sendBtn.disabled = !state.activeSwarm || !composerTarget() || !hasText || sending.has(composerDraft.key);
+    const to = composerTarget();
+    sendBtn.disabled = !state.activeSwarm || !to || !hasText || sending.has(composerDraft.key) || !channelTakesPosts(to);
+  }
+
+  // channelTakesPosts reports whether Chorus accepts a post to to, "#channel"
+  // or "@person": every destination but a channel that is closing or
+  // archived. A channel the first post creates is not in the view yet and
+  // takes posts.
+  function channelTakesPosts(to) {
+    const channel = to.startsWith("#") && (state.view?.channels || []).find((ch) => ch.name === to);
+    return !channel || channel.lifecycle.kind === "open";
+  }
+
+  // channelAgents lists the agents subscribed to channel, whom closing it asks
+  // to leave: every member with a read position except people and local
+  // services, by the model each declared, as Chorus counts them.
+  function channelAgents(channel) {
+    return channel.positions.map((position) => position.handle).filter((handle) => {
+      const model = declaredModel(handle).trim().toLowerCase();
+      return model !== "human" && model !== "service";
+    });
+  }
+
+  // renderChannelPhase shows, where the message box sits, the phase of the
+  // channel being read (channel-close.js), with what confirming Close channel
+  // needs: the agents it asks to leave, and the unsent text and questions for
+  // the person that closing would lock.
+  function renderChannelPhase(attention) {
+    const selected = state.selectedTarget;
+    const swarm = state.activeSwarm;
+    const channel = selected?.kind === "channel"
+      ? (state.view?.channels || []).find((ch) => ch.name === selected.name) || null : null;
+    window.ChorusChannelClose?.render({
+      swarm,
+      viewer: effectivePersonHandle(),
+      channel,
+      agents: channel ? channelAgents(channel) : [],
+      present: new Set((state.view?.agents || []).map((agent) => agent.handle)),
+      draft: () => Boolean(channel && document.getElementById("send-text").value.trim()),
+      questions: channel ? questionsForTarget(attention.questions, selected).length : 0,
+      accept: (name, lifecycle) => acceptChannelPhase(swarm, name, lifecycle),
+    });
+  }
+
+  // acceptChannelPhase records lifecycle, the phase Chorus saved for the
+  // channel name in swarm after the person's decision, and restarts the view
+  // poll the way an accepted send does: the restart discards view fetches
+  // that began before the decision. After a refusal, lifecycle is null and
+  // the view only reloads.
+  function acceptChannelPhase(swarm, name, lifecycle) {
+    if (state.activeSwarm !== swarm) return;
+    const channel = lifecycle && (state.view?.channels || []).find((ch) => ch.name === name);
+    if (channel) {
+      channel.lifecycle = lifecycle;
+      renderAll();
+    }
+    void startSwarmLoop(swarm);
   }
 
   // syncComposerUI updates the composer target, placeholder, read-only state
@@ -1186,25 +1244,34 @@
     renderSendToControls(inConversationsFeed && !state.replyTo);
 
     const peerOnlyDM = !inConversations && !state.replyTo && isPeerOnlyDM(state.selectedTarget);
+    // A channel that stopped taking posts shows its phase where the box was
+    // (renderChannelPhase). Unsent text stays in the box, read-only, so the
+    // person can still copy it; an empty box steps aside.
+    const textInput = document.getElementById("send-text");
+    const closedChannel = state.selectedTarget?.kind === "channel" && !channelTakesPosts(state.selectedTarget.name);
+    const keptText = closedChannel && Boolean((textInput?.value || "").trim());
+    if (textInput) textInput.readOnly = closedChannel;
     const composerRow = document.getElementById("composer-row");
     const readonlyHint = document.getElementById("composer-readonly-hint");
     if (composerRow && readonlyHint) {
       const hadFocusInside = Boolean(document.activeElement && composerRow.contains(document.activeElement));
-      composerRow.hidden = peerOnlyDM;
+      composerRow.hidden = peerOnlyDM || (closedChannel && !keptText);
+      if (composerRow.hidden && hadFocusInside) {
+        document.getElementById("active-title")?.focus?.({ preventScroll: true });
+      }
       readonlyHint.hidden = !peerOnlyDM;
       if (peerOnlyDM) {
         readonlyHint.textContent = `Direct messages between @${state.selectedTarget.a} and @${state.selectedTarget.b} · Choose Message on one of their messages to write to its sender, or select a channel to post.`;
-        if (hadFocusInside) {
-          document.getElementById("active-title")?.focus?.({ preventScroll: true });
-        }
       }
     }
 
-    const textInput = document.getElementById("send-text");
     const label = document.getElementById("send-text-label");
     const asker = state.replyTo?.question ? `@${state.replyTo.sender}` : "";
     const chooseFirst = inConversationsFeed && !dest;
-    if (textInput) {
+    if (textInput && keptText) {
+      textInput.placeholder = "";
+      if (label) label.textContent = `Unsent message, kept to copy: ${dest} no longer takes posts`;
+    } else if (textInput) {
       // Until a destination is chosen the box is disabled and the Send to
       // picker above it says what to choose, so the box repeats nothing.
       // A reply repeats its destination where the person types.
@@ -1257,7 +1324,11 @@
       state.replyTo = null;
     }
     const waiting = here.filter((entry) => !entry.deferred);
-    if (!state.replyTo && empty && waiting.length > 0) {
+    // An answer is a post, so a channel that stopped taking posts docks no
+    // question, and lets go of one docked into its empty box.
+    const takesAnswers = state.selectedTarget?.kind !== "channel" || channelTakesPosts(state.selectedTarget.name);
+    if (!takesAnswers && empty && state.replyTo?.question) state.replyTo = null;
+    if (takesAnswers && !state.replyTo && empty && waiting.length > 0) {
       state.replyTo = questionReply(waiting[0]);
     }
     const dockedKey = state.replyTo?.question ? state.replyTo.key : "";
@@ -2947,23 +3018,19 @@
     return state.selectedTarget?.kind === "channel" && !document.getElementById("add-channel-agent").hidden;
   }
 
-  // fillMoreMenu lists, in the phone's More menu, the header controls the
-  // narrow header folds away: on All conversations its filters and grouping,
-  // then Timeline and Plan when the open view has them, then Add agent in a
-  // channel. Choosing one returns focus to the More button, unless the choice
-  // moves it, as opening Plan from the keyboard does.
-  function fillMoreMenu() {
-    const pick = (choice, ev) => {
-      closeMenu("more-menu", false);
-      document.getElementById("more-button").focus();
-      choice.choose(ev);
-    };
-    const filters = document.getElementById("filter-anchor").hidden ? [] : filterChoices();
+  // moreChoices lists what the header's More menu offers. On a phone it holds
+  // the header controls the narrow header folds away: on All conversations
+  // its filters and grouping, then Timeline and Plan when the open view has
+  // them, then Add agent in a channel. At every width it ends with Close
+  // channel in a channel that can close, the channel's own action.
+  function moreChoices() {
+    const phone = isPhone();
+    const filters = phone && !document.getElementById("filter-anchor").hidden ? filterChoices() : [];
     const panes = [];
-    if (!document.getElementById("btn-toggle-map").hidden) {
+    if (phone && !document.getElementById("btn-toggle-map").hidden) {
       panes.push({ label: "Timeline", role: "menuitemcheckbox", checked: !state.mapCollapsed, choose: () => actions.toggleMap() });
     }
-    if (!document.getElementById("btn-toggle-plan").hidden) {
+    if (phone && !document.getElementById("btn-toggle-plan").hidden) {
       panes.push({
         label: "Plan",
         role: "menuitemcheckbox",
@@ -2972,22 +3039,38 @@
       });
     }
     if (filters.length && panes.length) panes[0].groupStart = true;
-    const launch = moreAddsAgent() ? [{
+    const launch = phone && moreAddsAgent() ? [{
       label: "Add agent",
       role: "menuitem",
       groupStart: filters.length + panes.length > 0,
       choose: () => window.ChorusAgentLaunch.open(document.getElementById("more-button")),
     }] : [];
-    document.getElementById("more-menu").replaceChildren(
-      ...[...filters, ...panes, ...launch].map((choice) => menuItem(choice, pick)));
+    const close = window.ChorusChannelClose?.offered() ? [{
+      label: "Close channel…",
+      role: "menuitem",
+      groupStart: filters.length + panes.length + launch.length > 0,
+      choose: () => window.ChorusChannelClose.open(document.getElementById("more-button")),
+    }] : [];
+    return [...filters, ...panes, ...launch, ...close];
   }
 
-  // syncMoreButton shows the phone's More button while its menu would list
+  // fillMoreMenu draws the More menu's choices. Choosing one returns focus to
+  // the More button, unless the choice moves it, as opening Plan from the
+  // keyboard or Close channel does.
+  function fillMoreMenu() {
+    const pick = (choice, ev) => {
+      closeMenu("more-menu", false);
+      document.getElementById("more-button").focus();
+      choice.choose(ev);
+    };
+    document.getElementById("more-menu").replaceChildren(...moreChoices().map((choice) => menuItem(choice, pick)));
+  }
+
+  // syncMoreButton shows the More button while its menu would list
   // something, and closes an open More menu that would list nothing.
   function syncMoreButton() {
     const anchor = document.getElementById("more-anchor");
-    anchor.hidden = !moreAddsAgent() && ["filter-anchor", "btn-toggle-map", "btn-toggle-plan"]
-      .every((id) => document.getElementById(id).hidden);
+    anchor.hidden = moreChoices().length === 0;
     if (anchor.hidden) closeMenu("more-menu", false);
   }
 
@@ -3879,8 +3962,9 @@
     const selected = state.selectedTarget;
     // Add agent adds to the channel being read. On All conversations it adds
     // to the channel folded into it; with several, the person opens one first.
+    // A closing or archived channel takes no new agent: Chorus refuses joins.
     const launchable = state.view?.agent_launch_available && state.view.swarm === state.activeSwarm
-      ? state.view.channels.map(channel => channel.name) : [];
+      ? state.view.channels.filter(channel => channel.lifecycle.kind === "open").map(channel => channel.name) : [];
     const launchTarget = selected?.kind === "channel" ? selected.name
       : selected?.kind === "conversations" ? foldedChannel()?.name : null;
     const launchChannel = launchable.find(name => name === launchTarget) || null;
@@ -3895,6 +3979,7 @@
     renderMemberFilter();
     renderConversations(handle, attention);
     renderSidebar(handle, attention);
+    renderChannelPhase(attention);
     syncComposerUI(attention);
     window.ChorusMention?.refresh();
 
@@ -4394,7 +4479,7 @@
     const pinnedAtSend = state.pinnedToBottom;
     const scrollTopAtSend = document.getElementById("message-stream")?.scrollTop ?? 0;
     const keyAtSend = composerDraft.key;
-    if (!rawText.trim() || !keyAtSend || sending.has(keyAtSend)) return;
+    if (!rawText.trim() || !keyAtSend || sending.has(keyAtSend) || !channelTakesPosts(to)) return;
     setComposerFeedback("");
     const draftAtSend = currentComposerDraft(textInput);
     const replyAtSend = draftAtSend.reply;
