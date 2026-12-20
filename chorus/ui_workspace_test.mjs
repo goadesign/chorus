@@ -4910,7 +4910,7 @@ test('the conversations timeline filters exact message sources and opens the sel
   const map = h.byId.get('discussion-map');
   const toggle = h.byId.get('btn-toggle-map');
   const openOverview = () => h.byId.get('open-conversations').click();
-  const filter = (group) => h.byId.get('conversation-filters').querySelector(`[data-filter="${group}"]`).click();
+  const filter = (group) => h.byId.get('filter-menu').querySelector(`[data-filter="${group}"]`).click();
   const dots = () => map.querySelectorAll('.map-dot').map((node) => node.dataset.focusKey.slice('map-dot:'.length));
   const dot = (key) => map.querySelector(`[data-focus-key="map-dot:${key}"]`);
   const arcs = () => map.querySelectorAll('.map-arc').length;
@@ -4918,7 +4918,7 @@ test('the conversations timeline filters exact message sources and opens the sel
   const deliveries = () => map.querySelectorAll('.map-dm-delivery');
   const lane = (handle) => map.querySelector(`[data-focus-key="map-lane:${handle}"]`);
   const search = h.byId.get('search-input');
-  const group = h.byId.get('conversation-filters').querySelector('[data-overview="grouped"]');
+  const group = h.byId.get('filter-menu').querySelector('[data-overview="grouped"]');
 
   assert.equal(arcs(), 2, 'the dedicated channel plots its reply and addressed handoff');
   assert.equal(deliveries().length, 0);
@@ -5034,7 +5034,7 @@ test('a visible channel reply keeps its connection when the original message scr
   const map = h.byId.get('discussion-map');
   map.clientWidth = 1000;
   await h.flush();
-  const group = h.byId.get('conversation-filters').querySelector('[data-overview="grouped"]');
+  const group = h.byId.get('filter-menu').querySelector('[data-overview="grouped"]');
   const scroller = map.querySelector('.map-scroller');
   const arc = () => map.querySelector('.map-arc');
   const dot = (seq) => map.querySelector(`[data-focus-key="map-dot:#plan:${seq}"]`);
@@ -5147,7 +5147,7 @@ test('member controls share one exact sender filter across the stream, timeline,
   await team('bot').click();
   assert.deepEqual(rows(), ['#ops:1']);
   assert.deepEqual(dots(), ['map-dot:#ops:1']);
-  await h.byId.get('conversation-filters').querySelector('[data-overview="grouped"]').click();
+  await h.byId.get('filter-menu').querySelector('[data-overview="grouped"]').click();
   const previews = h.byId.get('conversation-list').querySelectorAll('.conversation-preview');
   assert.deepEqual(previews.map((preview) => preview.textContent), ['@bot: Testing the merge.']);
   assert.deepEqual(dots(), ['map-dot:#ops:1']);
@@ -5415,7 +5415,7 @@ test('seen unanswered questions stay visible outside top-5 DMs, question focus r
 
   // 4. Filtering overview to Channels leaves 1 matching turn and keeps the 1-dot overview timeline visible,
   // whereas opening a 1-message channel or 1-message DM detail hides the timeline.
-  await h.byId.get('conversation-filters').querySelector('[data-filter="channels"]').click();
+  await h.byId.get('filter-menu').querySelector('[data-filter="channels"]').click();
   assert.equal(mapEl.hidden, false, '1-dot overview timeline stays visible for matching filter');
   await h.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#library-catalog-import-plan' });
   assert.equal(titleEl.textContent, '#library-catalog-import-plan');
@@ -5456,7 +5456,7 @@ test('seen unanswered questions stay visible outside top-5 DMs, question focus r
 
   // 7. Viewport crossing 768px without a saved localStorage override collapses timeline on phone and restores on desktop.
   await h.byId.get('nav-conversations').click();
-  await h.byId.get('conversation-filters').querySelector('[data-filter="all"]').click();
+  await h.byId.get('filter-menu').querySelector('[data-filter="all"]').click();
   assert.equal(h.window.ChorusUI.state.mapCollapsed, false);
   h.window.innerWidth = 390;
   await h.window.dispatch('resize');
@@ -5606,16 +5606,18 @@ test('All conversations renders a bounded chronological feed at 2000-turn scale 
   // Reconstructed updatedView for downstream scenarios
   const updatedView = structuredClone(state.view);
 
-  // 4. Compact Overview toggle switches in place to grouped conversations and syncs audience filters; hiding Plan subtitle while Plan is open protects #ops title.
-  const overviewToggle = filtersEl.querySelector('[data-overview="grouped"]');
+  // 4. Group by conversation, in the Filter menu, switches in place to grouped conversations and syncs audience filters; hiding Plan subtitle while Plan is open protects #ops title.
+  const filterMenu = h.byId.get('filter-menu');
+  const overviewToggle = filterMenu.querySelector('[data-overview="grouped"]');
   await overviewToggle.click();
-  assert.equal(overviewToggle.getAttribute('aria-pressed'), 'true');
+  assert.equal(overviewToggle.getAttribute('aria-checked'), 'true');
+  assert.equal(h.byId.get('filter-button').classList.contains('is-filtered'), true, 'the header button shows the grouping is on');
   assert.equal(convList.hidden, false);
   assert.equal(streamEl.hidden, true);
-  await filtersEl.querySelector('[data-filter="team"]').click();
+  await filterMenu.querySelector('[data-filter="team"]').click();
   assert.equal(convList.querySelectorAll('.conversation-row').length, 1);
   await overviewToggle.click();
-  await filtersEl.querySelector('[data-filter="all"]').click();
+  await filterMenu.querySelector('[data-filter="all"]').click();
   assert.equal(streamEl.hidden, false);
 
   // 5. Save drafts in #ops and @bot, return to All, and verify Reply / clickable source badge open the exact original conversation with its saved draft.
@@ -5960,13 +5962,13 @@ test('the Filter menu narrows All conversations by audience, channel and DM view
 
   // 1. Unfiltered All conversations offers the Filter menu, closed, with All checked.
   assert.equal(teamHeading.textContent, 'Agents');
-  assert.equal(filtersEl.hidden, false);
   assert.equal(h.byId.get('filter-anchor').hidden, false);
   assert.equal(filterButton.getAttribute('aria-expanded'), 'false');
   assert.equal(filterMenu.hidden, true);
-  assert.deepEqual(filterMenu.children.map((el) => el.getAttribute('role')), Array(4).fill('menuitemradio'));
+  assert.deepEqual(filterMenu.children.map((el) => el.getAttribute('role')), [...Array(4).fill('menuitemradio'), 'menuitemcheckbox']);
   assert.deepEqual(checked(), ['all']);
   assert.equal(filterChip.hidden, true);
+  assert.equal(filtersEl.hidden, true, 'the strip holds only filters in effect');
   assert.equal(titleEl.textContent, 'All conversations');
   assert.equal(rows().length, 6);
 
@@ -5994,10 +5996,11 @@ test('the Filter menu narrows All conversations by audience, channel and DM view
   assert.equal(filterButton.getAttribute('aria-expanded'), 'true');
   assert.equal(h.document.activeElement, item('all'));
   await filterMenu.dispatch('keydown', { key: 'ArrowUp' });
-  assert.equal(h.document.activeElement, item('team'), 'Up Arrow on the first item wraps to the last');
+  assert.equal(h.document.activeElement, filterMenu.querySelector('[data-overview="grouped"]'), 'Up Arrow on the first item wraps to the last');
   await filterMenu.dispatch('keydown', { key: 'Home' });
   assert.equal(h.document.activeElement, item('all'));
   await filterMenu.dispatch('keydown', { key: 'End' });
+  await filterMenu.dispatch('keydown', { key: 'ArrowUp' });
   await h.document.activeElement.click();
   assert.equal(filterMenu.hidden, true);
   assert.equal(filterButton.getAttribute('aria-expanded'), 'false');
@@ -6011,7 +6014,7 @@ test('the Filter menu narrows All conversations by audience, channel and DM view
 
   // Up Arrow opens on the last item; Escape closes and returns focus without leaving the conversation.
   await filterButton.dispatch('keydown', { key: 'ArrowUp' });
-  assert.equal(h.document.activeElement, item('team'));
+  assert.equal(h.document.activeElement, filterMenu.querySelector('[data-overview="grouped"]'));
   const escape = await filterMenu.dispatch('keydown', { key: 'Escape' });
   assert.equal(escape.propagationStopped, true, 'Escape stops at the menu');
   assert.equal(filterMenu.hidden, true);
@@ -6392,10 +6395,10 @@ test('All conversations composer requires an explicit Send to destination first,
   await trigger.click();
   await list.querySelector('[data-sendto-target="#library"]').click();
   assert.equal(sendTarget.value, '#library');
-  await h.byId.get('conversation-filters').querySelector('[data-filter="channels"]').click();
+  await h.byId.get('filter-menu').querySelector('[data-filter="channels"]').click();
   assert.equal(sendTarget.value, '', 'audience pill switch clears stale recipient');
   assert.equal(textarea.disabled, true);
-  await h.byId.get('conversation-filters').querySelector('[data-overview="grouped"]').click();
+  await h.byId.get('filter-menu').querySelector('[data-overview="grouped"]').click();
   assert.equal(dock.hidden, true, 'grouped Overview hides composer dock');
 
   h.window.ChorusUI.state.pollAbort?.abort();
@@ -6579,7 +6582,7 @@ test('B202: clicking sender names and inline @mentions in stream, parent quotes,
 
   // 6. Grouped Overview: clicking @editor in #reviews preview opens @editor 1:1 DM, whereas clicking the #reviews card opens #reviews!
   await h.byId.get('nav-conversations').click();
-  await h.byId.get('conversation-filters').querySelector('[data-overview="grouped"]').click();
+  await h.byId.get('filter-menu').querySelector('[data-overview="grouped"]').click();
   const convList = h.byId.get('conversation-list');
   const reviewsSenderBtn = convList.querySelector('[data-focus-key="overview-sender:channel:#reviews"]');
   assert.equal(reviewsSenderBtn?.textContent, '@editor');
@@ -6589,7 +6592,7 @@ test('B202: clicking sender names and inline @mentions in stream, parent quotes,
   assert.equal(state.selectedTarget.pairKey, 'editor↔sam');
   assert.equal(textarea.value, 'Saved @editor DM draft');
 
-  await h.byId.get('conversation-filters').querySelector('[data-overview="grouped"]').click();
+  await h.byId.get('filter-menu').querySelector('[data-overview="grouped"]').click();
   await convList.querySelector('[data-nav-key="channel:#reviews"]').click();
   assert.equal(state.selectedTarget.kind, 'channel');
   assert.equal(state.selectedTarget.name, '#reviews', 'grouped Overview card click still opens the conversation');
@@ -6761,7 +6764,7 @@ test('question navigation reveals waiting and deferred questions while preservin
   assert.equal(state.selectedMessage, null);
 
   await h.byId.get('nav-conversations').click();
-  await h.byId.get('conversation-filters').querySelector('[data-overview="grouped"]').click();
+  await h.byId.get('filter-menu').querySelector('[data-overview="grouped"]').click();
   h.scrolledIntoView.length = 0;
   const overviewDM = h.byId.get('conversation-list').querySelector('[data-nav-key="dm:sam↔zinnia"]');
   assert.equal(overviewDM.closest('.conversation-row').querySelector('.conversation-preview strong')?.textContent,

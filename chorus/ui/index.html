@@ -160,6 +160,16 @@
             <button type="button" id="question-link" class="question-link"></button>
             <nav id="question-list" class="question-list scroller" aria-label="Questions for you" hidden></nav>
           </div>
+          <div id="filter-anchor" class="filter-menu-anchor" hidden>
+            <button type="button" id="filter-button" class="icon-btn filter-button" aria-label="Filter conversations" title="Filter conversations" aria-haspopup="menu" aria-controls="filter-menu">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 6h16" />
+                <path d="M7 12h10" />
+                <path d="M10 18h4" />
+              </svg>
+            </button>
+            <div id="filter-menu" class="filter-menu" role="menu" aria-label="Show" hidden></div>
+          </div>
           <!-- Each toggle draws the window with its pane: the timeline as a
                band across the top, the plan as a column on the right. The
                pane's area fills in while the pane is open. -->
@@ -181,11 +191,7 @@
 
       </header>
 
-      <div id="conversation-filters" class="conversation-filters" role="group" aria-label="Show conversations" hidden>
-        <div id="filter-anchor" class="filter-menu-anchor" hidden>
-          <button type="button" id="filter-button" class="filter-button" aria-haspopup="menu" aria-controls="filter-menu">Filter</button>
-          <div id="filter-menu" class="filter-menu" role="menu" aria-label="Show" hidden></div>
-        </div>
+      <div id="conversation-filters" class="conversation-filters" role="group" aria-label="Active filters" hidden>
         <div id="filter-chip" class="scope-chip" hidden></div>
         <div id="member-filter" class="member-filter scope-chip" hidden></div>
         <div id="search-chip" class="scope-chip" hidden></div>

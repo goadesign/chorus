@@ -1017,32 +1017,7 @@ html, body {
   padding-block: 8px 4px;
 }
 
-.conversation-filters .conversation-mode-toggle {
-  margin-inline-start: auto;
-}
-
-.conversation-filters > button:not([hidden]),
-.filter-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  flex-shrink: 0;
-  block-size: 32px;
-  min-block-size: 32px;
-  padding: 0 clamp(10px, 1.1vw, 14px);
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  border-radius: 16px;
-  border: 1px solid var(--border);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 550;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.conversation-filters > button:hover, .filter-button:hover, .conversation-row:hover {
+.conversation-row:hover {
   background: var(--bg-hover);
 }
 
@@ -1053,15 +1028,20 @@ html, body {
 
 .filter-button[aria-expanded="true"] {
   background: var(--bg-hover);
-  border-color: var(--border-strong);
 }
 
-/* The menu opens below its button, over the messages, so it never covers the
-   focused item, the strip or the composer. */
+/* A filter or the grouping in effect tints the header button, so the
+   choice stays visible after its menu closes. */
+.filter-button.is-filtered {
+  color: var(--accent);
+}
+
+/* The menu opens below its header button, over the messages, aligned to the
+   button's end so it stays inside the window. */
 .filter-menu:not([hidden]) {
   position: absolute;
   inset-block-start: calc(100% + 4px);
-  inset-inline-start: 0;
+  inset-inline-end: 0;
   z-index: 46;
   display: flex;
   flex-direction: column;
@@ -1109,10 +1089,18 @@ html, body {
   visibility: visible;
 }
 
-.conversation-filters > button[aria-pressed="true"] {
-  background: var(--text-primary);
-  color: var(--bg-canvas);
-  border-color: transparent;
+/* Grouping is a second choice beside the four filters, set apart by a rule. */
+.filter-menu-grouping {
+  position: relative;
+  margin-block-start: 5px;
+}
+
+.filter-menu-grouping::before {
+  content: "";
+  position: absolute;
+  inset-inline: 4px;
+  inset-block-start: -4px;
+  border-block-start: 1px solid var(--border);
 }
 
 .conversation-list {
@@ -1476,14 +1464,6 @@ html, body {
     inline-size: calc(100% - 16px);
     gap: 6px 5px;
     padding-block: 6px 4px;
-  }
-
-  .conversation-filters > button:not([hidden]),
-  .filter-button {
-    block-size: 32px;
-    min-block-size: 32px;
-    padding-inline: 10px;
-    font-size: 12.5px;
   }
 
   .member-filter-prefix {

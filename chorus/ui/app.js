@@ -2733,19 +2733,20 @@
     else nav.removeAttribute("aria-current");
     back.hidden = unfilteredAll || nav.hidden;
 
-    // The Filter menu and Overview belong to All conversations; the sender
-    // and search chips show wherever those filters apply.
-    const filters = document.getElementById("conversation-filters");
-    filters.hidden = !state.view || !(showing || state.memberFilter || state.searchQuery);
+    // The Filter menu, with its grouping, belongs to All conversations. The
+    // strip under the header shows only the filters in effect, each as a chip
+    // that clears it; the sender and search chips show wherever they apply.
+    const filtered = showing && state.conversationFilter !== "all";
+    document.getElementById("conversation-filters").hidden = !state.view
+      || !(filtered || state.memberFilter || state.searchQuery);
     renderScopeChips();
     document.getElementById("filter-anchor").hidden = !showing;
+    document.getElementById("filter-button").classList.toggle("is-filtered", filtered || grouped);
     if (!showing) closeFilterMenu(false);
     for (const item of document.getElementById("filter-menu").children) {
-      item.setAttribute("aria-checked", String(item.dataset.filter === state.conversationFilter));
+      item.setAttribute("aria-checked", String(item.dataset.overview
+        ? grouped : item.dataset.filter === state.conversationFilter));
     }
-    const overviewToggle = filters.querySelector('[data-overview="grouped"]');
-    overviewToggle.hidden = !showing;
-    overviewToggle.setAttribute("aria-pressed", String(grouped));
 
     overview.hidden = !grouped;
     const list = document.getElementById("conversation-list");
@@ -4099,7 +4100,6 @@
         focusConversation();
       });
     }
-    const filters = document.getElementById("conversation-filters");
     // The Filter menu button follows the WAI-ARIA menu button pattern: Enter,
     // Space, Down Arrow or a click opens it on its first item, Up Arrow on its
     // last; the arrow keys, Home and End move; Escape closes it and returns
@@ -4114,7 +4114,26 @@
       "aria-checked": "false",
       dataset: { filter },
       onClick: () => chooseConversationFilter(filter),
-    }, svgIcon("check", "icon icon-xs filter-menu-check"), label)));
+    }, svgIcon("check", "icon icon-xs filter-menu-check"), label)), el("button", {
+      type: "button",
+      className: "filter-menu-item filter-menu-grouping",
+      role: "menuitemcheckbox",
+      tabindex: "-1",
+      "aria-checked": "false",
+      dataset: { overview: "grouped" },
+      onClick: () => {
+        closeFilterMenu(false);
+        const enteringGrouped = state.selectedTarget?.kind !== "conversations" || !state.overviewGrouped;
+        if (state.selectedTarget?.kind !== "conversations") {
+          openTarget({ kind: "conversations" });
+        }
+        state.overviewGrouped = enteringGrouped;
+        if (enteringGrouped) clearComposeDestination();
+        renderAll({ forceBottom: !state.overviewGrouped });
+        document.getElementById("conversation-list").scrollTop = 0;
+        document.getElementById("filter-button").focus();
+      },
+    }, svgIcon("check", "icon icon-xs filter-menu-check"), "Group by conversation"));
     filterMenu.addEventListener("keydown", moveInFilterMenu);
     const filterButton = document.getElementById("filter-button");
     filterButton.setAttribute("aria-expanded", "false");
@@ -4130,30 +4149,6 @@
     document.addEventListener("click", (ev) => {
       if (!filterAnchor.contains(ev.target)) closeFilterMenu(false);
     });
-    const overviewButton = el("button", {
-      type: "button",
-      className: "conversation-mode-toggle",
-      dataset: { overview: "grouped" },
-      "aria-pressed": "false",
-      title: "Group by conversation",
-      onClick: () => {
-        const enteringGrouped = state.selectedTarget?.kind !== "conversations" || !state.overviewGrouped;
-        if (state.selectedTarget?.kind !== "conversations") {
-          openTarget({ kind: "conversations" });
-        }
-        state.overviewGrouped = enteringGrouped;
-        if (enteringGrouped) clearComposeDestination();
-        renderAll({ forceBottom: !state.overviewGrouped });
-        document.getElementById("conversation-list").scrollTop = 0;
-      },
-    }, "Overview");
-    filters.replaceChildren(
-      filterAnchor,
-      document.getElementById("filter-chip"),
-      document.getElementById("member-filter"),
-      document.getElementById("search-chip"),
-      overviewButton,
-    );
     const savedTheme = localStorage.getItem("chorus_theme") || "auto";
     applyTheme(savedTheme);
     document.getElementById("theme-toggle")?.addEventListener("click", () => {
