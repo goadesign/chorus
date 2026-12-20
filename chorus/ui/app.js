@@ -3665,6 +3665,11 @@
     const label = state.hasNewBelow ? "Jump to new messages" : "Jump to the latest message";
     btn.setAttribute("aria-label", label);
     btn.title = label;
+    const words = btn.querySelector(".jump-latest-words");
+    if (words) {
+      const visibleWords = state.hasNewBelow ? "New messages" : "Latest";
+      if (words.textContent !== visibleWords) words.textContent = visibleWords;
+    }
     btn.classList.toggle("has-new", Boolean(state.hasNewBelow));
   }
 
