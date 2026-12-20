@@ -1,0 +1,181 @@
+/* Close channel: the confirmation, the agents a closing channel waits for,
+   and the notice that replaces the message box in a closing or archived
+   channel (channel-close.js). */
+
+/* The notice sits where the message box was, in the same card. */
+.channel-phase-notice:not([hidden]) {
+  display: grid;
+  gap: 4px;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+
+.channel-phase-notice p {
+  margin: 0;
+}
+
+.channel-phase-status {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.channel-phase-detail {
+  color: var(--text-secondary);
+}
+
+.channel-phase-actions:has(> button:not([hidden])) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 4px;
+}
+
+.channel-phase-outcome:empty {
+  display: none;
+}
+
+.channel-phase-outcome {
+  color: var(--text-primary);
+}
+
+/* Unsent text kept in a channel that stopped taking posts reads as kept,
+   not as a box to type in: its label shows above it and Send steps aside
+   (app.js). */
+.composer-row:has(#send-text:read-only) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.composer-row:has(#send-text:read-only) > #send-text-label {
+  flex-basis: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.composer-field:has(#send-text:read-only) {
+  background: var(--bg-subtle);
+  border-radius: 7px;
+}
+
+#send-text:read-only {
+  cursor: default;
+}
+
+/* A control whose request is still running stays focusable. */
+.channel-phase-notice [aria-disabled="true"],
+.channel-close-dialog [aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+/* The fill's label takes the surface color: white on the light theme's red,
+   dark on the dark theme's lighter red, at least 4.5:1 in both. Hover moves
+   the red toward the text color, which raises that contrast. */
+.btn-primary.is-danger {
+  background: var(--danger);
+  color: var(--bg-elevated);
+}
+
+.btn-primary.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 85%, var(--text-primary));
+}
+
+.channel-close-dialog {
+  background: var(--bg-popover);
+  border: 1px solid var(--border-popover);
+  border-radius: 0.75rem;
+  box-shadow: var(--shadow-lg);
+  color: var(--text-primary);
+  inline-size: min(32rem, calc(100vw - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1rem;
+}
+
+.channel-close-dialog::backdrop {
+  background: rgb(15 23 42 / 45%);
+}
+
+.channel-close-dialog h2 {
+  font-size: 1.05rem;
+  line-height: 1.35;
+  margin: 0;
+}
+
+.channel-close-content {
+  display: grid;
+  gap: 0.5rem;
+  margin-block: 0.75rem;
+}
+
+.channel-close-content p {
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.channel-close-error:empty {
+  display: none;
+}
+
+.channel-close-error {
+  color: var(--danger);
+  margin: 0 0 0.75rem;
+}
+
+.channel-close-actions,
+.channel-close-member-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* The agents a closing channel waits for: a bounded list that scrolls inside
+   the dialog however many there are. */
+.channel-close-members {
+  display: grid;
+  gap: 0.25rem;
+  list-style: none;
+  margin: 0;
+  max-block-size: min(22rem, 50dvh);
+  overflow-y: auto;
+  padding: 0;
+}
+
+.channel-close-member {
+  align-items: center;
+  border-block-end: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-block: 0.4rem;
+}
+
+.channel-close-member-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.channel-close-member-state {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.channel-close-member > .btn-tonal {
+  margin-inline-start: auto;
+}
+
+.channel-close-member-confirm {
+  display: grid;
+  flex-basis: 100%;
+  gap: 0.5rem;
+}
+
+@media (max-width: 767px) {
+  .channel-phase-notice .btn-tonal,
+  .channel-close-dialog .btn-tonal,
+  .channel-close-dialog .btn-primary {
+    min-block-size: 2.75rem;
+  }
+}

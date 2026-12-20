@@ -16,6 +16,7 @@
   window.ChorusStream = Object.freeze({
     render,
     computeAttention,
+    activeChannels,
     questionKey,
     positionKey,
     mentionedHandles,
@@ -1202,6 +1203,11 @@
     return /\b(?:needs?\s+(?:your\s+)?(?:decision|input|approval|sign-?off|review)|blocking\s+on|blocked\s+on|please\s+(?:confirm|approve|choose|decide|advise|let\s+(?:me|us)\s+know)|waiting\s+(?:on|for)\s+@)/i.test(prose);
   }
 
+  // activeChannels excludes retained archives from the workspace's active feed.
+  function activeChannels(view) {
+    return (view?.channels || []).filter((channel) => channel.lifecycle?.kind !== "archived");
+  }
+
   // computeAttention finds the questions addressed to the person that are still
   // unanswered, and the newest one per conversation to choose an initial view.
   // It also supplies the tab count, the inline reply cues and the question the
@@ -1227,7 +1233,7 @@
     // so the person's own messages and inbox match their exact handle.
     const isMine = (m) => m.sender === me;
 
-    for (const ch of view.channels || []) {
+    for (const ch of activeChannels(view)) {
       // The person's own posts in this channel answer the questions they reply
       // to and every earlier question from each handle they mention.
       const repliedSeqs = new Set();
@@ -1435,7 +1441,7 @@
       const me = filter === "all" ? "" : personHandle(state);
       const out = [];
       if (filter === "all" || filter === "channels") {
-        for (const channel of view.channels || []) {
+        for (const channel of activeChannels(view)) {
           if (filter !== "all") {
             const conv = { kind: "channel", name: channel.name };
             const group = window.ChorusUI?.conversationGroup
@@ -1514,11 +1520,11 @@
   }
 
   // writtenByChorus reports whether Chorus wrote message rather than its
-  // sender: a departure line, or the line that ends a request that an agent
-  // leave a channel. Nobody sent such a line, so it answers nothing,
+  // sender: a departure, an ended request to leave, or a notice about closing
+  // a channel. Nobody sent such a line, so it answers nothing,
   // addresses nobody, and is never a member's latest message.
   function writtenByChorus(message) {
-    return Boolean(message?.gone) || message?.departure?.state === "dropped";
+    return Boolean(message?.gone || message?.channel_close) || message?.departure?.state === "dropped";
   }
 
   // canAnswer reports whether message is something its sender said, which
@@ -1526,7 +1532,7 @@
   // cannot, and neither can a line that records what a person did rather
   // than said: asking an agent to leave a channel, or withdrawing that.
   function canAnswer(message) {
-    return !message?.gone && !message?.departure;
+    return !writtenByChorus(message) && !message?.departure;
   }
 
   // The stream combines the sender filter with the reader’s text query.
@@ -1974,7 +1980,7 @@
       return turns;
     }
     if (overview) {
-      for (const ch of state.view.channels || []) {
+      for (const ch of activeChannels(state.view)) {
         addConversation({ kind: "channel", name: ch.name }, ch.messages, ch.pin?.seq);
       }
     }
@@ -2473,7 +2479,7 @@
       }
 
       const connectionChannels = channel ? [channel]
-        : overview && (filter === "all" || filter === "channels") ? state.view.channels || [] : [];
+        : overview && (filter === "all" || filter === "channels") ? activeChannels(state.view) : [];
       const connections = discussionConnections(turns, idxByKey, connectionChannels);
       for (const [idx, connection] of connections) {
         const turn = turns[idx];
@@ -3268,6 +3274,8 @@
     const existingWaiting = [...(root.children || [])]
       .find((child) => child.classList?.contains("waiting-row")) || null;
     const nodes = [];
+    const readOnlyChannels = new Set((state.view?.channels || [])
+      .filter((ch) => ch.lifecycle?.kind === "closing" || ch.lifecycle?.kind === "archived").map((ch) => ch.name));
 
     // A stored entry that Chorus could not decode has no number, so it has no
     // place among the rows: one quiet line above the oldest message says how
@@ -3286,9 +3294,10 @@
         const peer = state.selectedTarget?.kind === "dm"
           ? window.ChorusUI?.dmPeer?.(state.selectedTarget, personHandle(state)) || ""
           : "";
-        nodes.push(peer
-          ? empty(`No messages with @${peer} yet`, `What you write below goes only to @${peer}.`)
-          : renderColdStart(state, actions));
+        if (peer) nodes.push(empty(`No messages with @${peer} yet`, `What you write below goes only to @${peer}.`));
+        else if (readOnlyChannels.has(state.selectedTarget?.name)) {
+          nodes.push(element("div", "empty-state", element("h2", "", "No retained messages")));
+        } else nodes.push(renderColdStart(state, actions));
       } else {
         nodes.push(empty("No matching messages",
           "Clear the filter box to view the full conversation."));
@@ -3317,6 +3326,10 @@
     const activePins = new Map();
     for (const ch of state.view?.channels || []) {
       if (ch.pin?.seq) activePins.set(ch.name, ch.pin.seq);
+    }
+    const registered = new Set((state.view?.agents || []).map((agent) => agent.handle));
+    for (const agent of state.view?.departed || []) {
+      if (agent.gone === "expired") registered.add(agent.handle);
     }
 
     // The line is kept across renders like a row.
@@ -3397,6 +3410,8 @@
           ? window.ChorusUI.dmPeer(convForRow, ctx.me)
           : (Boolean(ctx.me) && (convForRow.a === ctx.me || convForRow.b === ctx.me))
       );
+      const readOnly = readOnlyChannels.has(entry.target);
+      const canMessageSender = isPeerOnlyTeamDM || (readOnly && !isMine && registered.has(message.sender));
       const direct = entry.target.startsWith("@");
       const sourceInfo = direct && (showSource || state.selectedTarget?.kind === "channel")
         ? directBadgeInfo(entry, ctx.me)
@@ -3410,7 +3425,7 @@
         request ? [request.answered, request.recipient, request.read, request.advisory, request.terminal,
           message.position.generation, expandedRequests.has(requestExpansionKey(state.activeSwarm, entry))].join(":") : "",
         sourceInfo ? sourceInfo.label : "",
-        isPeerOnlyTeamDM ? "peerDM" : "own",
+        canMessageSender ? "message" : readOnly ? "read-only" : "reply",
         message.sender,
         state.memberFilter === message.sender ? "1" : "0",
         message.model || (!fromHuman && participant(message.sender)?.model) || "",
@@ -3433,6 +3448,7 @@
             .map((span) => `${span.channel}#${span.seq}`).join(",")
           : "",
         message.gone || "",
+        message.channel_close?.state || "",
       ].join("\u0001");
 
       const hit = prevRows?.get(key);
@@ -3441,7 +3457,8 @@
           (hit.mentions && [...hit.mentions].some(([handle, drawn]) => drawsMention(handle, participant(handle)) !== drawn))) {
         if (!openMdDetails) openMdDetails = captureOpenMdDetails(root);
         const mentions = new Map();
-        const node = renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails, sourceInfo, mentions);
+        const node = renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails, sourceInfo, mentions,
+          { readOnly, canMessageSender });
         rendered = { sig: rowSig, node, mentions: mentions.size ? mentions : null };
       }
       const rowNode = rendered.node;
@@ -3481,7 +3498,7 @@
       nodes.push(element("div", "stream-earlier-row", newerBtn));
     }
 
-    const waiting = renderWaitingRow(state, entries, ctx.me, existingWaiting);
+    const waiting = !readOnlyChannels.has(state.awaiting?.target) && renderWaitingRow(state, entries, ctx.me, existingWaiting);
     if (waiting) nodes.push(waiting);
 
     reconcileMessageRows(root, nodes);
@@ -3510,8 +3527,10 @@
     }
 
     if (focusKey && (document.activeElement !== active || !root.contains(active))) {
-      [...root.querySelectorAll("[data-focus-key]")]
-        .find((node) => node.dataset.focusKey === focusKey)?.focus({ preventScroll: true });
+      const controls = [...root.querySelectorAll("[data-focus-key]")];
+      const replacement = controls.find((node) => node.dataset.focusKey === focusKey)
+        || (focusKey.startsWith("reply:") ? controls.find((node) => node.dataset.focusKey === `sender:${focusKey.slice(6)}`) : undefined);
+      replacement?.focus({ preventScroll: true });
     }
   }
 
@@ -3585,7 +3604,8 @@
 
   // renderMessageRow builds a flat, borderless message row with @sender, time,
   // non-adjacent 1-line reply link, and calm typography without badge clutter.
-  function renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails, sourceInfo, mentions) {
+  function renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails, sourceInfo, mentions,
+                            { readOnly, canMessageSender }) {
     const message = entry.message;
     const key = coordinate(entry);
     const fromHuman = isFromHumanMessage(message);
@@ -3648,6 +3668,7 @@
       const departure = element("article", `message-row is-departure-event${isSelected ? " is-selected" : ""}`);
       departure.dataset.messageKey = key;
       departure.dataset.messageSender = message.sender;
+      if (message.channel_close) departure.tabIndex = -1;
       const happenedAt = element("time", "message-time", clock(message.sent_at_ms));
       happenedAt.dateTime = new Date(message.sent_at_ms).toISOString();
       happenedAt.title = new Date(message.sent_at_ms).toLocaleString();
@@ -3686,12 +3707,6 @@
     if (sourceBadge) metaNodes.push(sourceBadge);
     metaNodes.push(timeEl);
     const metaLeft = element("div", "message-meta", ...metaNodes);
-    const convTarget = conversationForEntry(entry);
-    const isPeerOnlyTeamDM = convTarget.kind === "dm" && !(
-      window.ChorusUI?.dmPeer
-        ? window.ChorusUI.dmPeer(convTarget, ctx.me)
-        : (Boolean(ctx.me) && (convTarget.a === ctx.me || convTarget.b === ctx.me))
-    );
     const replyPeer = isMine ? entry.target.slice(1) : message.sender;
 
     // A request that an agent leave, or its withdrawal, takes no reply: the
@@ -3699,7 +3714,7 @@
     let primaryRowBtn;
     if (message.departure) {
       primaryRowBtn = null;
-    } else if (isPeerOnlyTeamDM) {
+    } else if (canMessageSender) {
       // The sender's name is already on the row, so the action names its
       // role: "Message sender", shortened to "Message" on a phone. "Reply"
       // stays for the person's own direct messages.
@@ -3712,7 +3727,7 @@
       });
       primaryRowBtn.title = `Open your direct message with @${message.sender}`;
       primaryRowBtn.setAttribute("aria-label", `Message @${message.sender}`);
-    } else {
+    } else if (!readOnly) {
       primaryRowBtn = actionButton([svgIcon("reply", "icon icon-xs"), "Reply"], `reply:${key}`, (ev) => {
         if (state.selectedTarget?.kind === "conversations" && actions.replyFromOverview) {
           actions.replyFromOverview(entry, { fromHuman, needsReply, event: ev });
@@ -4468,7 +4483,9 @@
     const channels = agent.channels || [];
     for (const name of channels) {
       const channel = (state.view.channels || []).find((ch) => ch.name === name);
-      if (!channel) continue;
+      // Chorus takes no request to leave a closing or archived channel; its
+      // notice in the channel covers every agent there.
+      if (!channel || channel.lifecycle.kind !== "open") continue;
       const generation = channel.generation;
       if (!generation) {
         const note = element("p", "agent-leave-status",

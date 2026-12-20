@@ -704,6 +704,16 @@ html, body {
   text-overflow: ellipsis;
 }
 
+.channel-nav-status {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.archived-channel-list {
+  padding-inline-start: 14px;
+}
+
 .attention-pill {
   flex-shrink: 0;
   padding: 1px 7px;
@@ -2305,6 +2315,18 @@ html, body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* A line Chorus wrote says what happened in full, wrapping on a narrow
+   screen; its time stays on one line beside it. */
+.is-departure-event .plan-event-summary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.plan-event-line .message-time {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .plan-event-btn {
