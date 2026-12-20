@@ -459,6 +459,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     makeId('div', 'message-stream'),
     makeId('button', 'btn-jump-latest', { hidden: true }),
     makeId('button', 'btn-return-place', { hidden: true }),
+    makeId('button', 'btn-show-request', { hidden: true }),
     makeId('div', 'send-failures'),
     composerDock,
   );
@@ -989,6 +990,16 @@ test('Catch me up sends only an explicit channel request and keeps drafts throug
   await failures[0].dispatch('click');
   assert.equal(state.selectedTarget.name, '#shipping');
   assert.equal(page.byId.get('send-failures').children.length, 0, 'opening the channel clears its entry');
+
+  // On All conversations, a channel whose request still waits opens that
+  // request's menu instead of asking again.
+  await page.byId.get('nav-conversations').click();
+  await trigger.dispatch('click');
+  assert.deepEqual(buttons().map(button => button.getAttribute('aria-label')),
+    ['#shipping: your request to @eli is waiting', '#support: no lead, choose who to ask']);
+  await select('#shipping').dispatch('click');
+  assert.deepEqual(buttons().map(button => button.textContent), ['Show my request', 'Ask @eli again', 'Ask someone else']);
+  assert.equal(page.posted.length, 1);
 });
 
 test('on the home of a project with one channel, Catch me up asks only who without a lead, and its lead in one click, and the request appears on the home', async () => {
@@ -1038,6 +1049,22 @@ test('on the home of a project with one channel, Catch me up asks only who witho
   assert.equal(row.querySelector('.request-status').textContent, 'Waiting for a reply');
   assert.equal(h.document.activeElement, row);
   assert.equal(h.byId.get('btn-return-place').hidden, true);
+
+  // Grouped, the home draws no messages: asking again there keeps the
+  // grouping, and "Show your request" opens the feed at the request.
+  await h.byId.get('filter-menu').querySelector('[data-overview="grouped"]').click();
+  assert.equal(state.overviewGrouped, true);
+  trigger.focus();
+  await trigger.dispatch('click');
+  await options.querySelectorAll('button').find((button) => button.textContent === 'Ask @ivy again').click();
+  await h.flush();
+  assert.equal(h.posted.length, 2);
+  assert.equal(state.overviewGrouped, true);
+  const show = h.byId.get('btn-show-request');
+  assert.equal(show.hidden, false);
+  await show.click();
+  assert.equal(state.overviewGrouped, false);
+  assert.equal(h.document.activeElement.dataset.messageKey, '#billing:101');
 });
 
 // ordersProject builds a one-channel project where @nora leads #orders: three
@@ -1179,6 +1206,14 @@ test('each channel keeps one current Catch me up request through a change of lea
   await again.flush();
   const againTrigger = again.byId.get('btn-catch-up');
   assert.equal(againTrigger.getAttribute('aria-label'), 'Catch me up. Your request to @kai is waiting. Show options');
+  const requestRows = (page) => page.byId.get('message-stream').querySelectorAll('.is-catch-up-request');
+  assert.deepEqual(requestRows(again).map((row) => row.dataset.messageKey), ['#orders:101']);
+  assert.equal(requestRows(again)[0].querySelector('.request-status').textContent, 'Waiting for a reply');
+  const otherTab = createWorkspaceHarness({ ...options, draftStorage: new Map(), initialView: structuredClone(reloaded) });
+  await otherTab.flush();
+  assert.equal(requestRows(otherTab).length, 0, 'another tab shows the plain messages');
+  assert.equal(otherTab.byId.get('btn-catch-up').getAttribute('aria-label'),
+    'Catch me up: ask @kai, the lead of #orders, for a plain summary');
   again.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#billing' });
   await againTrigger.dispatch('click');
   await again.flush();
@@ -1281,6 +1316,27 @@ test('a Catch me up request comes to a reader who stayed put, with a way back, a
   await choose('Show latest messages');
   assert.equal(h.byId.get('catch-up-panel').hidden, true);
   assert.equal(state.pinnedToBottom, true);
+
+  // A request the reader's search hides is not revealed: the search, focus
+  // and place stay, and "Show your request" reaches it.
+  const search = h.byId.get('search-input');
+  search.value = 'Carrier';
+  await search.dispatch('input');
+  trigger.focus();
+  await trigger.dispatch('click');
+  await choose('Ask @nora again');
+  await h.flush();
+  assert.equal(h.posted.length, 4);
+  assert.equal(state.searchQuery, 'Carrier');
+  assert.equal(state.selectedMessage, null);
+  assert.equal(h.document.activeElement, trigger);
+  assert.equal(h.byId.get('catch-up-sent').textContent, 'Request posted in #orders.');
+  const show = h.byId.get('btn-show-request');
+  assert.equal(show.hidden, false);
+  await show.click();
+  assert.equal(show.hidden, true);
+  assert.equal(state.searchQuery, '', 'showing it clears the search, as any jump to a message does');
+  assert.equal(h.document.activeElement.dataset.messageKey, '#orders:103');
 });
 
 test('Add agent opens a chooser for the channel being read and never posts to chat', async () => {

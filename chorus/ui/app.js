@@ -53,6 +53,10 @@
   // returnPlace is where the reader was before a request came to them, while
   // "Back to where you were" offers it: {targetSig, snapshot, selection}.
   let returnPlace = null;
+  // hiddenRequest is an accepted request the current filter, search or
+  // window of older messages does not draw, while "Show your request"
+  // offers it: {target, seq, place}.
+  let hiddenRequest = null;
   // scrollInputs counts the reader's own scrolling of the stream (wheel,
   // touch, scroll keys, scrollbar), so a scroll that new messages or a reveal
   // cause is never taken for the reader moving on.
@@ -1912,6 +1916,8 @@
   // settleRequestReveal brings an accepted Catch me up request to the reader
   // once the view shows it. A reader who moved on since asking keeps their
   // focus and position, and the live region announces the request instead.
+  // So does a reader whose filter, search or window of older messages does
+  // not draw it; "Show your request" then reaches it.
   function settleRequestReveal() {
     const pending = requestReveal;
     if (!pending) return;
@@ -1920,20 +1926,43 @@
       pending.announce();
       return;
     }
-    if (!streamRow(`${pending.target}:${pending.seq}`)) return;
+    if (streamRow(`${pending.target}:${pending.seq}`)) {
+      requestReveal = null;
+      bringRequest(pending.target, pending.seq, pending.place);
+      return;
+    }
+    if (!findViewMessage(state.view, pending.target, pending.seq)) return;
     requestReveal = null;
-    bringRequest(pending.target, pending.seq, pending.place);
+    pending.announce();
+    hideReturnPlace();
+    hiddenRequest = { target: pending.target, seq: pending.seq, place: pending.place };
+    document.getElementById("btn-show-request").hidden = false;
   }
 
   // bringRequest reveals a Catch me up request, selects it and moves focus to
-  // it. A reader who was not at the newest messages gets "Back to where you
-  // were", which returns to place.
+  // it, clearing a filter or search that hides it as any jump to a message
+  // does. A reader who was not at the newest messages of the same view gets
+  // "Back to where you were", which returns to place.
   function bringRequest(target, seq, place) {
-    revealSelectedMessage(target, seq, findViewMessage(state.view, target, seq));
+    hideShownRequest();
+    actions.jumpToMessage(target, seq);
     streamRow(`${target}:${seq}`)?.focus({ preventScroll: true });
-    if (place.atBottom) return;
+    if (place.atBottom || targetSigFor(state.activeSwarm, state.selectedTarget) !== place.targetSig) return;
     returnPlace = { targetSig: place.targetSig, snapshot: place.snapshot, selection: place.selection };
     document.getElementById("btn-return-place").hidden = false;
+  }
+
+  // hideShownRequest withdraws "Show your request".
+  function hideShownRequest() {
+    if (!hiddenRequest) return;
+    hiddenRequest = null;
+    document.getElementById("btn-show-request").hidden = true;
+  }
+
+  // showHiddenRequest reveals the request "Show your request" offers.
+  function showHiddenRequest() {
+    const { target, seq, place } = hiddenRequest;
+    bringRequest(target, seq, place);
   }
 
   // hideReturnPlace withdraws "Back to where you were".
@@ -3761,9 +3790,9 @@
     updateJumpLatestButton({ fromScroll: false });
     scheduleMapFollow();
     scheduleSeen();
-    if (returnPlace && targetSigFor(state.activeSwarm, state.selectedTarget) !== returnPlace.targetSig) {
-      hideReturnPlace();
-    }
+    const shownSig = targetSigFor(state.activeSwarm, state.selectedTarget);
+    if (returnPlace && shownSig !== returnPlace.targetSig) hideReturnPlace();
+    if (hiddenRequest && shownSig !== hiddenRequest.place.targetSig) hideShownRequest();
     settleRequestReveal();
   }
 
@@ -4674,6 +4703,7 @@
       if (e.target === streamEl && streamEl.clientWidth > 0 && e.offsetX >= streamEl.clientWidth) readerScrolled();
     });
     document.getElementById("btn-return-place")?.addEventListener("click", returnToPlace);
+    document.getElementById("btn-show-request")?.addEventListener("click", showHiddenRequest);
     streamEl?.addEventListener("toggle", scheduleSeen, true);
     streamEl?.addEventListener("animationend", scheduleSeen);
     streamEl?.addEventListener("load", scheduleSeen, true);
@@ -4898,11 +4928,14 @@
           `Couldn’t confirm your request to @${handle} in ${channel}.`);
       },
       // The request appears where it was asked, also on All conversations,
-      // and comes to the reader once the view shows it (settleRequestReveal).
+      // and comes to the reader once the view shows it (settleRequestReveal,
+      // which every render runs, including this one for a view that already
+      // holds it).
       onPosted: (swarm, channel, { seq, place, announce }) => {
+        hideShownRequest();
         requestReveal = { swarm, target: channel, seq, place, announce };
         if (state.activeSwarm === swarm) void startSwarmLoop(swarm);
-        settleRequestReveal();
+        renderAll();
       },
       onShowRequest: (swarm, channel, seq) => {
         if (state.activeSwarm === swarm) bringRequest(channel, seq, noteReadingPlace());

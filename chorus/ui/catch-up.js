@@ -121,20 +121,25 @@
       return scope === "conversations" ? view.channels : view.channels.filter(channel => channel.name === scope);
     }
 
+    // waitingIn returns the channel's current request in this tab, with its
+    // status, while it waits for its answer, and null otherwise.
+    function waitingIn({ view, swarm, viewer }, channel) {
+      const request = viewer ? currentRequest(view, swarm, viewer, channel) : null;
+      const status = request && requestStatus(view, channel, request);
+      return status && !status.answered ? { ...status, seq: request.seq } : null;
+    }
+
     // plan says what one click does: ask the only channel's lead, choose a
     // channel or a recipient first, or open the menu of a request still
     // waiting for its answer.
     function plan(current) {
       const channels = channelsFor(current);
       const channel = channels.length === 1 ? channels[0] : null;
-      const request = channel && current.viewer
-        ? currentRequest(current.view, current.swarm, current.viewer, channel) : null;
-      const status = request && requestStatus(current.view, channel, request);
       return {
         channels,
         channel,
         lead: channel ? leadOf(current.view, channel) : null,
-        waiting: status && !status.answered ? { ...status, seq: request.seq } : null,
+        waiting: channel ? waitingIn(current, channel) : null,
       };
     }
 
@@ -204,7 +209,7 @@
       const current = context();
       const channels = channelsFor(current);
       const channel = channels.find(({ name }) => name === selection.channel);
-      const waiting = selection.menu ? plan(current).waiting : null;
+      const waiting = selection.menu && channel ? waitingIn(current, channel) : null;
       feedback.textContent = message;
       if (waiting) {
         // "Ask again" goes to the lead the button now names when the lead
@@ -229,8 +234,22 @@
           } }, "Ask someone else"));
       } else if (!channel) {
         // Each channel says whom it would ask. A channel with a lead asks at
-        // once; the handle shown is the one the dispatch recheck expects.
+        // once; the handle shown is the one the dispatch recheck expects. A
+        // channel whose request still waits opens that request's menu.
         options.replaceChildren(el("p", {}, "Catch me up on which channel?"), ...channels.map((candidate) => {
+          const waiting = waitingIn(current, candidate);
+          if (waiting) {
+            return el("button", {
+              type: "button",
+              className: "nav-item catch-up-channel",
+              "aria-label": `${candidate.name}: your request to @${waiting.recipient} is waiting`,
+              onClick: () => {
+                selection.channel = candidate.name;
+                selection.menu = true;
+                showChoices();
+              },
+            }, candidate.name, el("small", {}, `Waiting for @${waiting.recipient}’s reply`));
+          }
           const lead = leadOf(current.view, candidate);
           return el("button", {
             type: "button",
@@ -309,7 +328,9 @@
         const posted = await publish(shown.swarm, name, `@${handle} ${prompt}`);
         sessionStorage.setItem(requestKey(shown.swarm, context().viewer, name),
           JSON.stringify({ generation: posted.generation, seq: posted.seq, recipient: handle }));
-        if (selection === shown) close(false);
+        // Focus on a menu item the panel now hides returns to the button; a
+        // reader who moved elsewhere keeps their focus.
+        if (selection === shown) close(action.contains(document.activeElement));
         onPosted(shown.swarm, name, {
           seq: posted.seq,
           place,
