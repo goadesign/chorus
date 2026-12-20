@@ -3473,8 +3473,11 @@
       ? line("team-role is-unread", unread, unreadTitle)
       : leaving ? line("team-role is-leaving", leaving.label, leaving.detail) : null;
     if (exception) return [exception, presence ? line("team-role", presence) : null];
-    const text = [about, presence].filter(Boolean).join(" · ");
-    return [text ? line("team-role", text) : null];
+    if (!about || !presence) return [about || presence ? line("team-role", about || presence) : null];
+    // The role gives way on a narrow row, so the presence word stays readable.
+    return [el("span", { className: "team-role team-role-pair", title: `${about} · ${presence}` },
+      el("span", { className: "team-role-about" }, about),
+      el("span", { className: "team-role-presence" }, ` · ${presence}`))];
   }
 
   // prefersReducedMotion reports whether the OS/user requests reduced motion.

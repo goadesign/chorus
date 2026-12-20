@@ -894,6 +894,23 @@ html, body {
   text-overflow: ellipsis;
 }
 
+/* A role and a presence word on one line: the role ends in an ellipsis
+   first, so "seen 3m ago" or "listening" stays readable on a narrow row. */
+.team-role-pair {
+  display: flex;
+}
+
+.team-role-about {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.team-role-presence {
+  flex: none;
+  white-space: pre;
+}
+
 /* A member that has not read messages addressed to it: the line that would
    show its role says so instead, in the ink of the handle. */
 .team-role.is-unread {
