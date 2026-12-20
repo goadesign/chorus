@@ -582,35 +582,29 @@ func (s *Service) openSwarms() []*swarmHandle {
 	return handles
 }
 
-// swarmHasRegisteredAgent reports whether any of agents is registered in
-// swarm name according to the swarm's latest committed state (see
-// parseRegisteredRecord). A swarm this server already has open is synced
-// first; any other swarm's state is read through a temporary replicated map
-// that is closed before returning, so a lookup never makes the server keep a
-// swarm open.
+// swarmHasRegisteredAgent reports whether a handle bound to name is still
+// registered. It reads those handles' committed presence and model fields
+// without opening or refreshing the swarm's replica.
 func (s *Service) swarmHasRegisteredAgent(ctx context.Context, name string, agents []string) (bool, error) {
+	// Read each bound handle's presence and model from the same committed
+	// map without opening a replica or reloading unrelated state.
+	fields := make([]string, 0, len(agents)*2)
+	for _, agent := range agents {
+		fields = append(fields, agentMapKey(agent), modelMapKey(agent))
+	}
+	state, err := rmap.ReadFields(ctx, swarmStateMapName(name), s.rdb, fields...)
+	if err != nil {
+		return false, fmt.Errorf("read swarm %q registrations: %w", name, err)
+	}
+
 	s.mu.Lock()
 	sw := s.swarms[name]
 	s.mu.Unlock()
-	if sw != nil {
-		if err := sw.state.Sync(ctx); err != nil {
-			return false, fmt.Errorf("sync swarm %q state map: %w", name, err)
-		}
-		return slices.ContainsFunc(agents, sw.isRegistered), nil
-	}
-	state, err := rmap.Join(ctx, swarmStateMapName(name), s.rdb)
-	if err != nil {
-		return false, fmt.Errorf("read swarm %q state map: %w", name, err)
-	}
-	defer state.Close()
 	now := s.clock()
 	return slices.ContainsFunc(agents, func(agent string) bool {
-		raw, ok := state.Get(agentMapKey(agent))
-		if !ok {
-			return false
-		}
-		model, _ := state.Get(modelMapKey(agent))
-		_, registered := parseRegisteredRecord(now, s.onlineWindow, raw, model, false, false)
+		model := state[modelMapKey(agent)]
+		watching := sw != nil && isHTTPParticipant(model) && sw.hasActiveWatch(agent)
+		_, registered := parseRegisteredRecord(now, s.onlineWindow, state[agentMapKey(agent)], model, watching, false)
 		return registered
 	}), nil
 }
