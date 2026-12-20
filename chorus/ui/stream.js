@@ -3409,7 +3409,7 @@
       const rowSig = [
         state.activeSwarm || "",
         key,
-        request ? [request.recipient, request.read, request.advisory, request.terminal,
+        request ? [request.answered, request.recipient, request.read, request.advisory, request.terminal,
           expandedRequests.has(`${state.activeSwarm || ""}:${key}`)].join(":") : "",
         sourceInfo ? sourceInfo.label : "",
         isPeerOnlyTeamDM ? "peerDM" : "own",
@@ -3782,8 +3782,9 @@
       formattedText(rawText, `msg:${key}`, actions, openMdDetails, { target: entry.target, byTarget: ctx.byTarget, viewer: ctx.me || "" }));
 
     // This tab's current Catch me up request reads as one line naming its
-    // recipient, with the full prompt behind it, and its status beneath. A
-    // revealed request takes focus, so the row can hold it.
+    // recipient, with the full prompt behind it, and its status beneath until
+    // the recipient answers. A revealed request takes focus, so the row can
+    // hold it.
     const request = ctx.requests.get(key);
     if (request) {
       article.classList.add("is-catch-up-request");
@@ -3806,7 +3807,8 @@
         actions.holdReadingPlace?.();
         actions.messageLayoutChanged?.();
       });
-      main.append(line, bodyEl, renderRequestStatus(request, actions));
+      main.append(line, bodyEl);
+      if (!request.answered) main.append(renderRequestStatus(request, actions));
       article.append(avatar, main);
       return article;
     }

@@ -80,7 +80,7 @@
     const { seq, generation, recipient } = request;
     const answered = channel.messages.some(message => message.reply_to === seq &&
       message.sender === recipient && message.position.generation === generation);
-    if (answered) return { answered: true };
+    if (answered) return { answered: true, recipient };
     const agent = view.agents.find(candidate => candidate.handle === recipient);
     const position = channel.positions.find(member => member.handle === recipient);
     const departed = view.departed.find(member => member.handle === recipient);
@@ -99,16 +99,19 @@
     };
   }
 
-  // requestsIn maps each channel's unanswered current request in this tab,
-  // by its stream key ("#orders:42"), to its status, so the stream can show
-  // the request as one line with that status beneath it.
+  // requestsIn maps each channel's current request in this tab, by its
+  // stream key ("#orders:42"), to its status, so the stream can show the
+  // request as one line, with the status beneath it until the recipient's
+  // reply answers it. A request the tab asked before it stays as posted.
+  // The answer leaves the line as the reader had it, so the reply arrives
+  // under one quiet line instead of the full prompt springing open.
   function requestsIn(view, swarm, viewer) {
     const requests = new Map();
     if (!view || view.swarm !== swarm || !viewer) return requests;
     for (const channel of view.channels) {
       const request = currentRequest(view, swarm, viewer, channel);
       const status = request && requestStatus(view, channel, request);
-      if (status && !status.answered) requests.set(`${channel.name}:${request.seq}`, status);
+      if (status) requests.set(`${channel.name}:${request.seq}`, status);
     }
     return requests;
   }

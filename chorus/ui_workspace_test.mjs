@@ -1162,10 +1162,19 @@ test('a Catch me up request says where it stands from the view until its recipie
   await live({ positions: { nora: null }, departed: [{ handle: 'nora', gone: 'left', last_seen_unix: 100 }] });
   assert.equal(status().textContent, '@nora left this channel.');
 
-  // The recipient's reply in the request's thread answers it.
-  await live({ messages: [{ seq: 103, sender: 'nora', text: 'Here is where we stand.', reply_to: 100 }] });
-  assert.equal(row(100).querySelector('.request-line'), null, 'an answered request reads as a plain message');
+  // The recipient's reply in the request's thread answers it. The request
+  // keeps its one line as the reader left it and drops only its status.
+  await row(100).querySelector('.request-line').click();
+  const answer = { seq: 103, sender: 'nora', text: 'Here is where we stand.', reply_to: 100 };
+  await live({ positions: { nora: 103 }, messages: [answer] });
+  assert.equal(row(100).querySelector('.request-line').getAttribute('aria-expanded'), 'false');
+  assert.equal(row(100).querySelector('.message-body').hidden, true, 'the prompt stays closed above its answer');
+  assert.equal(row(100).querySelector('.request-status'), null);
+  assert.equal(row(103).querySelector('.message-body').textContent, 'Here is where we stand.');
   assert.equal(trigger.getAttribute('aria-label'), 'Catch me up: ask @nora, the lead of #orders, for a plain summary');
+  await row(100).querySelector('.request-line').click();
+  await live({ positions: { nora: 103 }, messages: [answer, { seq: 104, sender: 'kai', text: 'Labels shipped.' }] });
+  assert.equal(row(100).querySelector('.message-body').hidden, false, 'a prompt the reader opened stays open');
 });
 
 test('a Catch me up request reads as waiting until it has gone unread for two minutes, whatever its recipient left unread elsewhere', async () => {
