@@ -44,8 +44,38 @@
   const composerDraft = { key: "", edit: 0 };
   // A pending send belongs to its conversation, even after navigating away.
   const sending = new Set();
+  // unsavedHandles maps a project to the handle Chorus accepted from this
+  // page when the browser refused to save it. The page keeps acting as that
+  // handle while it stays open.
+  const unsavedHandles = new Map();
   // catchUp is the independent channel action that leaves composer drafts alone.
   let catchUp;
+  // requestReveal is a Catch me up request the server accepted, waiting for
+  // the view that shows it: {swarm, position, place, announce}. It comes to
+  // the reader only if they stayed where place records them; null otherwise.
+  let requestReveal = null;
+  // returnPlace is where the reader was before a jump brought a message to
+  // them (a Catch me up request, or the original a reply quotes), while
+  // "Back to where you were" offers it: {place, shownSig}.
+  let returnPlace = null;
+  // hiddenRequest is an accepted request the current filter, search or
+  // window of older messages does not draw, while "Show your request"
+  // offers it: {position, targetSig}.
+  let hiddenRequest = null;
+  // scrollInputs counts the reader's own scrolling of the stream (wheel,
+  // touch, scroll keys, scrollbar), so a scroll that new messages or a reveal
+  // cause is never taken for the reader moving on.
+  let scrollInputs = 0;
+
+  // DeliveryUnconfirmed reports a post whose outcome the dashboard cannot
+  // know: the connection failed, or the answer could not be read, so the
+  // message may have been stored. Nothing resends it.
+  class DeliveryUnconfirmed extends Error {
+    constructor() {
+      super("Couldn’t confirm delivery. Check the conversation before sending again.");
+      this.name = "DeliveryUnconfirmed";
+    }
+  }
   // mapFollowFrame is the animation frame already asked for to bring the
   // timeline in step with the stream, so a burst of scroll events updates
   // the timeline once per frame; 0 when none is pending.
@@ -453,6 +483,8 @@
   // (view, swarm) without requiring a handle-picker bar in the UI.
   function resolvePersonHandle(view = state.view, swarm = state.activeSwarm) {
     const clean = (v) => String(v || "").trim().replace(/^@/, "");
+    const unsaved = (swarm && unsavedHandles.get(swarm)) || "";
+    if (isValidHumanCandidate(view, unsaved)) return unsaved;
     const savedSwarm = swarm ? clean(localStorage.getItem(`chorus_handle:${swarm}`)) : "";
     if (isValidHumanCandidate(view, savedSwarm)) {
       return savedSwarm;
@@ -612,9 +644,28 @@
     return dmPeer(target, handle) ? "mine" : "team";
   }
 
-  // Direct links always win. A bare workspace opens a channel when it has
-  // one. The question control can still open a direct message.
-  function resolveTarget(hashTarget, channels, pairedDMs, attention) {
+  // hasProjectHome reports whether the project has its home, All
+  // conversations: a feed of two or more conversations. With fewer, the feed
+  // would repeat the only conversation, so that conversation is the home.
+  function hasProjectHome(channels, pairedDMs) {
+    return channels.length + pairedDMs.length >= 2;
+  }
+
+  // foldedChannel returns the project's only channel while All conversations
+  // stands in for it: the sidebar lists no Channels section, the home row
+  // carries the channel's alerts, and the home header offers its Plan and
+  // Add agent. A first post's channel, not created yet, keeps the list.
+  function foldedChannel() {
+    const channels = navigationChannels();
+    const created = state.view?.channels || [];
+    return channels.length === 1 && created.length === 1 && hasProjectHome(channels, state.pairedDMs)
+      ? created[0] : null;
+  }
+
+  // Direct links always win. A bare project opens its home, All
+  // conversations, and otherwise its only conversation. A pending question
+  // does not choose the landing: the header's question control opens it.
+  function resolveTarget(hashTarget, channels, pairedDMs) {
     if (hashTarget === "conversations" && (channels.length || pairedDMs.length)) {
       state.conversationFilter = readHashState().filter;
       return { kind: "conversations" };
@@ -637,40 +688,11 @@
       return { kind: "channel", name: hashTarget };
     }
 
-    // 1. Channel with the newest unanswered message addressed to the user.
-    if (attention && attention.byChannel.size > 0) {
-      let bestName = "";
-      let bestMs = -1;
-      for (const [name, newestMs] of attention.byChannel) {
-        if (newestMs > bestMs) {
-          bestMs = newestMs;
-          bestName = name;
-        }
-      }
-      if (bestName) return { kind: "channel", name: bestName };
+    if (hasProjectHome(channels, pairedDMs)) {
+      state.conversationFilter = "all";
+      return { kind: "conversations" };
     }
-
-    // 2. Channel with an active pinned plan (newest message tie-breaker).
-    const pinnedChannels = channels.filter((c) => Boolean(c.pin));
-    if (pinnedChannels.length > 0) {
-      pinnedChannels.sort((a, b) => latestMsgMs(b.messages) - latestMsgMs(a.messages) || a.name.localeCompare(b.name));
-      return { kind: "channel", name: pinnedChannels[0].name };
-    }
-
-    // 3. Most recently active channel.
-    if (channels.length > 0) {
-      const byRecent = [...channels].sort((a, b) => latestMsgMs(b.messages) - latestMsgMs(a.messages) || a.name.localeCompare(b.name));
-      return { kind: "channel", name: byRecent[0].name };
-    }
-
-    // With no channel, open the newest unanswered direct question or DM.
-    if (attention && attention.byDMPair.size > 0) {
-      let best = null;
-      for (const info of attention.byDMPair.values()) {
-        if (!best || info.newestMs > best.newestMs) best = info;
-      }
-      if (best) return { kind: "dm", pairKey: `${best.a}↔${best.b}`, a: best.a, b: best.b };
-    }
+    if (channels.length > 0) return { kind: "channel", name: channels[0].name };
     if (pairedDMs.length > 0) {
       const p = pairedDMs[0];
       return { kind: "dm", pairKey: p.pairKey, a: p.a, b: p.b };
@@ -703,7 +725,7 @@
 
   // reconcileSelectedTarget preserves a valid user-chosen conversation across
   // live polls, or selects the highest-priority target on initial load.
-  function reconcileSelectedTarget(view, pairedDMs, attention) {
+  function reconcileSelectedTarget(view, pairedDMs) {
     if (!view) return;
     const channels = navigationChannels();
     const hashTarget = readHashState().target;
@@ -713,7 +735,10 @@
       writeHashState();
     }
     if (state.selectedTarget) {
-      if (state.selectedTarget.kind === "conversations" && (channels.length || pairedDMs.length)) return;
+      if (state.selectedTarget.kind === "conversations" && (channels.length || pairedDMs.length)) {
+        if (!window.ChorusStream.planChannel(state)?.pin) state.planOpen = false;
+        return;
+      }
       if (state.selectedTarget.kind === "channel") {
         const activeCh = channels.find((c) => c.name === state.selectedTarget.name);
         if (activeCh) {
@@ -726,7 +751,7 @@
         return;
       }
     }
-    state.selectedTarget = resolveTarget(hashTarget, channels, pairedDMs, attention);
+    state.selectedTarget = resolveTarget(hashTarget, channels, pairedDMs);
     const selectedCh = state.selectedTarget.kind === "channel"
       ? channels.find((c) => c.name === state.selectedTarget.name)
       : null;
@@ -1147,7 +1172,8 @@
       }
     }
 
-    renderSendToControls(inConversationsFeed);
+    // A reply sets its destination, so Send to steps aside until it ends.
+    renderSendToControls(inConversationsFeed && !state.replyTo);
 
     const peerOnlyDM = !inConversations && !state.replyTo && isPeerOnlyDM(state.selectedTarget);
     const composerRow = document.getElementById("composer-row");
@@ -1169,12 +1195,17 @@
     const asker = state.replyTo?.question ? `@${state.replyTo.sender}` : "";
     const chooseFirst = inConversationsFeed && !dest;
     if (textInput) {
+      // Until a destination is chosen the box is disabled and the Send to
+      // picker above it says what to choose, so the box repeats nothing.
+      // A reply repeats its destination where the person types.
+      const action = !dest ? ""
+        : state.replyTo ? `${dest.startsWith("#") ? "Reply in" : "Reply to"} ${dest}` : `Message ${dest}`;
       const hint = chooseFirst
-        ? "Choose where to send first…"
+        ? ""
         : asker
           ? `Answer ${asker}…`
-          : dest
-            ? `Message ${dest}…`
+          : action
+            ? `${action}…`
             : "Write a message…";
       textInput.placeholder = hint;
       if (label) {
@@ -1182,9 +1213,7 @@
           ? "Choose where to send first"
           : asker
             ? `Answer ${asker}`
-            : dest
-              ? `Message ${dest}`
-              : "Message";
+            : action || "Message";
       }
     }
     updateSendButtonState();
@@ -1685,10 +1714,13 @@
       nodes.push(
         el("div", { className: "reply-context-row" },
           svgIcon("reply", "icon icon-xs"),
+          // The spaces keep the address one phrase for assistive technology
+          // and copying; the row's gap spaces it on screen.
           el("span", { className: "reply-context-address" },
-            "Replying to ",
+            el("span", { className: "reply-context-lead" }, "Replying to"), " ",
             handleBadge(reply.sender, reply.model || "", "", reply.human),
-            reply.target.startsWith("#") ? ` in\u00a0${reply.target}` : null),
+            ...(reply.target.startsWith("#") ? [" ", el("span", { className: "reply-context-in" }, "in"), " ",
+              el("span", { className: "reply-context-target", title: reply.target }, reply.target)] : [])),
           text ? el("span", { className: "reply-context-excerpt" }, "“", stream.formattedPreview(text), "”") : null,
           el("button", {
             type: "button",
@@ -1838,14 +1870,14 @@
   }
 
   // openTarget makes targetObj the open conversation without drawing it. It
-  // closes the mobile navigation, closes the plan when targetObj is not a
-  // channel, updates location.hash and, when the conversation changes, drops
+  // closes the mobile navigation, closes the plan when targetObj has none to
+  // offer, updates location.hash and, when the conversation changes, drops
   // the highlighted message and any multi-conversation recipient.
   function openTarget(targetObj) {
     const changed = !isSameTarget(state.selectedTarget, targetObj);
     state.selectedTarget = targetObj;
     state.mobileNavOpen = false;
-    if (targetObj.kind !== "channel") {
+    if (!window.ChorusStream.planChannel(state)?.pin) {
       state.planOpen = false;
     }
     if (changed) {
@@ -1861,6 +1893,153 @@
   // conversation: the navigation closes then and can no longer hold the focus.
   function focusConversation() {
     document.getElementById("active-title")?.focus?.({ preventScroll: true });
+  }
+
+  // noteReadingPlace records where the reader is before a jump: when they
+  // ask Catch me up, so the request comes to them only if they stay there,
+  // and when they open the original a reply quotes. The selected message, if
+  // any, decides which rows of a long conversation are drawn. returnFocus
+  // finds the control that started the jump, for the way back.
+  function noteReadingPlace(returnFocus) {
+    const streamEl = document.getElementById("message-stream");
+    return {
+      target: state.selectedTarget,
+      targetSig: targetSigFor(state.activeSwarm, state.selectedTarget),
+      atBottom: state.pinnedToBottom,
+      snapshot: window.ChorusStream.captureScrollSnapshot(streamEl, streamEl),
+      selection: state.selectedMessage,
+      filters: {
+        conversationFilter: state.conversationFilter,
+        overviewGrouped: state.overviewGrouped,
+        memberFilter: state.memberFilter,
+        searchOpen: state.searchOpen,
+        searchQuery: state.searchQuery,
+      },
+      scrollInputs,
+      returnFocus,
+    };
+  }
+
+  // catchUpPlace notes the reader's place for Catch me up, whose button
+  // takes focus back on the way back.
+  function catchUpPlace() {
+    return noteReadingPlace(() => document.getElementById("btn-catch-up"));
+  }
+
+  // readerMovedOn reports whether, since place was noted, the reader opened
+  // another conversation, scrolled, or moved focus to a field or a control
+  // other than Catch me up's own.
+  function readerMovedOn(place) {
+    const active = document.activeElement;
+    return targetSigFor(state.activeSwarm, state.selectedTarget) !== place.targetSig ||
+      scrollInputs !== place.scrollInputs ||
+      Object.entries(place.filters).some(([name, value]) => state[name] !== value) ||
+      Boolean(active && active !== document.body && !document.getElementById("catch-up-action").contains(active));
+  }
+
+  // streamRow returns the stream's row for a message key ("#orders:42").
+  function streamRow(key) {
+    return [...document.getElementById("message-stream").querySelectorAll("[data-message-key]")]
+      .find((row) => row.dataset.messageKey === key) || null;
+  }
+
+  // requestIsInView distinguishes a confirmed post from an earlier message
+  // with the same number in a channel that has since been recreated.
+  function requestIsInView({ target, seq, generation }) {
+    return findViewMessage(state.view, target, seq)?.position?.generation === generation;
+  }
+
+  // settleRequestReveal brings an accepted Catch me up request to the reader
+  // once the view shows it. A reader who moved on since asking keeps their
+  // focus and position, and the live region announces the request instead.
+  // So does a reader whose filter, search or window of older messages does
+  // not draw it; "Show your request" then reaches it.
+  function settleRequestReveal(freshView) {
+    const pending = requestReveal;
+    if (!pending) return;
+    const { swarm, position, place, announce } = pending;
+    const inView = swarm === state.activeSwarm && requestIsInView(position);
+    if (swarm !== state.activeSwarm || readerMovedOn(place) || (freshView && !inView)) {
+      requestReveal = null;
+      announce();
+      return;
+    }
+    if (!inView) return;
+    requestReveal = null;
+    const { target, seq } = position;
+    if (streamRow(`${target}:${seq}`)) {
+      bringToMessage(target, seq, place, { focusRow: true, justPosted: true });
+      return;
+    }
+    announce();
+    hideReturnPlace();
+    hiddenRequest = { position, targetSig: place.targetSig };
+    document.getElementById("btn-show-request").hidden = false;
+  }
+
+  // bringToMessage reveals and selects a message, clearing a filter or
+  // search that hides it as any jump to a message does, and moves focus to
+  // its row when focusRow is set. Back restores the earlier reading view,
+  // even if both places fit on screen. A new post following the latest
+  // messages can land in place without adding a way back.
+  function bringToMessage(target, seq, place, { focusRow = false, justPosted = false } = {}) {
+    hideShownRequest();
+    hideReturnPlace();
+    const streamEl = document.getElementById("message-stream");
+    actions.jumpToMessage(target, seq);
+    if (focusRow) {
+      const row = streamRow(`${target}:${seq}`);
+      if (row) {
+        row.tabIndex = -1;
+        row.focus({ preventScroll: true });
+      }
+    }
+    if (!isSameTarget(state.selectedTarget, place.target) ||
+        (justPosted && place.atBottom && state.pinnedToBottom)) return;
+    returnPlace = { place, shownSig: targetSigFor(state.activeSwarm, state.selectedTarget) };
+    const back = document.getElementById("btn-return-place");
+    back.querySelector(".return-place-arrow").textContent = place.snapshot.scrollTop > streamEl.scrollTop ? "↓" : "↑";
+    back.hidden = false;
+  }
+
+  // hideShownRequest withdraws "Show your request".
+  function hideShownRequest() {
+    if (!hiddenRequest) return;
+    hiddenRequest = null;
+    document.getElementById("btn-show-request").hidden = true;
+  }
+
+  // showHiddenRequest reveals the request "Show your request" offers.
+  function showHiddenRequest() {
+    const { position } = hiddenRequest;
+    if (requestIsInView(position)) bringToMessage(position.target, position.seq, catchUpPlace(), { focusRow: true });
+  }
+
+  // hideReturnPlace withdraws "Back to where you were".
+  function hideReturnPlace() {
+    if (!returnPlace) return;
+    returnPlace = null;
+    document.getElementById("btn-return-place").hidden = true;
+  }
+
+  // returnToPlace scrolls back to where the reader was before a jump, and
+  // gives focus back to the control that started it. Their earlier
+  // selection comes back first, so the rows they were reading are drawn
+  // again.
+  function returnToPlace() {
+    const { place } = returnPlace;
+    hideReturnPlace();
+    Object.assign(state, place.filters);
+    state.selectedMessage = place.selection;
+    state.pinnedToBottom = place.atBottom;
+    document.getElementById("search-input").value = state.searchQuery;
+    writeHashState();
+    renderAll();
+    const streamEl = document.getElementById("message-stream");
+    window.ChorusStream.restoreScrollSnapshot(streamEl, streamEl, place.snapshot);
+    state.pinnedToBottom = place.atBottom;
+    updateJumpLatestButton({ fromScroll: false });
+    place.returnFocus()?.focus({ preventScroll: true });
   }
 
   // replaceSidebarKeepingFocus restores focus to the same conversation, team
@@ -2205,9 +2384,7 @@
     // directly without re-rendering #sidebar or #message-stream, routing visible
     // button focus only on keyboard activation so pointer clicks stay clean.
     togglePlan(force, { viaKeyboard = false } = {}) {
-      const ch = state.selectedTarget?.kind === "channel"
-        ? (state.view?.channels || []).find((c) => c.name === state.selectedTarget.name)
-        : null;
+      const ch = window.ChorusStream.planChannel(state);
       const requested = typeof force === "boolean" ? force : !state.planOpen;
       const next = requested && Boolean(ch?.pin);
       const planPane = document.getElementById("plan-pane");
@@ -2236,7 +2413,7 @@
           planPane?.focus?.({ preventScroll: true });
         }
       } else if (viaKeyboard) {
-        document.getElementById("btn-toggle-plan")?.focus?.({ preventScroll: true });
+        visibleHeaderControl("btn-toggle-plan")?.focus?.({ preventScroll: true });
       } else if (hadFocusInPlan) {
         document.getElementById("active-title")?.focus?.({ preventScroll: true });
       }
@@ -2336,6 +2513,15 @@
       renderAll({ revealSelection: true });
     },
 
+    // jumpToQuoted opens the original a reply quotes, as jumpToMessage does,
+    // and offers "Back to where you were", which returns to the reply and to
+    // the quote's button, found again by focusKey.
+    jumpToQuoted(target, seq, focusKey) {
+      bringToMessage(target, seq, noteReadingPlace(() =>
+        [...document.getElementById("message-stream").querySelectorAll("[data-focus-key]")]
+          .find((node) => node.dataset.focusKey === focusKey)));
+    },
+
     // openConversation opens targetObj with its saved draft and acknowledges unseen messages.
     openConversation(targetObj) {
       if (!targetObj) return;
@@ -2425,6 +2611,7 @@
     // jumpToLatest clears any selected earlier turn, re-arms automatic bottom
     // and map right-edge pinning, and smoothly glides to the newest message.
     jumpToLatest() {
+      hideReturnPlace();
       state.selectedMessage = null;
       state.pinnedToBottom = true;
       state.hasNewBelow = false;
@@ -2619,30 +2806,50 @@
     ]);
   }
 
-  // openFilterMenu opens the Filter menu and focuses its item at index: 0 for
+  // isPhone reports whether the window is phone-sized. The stylesheet uses
+  // the same width for the narrow layout: a drawer for the sidebar, and a
+  // header that folds Filter, Timeline and Plan into its More menu.
+  function isPhone() {
+    return Boolean(window.matchMedia?.("(max-width: 767px)")?.matches);
+  }
+
+  // visibleHeaderControl returns the header control with id, or on a phone
+  // the More button, whose menu holds that control there.
+  function visibleHeaderControl(id) {
+    return document.getElementById(isPhone() ? "more-button" : id);
+  }
+
+  // headerMenus pairs each header menu with the button that opens it. Both
+  // follow the WAI-ARIA menu button pattern: Enter, Space, Down Arrow or a
+  // click opens one on its first item, Up Arrow on its last; the arrow keys,
+  // Home and End move; Escape closes it and returns focus to the button; Tab
+  // or a click elsewhere closes it.
+  const headerMenus = { "filter-menu": "filter-button", "more-menu": "more-button" };
+
+  // openMenu opens the header menu id and focuses its item at index: 0 for
   // the first, -1 for the last.
-  function openFilterMenu(index) {
-    const menu = document.getElementById("filter-menu");
+  function openMenu(id, index) {
+    const menu = document.getElementById(id);
     menu.hidden = false;
-    document.getElementById("filter-button").setAttribute("aria-expanded", "true");
+    document.getElementById(headerMenus[id]).setAttribute("aria-expanded", "true");
     [...menu.children].at(index)?.focus();
   }
 
-  // closeFilterMenu closes an open Filter menu, returning focus to its button
-  // when the person closed it from the keyboard or chose an item.
-  function closeFilterMenu(returnFocus) {
-    const menu = document.getElementById("filter-menu");
+  // closeMenu closes the header menu id when it is open, returning focus to
+  // its button when the person closed it from the keyboard or chose an item.
+  function closeMenu(id, returnFocus) {
+    const menu = document.getElementById(id);
     if (!menu || menu.hidden) return;
     menu.hidden = true;
-    const button = document.getElementById("filter-button");
+    const button = document.getElementById(headerMenus[id]);
     button.setAttribute("aria-expanded", "false");
     if (returnFocus) button.focus();
   }
 
-  // moveInFilterMenu handles the keys of an open Filter menu. Escape stops
-  // there, so it never also dismisses the reply or a question behind it.
-  function moveInFilterMenu(ev) {
-    const items = [...document.getElementById("filter-menu").children];
+  // moveInMenu handles the keys of an open header menu. Escape stops there,
+  // so it never also dismisses the reply or a question behind it.
+  function moveInMenu(menu, ev) {
+    const items = [...menu.children];
     const at = items.indexOf(document.activeElement);
     const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[ev.key];
     if (next !== undefined) {
@@ -2651,10 +2858,121 @@
     } else if (ev.key === "Escape") {
       ev.preventDefault();
       ev.stopPropagation();
-      closeFilterMenu(true);
+      closeMenu(menu.id, true);
     } else if (ev.key === "Tab") {
-      closeFilterMenu(false);
+      closeMenu(menu.id, false);
     }
+  }
+
+  // wireMenuButton opens the header menu id from its button, filling it first
+  // with fill when the menu's items depend on the moment.
+  function wireMenuButton(id, fill = () => {}) {
+    const menu = document.getElementById(id);
+    const button = document.getElementById(headerMenus[id]);
+    menu.addEventListener("keydown", (ev) => moveInMenu(menu, ev));
+    button.setAttribute("aria-expanded", "false");
+    button.addEventListener("click", () => {
+      if (!menu.hidden) {
+        closeMenu(id, false);
+        return;
+      }
+      fill();
+      openMenu(id, 0);
+    });
+    button.addEventListener("keydown", (ev) => {
+      if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+      ev.preventDefault();
+      fill();
+      openMenu(id, ev.key === "ArrowUp" ? -1 : 0);
+    });
+  }
+
+  // menuItem draws choice as an item of a header menu. Choosing it runs pick
+  // with the choice and the click.
+  function menuItem(choice, pick) {
+    return el("button", {
+      type: "button",
+      className: choice.groupStart ? "filter-menu-item menu-group-start" : "filter-menu-item",
+      role: choice.role,
+      tabindex: "-1",
+      "aria-checked": String(choice.checked),
+      dataset: choice.dataset || {},
+      onClick: (ev) => pick(choice, ev),
+    }, svgIcon("check", "icon icon-xs filter-menu-check"), choice.label);
+  }
+
+  // filterChoices lists All conversations' four filters and its grouping,
+  // each with whether it is in effect, for the Filter menu and the More menu.
+  function filterChoices() {
+    return [
+      ...Object.entries(conversationFilters).map(([filter, label]) => ({
+        label,
+        role: "menuitemradio",
+        checked: state.conversationFilter === filter,
+        dataset: { filter },
+        choose: () => chooseConversationFilter(filter),
+      })),
+      {
+        label: "Group by conversation",
+        role: "menuitemcheckbox",
+        checked: state.selectedTarget?.kind === "conversations" && Boolean(state.overviewGrouped),
+        dataset: { overview: "grouped" },
+        groupStart: true,
+        choose: toggleGrouping,
+      },
+    ];
+  }
+
+  // fillMoreMenu lists, in the phone's More menu, the header controls the
+  // narrow header folds away: on All conversations its filters and grouping,
+  // then Timeline and Plan when the open view has them. Choosing one returns
+  // focus to the More button, unless the choice moves it, as opening Plan
+  // from the keyboard does.
+  function fillMoreMenu() {
+    const pick = (choice, ev) => {
+      closeMenu("more-menu", false);
+      document.getElementById("more-button").focus();
+      choice.choose(ev);
+    };
+    const filters = document.getElementById("filter-anchor").hidden ? [] : filterChoices();
+    const panes = [];
+    if (!document.getElementById("btn-toggle-map").hidden) {
+      panes.push({ label: "Timeline", role: "menuitemcheckbox", checked: !state.mapCollapsed, choose: () => actions.toggleMap() });
+    }
+    if (!document.getElementById("btn-toggle-plan").hidden) {
+      panes.push({
+        label: "Plan",
+        role: "menuitemcheckbox",
+        checked: Boolean(state.planOpen),
+        choose: (ev) => actions.togglePlan(undefined, { viaKeyboard: ev?.detail === 0 }),
+      });
+    }
+    if (filters.length && panes.length) panes[0].groupStart = true;
+    document.getElementById("more-menu").replaceChildren(...[...filters, ...panes].map((choice) => menuItem(choice, pick)));
+  }
+
+  // syncMoreButton shows the phone's More button while its menu would list
+  // something, and closes an open More menu that would list nothing.
+  function syncMoreButton() {
+    const anchor = document.getElementById("more-anchor");
+    anchor.hidden = ["filter-anchor", "btn-toggle-map", "btn-toggle-plan"]
+      .every((id) => document.getElementById(id).hidden);
+    if (anchor.hidden) closeMenu("more-menu", false);
+  }
+
+  // toggleGrouping switches All conversations between its feed and its
+  // conversations grouped one row each, opening All conversations first.
+  function toggleGrouping() {
+    closeMenu("filter-menu", false);
+    const enteringGrouped = state.selectedTarget?.kind !== "conversations" || !state.overviewGrouped;
+    if (state.selectedTarget?.kind !== "conversations") {
+      openTarget({ kind: "conversations" });
+    }
+    state.overviewGrouped = enteringGrouped;
+    if (enteringGrouped) clearComposeDestination();
+    renderAll({ forceBottom: !state.overviewGrouped });
+    document.getElementById("conversation-list").scrollTop = 0;
+    visibleHeaderControl("filter-button").focus();
   }
 
   // chooseConversationFilter shows filter's conversations in All
@@ -2662,13 +2980,13 @@
   // Focus lands on the Filter button, from a menu item or from the chip's ×,
   // which the new filter removes.
   function chooseConversationFilter(filter) {
-    closeFilterMenu(false);
+    closeMenu("filter-menu", false);
     state.conversationFilter = filter;
     clearComposeDestination();
     openTarget({ kind: "conversations" });
     renderAll({ forceBottom: !state.overviewGrouped });
     document.getElementById("conversation-list").scrollTop = 0;
-    document.getElementById("filter-button").focus();
+    visibleHeaderControl("filter-button").focus();
   }
 
   // renderScopeChips updates the chosen-filter and search chips so every
@@ -2748,25 +3066,27 @@
       && !state.searchQuery
       && !grouped;
     const nav = document.getElementById("nav-conversations");
-    nav.hidden = !state.view || channels.length + state.pairedDMs.length < 2;
+    nav.hidden = !state.view || !hasProjectHome(channels, state.pairedDMs);
     nav.classList.toggle("active", unfilteredAll);
     if (unfilteredAll) nav.setAttribute("aria-current", "page");
     else nav.removeAttribute("aria-current");
     back.hidden = unfilteredAll || nav.hidden;
+    document.getElementById("stage-header").classList.toggle("has-back", !back.hidden);
 
-    // The Filter menu and Overview belong to All conversations; the sender
-    // and search chips show wherever those filters apply.
-    const filters = document.getElementById("conversation-filters");
-    filters.hidden = !state.view || !(showing || state.memberFilter || state.searchQuery);
+    // The Filter menu, with its grouping, belongs to All conversations. The
+    // strip under the header shows only the filters in effect, each as a chip
+    // that clears it; the sender and search chips show wherever they apply.
+    const filtered = showing && state.conversationFilter !== "all";
+    document.getElementById("conversation-filters").hidden = !state.view
+      || !(filtered || state.memberFilter || state.searchQuery);
     renderScopeChips();
     document.getElementById("filter-anchor").hidden = !showing;
-    if (!showing) closeFilterMenu(false);
+    document.getElementById("filter-button").classList.toggle("is-filtered", filtered || grouped);
+    if (!showing) closeMenu("filter-menu", false);
     for (const item of document.getElementById("filter-menu").children) {
-      item.setAttribute("aria-checked", String(item.dataset.filter === state.conversationFilter));
+      item.setAttribute("aria-checked", String(item.dataset.overview
+        ? grouped : item.dataset.filter === state.conversationFilter));
     }
-    const overviewToggle = filters.querySelector('[data-overview="grouped"]');
-    overviewToggle.hidden = !showing;
-    overviewToggle.setAttribute("aria-pressed", String(grouped));
 
     overview.hidden = !grouped;
     const list = document.getElementById("conversation-list");
@@ -2890,7 +3210,7 @@
       if (select.dataset.swarmListKey !== swarmListKey) {
         select.dataset.swarmListKey = swarmListKey;
         if (sortedSwarms.length === 0) {
-          select.replaceChildren(el("option", { value: "", selected: true }, "No workspaces"));
+          select.replaceChildren(el("option", { value: "", selected: true }, "No projects"));
         } else {
           select.replaceChildren(...sortedSwarms.map((s) => el("option", { value: s, selected: s === state.activeSwarm }, s)));
         }
@@ -2924,10 +3244,35 @@
       }
     }
 
-    // 1. Channels Nav (hidden when zero channels exist)
+    // 1. Channels Nav. One channel is no choice: it is the view while open,
+    // and All conversations, its message labels and Filter reach it otherwise.
+    // It is listed only when nothing else leads back to it. A first post's
+    // channel, not created yet, stays listed: no feed shows it.
     const primaryNav = document.getElementById("primary-nav");
     if (primaryNav) {
-      const showChannels = Boolean(state.view) && channels.length > 0;
+      const only = channels.length === 1 && (state.view?.channels || []).length === 1 ? channels[0] : null;
+      const folded = foldedChannel();
+      const onlyChannelReachable = Boolean(folded)
+        || Boolean(only && state.selectedTarget?.kind === "channel" && state.selectedTarget.name === only.name);
+      const showChannels = Boolean(state.view) && channels.length > 0 && !onlyChannelReachable;
+      // A folded channel's attention shows on All conversations, where its
+      // messages are read.
+      const home = document.getElementById("nav-conversations");
+      home.querySelector(".attention-pill")?.remove();
+      home.querySelector(".question-pill")?.remove();
+      const foldedCount = folded ? unseen.get(sidebarTargetKey({ kind: "channel", name: folded.name }))?.count || 0 : 0;
+      const foldedQuestion = Boolean(folded && pendingAttention?.byChannel.has(folded.name));
+      home.classList.toggle("has-attention", foldedCount > 0 || foldedQuestion);
+      if (foldedCount > 0) {
+        home.setAttribute("aria-label", `All conversations, ${unseenLabel(foldedCount)} in ${folded.name}`);
+        home.append(el("span", { className: "attention-pill", "aria-hidden": "true", title: unseenLabel(foldedCount) },
+          String(foldedCount)));
+      } else if (foldedQuestion) {
+        home.setAttribute("aria-label", `All conversations, question for you in ${folded.name}`);
+        home.append(el("span", { className: "question-pill", "aria-hidden": "true", title: "Question for you" }, "?"));
+      } else {
+        home.removeAttribute("aria-label");
+      }
       document.getElementById("channel-section").hidden = !showChannels;
       primaryNav.hidden = !showChannels;
       if (!showChannels) {
@@ -2959,11 +3304,11 @@
       }
     }
 
-    // Mobile hamburger attention dot
-    const mobileDot = document.getElementById("mobile-attention-dot");
-    if (mobileDot) {
-      const hasAnyQuestion = Boolean(pendingAttention && (pendingAttention.byChannel.size > 0 || pendingAttention.byDMPair.size > 0));
-      mobileDot.hidden = unseen.size === 0 && !hasAnyQuestion;
+    // On a phone, the menu button, or the back arrow that replaces it in a
+    // conversation, shows a dot while something waits for the person.
+    const hasAnyQuestion = Boolean(pendingAttention && (pendingAttention.byChannel.size > 0 || pendingAttention.byDMPair.size > 0));
+    for (const id of ["mobile-attention-dot", "back-attention-dot"]) {
+      document.getElementById(id).hidden = unseen.size === 0 && !hasAnyQuestion;
     }
 
     // 2. Roster: current participants and a disclosure for former members.
@@ -3091,11 +3436,14 @@
     replaceSidebarKeepingFocus(list, rows);
   }
 
-  // teamRow builds one roster row. A present member shows its role, or its
-  // model when it gave none. A member that has not read messages addressed to
-  // it shows how many and how old the oldest is instead, so a mention nobody
-  // is reading stands out without a badge. Inactive members show their last
-  // activity. Members who left are dimmed and show when they left.
+  // teamRow builds one roster row. A present agent shows its role, or its
+  // model when it gave none, beside what Chorus knows of its attention:
+  // "Tech Lead · listening". An agent that has not read messages addressed
+  // to it shows how many and how old the oldest is in place of its role, so
+  // a mention nobody is reading stands out without a badge; a pending
+  // request that it leave a channel does too. Either puts its attention on
+  // a line of its own. Inactive members show their last activity. Members
+  // who left are dimmed and show when they left.
   function teamRow(member) {
     const isHuman = member.model === "human";
     const identity = resolveIdentity(member.handle, member.model || "", isHuman);
@@ -3104,8 +3452,8 @@
     const wakeProblem = member.gone ? "" : window.ChorusStream.wakeProblemSummary(member);
     const unread = window.ChorusStream?.unreadMentionsSummary?.(member, true) || "";
     const unreadTitle = window.ChorusStream?.unreadMentionsSummary?.(member) || "";
-    const showProblem = Boolean(wakeProblem) && (Boolean(unread) || member.wake_problem === "signalled_not_reading");
     const about = member.role || (member.model && !isHuman ? member.model : "");
+    const presence = member.gone || isHuman ? "" : window.ChorusStream.presenceWord(member);
     const membershipStatus = member.gone ? window.ChorusStream.goneSummary(member) : "";
     // A pending request that the member leave a channel says so in place of
     // its role. Its unread count comes first: the request line itself is
@@ -3144,14 +3492,25 @@
           el("span", { className: `team-status ${statusClass}`, title: statusTitle },
             el("span", { className: "team-status-dot", "aria-hidden": "true" }))),
         membershipStatus ? el("span", { className: "team-role", title: membershipStatus }, membershipStatus) : null,
-        unread
-          ? el("span", { className: "team-role is-unread", title: unreadTitle }, unread)
-          : leaving
-            ? el("span", { className: "team-role is-leaving", title: leaving.detail }, leaving.label)
-            : about && !membershipStatus && !showProblem ? el("span", { className: "team-role", title: about }, about) : null,
-        showProblem ? el("span", { className: "team-role", title: wakeProblem }, wakeProblem) : null));
+        ...teamRowLines({ about: membershipStatus ? "" : about, presence, unread, unreadTitle, leaving })));
     actions.bindMemberPreview(member.handle, button);
     return el("li", { className: `team-item${left ? " is-departed" : ""}` }, button);
+  }
+
+  // teamRowLines lays out a roster row's text under its handle. An unread
+  // count or a leave request takes the role's place and puts presence on
+  // its own line; otherwise role and presence share one line.
+  function teamRowLines({ about, presence, unread, unreadTitle, leaving }) {
+    const line = (className, text, title = text) => el("span", { className, title }, text);
+    const exception = unread
+      ? line("team-role is-unread", unread, unreadTitle)
+      : leaving ? line("team-role is-leaving", leaving.label, leaving.detail) : null;
+    if (exception) return [exception, presence ? line("team-role", presence) : null];
+    if (!about || !presence) return [about || presence ? line("team-role", about || presence) : null];
+    // The role gives way on a narrow row, so the presence word stays readable.
+    return [el("span", { className: "team-role team-role-pair", title: `${about} · ${presence}` },
+      el("span", { className: "team-role-about" }, about),
+      el("span", { className: "team-role-presence" }, ` · ${presence}`))];
   }
 
   // prefersReducedMotion reports whether the OS/user requests reduced motion.
@@ -3415,15 +3774,18 @@
     state.pairedDMs = buildPairedDMs(state.view?.inboxes || []);
     const handle = effectivePersonHandle();
     const attention = computeAttention(state.view, handle);
-    reconcileSelectedTarget(state.view, state.pairedDMs, attention);
+    reconcileSelectedTarget(state.view, state.pairedDMs);
     reconcileComposeDestination();
     catchUp?.update();
     const kind = document.getElementById("conversation-kind");
     const selected = state.selectedTarget;
-    const launchChannel = selected?.kind === "channel" && state.view?.agent_launch_available &&
-      state.view.swarm === state.activeSwarm &&
-      state.view?.channels?.some(channel => channel.name === selected.name && !channel.draft)
-      ? selected.name : null;
+    // Add agent adds to the channel being read. On All conversations it adds
+    // to the channel folded into it; with several, the person opens one first.
+    const launchable = state.view?.agent_launch_available && state.view.swarm === state.activeSwarm
+      ? state.view.channels.map(channel => channel.name) : [];
+    const launchTarget = selected?.kind === "channel" ? selected.name
+      : selected?.kind === "conversations" ? foldedChannel()?.name : null;
+    const launchChannel = launchable.find(name => name === launchTarget) || null;
     window.ChorusAgentLaunch?.render(state.activeSwarm, launchChannel);
     kind.hidden = !state.view || !["channel", "dm"].includes(selected?.kind) || Boolean(state.planOpen);
     if (!kind.hidden) {
@@ -3501,10 +3863,16 @@
       }
     }
 
+    syncMoreButton();
     syncModalOverlays();
     updateJumpLatestButton({ fromScroll: false });
     scheduleMapFollow();
     scheduleSeen();
+    const shownSig = targetSigFor(state.activeSwarm, state.selectedTarget);
+    if (returnPlace && shownSig !== returnPlace.shownSig) hideReturnPlace();
+    if (hiddenRequest && (shownSig !== hiddenRequest.targetSig ||
+        !requestIsInView(hiddenRequest.position))) hideShownRequest();
+    settleRequestReveal(opts.freshView);
   }
 
   // scheduleMapFollow asks the timeline, on the next frame, to mark the
@@ -3708,7 +4076,8 @@
         state.connectionState = "live";
         state.retryCountdownSec = 0;
         retryDelaySec = 1;
-        renderAll({ forceBottom: firstLoadForSwarm });
+        window.ChorusCatchUp?.settleRequests(viewData, currentUserHandle());
+        renderAll({ forceBottom: firstLoadForSwarm, freshView: true });
       } catch {
         if (abortCtrl.signal.aborted) return;
         state.connectionState = "error";
@@ -3736,9 +4105,9 @@
   // an available handle when the selected handle is already in use.
   async function publishHumanMessage(swarm, args) {
     const { agent, to, text, reply_to, reply_position } = args;
-    if (!swarm) throw new Error("Select a workspace before sending.");
+    if (!swarm) throw new Error("Select a project before sending.");
     if (state.activeSwarm !== swarm || state.view?.swarm !== swarm) {
-      throw new Error(`Return to workspace ${swarm} and wait for it to load before sending.`);
+      throw new Error(`Return to project ${swarm} and wait for it to load before sending.`);
     }
     const scopedBase = scopedHumanHandle(swarm);
     const possibleSenders = reply_position ? [agent] : [
@@ -3752,7 +4121,7 @@
     );
     if (candidates.length === 0) {
       if (reply_position) throw new Error("The handle for this reply is unavailable. Cancel the reply to send a new message.");
-      throw new Error("No available participant handle in this workspace.");
+      throw new Error("No available participant handle in this project.");
     }
     if (!/^(#|@)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(to)) {
       throw new Error("Select a channel or participant before sending.");
@@ -3767,7 +4136,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ sender: handle, kind: "human", to, text, pin: false, reply_to, reply_position }),
-      });
+      }).catch(() => { throw new DeliveryUnconfirmed(); });
       const payload = await res.json().catch(() => null);
       return { res, payload };
     };
@@ -3784,11 +4153,14 @@
       }
       throw new Error(payload?.message || `Failed to send message (HTTP ${res.status}).`);
     }
-    localStorage.setItem(`chorus_handle:${swarm}`, sender);
+    if (!payload) throw new DeliveryUnconfirmed();
+    // From here Chorus has accepted the message: nothing below may throw.
+    rememberHandle(swarm, sender);
     return {
       sender,
       target: payload.target,
       seq: Number(payload.message.seq) || 0,
+      generation: payload.message.position.generation,
       sentKey: `${payload.target}:${payload.message.seq}`,
       sentAtMs: Number(payload.message.sent_at_ms) || 0,
       replyPosition: payload.message.reply_position,
@@ -3845,8 +4217,8 @@
   // known error name, otherwise the server's message.
   async function departureCall(swarm, method, path, body, refusals) {
     const viewer = effectivePersonHandle();
-    if (!swarm || state.view?.swarm !== swarm) throw new Error(`Return to workspace ${swarm} and wait for it to load.`);
-    if (!viewer) throw new Error("No available participant handle in this workspace.");
+    if (!swarm || state.view?.swarm !== swarm) throw new Error(`Return to project ${swarm} and wait for it to load.`);
+    if (!viewer) throw new Error("No available participant handle in this project.");
     const headers = { Accept: "application/json", "Chorus-Viewer": viewer };
     if (body) headers["Content-Type"] = "application/json";
     const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
@@ -3854,8 +4226,22 @@
       const payload = await res.json().catch(() => null);
       throw new Error(refusals[payload?.name] || payload?.message || `Chorus refused the request (HTTP ${res.status}).`);
     }
-    localStorage.setItem(`chorus_handle:${swarm}`, viewer);
+    rememberHandle(swarm, viewer);
     return res;
+  }
+
+  // rememberHandle saves the handle Chorus accepted in swarm, so the page
+  // and the next visit act as it. It runs after Chorus accepted a post or a
+  // request: a browser that refuses the write must not turn that accepted
+  // action into a failure the person retries. The page then keeps the
+  // handle in unsavedHandles while it stays open.
+  function rememberHandle(swarm, handle) {
+    try {
+      localStorage.setItem(`chorus_handle:${swarm}`, handle);
+      unsavedHandles.delete(swarm);
+    } catch {
+      unsavedHandles.set(swarm, handle);
+    }
   }
 
   // updateTextareaHeight provides a JS height fallback when CSS field-sizing is unsupported.
@@ -3917,7 +4303,26 @@
       if (!replyPosition && replyAtSend && to === replyAtSend.target && to.startsWith("#")) {
         sendArgs.reply_to = replyAtSend.seq;
       }
-      const accepted = await publishHumanMessage(swarm, sendArgs);
+      // Only the post itself can fail the send. Once Chorus accepts it, the
+      // steps below finish it; an error in them must never offer to send the
+      // same message again.
+      let accepted;
+      try {
+        accepted = await publishHumanMessage(swarm, sendArgs);
+      } catch (err) {
+        const error = err.message || "Could not confirm delivery.";
+        if (composerDraft.key === keyAtSend) {
+          setComposerFeedback(error);
+          saveComposerDraft(keyAtSend, currentComposerDraft(textInput));
+        } else {
+          // Keep the destination's draft intact. A network failure cannot tell
+          // us whether the server accepted the message, so never auto-resend.
+          const draft = readComposerDraft(keyAtSend);
+          if (draft) saveComposerDraft(keyAtSend, { ...draft, error });
+          addSendFailure(swarm, sentTarget, keyAtSend, `Couldn’t confirm delivery to ${to} in ${swarm}.`);
+        }
+        return;
+      }
       const { sender: usedHandle, target: acceptedTarget, sentKey, sentAtMs } = accepted;
 
       // The draft may now be stored off screen. Match the whole edit, including
@@ -3997,18 +4402,6 @@
         scheduleMapFollow();
         window.ChorusMention?.refresh();
         startSwarmLoop(swarm);
-      }
-    } catch (err) {
-      const error = err.message || "Could not confirm delivery.";
-      if (composerDraft.key === keyAtSend) {
-        setComposerFeedback(error);
-        saveComposerDraft(keyAtSend, currentComposerDraft(textInput));
-      } else {
-        // Keep the destination's draft intact. A network failure cannot tell
-        // us whether the server accepted the message, so never auto-resend.
-        const draft = readComposerDraft(keyAtSend);
-        if (draft) saveComposerDraft(keyAtSend, { ...draft, error });
-        addSendFailure(swarm, sentTarget, keyAtSend, `Couldn’t confirm delivery to ${to} in ${swarm}.`);
       }
     } finally {
       sending.delete(keyAtSend);
@@ -4092,61 +4485,16 @@
         focusConversation();
       });
     }
-    const filters = document.getElementById("conversation-filters");
-    // The Filter menu button follows the WAI-ARIA menu button pattern: Enter,
-    // Space, Down Arrow or a click opens it on its first item, Up Arrow on its
-    // last; the arrow keys, Home and End move; Escape closes it and returns
-    // focus to the button; Tab or a click elsewhere closes it.
-    const filterAnchor = document.getElementById("filter-anchor");
-    const filterMenu = document.getElementById("filter-menu");
-    filterMenu.replaceChildren(...Object.entries(conversationFilters).map(([filter, label]) => el("button", {
-      type: "button",
-      className: "filter-menu-item",
-      role: "menuitemradio",
-      tabindex: "-1",
-      "aria-checked": "false",
-      dataset: { filter },
-      onClick: () => chooseConversationFilter(filter),
-    }, svgIcon("check", "icon icon-xs filter-menu-check"), label)));
-    filterMenu.addEventListener("keydown", moveInFilterMenu);
-    const filterButton = document.getElementById("filter-button");
-    filterButton.setAttribute("aria-expanded", "false");
-    filterButton.addEventListener("click", () => {
-      if (filterMenu.hidden) openFilterMenu(0);
-      else closeFilterMenu(false);
-    });
-    filterButton.addEventListener("keydown", (ev) => {
-      if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
-      ev.preventDefault();
-      openFilterMenu(ev.key === "ArrowUp" ? -1 : 0);
-    });
+    // The Filter menu's items stay; renderConversations marks the ones in
+    // effect. The More menu is filled each time it opens.
+    document.getElementById("filter-menu").replaceChildren(
+      ...filterChoices().map((choice) => menuItem(choice, (picked) => picked.choose())));
+    wireMenuButton("filter-menu");
+    wireMenuButton("more-menu", fillMoreMenu);
     document.addEventListener("click", (ev) => {
-      if (!filterAnchor.contains(ev.target)) closeFilterMenu(false);
+      if (!document.getElementById("filter-anchor").contains(ev.target)) closeMenu("filter-menu", false);
+      if (!document.getElementById("more-anchor").contains(ev.target)) closeMenu("more-menu", false);
     });
-    const overviewButton = el("button", {
-      type: "button",
-      className: "conversation-mode-toggle",
-      dataset: { overview: "grouped" },
-      "aria-pressed": "false",
-      title: "Group by conversation",
-      onClick: () => {
-        const enteringGrouped = state.selectedTarget?.kind !== "conversations" || !state.overviewGrouped;
-        if (state.selectedTarget?.kind !== "conversations") {
-          openTarget({ kind: "conversations" });
-        }
-        state.overviewGrouped = enteringGrouped;
-        if (enteringGrouped) clearComposeDestination();
-        renderAll({ forceBottom: !state.overviewGrouped });
-        document.getElementById("conversation-list").scrollTop = 0;
-      },
-    }, "Overview");
-    filters.replaceChildren(
-      filterAnchor,
-      document.getElementById("filter-chip"),
-      document.getElementById("member-filter"),
-      document.getElementById("search-chip"),
-      overviewButton,
-    );
     const savedTheme = localStorage.getItem("chorus_theme") || "auto";
     applyTheme(savedTheme);
     document.getElementById("theme-toggle")?.addEventListener("click", () => {
@@ -4443,6 +4791,22 @@
       scheduleMapFollow();
       scheduleSeen();
     }, { passive: true });
+    // The reader's own scrolling ends the way back to an earlier place.
+    const readerScrolled = () => {
+      scrollInputs += 1;
+      hideReturnPlace();
+    };
+    streamEl?.addEventListener("wheel", readerScrolled, { passive: true });
+    streamEl?.addEventListener("touchmove", readerScrolled, { passive: true });
+    streamEl?.addEventListener("keydown", (e) => {
+      if (e.key === " " && e.target.closest("button, summary")) return;
+      if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) readerScrolled();
+    });
+    streamEl?.addEventListener("pointerdown", (e) => {
+      if (e.target === streamEl && streamEl.clientWidth > 0 && e.offsetX >= streamEl.clientWidth) readerScrolled();
+    });
+    document.getElementById("btn-return-place")?.addEventListener("click", returnToPlace);
+    document.getElementById("btn-show-request")?.addEventListener("click", showHiddenRequest);
     streamEl?.addEventListener("toggle", scheduleSeen, true);
     streamEl?.addEventListener("animationend", scheduleSeen);
     streamEl?.addEventListener("load", scheduleSeen, true);
@@ -4606,9 +4970,7 @@
         return;
       }
       if (state.view) {
-        const attention = computeAttention(state.view, effectivePersonHandle());
-        const nextTarget = resolveTarget(h.target, navigationChannels(), state.pairedDMs, attention);
-        actions.selectTarget(nextTarget);
+        actions.selectTarget(resolveTarget(h.target, navigationChannels(), state.pairedDMs));
       }
     });
   }
@@ -4616,6 +4978,8 @@
   // ChorusUI exports shared state, actions, and identity/rendering helpers to
   // stream.js and mention.js.
   window.ChorusUI = {
+    foldedChannel,
+    isPhone,
     state,
     actions,
     el,
@@ -4639,8 +5003,7 @@
       const preference = localStorage.getItem("chorus_map_collapsed");
       state.mapCollapsed = preference === null ? phone.matches : preference === "1";
       phone.addEventListener("change", () => {
-        if (localStorage.getItem("chorus_map_collapsed") !== null) return;
-        state.mapCollapsed = phone.matches;
+        if (localStorage.getItem("chorus_map_collapsed") === null) state.mapCollapsed = phone.matches;
         renderAll();
       });
     } catch {
@@ -4648,26 +5011,44 @@
     }
     catchUp = window.ChorusCatchUp?.mount({
       el,
+      avatar: (agent) => el("span", {
+        className: `team-avatar catch-up-avatar ${agentColorClass(agent.handle, agent.model)}`, "aria-hidden": "true",
+      }, agent.handle.slice(0, 2)),
+      clock: window.ChorusStream.clock,
       context: () => ({
         view: state.view,
         swarm: state.activeSwarm,
+        viewer: currentUserHandle(),
         scope: state.selectedTarget?.kind === "channel" ? state.selectedTarget.name
           : state.selectedTarget?.kind === "conversations" && state.conversationFilter === "all" ? "conversations" : "",
         live: state.connectionState === "live",
       }),
       publish: (swarm, to, text) => publishHumanMessage(swarm, { agent: currentUserHandle(), to, text }),
+      notePlace: catchUpPlace,
       onFailed: (swarm, channel, handle) => {
         const target = { kind: "channel", name: channel };
         addSendFailure(swarm, target, `chorus_draft:${targetSigFor(swarm, target)}`,
           `Couldn’t confirm your request to @${handle} in ${channel}.`);
       },
-      onPosted: (swarm, channel, openChannel) => {
-        if (state.activeSwarm !== swarm) return;
-        if (openChannel) {
-          actions.selectTarget({ kind: "channel", name: channel });
-          focusConversation();
+      // The request appears where it was asked, also on All conversations,
+      // and comes to the reader once the view shows it (settleRequestReveal,
+      // which every render runs, including this one for a view that already
+      // holds it).
+      onPosted: (swarm, position, place, announce) => {
+        hideShownRequest();
+        requestReveal = { swarm, position, place, announce };
+        if (state.activeSwarm === swarm) void startSwarmLoop(swarm);
+        renderAll();
+      },
+      onShowRequest: (swarm, position) => {
+        if (state.activeSwarm === swarm && requestIsInView(position)) {
+          bringToMessage(position.target, position.seq, catchUpPlace(), { focusRow: true });
         }
-        void startSwarmLoop(swarm);
+      },
+      onOpenLatest: (swarm, channel) => {
+        if (state.activeSwarm !== swarm) return;
+        actions.selectTarget({ kind: "channel", name: channel });
+        actions.jumpToLatest();
       },
     });
     initEvents();

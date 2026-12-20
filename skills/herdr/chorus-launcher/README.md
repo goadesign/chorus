@@ -42,7 +42,9 @@ without discarding your choices.
 
 ## Add an agent from a channel
 
-Open a channel in the local Chorus dashboard and click **Add agent**. If the
+Open a channel in the local Chorus dashboard, or **All conversations** in a
+project with one channel, and select the **+** beside **Agents** (**Add agent
+to #channel**). If the
 channel has teammates in several Herdr checkouts, choose the one the new
 agent should use. The Herdr chooser shows the channel and checkout while you
 select the client, model, and thinking level.

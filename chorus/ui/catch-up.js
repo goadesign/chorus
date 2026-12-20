@@ -1,5 +1,8 @@
 // Catch me up sends an explicit request to one agent in one channel while
-// leaving the normal composer and channel reply flow in place.
+// leaving the normal composer and channel reply flow in place. One click asks
+// a channel's lead; a choice comes first only when there is something to choose.
+// The asking tab remembers each channel's current request and reads its status
+// from the published view until the recipient's threaded reply answers it.
 (() => {
   "use strict";
 
@@ -22,10 +25,133 @@
     });
   }
 
-  // mount wires the standalone disclosure to the current dashboard view and
-  // to the same human publisher the composer uses. A send outlives the panel:
-  // onFailed reports a failure the closed panel can no longer show.
-  function mount({ context, publish, onPosted, onFailed, el }) {
+  // leadOf returns the channel's lead when the pin names exactly one
+  // addressable agent, and null otherwise.
+  function leadOf(view, channel) {
+    return addressableAgents(view, channel).find(agent => agent.handle === channel.pin?.lead) ?? null;
+  }
+
+  // UNREAD_AFTER_MS is how long a request waits unread before the status
+  // says so. An agent's one-shot watch exits as it delivers the request, so
+  // every recipient has no watch for a moment, and an agent told to read
+  // first finishes its current step; the server allows the same two minutes
+  // before it calls an agent "notified, not read". The tab times the wait on
+  // its own clock, from when it posted the request, because the server's
+  // clock can differ from the browser's.
+  const UNREAD_AFTER_MS = 2 * 60 * 1000;
+
+  // requestKey names this tab's record of one channel's current request.
+  // Other tabs, browsers and devices see the plain channel stream.
+  function requestKey(swarm, viewer, channel) {
+    return `chorus_catch_up:${swarm}:${viewer}:${channel}`;
+  }
+
+  // readRequest loads {generation, seq, recipient, askedAtMs} saved from a
+  // confirmed post, or null when tab storage cannot supply it.
+  function readRequest(key) {
+    try {
+      return JSON.parse(sessionStorage.getItem(key));
+    } catch {
+      return null;
+    }
+  }
+
+  // saveRequest changes only what the tab remembers. Storage can be full or
+  // denied even after Chorus has accepted the post.
+  function saveRequest(key, request) {
+    try {
+      if (request) sessionStorage.setItem(key, JSON.stringify(request));
+      else sessionStorage.removeItem(key);
+    } catch {
+      // The confirmed post is still in the channel.
+    }
+  }
+
+  // requestEnded tests whether the channel replaced the request's stream or
+  // trimmed the request. A stream that has never opened proves neither.
+  function requestEnded(channel, request) {
+    if (channel.generation === undefined) return false;
+    const oldest = channel.messages[0]?.seq ?? channel.head_seq + 1;
+    return channel.generation !== request.generation || oldest > request.seq;
+  }
+
+  // settleRequests uses a newly fetched view. The view still on screen when
+  // a post completes can belong to an earlier stream with the same name.
+  function settleRequests(view, viewer) {
+    if (!viewer) return;
+    for (const channel of view.channels) {
+      const key = requestKey(view.swarm, viewer, channel.name);
+      const request = readRequest(key);
+      if (request && requestEnded(channel, request)) saveRequest(key, null);
+    }
+  }
+
+  // currentRequest describes only the request in the stream this view shows.
+  function currentRequest(swarm, viewer, channel) {
+    const request = readRequest(requestKey(swarm, viewer, channel.name));
+    return request && channel.generation !== undefined && !requestEnded(channel, request) ? request : null;
+  }
+
+  // requestStatus reads where a request stands from published facts alone.
+  // Only the recipient's reply threaded to the request, in its stream
+  // generation, answers it; another agent's reply or an unthreaded answer
+  // leaves it waiting. advisory names why the recipient may not see it,
+  // from facts about this request and where its recipient is now: "left"
+  // (gone from the channel), "no_watch" (dormant, or not watching Chorus
+  // while the request has waited unread for two minutes) or "unread"
+  // (watching, and two minutes on still not read). The server's
+  // "notified, not read" stays out: it covers any message the agent left
+  // unread, on any channel or in its inbox, not this request. Each view, and
+  // each poll that ends unchanged, recomputes the advisory against the clock.
+  function requestStatus(view, channel, request) {
+    const { seq, generation, recipient } = request;
+    const answered = channel.messages.some(message => message.reply_to === seq &&
+      message.sender === recipient && message.position.generation === generation);
+    if (answered) return { answered: true, recipient };
+    const agent = view.agents.find(candidate => candidate.handle === recipient);
+    const position = channel.positions.find(member => member.handle === recipient);
+    const departed = view.departed.find(member => member.handle === recipient);
+    const read = (position?.read_seq ?? 0) >= seq;
+    const sentAtMs = channel.messages.find(message => message.seq === seq)?.sent_at_ms ?? 0;
+    const overdue = !read && Date.now() - request.askedAtMs >= UNREAD_AFTER_MS;
+    return {
+      answered: false,
+      recipient,
+      read,
+      sentAtMs,
+      advisory: !position || departed?.gone === "left" ? "left"
+        : departed || (overdue && !agent?.watching_on_this_server) ? "no_watch"
+          : overdue ? "unread" : "",
+      terminal: Boolean(agent?.terminal_available),
+    };
+  }
+
+  // requestsIn maps each channel's current request in this tab, by its
+  // stream key ("#orders:42"), to its status, so the stream can show the
+  // request as one line, with the status beneath it until the recipient's
+  // reply answers it. A request the tab asked before it stays as posted.
+  // The answer leaves the line as the reader had it, so the reply arrives
+  // under one quiet line instead of the full prompt springing open.
+  function requestsIn(view, swarm, viewer) {
+    const requests = new Map();
+    if (!view || view.swarm !== swarm || !viewer) return requests;
+    for (const channel of view.channels) {
+      const request = currentRequest(swarm, viewer, channel);
+      const status = request && requestStatus(view, channel, request);
+      if (status) requests.set(`${channel.name}:${request.seq}`, status);
+    }
+    return requests;
+  }
+
+  // mount wires the header button to the current dashboard view and to the
+  // same human publisher the composer uses. One click asks a channel's lead
+  // at once; without a lead, or with several channels in All conversations,
+  // the button opens a short choice first. While the channel's current
+  // request waits for its answer, the button opens a menu instead of posting.
+  // A send outlives the choice: onPosted brings the request to the reader or
+  // announces it, and onFailed reports a failure the closed panel can no
+  // longer show.
+  function mount({ context, publish, notePlace, onPosted, onFailed, onShowRequest, onOpenLatest, el, avatar, clock }) {
     const action = document.getElementById("catch-up-action");
     const trigger = document.getElementById("btn-catch-up");
     const panel = document.getElementById("catch-up-panel");
@@ -34,6 +160,8 @@
     const sent = document.getElementById("catch-up-sent");
     let selection = null;
     let sending = false;
+    let shownTrigger = "";
+    let oneClick = false;
 
     // The All view can offer every real channel. An open channel only offers itself.
     function channelsFor({ view, swarm, scope }) {
@@ -41,40 +169,152 @@
       return scope === "conversations" ? view.channels : view.channels.filter(channel => channel.name === scope);
     }
 
+    // waitingIn returns the channel's current request in this tab, with its
+    // status, while it waits for its answer, and null otherwise.
+    function waitingIn({ view, swarm, viewer }, channel) {
+      const request = viewer ? currentRequest(swarm, viewer, channel) : null;
+      const status = request && requestStatus(view, channel, request);
+      return status && !status.answered ? { ...status, seq: request.seq, generation: request.generation } : null;
+    }
+
+    // plan says what one click does: ask the only channel's lead, choose a
+    // channel or a recipient first, or open the menu of a request still
+    // waiting for its answer.
+    function plan(current) {
+      const channels = channelsFor(current);
+      const channel = channels.length === 1 ? channels[0] : null;
+      return {
+        channels,
+        channel,
+        lead: channel ? leadOf(current.view, channel) : null,
+        waiting: channel ? waitingIn(current, channel) : null,
+      };
+    }
+
+    // The button discloses the choices unless one click asks at once; an
+    // open panel, such as after a failed ask, is disclosed either way.
+    function syncDisclosure() {
+      if (oneClick && panel.hidden) {
+        trigger.removeAttribute("aria-expanded");
+        trigger.removeAttribute("aria-controls");
+      } else {
+        trigger.setAttribute("aria-controls", panel.id);
+        trigger.setAttribute("aria-expanded", String(!panel.hidden));
+      }
+    }
+
     function close(restoreFocus) {
       selection = null;
       panel.hidden = true;
-      trigger.setAttribute("aria-expanded", "false");
+      syncDisclosure();
       if (restoreFocus) trigger.focus({ preventScroll: true });
+    }
+
+    function open(message = "") {
+      panel.hidden = false;
+      syncDisclosure();
+      showChoices(message);
+    }
+
+    // The button names whom one click asks, so a click without a choice is
+    // never a surprise. While a request waits it says so and offers options.
+    // Its content changes only when that answer changes.
+    function drawTrigger({ channels, channel, lead, waiting }) {
+      const key = waiting ? `waiting:${channel.name}:${waiting.seq}:${waiting.recipient}:${lead?.handle ?? ""}`
+        : lead ? `lead:${channel.name}:${lead.handle}` : channel ? `who:${channel.name}` : "which";
+      if (key === shownTrigger) return;
+      shownTrigger = key;
+      oneClick = Boolean(lead) && !waiting;
+      syncDisclosure();
+      const label = waiting ? `Catch me up. Your request to @${waiting.recipient} is waiting. Show options`
+        : lead ? `Catch me up: ask @${lead.handle}, the lead of ${channel.name}, for a plain summary`
+          : channel ? `Catch me up: choose who to ask in ${channel.name}` : "Catch me up: choose a channel";
+      trigger.setAttribute("aria-label", label);
+      trigger.title = waiting ? `Your request to @${waiting.recipient} is waiting`
+        : lead ? `Ask @${lead.handle}, the lead of ${channel.name}`
+          : channel ? `Choose who to ask in ${channel.name}` : "Choose a channel";
+      trigger.replaceChildren(...(lead ? [avatar(lead)] : []), "Catch me up",
+        ...(channels.length > 1 || waiting ? [el("span", { className: "catch-up-chevron", "aria-hidden": "true" }, "⌄")] : []));
     }
 
     // Live updates only close a panel whose conversation changed. A person
     // about to press Ask must still see the same recipient they first saw.
     function update() {
       const current = context();
-      action.hidden = channelsFor(current).length === 0;
+      const next = plan(current);
+      action.hidden = next.channels.length === 0;
       trigger.disabled = sending;
+      if (!action.hidden) drawTrigger(next);
       if (selection && (action.hidden || selection.swarm !== current.swarm || selection.scope !== current.scope)) {
         close(false);
       }
     }
 
+    // showChoices draws the open panel's current step: the menu of a waiting
+    // request, the channels of All conversations, or whom to ask in one
+    // channel (its lead, or anyone after "Ask someone else").
     function showChoices(message = "") {
       const current = context();
       const channels = channelsFor(current);
       const channel = channels.find(({ name }) => name === selection.channel);
+      const waiting = selection.menu && channel ? waitingIn(current, channel) : null;
       feedback.textContent = message;
-      if (!channel) {
-        options.replaceChildren(el("p", {}, "Choose a channel"), ...channels.map(({ name }) =>
-          el("button", { type: "button", className: "nav-item", onClick: () => {
-            selection.channel = name;
+      if (waiting) {
+        // "Ask again" goes to the lead the button now names when the lead
+        // changed, and otherwise to the recipient the person asked.
+        const lead = leadOf(current.view, channel);
+        const again = lead && lead.handle !== waiting.recipient
+          ? { handle: lead.handle, label: `Ask @${lead.handle}, the lead now`, suggested: true }
+          : { handle: waiting.recipient, label: `Ask @${waiting.recipient} again`, suggested: Boolean(lead) };
+        const since = waiting.sentAtMs ? ` since ${clock(waiting.sentAtMs)}` : "";
+        options.replaceChildren(
+          el("p", { className: "catch-up-waiting" }, `Waiting for @${waiting.recipient}’s reply${since}`),
+          el("button", { type: "button", className: "nav-item catch-up-menu-item", onClick: () => {
+            close(false);
+            onShowRequest(current.swarm, { target: channel.name, seq: waiting.seq, generation: waiting.generation });
+          } }, "Show my request"),
+          el("button", { type: "button", className: "nav-item catch-up-menu-item", onClick: () =>
+            ask(channel.name, again.handle, again.suggested) }, again.label),
+          el("button", { type: "button", className: "nav-item catch-up-menu-item", onClick: () => {
+            selection.menu = false;
+            selection.anyone = true;
             showChoices();
-          } }, name)));
+          } }, "Ask someone else"));
+      } else if (!channel) {
+        // Each channel says whom it would ask. A channel with a lead asks at
+        // once; the handle shown is the one the dispatch recheck expects. A
+        // channel whose request still waits opens that request's menu.
+        options.replaceChildren(el("p", {}, "Catch me up on which channel?"), ...channels.map((candidate) => {
+          const waiting = waitingIn(current, candidate);
+          if (waiting) {
+            return el("button", {
+              type: "button",
+              className: "nav-item catch-up-channel",
+              "aria-label": `${candidate.name}: your request to @${waiting.recipient} is waiting`,
+              onClick: () => {
+                selection.channel = candidate.name;
+                selection.menu = true;
+                showChoices();
+              },
+            }, candidate.name, el("small", {}, `Waiting for @${waiting.recipient}’s reply`));
+          }
+          const lead = leadOf(current.view, candidate);
+          return el("button", {
+            type: "button",
+            className: "nav-item catch-up-channel",
+            "aria-label": lead ? `${candidate.name}: ask @${lead.handle}, the lead` : `${candidate.name}: no lead, choose who to ask`,
+            onClick: () => {
+              selection.channel = candidate.name;
+              if (lead) void ask(candidate.name, lead.handle, true);
+              else showChoices();
+            },
+          }, candidate.name, el("small", {}, lead ? `@${lead.handle}, lead` : "No lead: you choose who"));
+        }));
       } else {
         const agents = addressableAgents(current.view, channel);
-        const lead = agents.find(agent => agent.handle === channel.pin?.lead);
-        const label = lead ? `${channel.name} lead` : `Choose who to ask in ${channel.name}`;
+        const lead = selection.anyone ? null : leadOf(current.view, channel);
         const choices = lead ? [lead] : agents;
+        const label = lead ? `Ask the lead of ${channel.name}` : `Who should catch you up on ${channel.name}?`;
         // An agent without a watch on this server reads the request later. Say
         // so once when every choice shares that, and per choice otherwise.
         const delayedAll = choices.length > 0 && choices.every(agent => !agent.watching_on_this_server);
@@ -92,8 +332,23 @@
       (options.querySelector("button") ?? trigger).focus({ preventScroll: true });
     }
 
+    // showUnconfirmed explains a post whose outcome is unknown. It offers the
+    // channel's latest messages and no way to ask again, since the request
+    // may have been stored.
+    function showUnconfirmed(swarm, name) {
+      panel.hidden = false;
+      syncDisclosure();
+      feedback.textContent = "Couldn’t confirm delivery. Check the channel before asking again.";
+      options.replaceChildren(el("button", { type: "button", className: "nav-item catch-up-latest", onClick: () => {
+        close(false);
+        onOpenLatest(swarm, name);
+      } }, "Show latest messages"));
+      options.querySelector("button").focus({ preventScroll: true });
+    }
+
     // Recheck the exact visible choice at dispatch. A different pin or a
     // departed recipient cannot redirect a previously displayed Ask button.
+    // A post the server accepted becomes the channel's current request.
     async function ask(name, handle, suggested) {
       if (sending) return;
       const shown = selection;
@@ -102,39 +357,46 @@
       if (!shown || shown.swarm !== current.swarm || shown.scope !== current.scope) return;
       if (!channel || !addressableAgents(current.view, channel).some(agent => agent.handle === handle) ||
           (suggested && channel.pin?.lead !== handle)) {
-        showChoices("The channel or recipient changed. Choose who to ask again.");
+        selection.menu = false;
+        open("The channel or recipient changed. Choose who to ask again.");
         return;
       }
       if (!current.live) {
-        feedback.textContent = "Reconnect to Chorus before asking.";
+        selection.menu = false;
+        open("Reconnect to Chorus before asking.");
         return;
       }
+      const place = notePlace();
       sending = true;
       update();
       for (const button of options.querySelectorAll("button")) button.disabled = true;
       feedback.textContent = "Posting your request…";
       sent.textContent = "";
-      let restoreFocus = false;
+      let posted;
       try {
-        await publish(shown.swarm, name, `@${handle} ${prompt}`);
-        const stillOpen = selection === shown;
-        if (stillOpen) {
-          close(false);
-          restoreFocus = shown.scope !== "conversations";
-          sent.textContent = `Request posted in ${name}.`;
-        }
-        onPosted(shown.swarm, name, stillOpen && shown.scope === "conversations");
+        posted = await publish(shown.swarm, name, `@${handle} ${prompt}`);
       } catch (error) {
-        if (selection === shown) {
-          showChoices(error.message || "Couldn’t confirm delivery. Check the channel before asking again.");
-        } else {
+        if (selection !== shown) {
           onFailed(shown.swarm, name, handle);
+        } else if (error.name === "DeliveryUnconfirmed") {
+          showUnconfirmed(shown.swarm, name);
+        } else {
+          selection.menu = false;
+          open(error.message);
         }
-      } finally {
         sending = false;
         update();
-        if (restoreFocus && !action.hidden) trigger.focus({ preventScroll: true });
+        return;
       }
+      // Chorus accepted the request: it is final. Nothing below reopens the
+      // choices or offers to ask again.
+      sending = false;
+      const { sender, target, seq, generation } = posted;
+      saveRequest(requestKey(shown.swarm, sender, target), { generation, seq, recipient: handle, askedAtMs: Date.now() });
+      // Focus on a menu item the panel now hides returns to the button; a
+      // reader who moved elsewhere keeps their focus.
+      if (selection === shown) close(action.contains(document.activeElement));
+      onPosted(shown.swarm, { target, seq, generation }, place, () => { sent.textContent = `Request posted in ${name}.`; });
     }
 
     trigger.addEventListener("click", () => {
@@ -143,12 +405,12 @@
         return;
       }
       const current = context();
-      const channels = channelsFor(current);
+      const { channels, channel, lead, waiting } = plan(current);
       if (sending || channels.length === 0) return;
-      selection = { swarm: current.swarm, scope: current.scope, channel: channels.length === 1 ? channels[0].name : "" };
-      panel.hidden = false;
-      trigger.setAttribute("aria-expanded", "true");
-      showChoices();
+      selection = { swarm: current.swarm, scope: current.scope, channel: channel?.name ?? "",
+        menu: Boolean(waiting), anyone: false };
+      if (lead && !waiting) void ask(channel.name, lead.handle, true);
+      else open();
     });
     action.addEventListener("keydown", event => {
       if (event.key !== "Escape" || !selection) return;
@@ -163,5 +425,5 @@
     return { update };
   }
 
-  window.ChorusCatchUp = { mount };
+  window.ChorusCatchUp = { mount, requestsIn, settleRequests };
 })();

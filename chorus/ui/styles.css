@@ -894,6 +894,23 @@ html, body {
   text-overflow: ellipsis;
 }
 
+/* A role and a presence word on one line: the role ends in an ellipsis
+   first, so "seen 3m ago" or "listening" stays readable on a narrow row. */
+.team-role-pair {
+  display: flex;
+}
+
+.team-role-about {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.team-role-presence {
+  flex: none;
+  white-space: pre;
+}
+
 /* A member that has not read messages addressed to it: the line that would
    show its role says so instead, in the ink of the handle. */
 .team-role.is-unread {
@@ -1017,32 +1034,7 @@ html, body {
   padding-block: 8px 4px;
 }
 
-.conversation-filters .conversation-mode-toggle {
-  margin-inline-start: auto;
-}
-
-.conversation-filters > button:not([hidden]),
-.filter-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  flex-shrink: 0;
-  block-size: 32px;
-  min-block-size: 32px;
-  padding: 0 clamp(10px, 1.1vw, 14px);
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  border-radius: 16px;
-  border: 1px solid var(--border);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 550;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.conversation-filters > button:hover, .filter-button:hover, .conversation-row:hover {
+.conversation-row:hover {
   background: var(--bg-hover);
 }
 
@@ -1053,15 +1045,20 @@ html, body {
 
 .filter-button[aria-expanded="true"] {
   background: var(--bg-hover);
-  border-color: var(--border-strong);
 }
 
-/* The menu opens below its button, over the messages, so it never covers the
-   focused item, the strip or the composer. */
+/* A filter or the grouping in effect tints the header button, so the
+   choice stays visible after its menu closes. */
+.filter-button.is-filtered {
+  color: var(--accent);
+}
+
+/* The menu opens below its header button, over the messages, aligned to the
+   button's end so it stays inside the window. */
 .filter-menu:not([hidden]) {
   position: absolute;
   inset-block-start: calc(100% + 4px);
-  inset-inline-start: 0;
+  inset-inline-end: 0;
   z-index: 46;
   display: flex;
   flex-direction: column;
@@ -1109,10 +1106,19 @@ html, body {
   visibility: visible;
 }
 
-.conversation-filters > button[aria-pressed="true"] {
-  background: var(--text-primary);
-  color: var(--bg-canvas);
-  border-color: transparent;
+/* A rule sets apart a second group of choices: the grouping after the four
+   filters, and on a phone the panes after them. */
+.menu-group-start {
+  position: relative;
+  margin-block-start: 5px;
+}
+
+.menu-group-start::before {
+  content: "";
+  position: absolute;
+  inset-inline: 4px;
+  inset-block-start: -4px;
+  border-block-start: 1px solid var(--border);
 }
 
 .conversation-list {
@@ -1317,25 +1323,36 @@ html, body {
   flex-shrink: 0;
 }
 
-.stage-conversation-actions {
-  display: none;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-
-.stage-conversation-actions:has(> :not([hidden])) {
-  display: flex;
-}
-
+/* Catch me up sits beside the conversation's title and names whom one
+   click asks; its choices open below it. */
 .catch-up-action {
   position: relative;
+  flex: none;
+  align-self: center;
+}
+
+#btn-catch-up {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.catch-up-avatar {
+  inline-size: 20px;
+  block-size: 20px;
+  margin-inline-start: -4px;
+  font-size: 9px;
+}
+
+.catch-up-chevron {
+  color: var(--text-muted);
 }
 
 .catch-up-panel {
   position: absolute;
   inset-block-start: calc(100% + 8px);
-  inset-inline-end: 0;
+  inset-inline-start: 0;
   z-index: 30;
   inline-size: min(19rem, calc(100vw - 24px));
   max-block-size: 60dvh;
@@ -1378,6 +1395,11 @@ html, body {
 
 .catch-up-options small {
   color: var(--text-secondary);
+}
+
+.catch-up-options .catch-up-waiting {
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
 .catch-up-feedback:empty {
@@ -1465,14 +1487,6 @@ html, body {
     inline-size: calc(100% - 16px);
     gap: 6px 5px;
     padding-block: 6px 4px;
-  }
-
-  .conversation-filters > button:not([hidden]),
-  .filter-button {
-    block-size: 32px;
-    min-block-size: 32px;
-    padding-inline: 10px;
-    font-size: 12.5px;
   }
 
   .member-filter-prefix {
@@ -1994,6 +2008,7 @@ html, body {
   position: absolute;
   inset-inline: 0;
   inset-block-end: 0;
+  display: grid;
   padding: 12px var(--stream-padding-inline);
   overflow: hidden;
   scrollbar-gutter: stable both-edges;
@@ -2002,6 +2017,7 @@ html, body {
 }
 
 .jump-latest-column {
+  grid-area: 1 / 1;
   inline-size: min(100%, var(--reading-max-w));
   margin-inline: auto;
   padding-inline: var(--row-padding-inline);
@@ -2042,6 +2058,40 @@ html, body {
   background: var(--accent-hover);
 }
 
+/* "Back to where you were" returns to the place the reader left when a
+   Catch me up request came to them, and "Show your request" reaches a
+   request their filter or search hides; at most one shows. Each sits
+   centered above the composer, in the same grid row as the jump button.
+   A visible button gives that row height even when the others are hidden. */
+.return-place-btn:not([hidden]) {
+  display: inline-flex;
+}
+
+.return-place-btn {
+  grid-area: 1 / 1;
+  justify-self: center;
+  align-self: end;
+  inline-size: max-content;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-popover);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.return-place-btn:hover {
+  background: var(--bg-hover);
+}
+
 /* Flat, Borderless Typographic Message Rows */
 .message-row {
   display: flex;
@@ -2056,6 +2106,35 @@ html, body {
 .message-row.is-unanswered {
   padding-inline-start: 12px;
   border-inline-start: 2px solid var(--attention);
+}
+
+/* Messages addressed to the person that were unseen when the view opened,
+   counted by the divider above the oldest of them. A question keeps its own
+   attention mark. */
+.message-row.is-new-for-you:not(.is-unanswered) {
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--accent);
+}
+
+.new-for-you-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: min(100%, var(--reading-max-w));
+  margin: 8px auto;
+  padding-inline: var(--row-padding-inline);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.new-for-you-divider::before,
+.new-for-you-divider::after {
+  content: "";
+  flex: 1;
+  block-size: 1px;
+  background: currentColor;
+  opacity: 0.35;
 }
 
 .message-row.is-selected {
@@ -2147,11 +2226,13 @@ html, body {
   text-decoration: underline;
 }
 
+/* A block, so a long channel name ends in an ellipsis; a flex box would
+   cut it mid-word. Its line height keeps the 22px pill. */
 .message-source-btn {
-  display: inline-flex;
-  align-items: center;
+  display: block;
   min-block-size: 22px;
   max-inline-size: min(26ch, 48vw);
+  min-inline-size: 0;
   padding: 1px 7px;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -2160,7 +2241,7 @@ html, body {
   font-family: var(--font-mono);
   font-size: 11.5px;
   font-weight: 550;
-  line-height: 1.35;
+  line-height: 18px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2453,6 +2534,92 @@ html, body {
 
 .waiting-row.is-read .waiting-dot {
   background: var(--accent);
+}
+
+/* This tab's current Catch me up request: one line naming the recipient,
+   the full prompt behind it, and one quiet status line beneath. The row
+   takes focus only when a request is brought to the reader, so its outline
+   shows for that focus whatever input came before. */
+.message-row.is-catch-up-request {
+  border-radius: 10px;
+}
+
+.message-row.is-catch-up-request:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.request-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-inline-size: 100%;
+  margin-block-start: 2px;
+  padding: 4px 10px 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.request-line:hover {
+  background: var(--bg-hover);
+}
+
+.request-line-chevron {
+  flex: none;
+  inline-size: 14px;
+  color: var(--text-muted);
+  text-align: center;
+  transition: transform 0.15s ease;
+}
+
+.request-line[aria-expanded="true"] .request-line-chevron {
+  transform: rotate(90deg);
+}
+
+.is-catch-up-request .message-body {
+  margin-block-start: 6px;
+  padding: 4px 12px;
+  border-inline-start: 2px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-size: 13.5px;
+}
+
+.request-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block-start: 6px;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+}
+
+.request-status.is-read .waiting-dot {
+  background: var(--accent);
+}
+
+.request-status.is-warning {
+  color: var(--text-primary);
+}
+
+.request-status.is-warning::before {
+  content: "";
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--attention);
+}
+
+.request-status .request-terminal {
+  color: var(--accent);
+  font-weight: 600;
 }
 
 @keyframes waiting-wave {
@@ -2821,14 +2988,45 @@ input[type="search"]::-webkit-search-decoration {
   color: var(--text-secondary);
 }
 
-/* Wrap the address as a phrase and let the excerpt take spare space. */
+/* The address names the author and the destination on one line; each
+   long name ends in an ellipsis and its full text is in its title. The
+   excerpt takes the spare space. */
 .reply-context-address {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3em;
   min-inline-size: 0;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
+.reply-context-address .handle-with-logo,
+.reply-context-target {
+  flex: 0 1 auto;
+  min-inline-size: 2.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The author is laid out as a block with its logo inline, so its handle
+   can end in an ellipsis too. */
 .reply-context-address .handle-with-logo {
-  max-inline-size: 100%;
+  display: block;
+}
+
+.reply-context-address .inline-brand-logo {
+  display: inline-block;
+  margin-inline-end: 4px;
+  vertical-align: -2px;
+}
+
+.reply-context-target {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+}
+
+.reply-context-lead,
+.reply-context-in {
+  flex: none;
 }
 
 .reply-context-excerpt {
@@ -4080,28 +4278,22 @@ input[type="search"]::-webkit-search-decoration {
   }
 
   .stage-header .icon-btn:not(.icon-btn-sm) {
-    min-inline-size: 36px;
-    min-block-size: 36px;
+    min-inline-size: 40px;
+    min-block-size: 40px;
     padding: 6px;
   }
 
-  .stage-header:has(.stage-conversation-actions > :not([hidden])) {
-    flex-wrap: wrap;
-    block-size: auto;
-    padding-block: 4px;
+  .catch-up-action .btn-tonal {
+    min-block-size: 40px;
   }
 
-  .stage-conversation-actions {
-    margin-inline-start: auto;
-    justify-content: flex-end;
-  }
-
-  .stage-conversation-actions:has(> :not([hidden]) ~ :not([hidden])) {
-    flex-basis: 100%;
-  }
-
-  .stage-conversation-actions .btn-tonal {
-    min-block-size: 36px;
+  /* The narrow header keeps the title, Catch me up and the questions. Filter,
+     Timeline and Plan fold into the More menu, its last control, and in a
+     conversation the back arrow takes the menu button's place. */
+  .stage-actions > #filter-anchor,
+  .stage-actions > .pane-toggle,
+  .stage-header.has-back #btn-open-sidebar {
+    display: none;
   }
 
   .catch-up-action {
@@ -4127,9 +4319,12 @@ input[type="search"]::-webkit-search-decoration {
     min-inline-size: 3.5rem;
   }
 
+  /* The phone hides the conversation kind and goal that the title shares a
+     baseline with, so the title centers on the row's taller buttons. */
   .stage-title-group {
     min-inline-size: 0;
     gap: 4px;
+    align-items: center;
   }
 
   .stage-title-group .conversation-kind,
@@ -4181,8 +4376,49 @@ input[type="search"]::-webkit-search-decoration {
     font-size: 12.5px;
   }
 
-  .message-header {
+  /* A long sender, recipient or channel name wraps or shortens inside the
+     row's details, so Reply keeps its place beside them. */
+  .message-meta {
+    flex: 1 1 auto;
     flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .message-sender-btn {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+
+  /* Replying: the author and destination on one line, one 44px Cancel, and
+     the excerpt on its own line beneath. */
+  .reply-context-row {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .reply-context-address {
+    flex: 1 1 0;
+  }
+
+  .reply-context-lead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .reply-context-excerpt {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .reply-cancel-btn {
+    inline-size: 44px;
+    block-size: 44px;
+    margin-block: -10px;
+    margin-inline-end: -8px;
   }
 
   .message-actions {
@@ -4217,8 +4453,8 @@ input[type="search"]::-webkit-search-decoration {
     min-block-size: 44px;
   }
   .stage-header .icon-btn:not(.icon-btn-sm) {
-    min-inline-size: 38px;
-    min-block-size: 38px;
+    min-inline-size: 44px;
+    min-block-size: 44px;
   }
   .btn-primary,
   .nav-item {

@@ -15,7 +15,7 @@
 
   <div class="app-shell" id="app-shell">
     <!-- Left Workspace Rail (Desktop persistent rail; Mobile slide-over drawer) -->
-    <aside class="sidebar" id="sidebar" aria-label="Workspace">
+    <aside class="sidebar" id="sidebar" aria-label="Project">
       <div class="sidebar-header">
         <div class="brand" id="brand">
           <svg class="brand-logo" viewBox="0 0 512 512" fill="none" aria-hidden="true">
@@ -46,7 +46,7 @@
 
         <button type="button" id="theme-toggle" class="icon-btn icon-btn-sm" aria-label="Switch color theme"></button>
 
-        <button type="button" id="btn-close-sidebar" class="icon-btn mobile-only" aria-label="Close workspace navigation">
+        <button type="button" id="btn-close-sidebar" class="icon-btn mobile-only" aria-label="Close project navigation">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M18 6 6 18" />
             <path d="m6 6 12 12" />
@@ -59,9 +59,9 @@
 
       <div class="sidebar-workspace-bar" id="sidebar-workspace-bar">
         <div id="swarm-single" class="swarm-single-label" hidden></div>
-        <label for="swarm-select" class="visually-hidden">Workspace</label>
+        <label for="swarm-select" class="visually-hidden">Project</label>
         <div class="swarm-picker" id="swarm-picker">
-          <select id="swarm-select" name="workspace" title="Switch workspace"></select>
+          <select id="swarm-select" name="project" title="Switch project"></select>
           <svg class="icon icon-xs swarm-picker-chevron" viewBox="0 0 24 24" aria-hidden="true">
             <path d="m6 9 6 6 6-6" />
           </svg>
@@ -103,6 +103,12 @@
         <div class="sidebar-section" id="team-section">
           <div class="sidebar-section-header">
             <h2 id="team-heading" class="sidebar-heading">Agents</h2>
+            <button type="button" class="icon-btn icon-btn-sm" id="add-channel-agent" aria-label="Add agent" title="Add agent" hidden>
+              <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 5v14" />
+                <path d="M5 12h14" />
+              </svg>
+            </button>
           </div>
           <ul class="team-list" id="team-list" role="list" aria-labelledby="team-heading"></ul>
         </div>
@@ -120,7 +126,7 @@
       </div>
 
       <header class="stage-header" id="stage-header">
-        <button type="button" id="btn-open-sidebar" class="icon-btn mobile-only" aria-label="Open workspace navigation" aria-expanded="false" aria-controls="sidebar">
+        <button type="button" id="btn-open-sidebar" class="icon-btn mobile-only" aria-label="Open project navigation" aria-expanded="false" aria-controls="sidebar">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 7h16" />
             <path d="M4 12h16" />
@@ -131,12 +137,21 @@
 
         <button id="open-conversations" class="icon-btn open-conversations mobile-only" type="button" aria-label="All conversations" title="All conversations" hidden>
           <svg viewBox="0 0 24 24" class="icon icon-sm" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+          <span class="nav-attention-dot" id="back-attention-dot" hidden></span>
         </button>
 
         <div class="stage-heading">
           <div class="stage-title-group">
             <span id="conversation-kind" class="conversation-kind" hidden></span>
             <h1 class="stage-title" id="active-title" tabindex="-1">Chorus</h1>
+            <div id="catch-up-action" class="catch-up-action" hidden>
+              <button type="button" id="btn-catch-up" class="btn-tonal btn-sm">Catch me up</button>
+              <section id="catch-up-panel" class="catch-up-panel" aria-label="Catch me up" hidden>
+                <div id="catch-up-options" class="catch-up-options"></div>
+                <p id="catch-up-feedback" class="catch-up-feedback" role="status"></p>
+              </section>
+              <span id="catch-up-sent" class="visually-hidden" role="status"></span>
+            </div>
             <span class="stage-subtitle" id="active-subtitle"></span>
           </div>
         </div>
@@ -145,6 +160,16 @@
           <div class="question-links" id="question-links" hidden>
             <button type="button" id="question-link" class="question-link"></button>
             <nav id="question-list" class="question-list scroller" aria-label="Questions for you" hidden></nav>
+          </div>
+          <div id="filter-anchor" class="filter-menu-anchor" hidden>
+            <button type="button" id="filter-button" class="icon-btn filter-button" aria-label="Filter conversations" title="Filter conversations" aria-haspopup="menu" aria-controls="filter-menu">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 6h16" />
+                <path d="M7 12h10" />
+                <path d="M10 18h4" />
+              </svg>
+            </button>
+            <div id="filter-menu" class="filter-menu" role="menu" aria-label="Show" hidden></div>
           </div>
           <!-- Each toggle draws the window with its pane: the timeline as a
                band across the top, the plan as a column on the right. The
@@ -163,26 +188,23 @@
               <path d="M15 4v16" />
             </svg>
           </button>
-        </div>
-
-        <div class="stage-conversation-actions" id="stage-conversation-actions">
-          <button type="button" class="btn-tonal btn-sm" id="add-channel-agent" hidden>Add agent</button>
-          <div id="catch-up-action" class="catch-up-action" hidden>
-            <button type="button" id="btn-catch-up" class="btn-tonal btn-sm" aria-expanded="false" aria-controls="catch-up-panel">Catch me up</button>
-            <section id="catch-up-panel" class="catch-up-panel" aria-label="Catch me up" hidden>
-              <div id="catch-up-options" class="catch-up-options"></div>
-              <p id="catch-up-feedback" class="catch-up-feedback" role="status"></p>
-            </section>
-            <span id="catch-up-sent" class="visually-hidden" role="status"></span>
+          <!-- On a phone, Filter, Timeline and Plan fold into this menu, the
+               header's last control. -->
+          <div id="more-anchor" class="filter-menu-anchor more-anchor mobile-only" hidden>
+            <button type="button" id="more-button" class="icon-btn" aria-label="More" title="More" aria-haspopup="menu" aria-controls="more-menu">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="5" cy="12" r="1" />
+                <circle cx="12" cy="12" r="1" />
+                <circle cx="19" cy="12" r="1" />
+              </svg>
+            </button>
+            <div id="more-menu" class="filter-menu" role="menu" aria-label="More" hidden></div>
           </div>
         </div>
+
       </header>
 
-      <div id="conversation-filters" class="conversation-filters" role="group" aria-label="Show conversations" hidden>
-        <div id="filter-anchor" class="filter-menu-anchor" hidden>
-          <button type="button" id="filter-button" class="filter-button" aria-haspopup="menu" aria-controls="filter-menu">Filter</button>
-          <div id="filter-menu" class="filter-menu" role="menu" aria-label="Show" hidden></div>
-        </div>
+      <div id="conversation-filters" class="conversation-filters" role="group" aria-label="Active filters" hidden>
         <div id="filter-chip" class="scope-chip" hidden></div>
         <div id="member-filter" class="member-filter scope-chip" hidden></div>
         <div id="search-chip" class="scope-chip" hidden></div>
@@ -201,6 +223,8 @@
           <div class="jump-latest-column">
             <button type="button" id="btn-jump-latest" class="jump-latest-btn" aria-label="Jump to the latest message" title="Jump to the latest message" hidden><span aria-hidden="true">↓</span></button>
           </div>
+          <button type="button" id="btn-return-place" class="return-place-btn" hidden><span class="return-place-arrow" aria-hidden="true">↑</span> Back to where you were</button>
+          <button type="button" id="btn-show-request" class="return-place-btn" hidden>Show your request</button>
         </div>
       </main>
 
