@@ -42,6 +42,7 @@ func TestNativeWatchHint(t *testing.T) {
 	assert.Contains(t, read, "Read this after the cue.")
 	assert.Equal(t, 1, strings.Count(read, native))
 	assert.Contains(t, read, "For the opted-in Codex idle handoff")
+	assert.Contains(t, read, "omit tty or set tty:false")
 	assert.Contains(t, read, "While on team duty, work on ready tasks.")
 	assert.Contains(t, read, plain)
 	assert.NotContains(t, read, "turn")

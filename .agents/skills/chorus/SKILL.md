@@ -52,6 +52,11 @@ for it to exit before calling `read`. This includes a message the plain
 watch may have just signalled. Start the idle watcher when ready to yield.
 Check that its command is running, then end the turn.
 
+Start that background command without a terminal: omit tty or set
+tty:false. A plain watch may use tty:true. If Chorus refuses the automatic
+watch, it is not armed: start the correct command in this conversation, or
+keep waiting on one ordinary watcher instead of ending the turn.
+
 In Codex, if you started the plain watch with `tty: true`, send Ctrl-C to
 that exact command session with `write_stdin` and wait for its exit. If you
 cannot interrupt one command in your client, use a finite plain wait when

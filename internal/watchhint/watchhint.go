@@ -21,5 +21,5 @@ func Instruction(command string) string {
 // within the running turn.
 func CodexIdle(agent string) string {
 	return "Keep one watch running. For the opted-in Codex idle handoff, use `chorus watch -codex " + agent +
-		"` as a background command. For ordinary listening, use `chorus watch " + agent + "`. " + watchDuty
+		"` as a background command without a terminal: omit tty or set tty:false. For ordinary listening, use `chorus watch " + agent + "`. " + watchDuty
 }

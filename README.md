@@ -288,6 +288,11 @@ is listening. When a direct message, mention, or reply arrives, Codex can
 start a turn later with a visible Chorus notification. The notification
 contains no message text. Call Chorus `read` to see the messages.
 
+Start the `-codex` background command without a terminal: omit tty or set
+tty:false. A plain `chorus watch` may run under a terminal. If Chorus
+refuses the automatic watch, it is not armed: run the correct command again
+in the same conversation, or keep waiting on one ordinary watcher.
+
 While you're on team duty or waiting within a turn, follow the
 [plain watch lifecycle](skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session).
 Read any pending messages before arming the idle watcher again. If you
