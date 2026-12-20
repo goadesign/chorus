@@ -228,7 +228,8 @@ func (s *Service) managedOriginOwner(ctx context.Context, sw *swarmHandle, handl
 	}
 	owner, _, err := s.ownerIdentity(ctx, address, sw.name, handle)
 	if err != nil {
-		return "", fmt.Errorf("%w: verify the managed Chorus terminal: %w", errInvalidCallerState, err)
+		return "", fmt.Errorf("%w: %w: verify the managed Chorus terminal: %w",
+			errInvalidCallerState, errClaimUnverified, err)
 	}
 	return owner, nil
 }

@@ -2,9 +2,11 @@
 package chorus_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -203,6 +205,70 @@ func TestClaimedJoinReportsTheCurrentReader(t *testing.T) {
 	assert.Contains(t, api.call("read", map[string]any{}), "Unread at replacement")
 }
 
+// TestClaimedToolsNameTheFailedOperation stops terminal verification after
+// entry and before publication or unread delivery. The same caller can retry.
+func TestClaimedToolsNameTheFailedOperation(t *testing.T) {
+	for _, tool := range []string{"send", "read"} {
+		t.Run(tool, func(t *testing.T) {
+			c, inventory, claimant, peer := terminalReadCluster(t, "terminal-check-timeout")
+			peer.call("join", map[string]any{"channels": []string{"#work"}})
+			peer.send("@api", "Still unread after verification timed out", 0)
+			args := map[string]any{}
+			if tool == "send" {
+				args = map[string]any{"to": "#work", "text": "Post this once"}
+			}
+
+			// The next presence update runs after the request has acquired its
+			// initial terminal proof and before it tries to commit.
+			c.advanceClock(30 * time.Second)
+			beforeNextRedisCommand(c, "agent:api", func() {
+				inventory.mu.Lock()
+				defer inventory.mu.Unlock()
+				inventory.lookupErr = context.DeadlineExceeded
+			})
+			words, refused := codexTool(t, claimant, "", tool, args)
+			require.True(t, refused, words)
+			assert.Contains(t, words, "could not verify the calling terminal")
+			assert.Contains(t, words, "context deadline exceeded")
+			assert.NotContains(t, words, "Still unread after verification timed out")
+			if tool == "send" {
+				assert.True(t, strings.HasPrefix(words, "message not sent:"), words)
+				assert.Contains(t, words, "Retry send.")
+				assert.NotContains(t, words, "read to retry")
+				assert.NotContains(t, peer.call("read", map[string]any{}), "Post this once")
+			} else {
+				assert.True(t, strings.HasPrefix(words, "nothing was read:"), words)
+				assert.Contains(t, words, "Retry read.")
+			}
+
+			inventory.mu.Lock()
+			inventory.lookupErr = nil
+			inventory.mu.Unlock()
+			retried := claimant.call(tool, args)
+			assert.Contains(t, retried, "Still unread after verification timed out")
+			if tool == "send" {
+				assert.Contains(t, retried, "sent #work#")
+				assert.Equal(t, 1, strings.Count(peer.call("read", map[string]any{}), "Post this once"))
+			}
+		})
+	}
+}
+
+// TestClaimedSendWithLostPublicationReply keeps delivery uncertain when the
+// destination recorded the post but the sender could not confirm it.
+func TestClaimedSendWithLostPublicationReply(t *testing.T) {
+	c, _, claimant, peer := terminalReadCluster(t, "send-publication-reply-lost")
+	peer.call("join", map[string]any{"channels": []string{"#work"}})
+	loseNextRedisReply(c, "head:#work")
+	words, refused := codexTool(t, claimant, "", "send", map[string]any{"to": "#work", "text": "The post reached the channel"})
+	require.True(t, refused, words)
+	assert.Contains(t, words, "commit head sequence for #work")
+	assert.NotContains(t, words, "message not sent")
+	assert.NotContains(t, words, "Retry send.")
+	assert.NotContains(t, words, "sent #work#")
+	assert.Contains(t, peer.call("read", map[string]any{}), "The post reached the channel")
+}
+
 // TestClaimedSendKeepsItsReceiptAndEarlierUnread verifies a failed check at
 // the second drain, after publication. The first drain's saved delivery stays
 // in the response, and the refused batch stays unread.
@@ -219,6 +285,7 @@ func TestClaimedSendKeepsItsReceiptAndEarlierUnread(t *testing.T) {
 	out := claimant.call("send", map[string]any{"to": "#work", "text": "Send once"})
 	assert.Contains(t, out, "sent #work#1")
 	assert.Contains(t, out, "reading unavailable")
+	assert.NotContains(t, out, "message not sent")
 	assert.Contains(t, out, "Read before sending")
 	assert.NotContains(t, out, "Read after sending")
 	view, _ := getView(t, c.replicas[0].httpServer.URL, swarm, "", 0, http.StatusOK)

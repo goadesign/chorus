@@ -483,9 +483,9 @@ var errReadNotDelivered = errors.New("reading unavailable")
 // has since delivered. A blocking read can keep waiting from the new position.
 var errReadPositionChanged = errors.New("the starting read position changed")
 
-// errClaimUnverified marks a terminal claim Herdr could not check when the
-// read was to be saved. Nothing was read, so the same read can be retried.
-var errClaimUnverified = errors.New("could not verify the calling terminal; nothing was read; call read to retry")
+// errClaimUnverified marks a temporary loss of terminal proof at an operation
+// guarded by the caller's registration. The operation owns the retry advice.
+var errClaimUnverified = errors.New("could not verify the calling terminal")
 
 // acquireWatch begins a blocking read. An assigned replacement can take over
 // after Herdr verifies its ownership and the earlier read has no live owner.

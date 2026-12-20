@@ -177,6 +177,46 @@ func TestNativeCodexOriginAllowsReclaimAfterManagedProgramStops(t *testing.T) {
 	codexCall(t, api, codexChild, "read", nil, true)
 }
 
+// TestNativeCodexEntryTimeoutNamesTheFailedOperation checks the terminal
+// lookup that runs before Send or Read can select any messages to commit.
+func TestNativeCodexEntryTimeoutNamesTheFailedOperation(t *testing.T) {
+	const swarm = "codex-entry-terminal-timeout"
+	c, inventory, claimant, peer := terminalReadCluster(t, swarm)
+	codexCall(t, claimant, codexRoot, "join", map[string]any{"channels": []string{"#work"}}, false)
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, strconv.Itoa)
+	owner, matched, err := bindings.OwnerIdentity(t.Context(), "t1", swarm, "api")
+	require.NoError(t, err)
+	require.True(t, matched)
+	saveNativeOrigin(t, c, swarm, "api", codexRoot, "t1", owner)
+	peer.call("join", map[string]any{"channels": []string{"#work"}})
+	peer.send("@api", "Waiting for the current thread", 0)
+	send := map[string]any{"to": "#work", "text": "One post from the current thread"}
+
+	wrongThread := codexCall(t, claimant, codexChild, "send", send, true)
+	assert.NotContains(t, wrongThread, "Retry send.")
+	inventory.mu.Lock()
+	inventory.lookupErr = context.DeadlineExceeded
+	inventory.mu.Unlock()
+	unsent, refused := codexTool(t, claimant, codexRoot, "send", send)
+	require.True(t, refused, unsent)
+	assert.Contains(t, unsent, "message not sent:")
+	assert.Contains(t, unsent, "context deadline exceeded")
+	assert.Contains(t, unsent, "Retry send.")
+	unread, refused := codexTool(t, claimant, codexRoot, "read", nil)
+	require.True(t, refused, unread)
+	assert.Contains(t, unread, "nothing was read:")
+	assert.Contains(t, unread, "Retry read.")
+	assert.NotContains(t, peer.call("read", nil), "One post from the current thread")
+
+	inventory.mu.Lock()
+	inventory.lookupErr = nil
+	inventory.mu.Unlock()
+	retried := codexCall(t, claimant, codexRoot, "send", send, false)
+	assert.Contains(t, retried, "sent #work#")
+	assert.Contains(t, retried, "Waiting for the current thread")
+	assert.Contains(t, peer.call("read", nil), "One post from the current thread")
+}
+
 // TestManagedWhoPreservesRegistrationDuringHerdrFailure checks that Who cannot
 // update the profile without proving the saved owner. The same ordinary
 // registration can still read and send when the terminal claim is unavailable.

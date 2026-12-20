@@ -397,7 +397,7 @@ func (s *Service) claimedCommit(
 		if terminalOwner != "" {
 			current, err := s.managedOriginOwner(ctx, sw, handle, address)
 			if err != nil {
-				return fmt.Errorf("%w: %w: %w", errReadNotDelivered, errClaimUnverified, err)
+				return fmt.Errorf("%w: %w", errReadNotDelivered, err)
 			}
 			if current != terminalOwner {
 				return terminalRegistrationEnded(sw.name, handle)
