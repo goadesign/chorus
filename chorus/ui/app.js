@@ -2264,7 +2264,6 @@
       const entry = seenReferences.get(row.dataset.messageKey);
       if (!entry || submittedSeen.has(entry.key) || observedSeen.has(entry.key) || row.hidden ||
           row.classList.contains("is-plan-event") || row.classList.contains("is-departure-event") ||
-          row.classList.contains("is-arriving") ||
           !row.querySelector(".message-body") || row.querySelector(".message-body.is-clamped")) continue;
 
       let strips = seenStrips(rect, viewport, overlayRects);
@@ -3680,6 +3679,11 @@
     const label = state.hasNewBelow ? "Jump to new messages" : "Jump to the latest message";
     btn.setAttribute("aria-label", label);
     btn.title = label;
+    const words = btn.querySelector(".jump-latest-words");
+    if (words) {
+      const visibleWords = state.hasNewBelow ? "New messages" : "Latest";
+      if (words.textContent !== visibleWords) words.textContent = visibleWords;
+    }
     btn.classList.toggle("has-new", Boolean(state.hasNewBelow));
   }
 

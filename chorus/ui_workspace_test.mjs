@@ -193,6 +193,11 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
       return cur === root;
     }
     get children() { return this.childNodes.filter((c) => c.nodeType === 1); }
+    get firstElementChild() { return this.children[0] || null; }
+    get nextElementSibling() {
+      const siblings = this.parentElement?.children;
+      return siblings?.[siblings.indexOf(this) + 1] || null;
+    }
     get firstChild() { return this.childNodes[0] || null; }
     get lastChild() { return this.childNodes.at(-1) || null; }
     get textContent() { return nodeText(this); }
@@ -485,6 +490,10 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     composerDock,
   );
   byId.get('btn-return-place').append(Object.assign(new FakeNode('span'), { className: 'return-place-arrow' }));
+  byId.get('btn-jump-latest').append(
+    Object.assign(new FakeNode('span'), { textContent: '↓' }),
+    Object.assign(new FakeNode('span'), { className: 'jump-latest-words', textContent: 'Latest' }),
+  );
   byId.get('filter-anchor').append(makeId('button', 'filter-button'), makeId('div', 'filter-menu', { hidden: true }));
   byId.get('more-anchor').append(makeId('button', 'more-button'), makeId('div', 'more-menu', { hidden: true }));
   // The page always has Add agent beside the Agents heading, hidden until its script offers it.
@@ -1791,6 +1800,68 @@ test('Add agent opens a chooser for the channel being read and never posts to ch
   await h.flush();
   assert.equal(button.hidden, true, 'an unsupported dashboard never offers the action');
   assert.deepEqual(h.posted, []);
+});
+
+test('a live roster and message update keeps unchanged Reply and Message sender controls attached', async () => {
+  const initialView = {
+    swarm: 'work',
+    agents: [
+      { handle: 'builder', model: 'gpt-5.4', channels: ['#reports'] },
+      { handle: 'reviewer', model: 'claude-opus-4-6', channels: ['#reports'] },
+    ],
+    channels: [{
+      name: '#reports', head_seq: 2, positions: [], pin: null,
+      messages: [
+        { seq: 1, sender: 'builder', sent_at_ms: 1000, text: 'Invite &#64;newcomer to look at this.' },
+        { seq: 2, sender: 'builder', model: 'gpt-5.4', sent_at_ms: 2000, text: 'The draft is up.' },
+      ],
+    }],
+    inboxes: [{
+      recipient: 'reviewer', head_seq: 1, read_seq: 1,
+      messages: [{ seq: 1, sender: 'builder', model: 'gpt-5.4', sent_at_ms: 3000, text: 'Please review.', channel: '#reports' }],
+    }],
+  };
+  const h = createWorkspaceHarness({
+    initialView, swarms: ['work'], handle: 'dana', hash: '#swarm=work&target=%23reports',
+  });
+  await h.flush();
+  const stream = h.byId.get('message-stream');
+  const control = (key) => stream.querySelector(`[data-focus-key="${key}"]`);
+  const reply = control('reply:#reports:2');
+  const messageSender = control('reply:@reviewer:1');
+  assert.equal(reply.textContent.trim(), 'Reply');
+  assert.equal(messageSender.textContent.trim(), 'Message sender');
+  assert.equal(control('msg:#reports:1:mention:newcomer:0'), null);
+  messageSender.focus();
+
+  const retained = [reply.closest('article'), messageSender.closest('article')];
+  let detached = false;
+  const replace = stream.replaceChildren.bind(stream);
+  stream.replaceChildren = (...nodes) => {
+    detached ||= retained.some((row) => row.parentElement === stream);
+    replace(...nodes);
+  };
+  const insert = stream.insertBefore.bind(stream);
+  stream.insertBefore = (node, reference) => {
+    detached ||= retained.includes(node) && node.parentElement === stream;
+    return insert(node, reference);
+  };
+
+  const nextView = structuredClone(initialView);
+  nextView.agents.push({ handle: 'newcomer', model: 'gpt-5.4', channels: ['#reports'] });
+  nextView.channels[0].head_seq = 3;
+  nextView.channels[0].messages.push({
+    seq: 3, sender: 'newcomer', model: 'gpt-5.4', sent_at_ms: 4000, text: 'I can help.',
+  });
+  h.pushLiveView(nextView);
+  await h.flush();
+
+  assert.ok(control('msg:#reports:1:mention:newcomer:0'), 'the previously unknown Markdown mention now opens a DM');
+  assert.ok(control('reply:#reports:3'), 'the newly posted row appears');
+  assert.equal(detached, false, 'unaffected controls stay mounted while siblings change');
+  assert.equal(control('reply:#reports:2'), reply);
+  assert.equal(control('reply:@reviewer:1'), messageSender);
+  assert.equal(h.document.activeElement, messageSender);
 });
 
 test('a team choice dismissed while Herdr opens the tab keeps focus usable, stays quiet on success and reports failure', async () => {
@@ -4345,6 +4416,8 @@ test('auto-derives human handle without bottom-left footer, orders oldest-to-new
   assert.equal(h.window.ChorusUI.state.pinnedToBottom, false);
   assert.equal(jumpBtn.hidden, false);
   assert.equal(jumpBtn.getAttribute('aria-label'), 'Jump to the latest message');
+  assert.equal(jumpBtn.querySelector('.jump-latest-words')?.textContent, 'Latest', 'the pill shows its words, not only the arrow');
+  assert.equal(jumpBtn.querySelectorAll('span').length, 2, 'label updates never remove the button spans');
   assert.equal(jumpBtn.classList.contains('has-new'), false);
 
   // Incoming message #5 while scrolled away preserves reading position (does NOT auto-scroll) and fills the button for new messages.
@@ -4491,6 +4564,7 @@ test('smooth scrolling glides on new messages, guards intermediate animation fra
   streamEl.clientHeight = 400;
   streamEl.scrollTop = 0;
   const scrollCalls = [];
+  const sentRowAtScroll = [];
   let pendingScrollResolvers = [];
   streamEl.scrollTo = (opts) => {
     scrollCalls.push(opts);
@@ -4499,6 +4573,9 @@ test('smooth scrolling glides on new messages, guards intermediate animation fra
       for (const r of pendingScrollResolvers.splice(0)) r();
       return Promise.resolve();
     }
+    const sentRow = streamEl.querySelectorAll('article.message-row')
+      .find((row) => row.textContent.includes('Ship atomic GETDEL.'));
+    sentRowAtScroll.push(sentRow && !sentRow.classList.contains('is-arriving'));
     return new Promise((resolve) => {
       pendingScrollResolvers.push(resolve);
     });
@@ -4537,6 +4614,7 @@ test('smooth scrolling glides on new messages, guards intermediate animation fra
   assert.equal(waitingRow.querySelectorAll('.waiting-dot').length, 3);
   assert.equal(scrollCalls.length, 1);
   assert.deepEqual({ ...scrollCalls[0] }, { top: 1150, behavior: 'smooth' });
+  assert.deepEqual(sentRowAtScroll, [true], 'the new row is present without an entrance fade when scrolling starts');
 
   // 3. Intermediate downward smooth-scroll frames (scrollTop = 560, dist = 190 > 32px) AND an immediate
   // read_seq poll update keep the in-flight smooth glide active (neither snapping scrollTop nor detaching .waiting-row).
@@ -6674,6 +6752,7 @@ test('All conversations renders a bounded chronological feed at 2000-turn scale 
     assert.equal(state.pinnedToBottom, false, 'scrolled-back reader stays unpinned on live arrival');
     assert.equal(state.hasNewBelow, true);
     assert.equal(h.byId.get('btn-jump-latest').getAttribute('aria-label'), 'Jump to new messages');
+    assert.equal(h.byId.get('btn-jump-latest').querySelector('.jump-latest-words')?.textContent, 'New messages', 'new arrivals change the pill words, not only its fill');
     assert.deepEqual(h.acknowledged, []);
   } finally {
     VMArray.prototype.sort = origSort;
