@@ -613,10 +613,10 @@ func formatSignalledNotReadingLine(handle string) string {
 	return fmt.Sprintf("! %s: @%s (saved for its next read)", notifiedUnreadText, handle)
 }
 
-// formatUnreachableLine tells a sender that handle has no active watch.
+// formatUnreachableLine tells a sender that handle had no watch at send time.
 // The message is saved, and handle sees it on its next read.
 func formatUnreachableLine(handle string) string {
-	return fmt.Sprintf("! %s: @%s (saved for its next read)", cannotWakeText, handle)
+	return fmt.Sprintf("! %s at send: @%s (saved for its next read)", cannotWakeText, handle)
 }
 
 // formatUnknownHandleLine tells a sender that the swarm holds no record of
