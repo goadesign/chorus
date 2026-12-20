@@ -1160,6 +1160,38 @@ test('a Catch me up request says where it stands from the view until its recipie
   assert.equal(trigger.getAttribute('aria-label'), 'Catch me up: ask @nora, the lead of #orders, for a plain summary');
 });
 
+test('a recipient whose watch just delivered a Catch me up request is not called unwatched until the request waits two minutes unread', async () => {
+  let now = Date.UTC(2026, 11, 19, 12, 0, 0);
+  const session = new Map();
+  const unwatched = { nora: { watching_on_this_server: false, wake_problem: 'no_wake_route' } };
+  const h = createWorkspaceHarness({ initialView: ordersProject({ agents: unwatched }), swarms: ['orders'], handle: 'sam',
+    hash: '#swarm=orders&target=%23orders', draftStorage: session, now: () => now });
+  await h.flush();
+  await h.byId.get('btn-catch-up').dispatch('click');
+  await h.flush();
+  const stream = h.byId.get('message-stream');
+  const status = () => stream.querySelectorAll('[data-message-key]')
+    .find((item) => item.dataset.messageKey === '#orders:100').querySelector('.request-status');
+  // The one-shot watch exited as it delivered the request.
+  const asked = { seq: 100, sender: 'sam', human: true, text: h.posted[0].text, sent_at_ms: now - 30_000 };
+  const live = (more = {}) => {
+    h.pushLiveView(ordersProject({ agents: unwatched, ...more, messages: [asked] }));
+    return h.flush();
+  };
+  await live();
+  assert.equal(status().textContent, 'Waiting for a reply');
+
+  // Two minutes unread, and the next quiet poll says so.
+  now += 90_000;
+  h.answerUnchanged();
+  await h.flush();
+  assert.equal(status().textContent, 'Waiting for a reply · @nora isn’t watching Chorus right nowOpen @nora’s terminal');
+
+  // A recipient that read it is busy with it, not missing it.
+  await live({ positions: { nora: 100 } });
+  assert.equal(status().textContent, 'Read · waiting for a reply');
+});
+
 test('each channel keeps one current Catch me up request through a change of lead, an older view, a reload and a new stream', async () => {
   const session = new Map();
   const options = { swarms: ['orders'], handle: 'sam', hash: '#swarm=orders&target=%23orders', draftStorage: session };

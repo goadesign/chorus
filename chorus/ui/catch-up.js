@@ -31,6 +31,12 @@
     return addressableAgents(view, channel).find(agent => agent.handle === channel.pin?.lead) ?? null;
   }
 
+  // UNWATCHED_AFTER_MS is how long a request waits unread before the
+  // recipient's missing Chorus watch is worth saying. An agent's one-shot
+  // watch exits as it delivers the request, so every recipient has no watch
+  // for a moment; the server gives "notified, not read" the same grace.
+  const UNWATCHED_AFTER_MS = 2 * 60 * 1000;
+
   // requestKey names this tab's record of one channel's current request.
   // Other tabs, browsers and devices see the plain channel stream.
   function requestKey(swarm, viewer, channel) {
@@ -59,8 +65,10 @@
   // Only the recipient's reply threaded to the request, in its stream
   // generation, answers it; another agent's reply or an unthreaded answer
   // leaves it waiting. advisory names why the recipient may not see it:
-  // "left" (gone from the channel), "no_watch" (no Chorus watch, or dormant)
-  // or "not_reading" (notified two minutes ago and still unread).
+  // "left" (gone from the channel), "no_watch" (dormant, or without a Chorus
+  // watch while the request has waited unread for two minutes) or
+  // "not_reading" (notified two minutes ago and still unread). Each view,
+  // and each poll that ends unchanged, recomputes it against the clock.
   function requestStatus(view, channel, request) {
     const { seq, generation, recipient } = request;
     const answered = channel.messages.some(message => message.reply_to === seq &&
@@ -69,13 +77,17 @@
     const agent = view.agents.find(candidate => candidate.handle === recipient);
     const position = channel.positions.find(member => member.handle === recipient);
     const departed = view.departed.find(member => member.handle === recipient);
+    const read = (position?.read_seq ?? 0) >= seq;
+    const sentAtMs = channel.messages.find(message => message.seq === seq)?.sent_at_ms ?? 0;
+    const unwatched = agent?.wake_problem === "no_wake_route" && !read &&
+      Date.now() - sentAtMs >= UNWATCHED_AFTER_MS;
     return {
       answered: false,
       recipient,
-      read: (position?.read_seq ?? 0) >= seq,
-      sentAtMs: channel.messages.find(message => message.seq === seq)?.sent_at_ms ?? 0,
+      read,
+      sentAtMs,
       advisory: !position || departed?.gone === "left" ? "left"
-        : departed || agent?.wake_problem === "no_wake_route" ? "no_watch"
+        : departed || unwatched ? "no_watch"
           : agent?.wake_problem === "signalled_not_reading" ? "not_reading" : "",
       terminal: Boolean(agent?.terminal_available),
     };
