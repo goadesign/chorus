@@ -616,7 +616,7 @@ func (v *viewService) build(
 		if close.closing() {
 			remaining = sw.closingMembers(snap, subsByAgent, name)
 		}
-		channel.Lifecycle = channelPhase(generation, close, remaining)
+		channel.Lifecycle = sw.channelPhase(name, generation, close, remaining)
 		addUnreadMentions(backlogs, msgs, channel.HeadSeq, readers[name])
 		channels = append(channels, channel)
 		if attention != nil && len(msgs) > 0 {

@@ -188,7 +188,7 @@ func (s *swarmHandle) channelCloseResult(
 			return nil, err
 		}
 	}
-	return &genview.ChannelLifecycle{Lifecycle: channelPhase(generation, rec, remaining)}, nil
+	return &genview.ChannelLifecycle{Lifecycle: s.channelPhase(name, generation, rec, remaining)}, nil
 }
 
 // channelCloseViewError maps refusals into the generated dashboard contract.
@@ -200,6 +200,8 @@ func channelCloseViewError(err error) error {
 		return genview.MakeNotFound(err)
 	case errors.Is(err, errChannelChanged):
 		return genview.MakeChannelChanged(err)
+	case errors.Is(err, errMainChannel):
+		return genview.MakeProtectedChannel(err)
 	default:
 		return err
 	}

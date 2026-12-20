@@ -246,6 +246,8 @@ paths:
                         invalid_viewer: The viewer handle is reserved or belongs to an active agent or local service.
 
                         channel_changed: The channel or the selected registration changed. Refresh before trying again.
+
+                        protected_channel: Close channel is available for extra channels. The channel with the swarm's own name stays open.
                     content:
                         application/vnd.goa.error:
                             schema:
@@ -265,6 +267,14 @@ paths:
                                         id: 123abc
                                         message: parameter 'p' must be an integer
                                         name: invalid_viewer
+                                        temporary: false
+                                        timeout: false
+                                protected_channel:
+                                    value:
+                                        fault: false
+                                        id: 123abc
+                                        message: parameter 'p' must be an integer
+                                        name: protected_channel
                                         temporary: false
                                         timeout: false
     /swarms/{swarm}/channels/{channel}/close/{request_id}/cancel:
@@ -435,6 +445,7 @@ paths:
                                 lifecycle:
                                     kind: open
                                     value:
+                                        can_close: true
                                         revision: Laboriosam non molestiae est.
                 "404":
                     description: 'not_found: The selected channel no longer has readable history.'
@@ -3903,15 +3914,21 @@ components:
         OpenChannel:
             type: object
             properties:
+                can_close:
+                    type: boolean
+                    description: Whether the channel can be closed. The channel with the swarm's own name stays open.
+                    example: true
                 revision:
                     type: string
-                    description: The current revision to submit when confirming Close channel.
+                    description: The identity to submit when confirming Close channel for an eligible channel.
                     example: Laboriosam non molestiae est.
             description: A channel that currently accepts joins and posts.
             example:
+                can_close: true
                 revision: Laboriosam non molestiae est.
             required:
                 - revision
+                - can_close
         OutcomeDelivery:
             type: object
             properties:

@@ -434,6 +434,19 @@ func EncodeCloseChannelError(encoder func(context.Context, http.ResponseWriter) 
 			w.Header().Set("goa-error", res.GoaErrorName())
 			w.WriteHeader(http.StatusConflict)
 			return enc.Encode(body)
+		case "protected_channel":
+			var res *goa.ServiceError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewCloseChannelProtectedChannelResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusConflict)
+			return enc.Encode(body)
 		case "not_found":
 			var res *goa.ServiceError
 			errors.As(v, &res)
@@ -1392,6 +1405,7 @@ func marshalViewHerdrTeamToHerdrTeamResponseBody(v *view.HerdrTeam) *HerdrTeamRe
 func marshalViewOpenChannelToOpenChannelResponseBody(v *view.OpenChannel) *OpenChannelResponseBody {
 	res := &OpenChannelResponseBody{
 		Revision: v.Revision,
+		CanClose: v.CanClose,
 	}
 
 	return res

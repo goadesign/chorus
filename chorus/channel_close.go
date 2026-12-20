@@ -44,6 +44,7 @@ type (
 const prefixChannelClose = "channel-close:"
 
 var (
+	errMainChannel         = fmt.Errorf("%w: close is available for extra channels; the channel with the swarm's own name stays open", errInvalidCallerState)
 	errChannelChanged      = fmt.Errorf("%w: the channel or selected subscription changed; refresh before trying again", errInvalidCallerState)
 	errChannelClosed       = fmt.Errorf("%w: the channel is closing or archived", errInvalidCallerState)
 	errCloseChannelMissing = fmt.Errorf("%w: the channel no longer has readable history", errInvalidCallerState)
@@ -148,6 +149,9 @@ func (s *swarmHandle) storeChannelClose(ctx context.Context, name string, rec ch
 func (s *swarmHandle) startChannelClose(
 	ctx context.Context, channel, viewer, generation, revision string, rec channelClose,
 ) (channelClose, error) {
+	if !s.canCloseChannel(channel) {
+		return channelClose{}, errMainChannel
+	}
 	if rec.readOnly() {
 		if rec.Revision != revision {
 			return channelClose{}, errChannelChanged
@@ -343,8 +347,16 @@ func (s *swarmHandle) closingMembers(
 	return result
 }
 
+// canCloseChannel gives extra channels the Close action. The channel with
+// the swarm's exact name stays available for its normal use.
+func (s *swarmHandle) canCloseChannel(channel string) bool {
+	return channel != "#"+s.name
+}
+
 // channelPhase is the common dashboard and command projection of a decision.
-func channelPhase(generation string, rec channelClose, remaining []*genview.ChannelClosingMember) genview.ChannelPhase {
+func (s *swarmHandle) channelPhase(
+	channel, generation string, rec channelClose, remaining []*genview.ChannelClosingMember,
+) genview.ChannelPhase {
 	switch {
 	case rec.closing():
 		return genview.NewChannelPhaseClosing(&genview.ClosingChannel{
@@ -353,7 +365,9 @@ func channelPhase(generation string, rec channelClose, remaining []*genview.Chan
 	case rec.ArchivedAt != 0:
 		return genview.NewChannelPhaseArchived(&genview.ArchivedChannel{ArchivedAtMs: rec.ArchivedAt})
 	default:
-		return genview.NewChannelPhaseOpen(&genview.OpenChannel{Revision: channelRevision(generation, rec)})
+		return genview.NewChannelPhaseOpen(&genview.OpenChannel{
+			Revision: channelRevision(generation, rec), CanClose: s.canCloseChannel(channel),
+		})
 	}
 }
 

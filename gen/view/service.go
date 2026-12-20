@@ -518,8 +518,11 @@ type OpenAgentChooserPayload struct {
 
 // A channel that currently accepts joins and posts.
 type OpenChannel struct {
-	// The current revision to submit when confirming Close channel.
+	// The identity to submit when confirming Close channel for an eligible channel.
 	Revision string
+	// Whether the channel can be closed. The channel with the swarm's own name
+	// stays open.
+	CanClose bool
 }
 
 // The channel's active pinned message.
@@ -784,6 +787,11 @@ func MakeInvalidViewer(err error) *goa.ServiceError {
 // MakeChannelChanged builds a goa.ServiceError from an error.
 func MakeChannelChanged(err error) *goa.ServiceError {
 	return goa.NewServiceError(err, "channel_changed", false, false, false)
+}
+
+// MakeProtectedChannel builds a goa.ServiceError from an error.
+func MakeProtectedChannel(err error) *goa.ServiceError {
+	return goa.NewServiceError(err, "protected_channel", false, false, false)
 }
 
 // MakeNotModified builds a goa.ServiceError from an error.
@@ -1930,8 +1938,11 @@ func validatejsonMessageTransport(value *jsonMessageTransport) (err error) {
 
 // jsonOpenChannelTransport stores JSON fields until they have been validated.
 type jsonOpenChannelTransport struct {
-	// The current revision to submit when confirming Close channel.
+	// The identity to submit when confirming Close channel for an eligible channel.
 	Revision *string `json:"revision"`
+	// Whether the channel can be closed. The channel with the swarm's own name
+	// stays open.
+	CanClose *bool `json:"can_close"`
 }
 
 // validatejsonOpenChannelTransport checks decoded JSON before it becomes a service value.
@@ -1941,6 +1952,9 @@ func validatejsonOpenChannelTransport(value *jsonOpenChannelTransport) (err erro
 	}
 	if value.Revision == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("revision", "body"))
+	}
+	if value.CanClose == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("can_close", "body"))
 	}
 	return err
 }
@@ -5288,6 +5302,7 @@ func EncodeOpenChannel(in *OpenChannel) ([]byte, error) {
 	{
 		body = &jsonOpenChannelTransport{
 			Revision: &in.Revision,
+			CanClose: &in.CanClose,
 		}
 	}
 	if err := validatejsonOpenChannelTransport(body); err != nil {
@@ -5316,6 +5331,7 @@ func ValidateOpenChannelValue(in *OpenChannel) error {
 	{
 		body = &jsonOpenChannelTransport{
 			Revision: &in.Revision,
+			CanClose: &in.CanClose,
 		}
 	}
 	if err := validatejsonOpenChannelTransport(body); err != nil {
@@ -5351,6 +5367,7 @@ func DecodeOpenChannel(data []byte) (out *OpenChannel, err error) {
 	{
 		out = &OpenChannel{
 			Revision: *body.Revision,
+			CanClose: *body.CanClose,
 		}
 	}
 	return out, nil
@@ -6731,6 +6748,7 @@ func decodeMessageTransportToMessage(v *jsonMessageTransport) *Message {
 func decodeOpenChannelTransportToOpenChannel(v *jsonOpenChannelTransport) *OpenChannel {
 	res := &OpenChannel{
 		Revision: *v.Revision,
+		CanClose: *v.CanClose,
 	}
 
 	return res
@@ -7157,6 +7175,7 @@ func encodeMessageToMessageTransport2(v *Message) *jsonMessageTransport {
 func encodeOpenChannelToOpenChannelTransport(v *OpenChannel) *jsonOpenChannelTransport {
 	res := &jsonOpenChannelTransport{
 		Revision: &v.Revision,
+		CanClose: &v.CanClose,
 	}
 
 	return res
@@ -7743,15 +7762,23 @@ func validateChannelJSONValue11(path string, value any, description string) erro
 	sort.Strings(keys)
 	for _, key := range keys {
 		switch key {
+		case "can_close":
+			if err := validateAgentJSONValue5(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Whether the channel can be closed. The channel with the swarm's own name stays open.",
+			); err != nil {
+				return err
+			}
 		case "revision":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "The current revision to submit when confirming Close channel.",
+				typed[key], "The identity to submit when confirming Close channel for an eligible channel.",
 			); err != nil {
 				return err
 			}
 		default:
 			return unknownJSONFieldError(path, key, []string{
+				"can_close",
 				"revision",
 			})
 		}

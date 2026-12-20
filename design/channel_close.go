@@ -23,8 +23,9 @@ var ChannelLifecycle = Type("ChannelLifecycle", func() {
 // OpenChannel supplies the exact revision a person can confirm closing.
 var OpenChannel = Type("OpenChannel", func() {
 	Description("A channel that currently accepts joins and posts.")
-	Attribute("revision", String, "The current revision to submit when confirming Close channel.")
-	Required("revision")
+	Attribute("revision", String, "The identity to submit when confirming Close channel for an eligible channel.")
+	Attribute("can_close", Boolean, "Whether the channel can be closed. The channel with the swarm's own name stays open.")
+	Required("revision", "can_close")
 })
 
 // ClosingChannel supplies the request and subscriptions still waiting to leave.
@@ -105,9 +106,11 @@ func channelCloseMethods() {
 		})
 		Result(ChannelLifecycle)
 		channelCloseErrors()
+		Error("protected_channel", ErrorResult, "Close channel is available for extra channels. The channel with the swarm's own name stays open.")
 		HTTP(func() {
 			POST("/swarms/{swarm}/channels/{channel}/close")
 			channelCloseHTTP()
+			Response("protected_channel", StatusConflict)
 		})
 	})
 	Method("cancel_channel_close", func() {

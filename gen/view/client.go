@@ -95,6 +95,7 @@ func (c *Client) PrepareAgentJoin(ctx context.Context, p *PrepareAgentJoinPayloa
 //   - "invalid_viewer" (type *goa.ServiceError): The viewer handle is reserved or belongs to an active agent or local service.
 //   - "not_found" (type *goa.ServiceError): The selected channel no longer has readable history.
 //   - "channel_changed" (type *goa.ServiceError): The channel or the selected registration changed. Refresh before trying again.
+//   - "protected_channel" (type *goa.ServiceError): Close channel is available for extra channels. The channel with the swarm's own name stays open.
 //   - error: internal error
 func (c *Client) CloseChannel(ctx context.Context, p *CloseChannelPayload) (res *ChannelLifecycle, err error) {
 	var ires any

@@ -492,6 +492,7 @@ func EncodeCloseChannelRequest(encoder func(*http.Request) goahttp.Encoder) func
 // DecodeCloseChannelResponse may return the following errors:
 //   - "invalid_viewer" (type *goa.ServiceError): http.StatusConflict
 //   - "channel_changed" (type *goa.ServiceError): http.StatusConflict
+//   - "protected_channel" (type *goa.ServiceError): http.StatusConflict
 //   - "not_found" (type *goa.ServiceError): http.StatusNotFound
 //   - error: internal error
 func DecodeCloseChannelResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
@@ -561,6 +562,20 @@ func DecodeCloseChannelResponse(decoder func(*http.Response) goahttp.Decoder, re
 					return nil, goahttp.ErrValidationError("view", "close_channel", err)
 				}
 				return nil, NewCloseChannelChannelChanged(&body)
+			case "protected_channel":
+				var (
+					body CloseChannelProtectedChannelResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "close_channel", err)
+				}
+				err = ValidateCloseChannelProtectedChannelResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("view", "close_channel", err)
+				}
+				return nil, NewCloseChannelProtectedChannel(&body)
 			default:
 				body, err := io.ReadAll(resp.Body)
 				if err != nil {
@@ -1988,6 +2003,7 @@ func unmarshalHerdrTeamResponseBodyToViewHerdrTeam(v *HerdrTeamResponseBody) *vi
 func unmarshalOpenChannelResponseBodyToViewOpenChannel(v *OpenChannelResponseBody) *view.OpenChannel {
 	res := &view.OpenChannel{
 		Revision: *v.Revision,
+		CanClose: *v.CanClose,
 	}
 
 	return res

@@ -459,8 +459,9 @@ even when `send` waits for a reply before returning.
 
 - **Swarm & model binding:** `join` and `who` bind `agent` to `swarm` (use an explicit name from the user or lead, keep the task's established swarm, or default to the git root folder name) so `send`, `read`, `leave`, and `chorus watch` take only `agent`. Both require `model` (kept as given and shown in the dashboard; missing `model` returns a validation error).
 
-When a person confirms closing a channel, Chorus stops new posts and joins
-and asks its agents to finish their current work. A remaining agent can read
+When a person confirms closing an extra channel, Chorus stops new posts and
+joins and asks its agents to finish their current work. The channel with the
+swarm's own name keeps its ordinary join, post, and leave actions. A remaining agent can read
 the close request and call `complete_channel_close` when its active work ends.
 The person can cancel while agents remain or remove one remaining
 subscription. Once the last agent leaves, the channel is read-only and its

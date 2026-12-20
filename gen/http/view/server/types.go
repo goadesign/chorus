@@ -406,6 +406,25 @@ type CloseChannelChannelChangedResponseBody struct {
 	Fault bool `form:"fault" json:"fault" xml:"fault"`
 }
 
+// CloseChannelProtectedChannelResponseBody is the type of the "view" service
+// "close_channel" endpoint HTTP response body for the "protected_channel"
+// error.
+type CloseChannelProtectedChannelResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
 // CloseChannelNotFoundResponseBody is the type of the "view" service
 // "close_channel" endpoint HTTP response body for the "not_found" error.
 type CloseChannelNotFoundResponseBody struct {
@@ -833,8 +852,11 @@ type HerdrTeamResponseBody struct {
 
 // OpenChannelResponseBody is used to define fields on response body types.
 type OpenChannelResponseBody struct {
-	// The current revision to submit when confirming Close channel.
+	// The identity to submit when confirming Close channel for an eligible channel.
 	Revision string `form:"revision" json:"revision" xml:"revision"`
+	// Whether the channel can be closed. The channel with the swarm's own name
+	// stays open.
+	CanClose bool `form:"can_close" json:"can_close" xml:"can_close"`
 }
 
 // ClosingChannelResponseBody is used to define fields on response body types.
@@ -2004,6 +2026,20 @@ func NewCloseChannelInvalidViewerResponseBody(res *goa.ServiceError) *CloseChann
 // the result of the "close_channel" endpoint of the "view" service.
 func NewCloseChannelChannelChangedResponseBody(res *goa.ServiceError) *CloseChannelChannelChangedResponseBody {
 	body := &CloseChannelChannelChangedResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewCloseChannelProtectedChannelResponseBody builds the HTTP response body
+// from the result of the "close_channel" endpoint of the "view" service.
+func NewCloseChannelProtectedChannelResponseBody(res *goa.ServiceError) *CloseChannelProtectedChannelResponseBody {
+	body := &CloseChannelProtectedChannelResponseBody{
 		Name:      res.Name,
 		ID:        res.ID,
 		Message:   res.Message,

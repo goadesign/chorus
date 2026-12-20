@@ -22,6 +22,7 @@ type closePhase struct {
 	Kind  string `json:"kind"`
 	Value struct {
 		Revision  string `json:"revision"`
+		CanClose  bool   `json:"can_close"`
 		RequestID string `json:"request_id"`
 		Remaining []struct {
 			Handle         string `json:"handle"`
@@ -29,6 +30,41 @@ type closePhase struct {
 		} `json:"remaining"`
 		ArchivedAt int64 `json:"archived_at_ms"`
 	} `json:"value"`
+}
+
+// TestCloseIsAvailableOnlyForExtraChannels verifies the same rule at
+// the dashboard and at the Close endpoint. Ordinary leave still works.
+func TestCloseIsAvailableOnlyForExtraChannels(t *testing.T) {
+	c := newTestCluster(t, 2, nil)
+	const swarm = "Reading-Room"
+	base, peer := c.replicas[0].httpServer.URL, c.replicas[1].httpServer.URL
+	writer := c.newAgent(0, swarm, "writer")
+	writer.call("join", map[string]any{"channels": []string{"#Reading-Room", "#notices"}})
+	main := readCloseChannel(t, base, swarm, "#Reading-Room")
+	require.Equal(t, "open", main.Lifecycle.Kind)
+	assert.False(t, main.Lifecycle.Value.CanClose)
+	require.NotEmpty(t, main.Lifecycle.Value.Revision)
+	for _, revision := range []string{main.Lifecycle.Value.Revision, "older-revision"} {
+		body, err := json.Marshal(map[string]string{"revision": revision})
+		require.NoError(t, err)
+		req, err := http.NewRequest(http.MethodPost, peer+"/swarms/"+swarm+"/channels/"+swarm+"/close", bytes.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Chorus-Viewer", "sara")
+		req.Header.Set("Content-Type", "application/json")
+		assert.Equal(t, "protected_channel", errorName(t, departureCall(t, req, http.StatusConflict)))
+	}
+	assert.Equal(t, main.Lifecycle, readCloseChannel(t, base, swarm, "#Reading-Room").Lifecycle)
+	writer.call("send", map[string]any{"to": "#Reading-Room", "text": "An ordinary team message"})
+	assert.Equal(t, "left #Reading-Room", writer.call("leave", map[string]any{"channels": []string{"#Reading-Room"}}))
+
+	// The single extra channel is still eligible once the swarm has no
+	// channel whose name matches the swarm itself.
+	extra := readCloseChannel(t, peer, swarm, "#notices")
+	assert.True(t, extra.Lifecycle.Value.CanClose)
+	decision := closeChannelAction(t, peer, "/swarms/"+swarm+"/channels/notices/close", "sara", map[string]string{
+		"revision": extra.Lifecycle.Value.Revision,
+	}, http.StatusOK)
+	assert.Equal(t, "closing", decision.Kind)
 }
 
 func TestCloseChannelFollowsTheCurrentRequest(t *testing.T) {
