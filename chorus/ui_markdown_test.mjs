@@ -129,6 +129,7 @@ function makeNode(tag, isFragment = false) {
     get children() {
       return this.childNodes.filter((c) => c.nodeType === 1);
     },
+    get firstElementChild() { return this.children[0] || null; },
     get lastChild() {
       return this.childNodes.at(-1) || null;
     },
@@ -193,6 +194,15 @@ function makeNode(tag, isFragment = false) {
       }
     },
     appendChild(item) { this.append(item); return item; },
+    insertBefore(item, reference) {
+      item.remove();
+      if (reference === null) return this.appendChild(item);
+      const index = this.childNodes.indexOf(reference);
+      assert.notEqual(index, -1);
+      this.childNodes.splice(index, 0, item);
+      item.parentElement = this;
+      return item;
+    },
     replaceChildren(...items) {
       this.childNodes = [];
       this.append(...items);
@@ -297,7 +307,6 @@ function loadStream() {
         span.dataset.icon = name;
         return span;
       },
-      matchesSearch() { return true; },
       agentColorClass() { return 'agent-c0'; },
       actions: { inspectAgent(h, el) { inspected.push({ handle: h, el }); } },
     },
@@ -938,7 +947,7 @@ test('chronological stream rows, non-adjacent parent-reply previews without <br>
   assert.equal(env.els.planPaneEl.querySelector('details.md-details').open, false);
 });
 
-test('message numbers link to kept messages, mentions share one look, and only new rows arrive', async () => {
+test('message links and mentions stay correct as the timeline receives and filters rows', async () => {
   const { stream, makeNode } = loadStream();
   const revealed = [];
   const els = {
@@ -1003,37 +1012,32 @@ test('message numbers link to kept messages, mentions share one look, and only n
   assert.deepEqual(mentions.map((btn) => btn.textContent), ['@alice']);
   assert.equal(stream.mentionSpans('@alice and @nobody and @all').filter((s) => s.drawn).map((s) => s.handle).join(), 'alice');
 
-  // Rows drawn on the first render do not animate. A new message arrives
-  // with the arrival animation; the rows already shown are reused untouched.
-  assert.equal(els.streamEl.querySelectorAll('.is-arriving').length, 0);
+  // A new message appears in order while the rows already shown stay mounted.
+  const visible = () => els.streamEl.querySelectorAll('article.message-row').map((node) => node.dataset.messageKey);
   const before = els.streamEl.querySelector('[data-message-key="#ops:1"]');
   state.view.channels[0].messages = ops.slice(0, 3);
   state.view.channels[0].head_seq = 3;
   stream.render(els, state, actions);
   assert.ok(els.streamEl.querySelector('[data-message-key="#ops:1"]') === before);
-  const arriving = () => els.streamEl.querySelectorAll('.is-arriving').map((node) => node.dataset.messageKey);
-  assert.deepEqual(arriving(), ['#ops:3']);
+  assert.deepEqual(visible(), ['#ops:1', '#ops:2', '#ops:3']);
 
   // One message written two ways is two buttons, each with its own focus key.
   const twice = els.streamEl.querySelector('[data-message-key="#ops:3"]').querySelectorAll('button.message-ref');
   assert.deepEqual(twice.map((btn) => btn.textContent), ['#1', '#ops#1']);
   assert.equal(new Set(twice.map((btn) => btn.dataset.focusKey)).size, 2);
 
-  // A channel at its retention limit drops its oldest message as a new one
-  // comes in; the new one still arrives, and only it.
-  els.streamEl.querySelector('[data-message-key="#ops:3"]').classList.remove('is-arriving');
+  // When retention drops the oldest row, links to it become plain text.
   state.view.channels[0].messages = ops.slice(1, 4);
   state.view.channels[0].head_seq = 4;
   stream.render(els, state, actions);
-  assert.deepEqual(arriving(), ['#ops:4']);
+  assert.deepEqual(visible(), ['#ops:2', '#ops:3', '#ops:4']);
+  assert.deepEqual(els.streamEl.querySelector('[data-message-key="#ops:3"]').querySelectorAll('button.message-ref'), []);
 
-  // A burst can push every message shown before out of the channel; the
-  // new ones still arrive.
-  for (const node of els.streamEl.querySelectorAll('.is-arriving')) node.classList.remove('is-arriving');
+  // A burst can push every previously shown message out of retention.
   state.view.channels[0].messages = [5, 6].map((seq) => ({ seq, sender: 'bob', sent_at_ms: seq * 1000, text: `Burst ${seq}.` }));
   state.view.channels[0].head_seq = 6;
   stream.render(els, state, actions);
-  assert.deepEqual(arriving(), ['#ops:5', '#ops:6']);
+  assert.deepEqual(visible(), ['#ops:5', '#ops:6']);
 
   // A message that arrives outside Team DMs is already part of the history
   // when the reader switches back to All. Reveal it with the retained rows.
@@ -1047,47 +1051,27 @@ test('message numbers link to kept messages, mentions share one look, and only n
   state.view.channels[0].messages.push({ seq: 7, sender: 'bob', sent_at_ms: 7000, text: 'Burst 7' });
   state.view.channels[0].head_seq = 7;
   stream.render(els, state, actions);
-  assert.deepEqual(arriving(), []);
+  assert.deepEqual(visible(), ['@bob:1']);
   state.conversationFilter = 'all';
   stream.render(els, state, actions);
   assert.ok(els.streamEl.querySelector('[data-message-key="#ops:7"]'));
-  assert.deepEqual(arriving(), [], 'changing audience reveals the received history immediately');
 
-  // Member and search filters also change which history is visible. Only a
-  // subsequent matching post should animate in the filtered stream.
+  // The open filter shows matching arrivals immediately and reuses them
+  // when the reader clears the search.
   state.memberFilter = 'bob';
   state.searchQuery = 'Burst';
   stream.render(els, state, actions);
-  assert.deepEqual(arriving(), []);
-  state.view.channels[0].messages.push({ seq: 8, sender: 'bob', sent_at_ms: 8000, text: 'Burst 8' });
-  state.view.channels[0].head_seq = 8;
+  assert.deepEqual(visible(), ['#ops:5', '#ops:6', '#ops:7']);
+  state.view.channels[0].messages.push(
+    { seq: 8, sender: 'bob', sent_at_ms: 8000, text: 'Other work' },
+    { seq: 9, sender: 'bob', sent_at_ms: 9000, text: 'Burst 9' },
+  );
+  state.view.channels[0].head_seq = 9;
   stream.render(els, state, actions);
-  assert.deepEqual(arriving(), ['#ops:8']);
-
-  // While a burst still rises into the same view, a later render keeps the
-  // rows already rising and adds the next match.
-  const burst = (seqs) => {
-    for (const seq of seqs) state.view.channels[0].messages.push({ seq, sender: 'bob', sent_at_ms: seq * 1000, text: `Burst ${seq}` });
-    state.view.channels[0].head_seq = seqs.at(-1);
-    stream.render(els, state, actions);
-  };
-  burst([9, 10]);
-  burst([11]);
-  assert.deepEqual(arriving(), ['#ops:8', '#ops:9', '#ops:10', '#ops:11']);
-
-  // Clearing the search before the burst settles shows the same rows as
-  // history: none of them stays transparent waiting for its turn to rise.
-  const rising = els.streamEl.querySelector('[data-message-key="#ops:10"]');
+  assert.deepEqual(visible(), ['#ops:5', '#ops:6', '#ops:7', '#ops:9']);
+  const match = els.streamEl.querySelector('[data-message-key="#ops:9"]');
   state.searchQuery = '';
   stream.render(els, state, actions);
-  assert.ok(els.streamEl.querySelector('[data-message-key="#ops:10"]') === rising, 'the row is reused');
-  assert.deepEqual(arriving(), [], 'a reused row settles when the search changes');
-
-  // Changing the audience mid-burst settles the rows it keeps as well.
-  burst([12, 13]);
-  assert.deepEqual(arriving(), ['#ops:12', '#ops:13']);
-  state.conversationFilter = 'channels';
-  stream.render(els, state, actions);
-  assert.ok(els.streamEl.querySelector('[data-message-key="#ops:13"]'));
-  assert.deepEqual(arriving(), [], 'a reused row settles when the audience changes');
+  assert.deepEqual(visible(), ['#web:3', '#ops:5', '#ops:6', '#ops:7', '#ops:8', '#ops:9']);
+  assert.equal(els.streamEl.querySelector('[data-message-key="#ops:9"]'), match);
 });

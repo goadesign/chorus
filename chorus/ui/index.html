@@ -217,11 +217,12 @@
           <div id="conversation-list" class="conversation-list scroller"></div>
         </section>
         <div class="message-stream scroller" id="message-stream" role="log" aria-live="polite"></div>
-        <!-- The jump button sits in the avatar column of the rows above it,
-             so it never covers message text (see .jump-latest-lane). -->
+        <!-- The jump button is a centered pill over the stream's end on wide
+             screens and a round arrow at the avatar column on compact widths
+             (see .jump-latest-lane); its words also name the new-arrival state. -->
         <div class="jump-latest-lane">
           <div class="jump-latest-column">
-            <button type="button" id="btn-jump-latest" class="jump-latest-btn" aria-label="Jump to the latest message" title="Jump to the latest message" hidden><span aria-hidden="true">↓</span></button>
+            <button type="button" id="btn-jump-latest" class="jump-latest-btn" aria-label="Jump to the latest message" title="Jump to the latest message" hidden><span aria-hidden="true">↓</span><span aria-hidden="true" class="jump-latest-words">Latest</span></button>
           </div>
           <button type="button" id="btn-return-place" class="return-place-btn" hidden><span class="return-place-arrow" aria-hidden="true">↑</span> Back to where you were</button>
           <button type="button" id="btn-show-request" class="return-place-btn" hidden>Show your request</button>

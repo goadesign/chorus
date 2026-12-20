@@ -93,13 +93,6 @@
   // "<swarm>:<message key>", across live poll refreshes.
   const expandedRequests = new Set();
 
-  // How long a new message row takes to rise into place, how far apart rows
-  // of one batch start, and after how many rows they all start together.
-  // styles.css uses the same timing for the message-arrive animation.
-  const ARRIVAL_SETTLE_MS = 420;
-  const ARRIVAL_STAGGER_MS = 70;
-  const ARRIVAL_STAGGER_LIMIT = 4;
-
   // How long a row brought into view keeps its glow (styles.css
   // message-revealed animation).
   const REVEAL_GLOW_MS = 1400;
@@ -129,9 +122,8 @@
   const streamWindowLimits = new WeakMap();
 
   // streamRowCaches memoizes rendered <article class="message-row"> nodes per
-  // stream container so live ETag polls and read_seq heartbeats only lex newly
-  // added or modified messages. It also records the displayed scope and its
-  // newest message, so the next render can tell which rows arrived.
+  // stream container so live polls only lex newly added or modified messages.
+  // Each row records the participant facts its rendered content depends on.
   const streamRowCaches = new WeakMap();
   // newForYouViews keeps, per stream element, which rows of the open view
   // were unseen messages addressed to the person when the view opened.
@@ -3306,16 +3298,21 @@
     }
 
     const targetKind = state.selectedTarget?.kind || "";
-    const rosterSig = participantRosterSig(state.view);
     const prevCache = streamRowCaches.get(root);
     const prevRows = (
       prevCache
       && prevCache.actions === actions
       && prevCache.targetKind === targetKind
-      && prevCache.rosterSig === rosterSig
     ) ? prevCache.rows : null;
 
     const nextRows = new Map();
+    const participants = new Map();
+    const participant = (handle) => {
+      if (!participants.has(handle)) {
+        participants.set(handle, window.ChorusUI?.resolveIdentity?.(handle));
+      }
+      return participants.get(handle);
+    };
     let openMdDetails = null;
     const activePins = new Map();
     for (const ch of state.view?.channels || []) {
@@ -3408,6 +3405,7 @@
       const request = ctx.requests.get(key);
       const rowSig = [
         state.activeSwarm || "",
+        ctx.me,
         key,
         request ? [request.answered, request.recipient, request.read, request.advisory, request.terminal,
           message.position.generation, expandedRequests.has(requestExpansionKey(state.activeSwarm, entry))].join(":") : "",
@@ -3415,7 +3413,7 @@
         isPeerOnlyTeamDM ? "peerDM" : "own",
         message.sender,
         state.memberFilter === message.sender ? "1" : "0",
-        message.model || "",
+        message.model || (!fromHuman && participant(message.sender)?.model) || "",
         fromHuman ? "1" : "0",
         isMine ? "1" : "0",
         needsReply ? "1" : "0",
@@ -3438,13 +3436,15 @@
       ].join("\u0001");
 
       const hit = prevRows?.get(key);
-      let rowNode;
-      if (hit && hit.sig === rowSig && !nextRows.has(key)) {
-        rowNode = hit.node;
-      } else {
+      let rendered = hit;
+      if (!hit || hit.sig !== rowSig || nextRows.has(key) ||
+          (hit.mentions && [...hit.mentions].some(([handle, drawn]) => drawsMention(handle, participant(handle)) !== drawn))) {
         if (!openMdDetails) openMdDetails = captureOpenMdDetails(root);
-        rowNode = renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails, sourceInfo);
+        const mentions = new Map();
+        const node = renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails, sourceInfo, mentions);
+        rendered = { sig: rowSig, node, mentions: mentions.size ? mentions : null };
       }
+      const rowNode = rendered.node;
       rowNode.classList.toggle("is-new-for-you", ctx.newForYou.keys.has(key));
       if (key === ctx.newForYou.first) {
         const count = ctx.newForYou.keys.size;
@@ -3454,26 +3454,11 @@
         nextRows.set(NEW_FOR_YOU_KEY, { sig, node: divider });
         nodes.push(divider);
       }
-      nextRows.set(key, { sig: rowSig, node: rowNode });
+      nextRows.set(key, rendered);
       nodes.push(rowNode);
     });
 
-    // Compare live arrivals only within the same displayed scope. Widening
-    // an audience or clearing a filter reveals history without a fade-in,
-    // including the rows of a burst still rising in the previous scope.
-    // Keep this separate from the window key so filtering preserves scroll.
-    const arrivalScope = JSON.stringify([windowSig, ctx.me, state.memberFilter || "", state.searchQuery || ""]);
-    if (prevCache?.arrivalScope === arrivalScope) {
-      const seen = entries.findLastIndex((entry) => compareEntries(entry, prevCache.newest) <= 0);
-      markArrivals(entries.slice(seen + 1)
-        .map((entry) => nextRows.get(coordinate(entry))?.node)
-        .filter(Boolean));
-    } else {
-      for (const { node } of nextRows.values()) settleArrival(node);
-    }
-    streamRowCaches.set(root, {
-      actions, targetKind, rosterSig, arrivalScope, newest: entries.at(-1), rows: nextRows,
-    });
+    streamRowCaches.set(root, { actions, targetKind, rows: nextRows });
 
     if (endIdx < entries.length) {
       const newerCount = entries.length - endIdx;
@@ -3499,50 +3484,35 @@
     const waiting = renderWaitingRow(state, entries, ctx.me, existingWaiting);
     if (waiting) nodes.push(waiting);
 
-    const curChildren = [...(root.children || [])];
-    if (curChildren.length === nodes.length && nodes.every((n, i) => curChildren[i] === n)) {
-      return;
-    }
-    if (
-      curChildren.length > 0
-      && curChildren.length < nodes.length
-      && curChildren.every((n, i) => nodes[i] === n)
-    ) {
-      root.append(...nodes.slice(curChildren.length));
+    reconcileMessageRows(root, nodes);
+  }
+
+  // reconcileMessageRows keeps unchanged rows mounted when siblings change,
+  // preserving hover, focus, and the waiting indicator's animation.
+  function reconcileMessageRows(root, nodes) {
+    const current = [...root.children];
+    if (current.every((node, index) => node === nodes[index])) {
+      if (current.length < nodes.length) root.append(...nodes.slice(current.length));
       return;
     }
 
-    if (existingWaiting && existingWaiting.parentElement === root && nodes.at(-1) === existingWaiting) {
-      const nonWaitingCur = curChildren.slice(0, -1);
-      if (
-        nonWaitingCur.length <= nodes.length - 1
-        && nonWaitingCur.every((n, i) => nodes[i] === n)
-        && typeof root.insertBefore === "function"
-      ) {
-        for (let i = nonWaitingCur.length; i < nodes.length - 1; i++) {
-          root.insertBefore(nodes[i], existingWaiting);
-        }
-        return;
-      }
-      const active = document.activeElement;
-      const focusKey = root.contains(active) ? active.dataset?.focusKey : null;
-      while (root.firstChild && root.firstChild !== existingWaiting) root.firstChild.remove();
-      while (root.lastChild && root.lastChild !== existingWaiting) root.lastChild.remove();
-      if (typeof root.insertBefore === "function") {
-        for (let i = 0; i < nodes.length - 1; i++) {
-          root.insertBefore(nodes[i], existingWaiting);
-        }
-      } else {
-        root.replaceChildren(...nodes);
-      }
-      if (focusKey) {
-        [...root.querySelectorAll("[data-focus-key]")]
-          .find((node) => node.dataset.focusKey === focusKey)?.focus({ preventScroll: true });
-      }
-      return;
+    const active = document.activeElement;
+    const focusKey = root.contains(active) ? active.dataset?.focusKey : null;
+    const desired = new Set(nodes);
+    for (const node of current) {
+      if (!desired.has(node)) node.remove();
     }
 
-    replaceKeepingFocus(root, nodes);
+    let before = root.firstElementChild;
+    for (const node of nodes) {
+      if (node === before) before = before.nextElementSibling;
+      else root.insertBefore(node, before);
+    }
+
+    if (focusKey && (document.activeElement !== active || !root.contains(active))) {
+      [...root.querySelectorAll("[data-focus-key]")]
+        .find((node) => node.dataset.focusKey === focusKey)?.focus({ preventScroll: true });
+    }
   }
 
   // undecodedCount returns how many stored entries of the open channel could
@@ -3615,7 +3585,7 @@
 
   // renderMessageRow builds a flat, borderless message row with @sender, time,
   // non-adjacent 1-line reply link, and calm typography without badge clutter.
-  function renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails, sourceInfo = null) {
+  function renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails, sourceInfo, mentions) {
     const message = entry.message;
     const key = coordinate(entry);
     const fromHuman = isFromHumanMessage(message);
@@ -3779,7 +3749,9 @@
       : "Show full message";
 
     const bodyEl = element("div", `message-body${isLong && !isExpanded ? " is-clamped" : ""}`,
-      formattedText(rawText, `msg:${key}`, actions, openMdDetails, { target: entry.target, byTarget: ctx.byTarget, viewer: ctx.me || "" }));
+      formattedText(rawText, `msg:${key}`, actions, openMdDetails, {
+        target: entry.target, byTarget: ctx.byTarget, viewer: ctx.me || "", mentions,
+      }));
 
     // This tab's current Catch me up request reads as one line naming its
     // recipient, with the full prompt behind it, and its status beneath until
@@ -4893,6 +4865,7 @@
       refTarget: refs?.target || "",
       byTarget: refs?.byTarget || null,
       viewer: refs?.viewer || "",
+      mentions: refs?.mentions,
       onInspect: (h, el) => resolvedActions?.inspectAgent?.(h, el),
       onMention: inStream ? (h, el, ev) => resolvedActions?.addressDM?.(h, { anchor: el, event: ev }) : null,
       bindPreview: inStream ? (h, el) => resolvedActions?.bindMemberPreview?.(h, el) : null,
@@ -4913,6 +4886,7 @@
       onInspect: opts.onInspect || ((h, el) => window.ChorusUI?.actions?.inspectAgent?.(h, el)),
       onMention: opts.onMention || null,
       bindPreview: opts.bindPreview || null,
+      mentions: opts.mentions,
       viewer: opts.viewer || "",
       actions: opts.actions || null,
       refTarget: opts.refTarget || "",
@@ -5546,16 +5520,20 @@
       const handle = match[2];
       const start = match.index + match[1].length;
       const identity = window.ChorusUI?.resolveIdentity ? window.ChorusUI.resolveIdentity(handle) : null;
-      const known = Boolean(identity?.iconUrl || identity?.known);
       spans.push({
         kind: "mention",
         start,
         end: start + 1 + handle.length,
         handle,
-        drawn: known && handle.toLowerCase() !== "all",
+        drawn: drawsMention(handle, identity),
       });
     }
     return spans;
+  }
+
+  // drawsMention reports whether the written handle can be opened, excluding @all.
+  function drawsMention(handle, identity) {
+    return Boolean(identity?.iconUrl || identity?.known) && handle.toLowerCase() !== "all";
   }
 
   // messageReferenceSpans finds the message numbers in text that name a
@@ -5598,6 +5576,7 @@
       if (span.start < lastIndex) continue;
       if (span.start > lastIndex) target.append(document.createTextNode(text.slice(lastIndex, span.start)));
       const written = text.slice(span.start, span.end);
+      if (span.kind === "mention") linkCtx?.mentions?.set(span.handle, span.drawn);
       const occurrence = linkCtx
         ? nextOccurrence(linkCtx, span.kind === "mention" ? `mention:${span.handle.toLowerCase()}` : `ref:${span.channel}#${span.seq}`)
         : 0;
@@ -5784,25 +5763,6 @@
     button.dataset.focusKey = key;
     button.addEventListener("click", action);
     return button;
-  }
-
-  // markArrivals lets rows, the rows of new messages in order, rise into
-  // place as they are put on the page. Rows of one batch follow each other a
-  // beat apart, up to ARRIVAL_STAGGER_LIMIT rows, so a burst settles quickly.
-  function markArrivals(rows) {
-    rows.forEach((row, index) => {
-      row.style?.setProperty?.("--arrival-index", String(Math.min(index, ARRIVAL_STAGGER_LIMIT)));
-      row.classList.add("is-arriving");
-      settleClass(row, "is-arriving", ARRIVAL_SETTLE_MS + ARRIVAL_STAGGER_LIMIT * ARRIVAL_STAGGER_MS);
-    });
-  }
-
-  // settleArrival shows a row at rest at once. A row still waiting for its
-  // turn to rise is transparent, and putting it back on the page would
-  // replay its rise from the start.
-  function settleArrival(row) {
-    row.classList.remove("is-arriving");
-    row.style?.removeProperty?.("--arrival-index");
   }
 
   // settleClass removes className from node when its animation ends, or after
