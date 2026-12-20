@@ -388,12 +388,14 @@
         update();
         return;
       }
+      // Chorus accepted the request: it is final. Nothing below reopens the
+      // choices or offers to ask again.
+      sending = false;
       const { sender, target, seq, generation } = posted;
       saveRequest(requestKey(shown.swarm, sender, target), { generation, seq, recipient: handle, askedAtMs: Date.now() });
       // Focus on a menu item the panel now hides returns to the button; a
       // reader who moved elsewhere keeps their focus.
       if (selection === shown) close(action.contains(document.activeElement));
-      sending = false;
       onPosted(shown.swarm, { target, seq, generation }, place, () => { sent.textContent = `Request posted in ${name}.`; });
     }
 

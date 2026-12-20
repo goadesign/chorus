@@ -44,6 +44,10 @@
   const composerDraft = { key: "", edit: 0 };
   // A pending send belongs to its conversation, even after navigating away.
   const sending = new Set();
+  // unsavedHandles maps a project to the handle Chorus accepted from this
+  // page when the browser refused to save it. The page keeps acting as that
+  // handle while it stays open.
+  const unsavedHandles = new Map();
   // catchUp is the independent channel action that leaves composer drafts alone.
   let catchUp;
   // requestReveal is a Catch me up request the server accepted, waiting for
@@ -479,6 +483,8 @@
   // (view, swarm) without requiring a handle-picker bar in the UI.
   function resolvePersonHandle(view = state.view, swarm = state.activeSwarm) {
     const clean = (v) => String(v || "").trim().replace(/^@/, "");
+    const unsaved = (swarm && unsavedHandles.get(swarm)) || "";
+    if (isValidHumanCandidate(view, unsaved)) return unsaved;
     const savedSwarm = swarm ? clean(localStorage.getItem(`chorus_handle:${swarm}`)) : "";
     if (isValidHumanCandidate(view, savedSwarm)) {
       return savedSwarm;
@@ -4148,7 +4154,8 @@
       throw new Error(payload?.message || `Failed to send message (HTTP ${res.status}).`);
     }
     if (!payload) throw new DeliveryUnconfirmed();
-    localStorage.setItem(`chorus_handle:${swarm}`, sender);
+    // From here Chorus has accepted the message: nothing below may throw.
+    rememberHandle(swarm, sender);
     return {
       sender,
       target: payload.target,
@@ -4219,8 +4226,22 @@
       const payload = await res.json().catch(() => null);
       throw new Error(refusals[payload?.name] || payload?.message || `Chorus refused the request (HTTP ${res.status}).`);
     }
-    localStorage.setItem(`chorus_handle:${swarm}`, viewer);
+    rememberHandle(swarm, viewer);
     return res;
+  }
+
+  // rememberHandle saves the handle Chorus accepted in swarm, so the page
+  // and the next visit act as it. It runs after Chorus accepted a post or a
+  // request: a browser that refuses the write must not turn that accepted
+  // action into a failure the person retries. The page then keeps the
+  // handle in unsavedHandles while it stays open.
+  function rememberHandle(swarm, handle) {
+    try {
+      localStorage.setItem(`chorus_handle:${swarm}`, handle);
+      unsavedHandles.delete(swarm);
+    } catch {
+      unsavedHandles.set(swarm, handle);
+    }
   }
 
   // updateTextareaHeight provides a JS height fallback when CSS field-sizing is unsupported.
@@ -4282,7 +4303,26 @@
       if (!replyPosition && replyAtSend && to === replyAtSend.target && to.startsWith("#")) {
         sendArgs.reply_to = replyAtSend.seq;
       }
-      const accepted = await publishHumanMessage(swarm, sendArgs);
+      // Only the post itself can fail the send. Once Chorus accepts it, the
+      // steps below finish it; an error in them must never offer to send the
+      // same message again.
+      let accepted;
+      try {
+        accepted = await publishHumanMessage(swarm, sendArgs);
+      } catch (err) {
+        const error = err.message || "Could not confirm delivery.";
+        if (composerDraft.key === keyAtSend) {
+          setComposerFeedback(error);
+          saveComposerDraft(keyAtSend, currentComposerDraft(textInput));
+        } else {
+          // Keep the destination's draft intact. A network failure cannot tell
+          // us whether the server accepted the message, so never auto-resend.
+          const draft = readComposerDraft(keyAtSend);
+          if (draft) saveComposerDraft(keyAtSend, { ...draft, error });
+          addSendFailure(swarm, sentTarget, keyAtSend, `Couldn’t confirm delivery to ${to} in ${swarm}.`);
+        }
+        return;
+      }
       const { sender: usedHandle, target: acceptedTarget, sentKey, sentAtMs } = accepted;
 
       // The draft may now be stored off screen. Match the whole edit, including
@@ -4362,18 +4402,6 @@
         scheduleMapFollow();
         window.ChorusMention?.refresh();
         startSwarmLoop(swarm);
-      }
-    } catch (err) {
-      const error = err.message || "Could not confirm delivery.";
-      if (composerDraft.key === keyAtSend) {
-        setComposerFeedback(error);
-        saveComposerDraft(keyAtSend, currentComposerDraft(textInput));
-      } else {
-        // Keep the destination's draft intact. A network failure cannot tell
-        // us whether the server accepted the message, so never auto-resend.
-        const draft = readComposerDraft(keyAtSend);
-        if (draft) saveComposerDraft(keyAtSend, { ...draft, error });
-        addSendFailure(swarm, sentTarget, keyAtSend, `Couldn’t confirm delivery to ${to} in ${swarm}.`);
       }
     } finally {
       sending.delete(keyAtSend);

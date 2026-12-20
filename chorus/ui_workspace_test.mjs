@@ -92,6 +92,16 @@ function matchesSelector(node, selector) {
   });
 }
 
+// refuseHandleWrites returns a set for a harness's localStorage map that
+// keeps every saved handle readable but refuses to save one, as a browser
+// out of storage does.
+function refuseHandleWrites(storage) {
+  return (key, value) => {
+    if (key.startsWith('chorus_handle:')) throw new DOMException('Storage full', 'QuotaExceededError');
+    return Map.prototype.set.call(storage, key, value);
+  };
+}
+
 // nodeText concatenates visible text content across simulated DOM children.
 function nodeText(node) {
   if (node === null || node === undefined) return '';
@@ -1217,29 +1227,50 @@ test('a Catch me up request reads as waiting until it has gone unread for two mi
   assert.equal(status().textContent, 'Read · waiting for a reply');
 });
 
-test('a Catch me up request posted under a fallback handle is this tab’s request, before and after a reload', async () => {
-  const session = new Map();
-  const options = { swarms: ['orders'], hash: '#swarm=orders&target=%23orders', draftStorage: session,
-    now: () => Date.UTC(2026, 11, 19, 12, 0, 0) };
-  // Another tab holds sam, so the request goes out under the next free handle.
-  const h = createWorkspaceHarness({ ...options, handle: 'sam', conflictSender: 'sam', initialView: ordersProject() });
-  await h.flush();
-  await h.byId.get('btn-catch-up').dispatch('click');
-  await h.flush();
-  const sender = h.posted[0].sender;
-  assert.notEqual(sender, 'sam');
-  assert.equal(h.storage.get('chorus_handle:orders'), sender, 'the page keeps the handle it posted as');
-  const asked = { seq: 100, sender, human: true, text: h.posted[0].text, sent_at_ms: 10100 };
-  const status = (harness) => harness.byId.get('message-stream').querySelectorAll('[data-message-key]')
-    .find((item) => item.dataset.messageKey === '#orders:100').querySelector('.request-status');
-  h.pushLiveView(ordersProject({ messages: [asked] }));
-  await h.flush();
-  assert.equal(status(h).textContent, 'Waiting for a reply');
+test('a Catch me up request posted under a fallback handle is this tab’s request, before and after a reload, even when the browser cannot save the handle', async () => {
+  for (const saves of [true, false]) {
+    const session = new Map();
+    const options = { swarms: ['orders'], hash: '#swarm=orders&target=%23orders', draftStorage: session,
+      now: () => Date.UTC(2026, 11, 19, 12, 0, 0) };
+    // This browser last posted in orders as sam, but another tab holds sam
+    // now, so the request goes out under the next free handle.
+    const h = createWorkspaceHarness({ ...options, handle: 'sam', conflictSender: 'sam', initialView: ordersProject(),
+      initialStorage: [['chorus_handle:orders', 'sam']] });
+    if (!saves) h.storage.set = refuseHandleWrites(h.storage);
+    await h.flush();
+    await h.byId.get('btn-catch-up').dispatch('click');
+    await h.flush();
+    assert.equal(h.posted.length, 1, 'one request');
+    const sender = h.posted[0].sender;
+    assert.notEqual(sender, 'sam');
+    assert.equal(h.byId.get('catch-up-panel').hidden, true, 'the accepted request offers no retry');
+    assert.equal(h.storage.get('chorus_handle:orders'), saves ? sender : 'sam');
+    assert.equal(h.window.ChorusUI.currentUserHandle(), sender, 'the page acts as the handle it posted as');
+    const asked = { seq: 100, sender, human: true, text: h.posted[0].text, sent_at_ms: 10100 };
+    const status = (harness) => harness.byId.get('message-stream').querySelectorAll('[data-message-key]')
+      .find((item) => item.dataset.messageKey === '#orders:100').querySelector('.request-status');
+    h.pushLiveView(ordersProject({ messages: [asked] }));
+    await h.flush();
+    assert.equal(status(h).textContent, 'Waiting for a reply');
 
-  const reloaded = createWorkspaceHarness({ ...options, initialStorage: [['chorus_handle:orders', sender]],
-    initialView: ordersProject({ messages: [asked] }) });
-  await reloaded.flush();
-  assert.equal(status(reloaded).textContent, 'Waiting for a reply');
+    if (saves) {
+      const reloaded = createWorkspaceHarness({ ...options, initialStorage: [['chorus_handle:orders', sender]],
+        initialView: ordersProject({ messages: [asked] }) });
+      await reloaded.flush();
+      assert.equal(status(reloaded).textContent, 'Waiting for a reply');
+      continue;
+    }
+    // A message from the composer is accepted once, as the same handle,
+    // and leaves the composer like any accepted send.
+    const textarea = h.byId.get('send-text');
+    textarea.value = 'Reading it now.';
+    await textarea.dispatch('input');
+    await textarea.dispatch('keydown', { key: 'Enter' });
+    await h.flush();
+    assert.deepEqual(h.posted.map((post) => post.sender), [sender, sender]);
+    assert.equal(textarea.value, '');
+    assert.equal(h.byId.get('composer-feedback').hidden, true, 'an accepted send reports no failure');
+  }
 });
 
 test('a Catch me up post completed after a project switch belongs to its actual sender and channel', async () => {
@@ -7721,6 +7752,9 @@ test('Ask to leave confirms in place of the card actions, shows what the request
   // and offers no second request.
   await control(card, 'leave:nora:#shipping').click();
   answer = () => created;
+  // A browser that cannot save the handle afterwards does not undo the
+  // accepted request or offer it again.
+  page.storage.set = refuseHandleWrites(page.storage);
   const releaseAfterAsk = page.holdViews();
   const viewsBeforeAsk = page.viewRequests.length;
   await control(card, 'leave-confirm:nora:#shipping').click();
