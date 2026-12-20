@@ -103,6 +103,12 @@
         <div class="sidebar-section" id="team-section">
           <div class="sidebar-section-header">
             <h2 id="team-heading" class="sidebar-heading">Agents</h2>
+            <button type="button" class="icon-btn icon-btn-sm" id="add-channel-agent" aria-label="Add agent" title="Add agent" hidden>
+              <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 5v14" />
+                <path d="M5 12h14" />
+              </svg>
+            </button>
           </div>
           <ul class="team-list" id="team-list" role="list" aria-labelledby="team-heading"></ul>
         </div>
@@ -166,7 +172,6 @@
         </div>
 
         <div class="stage-conversation-actions" id="stage-conversation-actions">
-          <button type="button" class="btn-tonal btn-sm" id="add-channel-agent" hidden>Add agent</button>
           <div id="catch-up-action" class="catch-up-action" hidden>
             <button type="button" id="btn-catch-up" class="btn-tonal btn-sm" aria-expanded="false" aria-controls="catch-up-panel">Catch me up</button>
             <section id="catch-up-panel" class="catch-up-panel" aria-label="Catch me up" hidden>

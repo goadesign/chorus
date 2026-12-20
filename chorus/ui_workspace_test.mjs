@@ -1398,7 +1398,9 @@ test('an agent\'s question docks in the empty message box, waits behind an Escap
   // docked; once the server accepts the answer, even before the next view
   // arrives, the accepted question stays out of the header chooser and
   // marked-conversation recall while the deferred question remains reachable.
-  const opsRow = () => h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#ops"]');
+  // #ops is the project's only conversation and the open view, so the
+  // sidebar does not list it.
+  assert.equal(h.byId.get('channel-section').hidden, true);
   const qLinks = h.byId.get('question-links');
   const qLink = h.byId.get('question-link');
   assert.equal(qLinks.hidden, false);
@@ -1436,7 +1438,6 @@ test('an agent\'s question docks in the empty message box, waits behind an Escap
   assert.equal(bar.hidden, true);
   assert.equal(qLinks.hidden, false);
   assert.equal(qLink.getAttribute('aria-label'), 'Saved questions', 'accepted answer must not reappear in header chooser while views are held');
-  assert.equal(Boolean(opsRow().querySelector('.question-pill')), false);
   assert.equal(waitingRows(), 0, 'accepted answer clears the question highlight while the post-send view is held');
   assert.equal(mapAttentionHalos(), 0, 'accepted answer clears the timeline halo while the post-send view is held');
   assert.equal(streamEl.scrollTop, 240, 'accepted-send refresh preserves reader scroll position moved during POST');
@@ -1453,7 +1454,7 @@ test('an agent\'s question docks in the empty message box, waits behind an Escap
   assert.equal(waitingRows(), 0);
   assert.equal(qLink.getAttribute('aria-label'), 'Saved questions');
 
-  await opsRow().click();
+  await h.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#ops' });
   assert.equal(bar.hidden, true, 'ordinary conversation navigation leaves the question deferred');
   await qLink.click();
   assert.equal(dockedText(), 'Should we cut the release now?');
@@ -1492,7 +1493,7 @@ test('an agent\'s question docks in the empty message box, waits behind an Escap
   releaseChanPost();
   await h.flush();
   assert.equal(dockedText(), 'Update the changelog too?');
-  assert.equal(opsRow().querySelector('.question-pill')?.textContent, '?');
+  assert.equal(waitingRows(), 1, 'the higher-sequence question stays marked');
   holdChanViews();
 
   // A channel removed and created again numbers its messages from 1 again:
@@ -1535,6 +1536,84 @@ test('a project with one conversation opens it and keeps it, with its draft, whe
   assert.equal(h.byId.get('nav-conversations').hidden, false, 'the project now has its home, one click away');
 });
 
+test('one channel folds into All conversations: its alerts, Add agent and route move there, and a second channel lists both again', async () => {
+  const at = (source, seq, sender, sent_at_ms, text) => ({
+    seq, sender, sent_at_ms, text, position: { generation: `generation-${source}`, anchor: `${1000 * seq}-0` },
+  });
+  const billing = {
+    name: '#billing', head_seq: 2, positions: [],
+    messages: [
+      at('#billing', 1, 'ivy', 1000, 'Invoice export writes one CSV per currency.'),
+      at('#billing', 2, 'ivy', 2000, '@dana should credit notes go in the same export?'),
+    ],
+  };
+  const inbox = { recipient: 'dana', head_seq: 3, read_seq: 0, messages: [at('@dana', 3, 'rex', 3000, 'The rounding table is in tax/rules.go.')] };
+  const view = {
+    swarm: 'billing',
+    agent_launch_available: true,
+    attention: { viewer: 'dana', conversations: [unseenCounter('#billing', 2, 1)] },
+    agents: ['ivy', 'rex'].map((handle) => ({ handle, model: 'test', channels: ['#billing'], last_seen_unix: 100, watching_on_this_server: true })),
+    channels: [billing],
+    inboxes: [inbox],
+  };
+  const h = createWorkspaceHarness({
+    handle: 'dana', swarms: ['billing'], initialView: view,
+    agentLaunchFetch: async () => ({ ok: true, status: 200, json: async () => ({ generation: '1', teams: [] }) }),
+  });
+  await h.flush();
+  const state = h.window.ChorusUI.state;
+  const home = h.byId.get('nav-conversations');
+  const addAgent = h.byId.get('add-channel-agent');
+  const stream = h.byId.get('message-stream');
+  assert.equal(state.selectedTarget.kind, 'conversations');
+
+  // One channel is no choice: the sidebar does not list it, and its alert
+  // shows on All conversations, where its messages are read.
+  assert.equal(h.byId.get('channel-section').hidden, true);
+  assert.equal(home.querySelector('.attention-pill')?.textContent, '1');
+  assert.equal(home.getAttribute('aria-label'), 'All conversations, 1 unseen message addressed to you in #billing');
+  // A live question stays easy to see from the project home.
+  assert.equal(h.byId.get('question-links').hidden, false);
+  assert.equal(stream.querySelector('[data-message-key="#billing:2"]').classList.contains('is-unanswered'), true);
+  // Add agent, beside the Agents heading, adds to the only channel.
+  assert.equal(addAgent.hidden, false);
+  assert.equal(addAgent.getAttribute('aria-label'), 'Add agent to #billing');
+
+  // Each row's channel label opens the channel.
+  await stream.querySelector('[data-message-key="#billing:1"]').querySelector('.message-source-btn').click();
+  await h.flush();
+  assert.equal(state.selectedTarget.name, '#billing');
+  assert.equal(h.byId.get('channel-section').hidden, true);
+  assert.equal(addAgent.getAttribute('aria-label'), 'Add agent to #billing');
+
+  // A second channel arriving while the person types on the home lists both
+  // channels, and leaves the view, its scroll position, focus and text alone.
+  await home.click();
+  await h.flush();
+  const textarea = h.byId.get('send-text');
+  textarea.focus();
+  textarea.value = 'Credit notes go in their own file.';
+  await textarea.dispatch('input');
+  Object.assign(stream, { scrollHeight: 1600, clientHeight: 400, scrollTop: 240 });
+  await stream.dispatch('scroll');
+  assert.equal(state.pinnedToBottom, false);
+  const hash = h.window.location.hash;
+  const invoices = { name: '#invoices', head_seq: 1, positions: [], messages: [at('#invoices', 1, 'rex', 4000, 'Opened #invoices for the PDF layout.')] };
+  h.pushLiveView({ ...view, channels: [billing, invoices] });
+  await h.flush();
+  assert.equal(state.selectedTarget.kind, 'conversations');
+  assert.equal(h.window.location.hash, hash);
+  assert.equal(stream.scrollTop, 240, 'a reader scrolled up stays where they were');
+  assert.equal(h.document.activeElement, textarea);
+  assert.equal(textarea.value, 'Credit notes go in their own file.');
+  assert.equal(h.byId.get('channel-section').hidden, false);
+  assert.deepEqual(h.byId.get('primary-nav').querySelectorAll('.nav-item').map((row) => row.dataset.navKey),
+    ['channel:#billing', 'channel:#invoices']);
+  assert.equal(home.querySelector('.attention-pill'), null, 'the alert returns to the #billing row');
+  assert.equal(h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#billing"] .attention-pill')?.textContent, '1');
+  assert.equal(addAgent.hidden, true, 'with two channels, Add agent waits for the person to open one');
+});
+
 test('All conversations marks the unseen messages addressed to the person once, under a divider fixed when the view opens', async () => {
   const at = (source, seq, sender, sent_at_ms, text) => ({
     seq, sender, sent_at_ms, text, position: { generation: `generation-${source}`, anchor: `${1000 * seq}-0` },
@@ -1573,7 +1652,7 @@ test('All conversations marks the unseen messages addressed to the person once, 
   assert.deepEqual(layout(), opened);
 
   // Opening another conversation and coming back opens a new view, with nothing unseen left.
-  await h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#orders"]').click();
+  await h.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#orders' });
   await h.flush();
   await h.byId.get('nav-conversations').click();
   await h.flush();
@@ -1735,11 +1814,12 @@ test('deferred questions stay quiet and reopen from Saved questions or the origi
   const header = (page) => page.byId.get('question-link');
   const bar = (page) => page.byId.get('composer-context-bar');
   await h.flush();
-  assert.ok(pill(h, 'primary-nav'));
+  // #ops is the only channel, so All conversations carries its alert.
+  assert.ok(pill(h, 'nav-conversations'));
   assert.ok(pill(h, 'dm-nav'));
 
   await h.byId.get('send-text').dispatch('keydown', { key: 'Escape' });
-  assert.equal(pill(h, 'primary-nav'), false, 'Escape clears the channel alert before another view arrives');
+  assert.equal(pill(h, 'nav-conversations'), false, 'Escape clears the channel alert before another view arrives');
   assert.ok(pill(h, 'dm-nav'), 'a different question still needs attention');
   assert.equal(header(h).querySelector('.question-count-num').textContent, '1');
   await header(h).click();
@@ -1767,12 +1847,12 @@ test('deferred questions stay quiet and reopen from Saved questions or the origi
   const reopened = createWorkspaceHarness(options);
   await reopened.flush();
   assert.equal(bar(reopened).hidden, true, 'a deferred question stays out of the composer on reload');
-  assert.equal(pill(reopened, 'primary-nav'), false);
+  assert.equal(pill(reopened, 'nav-conversations'), false);
   assert.equal(pill(reopened, 'dm-nav'), false);
 
   const otherPerson = createWorkspaceHarness({ ...options, handle: 'other' });
   await otherPerson.flush();
-  assert.ok(pill(otherPerson, 'primary-nav'), 'the same message still asks another person');
+  assert.ok(pill(otherPerson, 'nav-conversations'), 'the same message still asks another person');
   otherPerson.window.ChorusUI.state.pollAbort?.abort();
 
   await reopened.byId.get('message-stream').querySelector('[data-focus-key="reply:#ops:1"]').click();
@@ -2366,9 +2446,11 @@ test('only full focused rows clear exact unseen counts after server acceptance',
     inboxes: [],
   };
   const h = createWorkspaceHarness({ initialView, handle: 'sam', paintFrames: true, reducedMotion: true });
-  const sidebarRow = () => h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#notes"]');
-  const pill = () => sidebarRow().querySelector('.attention-pill');
+  // #notes is the only conversation and the open view, so the sidebar does
+  // not list it; the tab title shows the same saved count.
+  const unseenCount = () => /^\((\d+)\) /.exec(h.document.title)?.[1] ?? null;
   await h.flush();
+  assert.equal(h.byId.get('channel-section').hidden, true);
   const stream = h.byId.get('message-stream');
   const question = () => stream.querySelector('.message-row.is-unanswered');
   const box = (top, bottom, left = 0, right = 800) => ({ top, bottom, left, right, width: right - left, height: bottom - top });
@@ -2379,7 +2461,7 @@ test('only full focused rows clear exact unseen counts after server acceptance',
     const seq = Number(row.dataset.messageKey.split(':')[1]);
     row.getBoundingClientRect = () => box(rowOffset + seq * 40, rowOffset + seq * 40 + 36);
   }
-  assert.equal(pill().textContent, '3');
+  assert.equal(unseenCount(), '3');
   assert.deepEqual(h.acknowledged, [], 'the unfocused document changes nothing');
 
   h.document.hasFocus = () => true;
@@ -2396,29 +2478,29 @@ test('only full focused rows clear exact unseen counts after server acceptance',
   await h.flush();
   assert.equal(h.acknowledged.length, 1);
   assert.equal(h.acknowledged[0].conversations[0].messages[0].seq, 3);
-  assert.equal(pill().textContent, '3', 'a failed write leaves the saved count');
+  assert.equal(unseenCount(), '3', 'a failed write leaves the saved count');
 
   const accept = h.holdAcknowledgements();
   await stream.dispatch('scroll');
   await h.flush();
-  assert.equal(pill().textContent, '3', 'an in-flight write leaves the saved count');
+  assert.equal(unseenCount(), '3', 'an in-flight write leaves the saved count');
   assert.deepEqual(h.acknowledged.at(-1).conversations[0].messages.map((ref) => ref.seq), [3]);
   const composer = h.byId.get('send-text');
   composer.focus();
   accept();
   await h.flush();
-  assert.equal(pill().textContent, '2');
+  assert.equal(unseenCount(), '2');
   assert.equal(h.document.title, '(2) passkey-rollout · Chorus');
   assert.equal(h.document.activeElement, composer);
   assert.ok(question(), 'seeing a message does not answer the question');
 
   const otherBrowser = createWorkspaceHarness({ initialView, handle: 'sam' });
   await otherBrowser.flush();
-  assert.equal(otherBrowser.byId.get('primary-nav').querySelector('.attention-pill').textContent, '2');
+  assert.equal(otherBrowser.document.title, '(2) passkey-rollout · Chorus');
   rowOffset = 12;
   await stream.dispatch('scroll');
   await h.flush();
-  assert.equal(pill().textContent, '1');
+  assert.equal(unseenCount(), '1');
   assert.deepEqual(h.acknowledged.at(-1).conversations[0].messages.map((ref) => ref.seq), [1]);
 
   // A long row cannot be acknowledged while collapsed. After opening it,
@@ -2437,15 +2519,15 @@ test('only full focused rows clear exact unseen counts after server acceptance',
     await h.flush();
   };
   await scrollTall(48);
-  assert.equal(pill().textContent, '1');
+  assert.equal(unseenCount(), '1');
   await tall.querySelector('.clamp-toggle-btn').click();
   await scrollTall(48);
   await scrollTall(-80);
   await scrollTall(-90);
-  assert.equal(pill().textContent, '1', 'seeing the start and end leaves a gap in the middle');
+  assert.equal(unseenCount(), '1', 'seeing the start and end leaves a gap in the middle');
   await scrollTall(-14);
   await scrollTall(-48);
-  assert.equal(pill(), null, 'the whole expanded row has now been visible');
+  assert.equal(unseenCount(), null, 'the whole expanded row has now been visible');
   assert.deepEqual(h.acknowledged.at(-1).conversations[0].messages.map((ref) => ref.seq), [2]);
   assert.ok(question(), 'the seen long question still waits for an answer');
 });
@@ -2549,7 +2631,8 @@ test('a successful send does not acknowledge offscreen history', async () => {
     inboxes: [],
   };
   const h = createWorkspaceHarness({ initialView, handle: 'sam' });
-  const row = () => h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#notes"]');
+  // #notes is the only conversation; the tab title carries its saved count.
+  const unseenCount = () => /^\((\d+)\) /.exec(h.document.title)?.[1] ?? null;
   await h.flush();
   assert.equal(h.window.ChorusUI.state.selectedTarget.name, '#notes');
 
@@ -2559,7 +2642,7 @@ test('a successful send does not acknowledge offscreen history', async () => {
   withMention.attention.conversations = [unseenCounter('#notes', 2, 1)];
   h.pushLiveView(withMention, '"mention"');
   await h.flush();
-  assert.equal(row().querySelector('.attention-pill').textContent, '1');
+  assert.equal(unseenCount(), '1');
   assert.deepEqual(h.acknowledged, [], 'a message arriving in the open conversation is still unseen');
 
   const textarea = h.byId.get('send-text');
@@ -2579,7 +2662,7 @@ test('a successful send does not acknowledge offscreen history', async () => {
   finishSend();
   await h.flush();
   assert.deepEqual(h.acknowledged, []);
-  assert.equal(row().querySelector('.attention-pill').textContent, '2');
+  assert.equal(unseenCount(), '2');
 });
 
 test('sending in a DM uses the peer spelling when the handles differ only by case', async () => {
@@ -2782,8 +2865,8 @@ test('flat typographic stream distinguishes unanswered questions from FYI @menti
 
   // Both the FYI and the question are addressed to the person. The active
   // pin is outside the count, and the inline reply cue remains independent.
-  const passkeysBtn = h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#passkeys"]');
-  assert.equal(passkeysBtn.querySelector('.attention-pill')?.textContent, '2');
+  // #passkeys is the only conversation, so the tab title carries its count.
+  assert.equal(h.document.title, '(2) passkey-rollout · Chorus');
 
   // Message rows stay flat and badge-free: structured pin collapses to 1 line, adjacent reply (#3 -> #2) omits parent quote,
   // and non-adjacent reply (#4 -> #2) shows plain ↳ @raphael plus .is-unanswered left accent.
@@ -2983,7 +3066,7 @@ test('popover omits redundant filter action and light-dismisses, tucked search o
 
   // 3. Tucked search box stays hidden until "/", filters @codex, closes detached message popovers when their
   // anchor row is filtered out, and restores focus to #btn-toggle-search on Escape.
-  await h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#passkeys"]').click();
+  await h.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#passkeys' });
   const row2SenderBtn = h.byId.get('message-stream').querySelectorAll('article.message-row')[1].querySelector('.message-sender-btn');
   h.window.ChorusUI.actions.inspectAgent('claude', row2SenderBtn);
   assert.equal(h.byId.get('agent-details').hidden, false);
@@ -4227,7 +4310,7 @@ test('handles that differ only by case are different people everywhere the dashb
   assert.equal(h.byId.get('active-subtitle').textContent, 'release manager');
 
   // A reply to Sam's post waits for Sam.
-  await h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#notes"]').click();
+  await h.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#notes' });
   await h.flush();
   await streamEl.querySelector('[data-focus-key="reply:#notes:1"]').click();
   await send('Approved.');
@@ -4256,7 +4339,7 @@ test('handles that differ only by case are different people everywhere the dashb
   // elsewhere keeps alex instead of taking over one of them.
   const visitor = createWorkspaceHarness({ initialView: structuredClone(initialView), handle: 'alex' });
   await visitor.flush();
-  await visitor.byId.get('primary-nav').querySelector('[data-nav-key="channel:#notes"]').click();
+  await visitor.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#notes' });
   visitor.byId.get('send-text').value = 'Hello from alex.';
   await visitor.byId.get('send-text').dispatch('input');
   await visitor.byId.get('send-text').dispatch('keydown', { key: 'Enter' });
@@ -4271,7 +4354,7 @@ test('handles that differ only by case are different people everywhere the dashb
   onlySam.channels[0].positions = onlySam.channels[0].positions.filter((p) => p.handle !== 'sam');
   const returning = createWorkspaceHarness({ initialView: onlySam, handle: 'sam' });
   await returning.flush();
-  await returning.byId.get('primary-nav').querySelector('[data-nav-key="channel:#notes"]').click();
+  await returning.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#notes' });
   returning.byId.get('send-text').value = 'Back again.';
   await returning.byId.get('send-text').dispatch('input');
   await returning.byId.get('send-text').dispatch('keydown', { key: 'Enter' });
@@ -4655,7 +4738,7 @@ test('a retained quiet channel returned by the server opens with the plan and it
   const team = h.byId.get('team-list');
   assert.match(team.querySelector('.team-role')?.textContent || '', /^Inactive · last seen /);
   assert.equal(team.querySelector('.team-departed-toggle'), null);
-  assert.ok(h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#passkeys"]'));
+  assert.equal(h.window.ChorusUI.state.selectedTarget.name, '#passkeys');
   assert.match(h.byId.get('active-subtitle').textContent, /Keep the login contract stable/);
 });
 
@@ -5276,7 +5359,7 @@ test('seen unanswered questions stay visible outside top-5 DMs, question focus r
   // whereas opening a 1-message channel or 1-message DM detail hides the timeline.
   await h.byId.get('conversation-filters').querySelector('[data-filter="channels"]').click();
   assert.equal(mapEl.hidden, false, '1-dot overview timeline stays visible for matching filter');
-  await h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#library-catalog-import-plan"]').click();
+  await h.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#library-catalog-import-plan' });
   assert.equal(titleEl.textContent, '#library-catalog-import-plan');
   assert.equal(titleEl.title, '#library-catalog-import-plan', 'a long channel name stays readable on hover');
   assert.equal(mapEl.hidden, true, '1-message channel detail hides timeline');
@@ -7046,7 +7129,7 @@ test('The line that ends a request to leave is written by Chorus, not by the age
   assert.equal(stream.writtenByChorus(ended), true);
   assert.equal(stream.writtenByChorus({ ...ended, departure: { ...ended.departure, state: 'requested' } }), false);
   assert.equal(stream.matchesMember(ended, 'nora'), false, 'filtering by @nora leaves out the line Chorus wrote');
-  await page.byId.get('primary-nav').querySelector('[data-nav-key="channel:#shipping"]').click();
+  await page.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#shipping' });
   const row = page.byId.get('message-stream').querySelector('[data-message-key="#shipping:2"]');
   assert.ok(row.classList.contains('is-departure-event'));
   assert.equal(nodeText(row.querySelector('.plan-event-summary')), ended.text);

@@ -9,7 +9,7 @@
   let body;
   let retry;
 
-  // Mount beside the other channel actions without replacing their state.
+  // Mount on the plus beside the Agents heading without replacing its state.
   function mount(control) {
     button = control;
     button.addEventListener("click", () => void choose(current));
@@ -54,6 +54,9 @@
     if (dialog.open) dialog.close();
     button.hidden = route === null;
     button.disabled = false;
+    const label = channel ? `Add agent to ${channel}` : "Add agent";
+    button.setAttribute("aria-label", label);
+    button.title = label;
     current = { route, channel, reads: new AbortController() };
   }
 

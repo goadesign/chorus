@@ -13,7 +13,18 @@
 
 #add-channel-agent {
   flex: none;
-  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+#add-channel-agent:hover:enabled {
+  color: var(--text-primary);
+}
+
+@media (pointer: coarse) {
+  #add-channel-agent {
+    min-inline-size: 40px;
+    min-block-size: 40px;
+  }
 }
 
 .agent-launch-button:hover:enabled {

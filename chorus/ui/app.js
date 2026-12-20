@@ -2903,10 +2903,35 @@
       }
     }
 
-    // 1. Channels Nav (hidden when zero channels exist)
+    // 1. Channels Nav. One channel is no choice: it is the view while open,
+    // and All conversations, its message labels and Filter reach it otherwise.
+    // It is listed only when nothing else leads back to it. A first post's
+    // channel, not created yet, stays listed: no feed shows it.
     const primaryNav = document.getElementById("primary-nav");
     if (primaryNav) {
-      const showChannels = Boolean(state.view) && channels.length > 0;
+      const only = channels.length === 1 && (state.view?.channels || []).length === 1 ? channels[0] : null;
+      const folded = only && hasProjectHome(channels, state.pairedDMs) ? only : null;
+      const onlyChannelReachable = Boolean(folded)
+        || Boolean(only && state.selectedTarget?.kind === "channel" && state.selectedTarget.name === only.name);
+      const showChannels = Boolean(state.view) && channels.length > 0 && !onlyChannelReachable;
+      // A folded channel's attention shows on All conversations, where its
+      // messages are read.
+      const home = document.getElementById("nav-conversations");
+      home.querySelector(".attention-pill")?.remove();
+      home.querySelector(".question-pill")?.remove();
+      const foldedCount = folded ? unseen.get(sidebarTargetKey({ kind: "channel", name: folded.name }))?.count || 0 : 0;
+      const foldedQuestion = Boolean(folded && pendingAttention?.byChannel.has(folded.name));
+      home.classList.toggle("has-attention", foldedCount > 0 || foldedQuestion);
+      if (foldedCount > 0) {
+        home.setAttribute("aria-label", `All conversations, ${unseenLabel(foldedCount)} in ${folded.name}`);
+        home.append(el("span", { className: "attention-pill", "aria-hidden": "true", title: unseenLabel(foldedCount) },
+          String(foldedCount)));
+      } else if (foldedQuestion) {
+        home.setAttribute("aria-label", `All conversations, question for you in ${folded.name}`);
+        home.append(el("span", { className: "question-pill", "aria-hidden": "true", title: "Question for you" }, "?"));
+      } else {
+        home.removeAttribute("aria-label");
+      }
       document.getElementById("channel-section").hidden = !showChannels;
       primaryNav.hidden = !showChannels;
       if (!showChannels) {
@@ -3399,10 +3424,13 @@
     catchUp?.update();
     const kind = document.getElementById("conversation-kind");
     const selected = state.selectedTarget;
-    const launchChannel = selected?.kind === "channel" && state.view?.agent_launch_available &&
-      state.view.swarm === state.activeSwarm &&
-      state.view?.channels?.some(channel => channel.name === selected.name && !channel.draft)
-      ? selected.name : null;
+    // Add agent adds to the channel being read. On All conversations it adds
+    // to the project's only channel; with several, the person opens one first.
+    const launchable = state.view?.agent_launch_available && state.view.swarm === state.activeSwarm
+      ? state.view.channels.map(channel => channel.name) : [];
+    const launchChannel = selected?.kind === "channel"
+      ? launchable.find(name => name === selected.name) || null
+      : selected?.kind === "conversations" && launchable.length === 1 ? launchable[0] : null;
     window.ChorusAgentLaunch?.render(state.activeSwarm, launchChannel);
     kind.hidden = !state.view || !["channel", "dm"].includes(selected?.kind) || Boolean(state.planOpen);
     if (!kind.hidden) {
