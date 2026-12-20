@@ -32,6 +32,7 @@
     leaveSummary,
     closeAgentDrawer,
     unreadMentionsSummary,
+    presenceWord,
     wakeProblemSummary,
     goneSummary,
     renderMessageText,
@@ -906,7 +907,7 @@
           els.titleEl.title = "Chorus";
         }
         if (els.subtitleEl) {
-          els.subtitleEl.textContent = "New workspace";
+          els.subtitleEl.textContent = "New project";
           els.subtitleEl.classList.remove("is-plan-summary");
           els.subtitleEl.hidden = false;
         }
@@ -921,7 +922,7 @@
         els.titleEl.title = connectingTitle;
       }
       if (els.subtitleEl) {
-        els.subtitleEl.textContent = state.activeSwarm ? "Connecting…" : "Waiting for workspace";
+        els.subtitleEl.textContent = state.activeSwarm ? "Connecting…" : "Waiting for a project";
         els.subtitleEl.classList.remove("is-plan-summary");
         els.subtitleEl.hidden = false;
       }
@@ -1613,7 +1614,7 @@
       const liveAgents = (state.view.agents || []).filter(
         (a) => a.model !== "human" && a.handle !== me
       );
-      subtitle = liveAgents.length > 0 ? "Ready to start" : "New workspace";
+      subtitle = liveAgents.length > 0 ? "Ready to start" : "New project";
     }
 
     if (els.titleEl) {
@@ -3392,13 +3393,7 @@
       const isReplyTarget = Boolean(state.replyTo && replySource === entry.target && state.replyTo.seq === message.seq);
       const activePinSeq = entry.target.startsWith("#") ? (activePins.get(entry.target) || 0) : 0;
       const isPinned = activePinSeq === message.seq;
-      const isReplyToImmediatePrev = Boolean(
-        prevEntry && prevEntry.target === entry.target && prevEntry.message.seq === message.reply_to
-      );
-      const isReplyToPin = Boolean(activePinSeq && message.reply_to === activePinSeq);
-      const parentEntry = (!isReplyToImmediatePrev && !isReplyToPin && message.reply_to)
-        ? ctx.byTarget.get(entry.target)?.get(message.reply_to) || null
-        : null;
+      const parentEntry = quotedParent(entry, prevEntry, ctx.byTarget, activePinSeq);
       const convForRow = conversationForEntry(entry);
       const isPeerOnlyTeamDM = convForRow.kind === "dm" && !(
         window.ChorusUI?.dmPeer
@@ -3428,11 +3423,9 @@
         isSelected ? "1" : "0",
         isReplyTarget ? "replyTarget:1" : "replyTarget:0",
         isPinned ? (state.planOpen ? "pinState:1" : "pinState:0") : "pinState:none",
-        isReplyToImmediatePrev
-          ? "adj"
-          : isReplyToPin
-            ? "rpin"
-            : `r:${message.reply_to || 0}:${parentEntry?.message.sender || ""}:${parentEntry?.message.text || ""}`,
+        parentEntry
+          ? `r:${parentEntry.target}:${parentEntry.message.seq}:${parentEntry.message.sender}:${parentEntry.message.text}`
+          : "r:none",
         String(message.sent_at_ms || 0),
         rawText,
         // A message number becomes a button only while its message is
@@ -3606,8 +3599,8 @@
         element("h2", "cold-start-title", "Connect your coding agents"),
         element("p", "cold-start-desc",
           swarmName && swarmName !== "default"
-            ? `Paste this in Claude Code, Codex, Antigravity, or Cursor so your agents join workspace "${swarmName}":`
-            : "Start Chorus in Claude Code, Codex, Antigravity, or Cursor so your agents join this workspace:"),
+            ? `Paste this in Claude Code, Codex, Antigravity, or Cursor so your agents join project "${swarmName}":`
+            : "Start Chorus in Claude Code, Codex, Antigravity, or Cursor so your agents join this project:"),
         element("div", "cold-start-cmd-row",
           element("code", "cold-start-code", startCmd),
           copyCmd),
@@ -3772,15 +3765,9 @@
 
     main.append(element("header", "message-header", metaLeft, rowActions));
 
-    // Only show a 1-line parent reference when replying to an earlier non-adjacent, non-pin message.
-    const isReplyToImmediatePrev = Boolean(
-      prevEntry && prevEntry.target === entry.target && prevEntry.message.seq === message.reply_to
-    );
-    const isReplyToPin = Boolean(activePinSeq && message.reply_to === activePinSeq);
-    if (!isReplyToImmediatePrev && !isReplyToPin) {
-      const parentQuote = renderParentContext(entry, actions, ctx.byTarget, key, state, ctx.me || "");
-      if (parentQuote) main.append(parentQuote);
-    }
+    // A reply quotes its original in one line unless the original is just above it or is the pin.
+    const parent = quotedParent(entry, prevEntry, ctx.byTarget, activePinSeq);
+    if (parent) main.append(renderParentContext(parent, actions, key, state, ctx.me || ""));
 
     // Full Markdown body (clamped only when > LONG_MESSAGE_LINES or LONG_MESSAGE_CHARS)
     const clampKey = `${state.activeSwarm || ""}:${key}`;
@@ -3979,56 +3966,69 @@
     return { waitingFor: "a reply" };
   }
 
-  // renderParentContext builds a borderless, plain-text 1-line reference to an
-  // earlier non-adjacent parent message, with non-nested buttons so @sender
-  // addresses a DM (or opens self details when @sender is the viewer) while the
-  // reply arrow/excerpt jumps to the parent turn.
-  function renderParentContext(entry, actions, byTarget, keyPrefix, state = null, me = "") {
-    const message = entry.message;
-    if (!message.reply_to) return null;
+  // quotedParent returns the earlier message a row's reply quotes, or null.
+  // A channel reply names its post by reply_to. A direct reply the person
+  // sent from the dashboard names, by reply_position, an entry in the
+  // sender's own incoming inbox. A direct message's bare reply_to names no
+  // inbox, so it quotes nothing. No quote repeats the message just above
+  // the reply or the open channel's pin.
+  function quotedParent(entry, prevEntry, byTarget, activePinSeq) {
+    const { message } = entry;
+    let parent = null;
     if (entry.target.startsWith("#")) {
-      const parent = byTarget?.get(entry.target)?.get(message.reply_to);
-      if (parent) {
-        const parentSender = parent.message.sender;
-        const parentFromHuman = isFromHumanMessage(parent.message);
-        const viewer = me || (state ? personHandle(state) : "");
-        const isSelfParent = Boolean(viewer) && parentSender === viewer;
-        const senderBtn = element("button",
-          `parent-quote-sender ${senderColorClass(parentSender, state, parentFromHuman)}`.trim(),
-          `@${parentSender}`);
-        senderBtn.type = "button";
-        senderBtn.dataset.focusKey = `parent-sender:${keyPrefix}`;
-        senderBtn.dataset.senderHandle = parentSender;
-        senderBtn.setAttribute("aria-label", isSelfParent ? `Participant @${parentSender}` : `Direct message @${parentSender}`);
-        senderBtn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          actions?.addressDM?.(parentSender, { anchor: ev.currentTarget, event: ev });
-        });
-        actions?.bindMemberPreview?.(parentSender, senderBtn);
-
-        const jumpBtn = element("button", "parent-quote-jump",
-          element("span", "message-parent-excerpt",
-            writtenByChorus(parent.message) ? departureSummary(parent) : formattedPreview(parent.message.text, 0)));
-        jumpBtn.type = "button";
-        jumpBtn.dataset.focusKey = `parent:${keyPrefix}`;
-        jumpBtn.setAttribute("aria-label", `Jump to message #${parent.message.seq} by @${parentSender}`);
-        jumpBtn.addEventListener("click", () => {
-          if (actions.jumpToMessage) actions.jumpToMessage(entry.target, parent.message.seq);
-          else actions.revealMessage?.(entry.target, parent.message.seq);
-        });
-
-        const row = element("div", "message-parent-quote",
-          element("span", "parent-quote-arrow", "↳"),
-          senderBtn,
-          jumpBtn);
-        row.addEventListener("click", (ev) => {
-          if (ev.target?.closest?.("button")) return;
-          jumpBtn.click();
-        });
-        return row;
-      }
+      if (!message.reply_to || message.reply_to === activePinSeq) return null;
+      parent = byTarget.get(entry.target)?.get(message.reply_to) ?? null;
+    } else if (message.reply_position) {
+      const { generation, anchor } = message.reply_position;
+      parent = [...(byTarget.get(`@${message.sender}`)?.values() ?? [])].find(({ message: original }) =>
+        original.position.generation === generation && original.position.anchor === anchor) ?? null;
     }
-    return null;
+    const adjacent = parent && prevEntry &&
+      prevEntry.target === parent.target && prevEntry.message.seq === parent.message.seq;
+    return adjacent ? null : parent;
+  }
+
+  // renderParentContext builds a borderless, plain-text 1-line reference to
+  // parent, the message a reply answers, with non-nested buttons so @sender
+  // addresses a DM (or opens self details when @sender is the viewer) while
+  // the reply arrow/excerpt jumps to the original, with a way back.
+  function renderParentContext(parent, actions, keyPrefix, state = null, me = "") {
+    const parentSender = parent.message.sender;
+    const parentFromHuman = isFromHumanMessage(parent.message);
+    const viewer = me || (state ? personHandle(state) : "");
+    const isSelfParent = Boolean(viewer) && parentSender === viewer;
+    const senderBtn = element("button",
+      `parent-quote-sender ${senderColorClass(parentSender, state, parentFromHuman)}`.trim(),
+      `@${parentSender}`);
+    senderBtn.type = "button";
+    senderBtn.dataset.focusKey = `parent-sender:${keyPrefix}`;
+    senderBtn.dataset.senderHandle = parentSender;
+    senderBtn.setAttribute("aria-label", isSelfParent ? `Participant @${parentSender}` : `Direct message @${parentSender}`);
+    senderBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      actions?.addressDM?.(parentSender, { anchor: ev.currentTarget, event: ev });
+    });
+    actions?.bindMemberPreview?.(parentSender, senderBtn);
+
+    const jumpBtn = element("button", "parent-quote-jump",
+      element("span", "message-parent-excerpt",
+        writtenByChorus(parent.message) ? departureSummary(parent) : formattedPreview(parent.message.text, 0)));
+    jumpBtn.type = "button";
+    jumpBtn.dataset.focusKey = `parent:${keyPrefix}`;
+    jumpBtn.setAttribute("aria-label", parent.target.startsWith("#")
+      ? `Jump to message #${parent.message.seq} by @${parentSender}`
+      : `Jump to @${parentSender}’s message`);
+    jumpBtn.addEventListener("click", () => actions.jumpToQuoted(parent.target, parent.message.seq, jumpBtn.dataset.focusKey));
+
+    const row = element("div", "message-parent-quote",
+      element("span", "parent-quote-arrow", "↳"),
+      senderBtn,
+      jumpBtn);
+    row.addEventListener("click", (ev) => {
+      if (ev.target?.closest?.("button")) return;
+      jumpBtn.click();
+    });
+    return row;
   }
 
   // findParticipant builds the record of handle for its card: a present
@@ -5727,6 +5727,18 @@
     if (agent.wake_problem === "signalled_not_reading") return "notified, messages unread";
     if (agent.wake_problem === "no_wake_route") return "no Chorus watch running";
     return "";
+  }
+
+  // presenceWord words what Chorus knows of a present agent's attention, for
+  // the one line a roster row has: "notified, not read" when its watch
+  // printed a notice it has not acted on, "listening" while a watch runs,
+  // and otherwise when Chorus last heard from it. A one-shot watch that has
+  // just delivered reads "seen 5s ago", never as an agent that is not
+  // watching.
+  function presenceWord(agent) {
+    if (agent.wake_problem === "signalled_not_reading") return "notified, not read";
+    if (agent.watching_on_this_server) return "listening";
+    return `seen ${age(agent.last_seen_unix * 1000)} ago`;
   }
 
   // unreadMentionsSummary words the messages addressed to a member that it

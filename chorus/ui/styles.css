@@ -2968,14 +2968,33 @@ input[type="search"]::-webkit-search-decoration {
   color: var(--text-secondary);
 }
 
-/* Wrap the address as a phrase and let the excerpt take spare space. */
+/* The address names the author and the destination on one line; each
+   long name ends in an ellipsis and its full text is in its title. The
+   excerpt takes the spare space. */
 .reply-context-address {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3em;
   min-inline-size: 0;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
-.reply-context-address .handle-with-logo {
-  max-inline-size: 100%;
+.reply-context-address .handle-with-logo,
+.reply-context-target {
+  flex: 0 1 auto;
+  min-inline-size: 2.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reply-context-target {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+}
+
+.reply-context-lead,
+.reply-context-in {
+  flex: none;
 }
 
 .reply-context-excerpt {
@@ -4325,8 +4344,49 @@ input[type="search"]::-webkit-search-decoration {
     font-size: 12.5px;
   }
 
-  .message-header {
+  /* A long sender, recipient or channel name wraps or shortens inside the
+     row's details, so Reply keeps its place beside them. */
+  .message-meta {
+    flex: 1 1 auto;
     flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .message-sender-btn {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+
+  /* Replying: the author and destination on one line, one 44px Cancel, and
+     the excerpt on its own line beneath. */
+  .reply-context-row {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .reply-context-address {
+    flex: 1 1 0;
+  }
+
+  .reply-context-lead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .reply-context-excerpt {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .reply-cancel-btn {
+    inline-size: 44px;
+    block-size: 44px;
+    margin-block: -10px;
+    margin-inline-end: -8px;
   }
 
   .message-actions {

@@ -15,7 +15,7 @@
 
   <div class="app-shell" id="app-shell">
     <!-- Left Workspace Rail (Desktop persistent rail; Mobile slide-over drawer) -->
-    <aside class="sidebar" id="sidebar" aria-label="Workspace">
+    <aside class="sidebar" id="sidebar" aria-label="Project">
       <div class="sidebar-header">
         <div class="brand" id="brand">
           <svg class="brand-logo" viewBox="0 0 512 512" fill="none" aria-hidden="true">
@@ -46,7 +46,7 @@
 
         <button type="button" id="theme-toggle" class="icon-btn icon-btn-sm" aria-label="Switch color theme"></button>
 
-        <button type="button" id="btn-close-sidebar" class="icon-btn mobile-only" aria-label="Close workspace navigation">
+        <button type="button" id="btn-close-sidebar" class="icon-btn mobile-only" aria-label="Close project navigation">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M18 6 6 18" />
             <path d="m6 6 12 12" />
@@ -59,9 +59,9 @@
 
       <div class="sidebar-workspace-bar" id="sidebar-workspace-bar">
         <div id="swarm-single" class="swarm-single-label" hidden></div>
-        <label for="swarm-select" class="visually-hidden">Workspace</label>
+        <label for="swarm-select" class="visually-hidden">Project</label>
         <div class="swarm-picker" id="swarm-picker">
-          <select id="swarm-select" name="workspace" title="Switch workspace"></select>
+          <select id="swarm-select" name="project" title="Switch project"></select>
           <svg class="icon icon-xs swarm-picker-chevron" viewBox="0 0 24 24" aria-hidden="true">
             <path d="m6 9 6 6 6-6" />
           </svg>
@@ -126,7 +126,7 @@
       </div>
 
       <header class="stage-header" id="stage-header">
-        <button type="button" id="btn-open-sidebar" class="icon-btn mobile-only" aria-label="Open workspace navigation" aria-expanded="false" aria-controls="sidebar">
+        <button type="button" id="btn-open-sidebar" class="icon-btn mobile-only" aria-label="Open project navigation" aria-expanded="false" aria-controls="sidebar">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 7h16" />
             <path d="M4 12h16" />
@@ -223,7 +223,7 @@
           <div class="jump-latest-column">
             <button type="button" id="btn-jump-latest" class="jump-latest-btn" aria-label="Jump to the latest message" title="Jump to the latest message" hidden><span aria-hidden="true">↓</span></button>
           </div>
-          <button type="button" id="btn-return-place" class="return-place-btn" hidden><span aria-hidden="true">↑</span> Back to where you were</button>
+          <button type="button" id="btn-return-place" class="return-place-btn" hidden><span class="return-place-arrow" aria-hidden="true">↑</span> Back to where you were</button>
           <button type="button" id="btn-show-request" class="return-place-btn" hidden>Show your request</button>
         </div>
       </main>

@@ -50,8 +50,9 @@
   // the view that shows it: {swarm, target, seq, place, announce}. It comes to
   // the reader only if they stayed where place records them; null otherwise.
   let requestReveal = null;
-  // returnPlace is where the reader was before a request came to them, while
-  // "Back to where you were" offers it: {targetSig, snapshot, selection}.
+  // returnPlace is where the reader was before a jump brought a message to
+  // them (a Catch me up request, or the original a reply quotes), while
+  // "Back to where you were" offers it: a place from noteReadingPlace.
   let returnPlace = null;
   // hiddenRequest is an accepted request the current filter, search or
   // window of older messages does not draw, while "Show your request"
@@ -1165,7 +1166,8 @@
       }
     }
 
-    renderSendToControls(inConversationsFeed);
+    // A reply sets its destination, so Send to steps aside until it ends.
+    renderSendToControls(inConversationsFeed && !state.replyTo);
 
     const peerOnlyDM = !inConversations && !state.replyTo && isPeerOnlyDM(state.selectedTarget);
     const composerRow = document.getElementById("composer-row");
@@ -1189,12 +1191,15 @@
     if (textInput) {
       // Until a destination is chosen the box is disabled and the Send to
       // picker above it says what to choose, so the box repeats nothing.
+      // A reply repeats its destination where the person types.
+      const action = !dest ? ""
+        : state.replyTo ? `${dest.startsWith("#") ? "Reply in" : "Reply to"} ${dest}` : `Message ${dest}`;
       const hint = chooseFirst
         ? ""
         : asker
           ? `Answer ${asker}…`
-          : dest
-            ? `Message ${dest}…`
+          : action
+            ? `${action}…`
             : "Write a message…";
       textInput.placeholder = hint;
       if (label) {
@@ -1202,9 +1207,7 @@
           ? "Choose where to send first"
           : asker
             ? `Answer ${asker}`
-            : dest
-              ? `Message ${dest}`
-              : "Message";
+            : action || "Message";
       }
     }
     updateSendButtonState();
@@ -1705,10 +1708,13 @@
       nodes.push(
         el("div", { className: "reply-context-row" },
           svgIcon("reply", "icon icon-xs"),
+          // The spaces keep the address one phrase for assistive technology
+          // and copying; the row's gap spaces it on screen.
           el("span", { className: "reply-context-address" },
-            "Replying to ",
+            el("span", { className: "reply-context-lead" }, "Replying to"), " ",
             handleBadge(reply.sender, reply.model || "", "", reply.human),
-            reply.target.startsWith("#") ? ` in\u00a0${reply.target}` : null),
+            ...(reply.target.startsWith("#") ? [" ", el("span", { className: "reply-context-in" }, "in"), " ",
+              el("span", { className: "reply-context-target", title: reply.target }, reply.target)] : [])),
           text ? el("span", { className: "reply-context-excerpt" }, "“", stream.formattedPreview(text), "”") : null,
           el("button", {
             type: "button",
@@ -1883,10 +1889,12 @@
     document.getElementById("active-title")?.focus?.({ preventScroll: true });
   }
 
-  // noteReadingPlace records where the reader is when they ask Catch me up,
-  // so the request comes to them only if they stay there. The selected
-  // message, if any, decides which rows of a long conversation are drawn.
-  function noteReadingPlace() {
+  // noteReadingPlace records where the reader is before a jump: when they
+  // ask Catch me up, so the request comes to them only if they stay there,
+  // and when they open the original a reply quotes. The selected message, if
+  // any, decides which rows of a long conversation are drawn. returnFocus
+  // finds the control that started the jump, for the way back.
+  function noteReadingPlace(returnFocus) {
     const streamEl = document.getElementById("message-stream");
     return {
       targetSig: targetSigFor(state.activeSwarm, state.selectedTarget),
@@ -1894,7 +1902,14 @@
       snapshot: window.ChorusStream.captureScrollSnapshot(streamEl, streamEl),
       selection: state.selectedMessage,
       scrollInputs,
+      returnFocus,
     };
+  }
+
+  // catchUpPlace notes the reader's place for Catch me up, whose button
+  // takes focus back on the way back.
+  function catchUpPlace() {
+    return noteReadingPlace(() => document.getElementById("btn-catch-up"));
   }
 
   // readerMovedOn reports whether, since place was noted, the reader opened
@@ -1928,7 +1943,7 @@
     }
     if (streamRow(`${pending.target}:${pending.seq}`)) {
       requestReveal = null;
-      bringRequest(pending.target, pending.seq, pending.place);
+      bringToMessage(pending.target, pending.seq, pending.place, true);
       return;
     }
     if (!findViewMessage(state.view, pending.target, pending.seq)) return;
@@ -1939,17 +1954,23 @@
     document.getElementById("btn-show-request").hidden = false;
   }
 
-  // bringRequest reveals a Catch me up request, selects it and moves focus to
-  // it, clearing a filter or search that hides it as any jump to a message
-  // does. A reader who was not at the newest messages of the same view gets
-  // "Back to where you were", which returns to place.
-  function bringRequest(target, seq, place) {
+  // bringToMessage reveals and selects a message, clearing a filter or
+  // search that hides it as any jump to a message does, and moves focus to
+  // its row when focusRow is set. Unless the jump left the reader at the
+  // newest messages they were already at, "Back to where you were" returns
+  // to place; its arrow points the way.
+  function bringToMessage(target, seq, place, focusRow) {
     hideShownRequest();
+    hideReturnPlace();
+    const streamEl = document.getElementById("message-stream");
     actions.jumpToMessage(target, seq);
-    streamRow(`${target}:${seq}`)?.focus({ preventScroll: true });
-    if (place.atBottom || targetSigFor(state.activeSwarm, state.selectedTarget) !== place.targetSig) return;
-    returnPlace = { targetSig: place.targetSig, snapshot: place.snapshot, selection: place.selection };
-    document.getElementById("btn-return-place").hidden = false;
+    if (focusRow) streamRow(`${target}:${seq}`)?.focus({ preventScroll: true });
+    if (targetSigFor(state.activeSwarm, state.selectedTarget) !== place.targetSig ||
+        (place.atBottom && state.pinnedToBottom)) return;
+    returnPlace = place;
+    const back = document.getElementById("btn-return-place");
+    back.querySelector(".return-place-arrow").textContent = place.snapshot.scrollTop > streamEl.scrollTop ? "↓" : "↑";
+    back.hidden = false;
   }
 
   // hideShownRequest withdraws "Show your request".
@@ -1962,7 +1983,7 @@
   // showHiddenRequest reveals the request "Show your request" offers.
   function showHiddenRequest() {
     const { target, seq, place } = hiddenRequest;
-    bringRequest(target, seq, place);
+    bringToMessage(target, seq, place, true);
   }
 
   // hideReturnPlace withdraws "Back to where you were".
@@ -1972,19 +1993,20 @@
     document.getElementById("btn-return-place").hidden = true;
   }
 
-  // returnToPlace scrolls back to where the reader was before a request came
-  // to them, and gives focus back to Catch me up. Their earlier selection
-  // comes back first, so the rows they were reading are drawn again.
+  // returnToPlace scrolls back to where the reader was before a jump, and
+  // gives focus back to the control that started it. Their earlier
+  // selection comes back first, so the rows they were reading are drawn
+  // again.
   function returnToPlace() {
     const place = returnPlace;
     hideReturnPlace();
     state.selectedMessage = place.selection;
-    state.pinnedToBottom = false;
+    state.pinnedToBottom = place.atBottom;
     renderAll();
     const streamEl = document.getElementById("message-stream");
     window.ChorusStream.restoreScrollSnapshot(streamEl, streamEl, place.snapshot);
     updateJumpLatestButton({ fromScroll: false });
-    document.getElementById("btn-catch-up")?.focus({ preventScroll: true });
+    place.returnFocus()?.focus({ preventScroll: true });
   }
 
   // replaceSidebarKeepingFocus restores focus to the same conversation, team
@@ -2456,6 +2478,15 @@
       }
       if (msg && !matchesMember(msg, state.memberFilter)) state.memberFilter = "";
       renderAll({ revealSelection: true });
+    },
+
+    // jumpToQuoted opens the original a reply quotes, as jumpToMessage does,
+    // and offers "Back to where you were", which returns to the reply and to
+    // the quote's button, found again by focusKey.
+    jumpToQuoted(target, seq, focusKey) {
+      bringToMessage(target, seq, noteReadingPlace(() =>
+        [...document.getElementById("message-stream").querySelectorAll("[data-focus-key]")]
+          .find((node) => node.dataset.focusKey === focusKey)), false);
     },
 
     // openConversation opens targetObj with its saved draft and acknowledges unseen messages.
@@ -3146,7 +3177,7 @@
       if (select.dataset.swarmListKey !== swarmListKey) {
         select.dataset.swarmListKey = swarmListKey;
         if (sortedSwarms.length === 0) {
-          select.replaceChildren(el("option", { value: "", selected: true }, "No workspaces"));
+          select.replaceChildren(el("option", { value: "", selected: true }, "No projects"));
         } else {
           select.replaceChildren(...sortedSwarms.map((s) => el("option", { value: s, selected: s === state.activeSwarm }, s)));
         }
@@ -3372,11 +3403,14 @@
     replaceSidebarKeepingFocus(list, rows);
   }
 
-  // teamRow builds one roster row. A present member shows its role, or its
-  // model when it gave none. A member that has not read messages addressed to
-  // it shows how many and how old the oldest is instead, so a mention nobody
-  // is reading stands out without a badge. Inactive members show their last
-  // activity. Members who left are dimmed and show when they left.
+  // teamRow builds one roster row. A present agent shows its role, or its
+  // model when it gave none, beside what Chorus knows of its attention:
+  // "Tech Lead · listening". An agent that has not read messages addressed
+  // to it shows how many and how old the oldest is in place of its role, so
+  // a mention nobody is reading stands out without a badge; a pending
+  // request that it leave a channel does too. Either puts its attention on
+  // a line of its own. Inactive members show their last activity. Members
+  // who left are dimmed and show when they left.
   function teamRow(member) {
     const isHuman = member.model === "human";
     const identity = resolveIdentity(member.handle, member.model || "", isHuman);
@@ -3385,8 +3419,8 @@
     const wakeProblem = member.gone ? "" : window.ChorusStream.wakeProblemSummary(member);
     const unread = window.ChorusStream?.unreadMentionsSummary?.(member, true) || "";
     const unreadTitle = window.ChorusStream?.unreadMentionsSummary?.(member) || "";
-    const showProblem = Boolean(wakeProblem) && (Boolean(unread) || member.wake_problem === "signalled_not_reading");
     const about = member.role || (member.model && !isHuman ? member.model : "");
+    const presence = member.gone || isHuman ? "" : window.ChorusStream.presenceWord(member);
     const membershipStatus = member.gone ? window.ChorusStream.goneSummary(member) : "";
     // A pending request that the member leave a channel says so in place of
     // its role. Its unread count comes first: the request line itself is
@@ -3425,14 +3459,22 @@
           el("span", { className: `team-status ${statusClass}`, title: statusTitle },
             el("span", { className: "team-status-dot", "aria-hidden": "true" }))),
         membershipStatus ? el("span", { className: "team-role", title: membershipStatus }, membershipStatus) : null,
-        unread
-          ? el("span", { className: "team-role is-unread", title: unreadTitle }, unread)
-          : leaving
-            ? el("span", { className: "team-role is-leaving", title: leaving.detail }, leaving.label)
-            : about && !membershipStatus && !showProblem ? el("span", { className: "team-role", title: about }, about) : null,
-        showProblem ? el("span", { className: "team-role", title: wakeProblem }, wakeProblem) : null));
+        ...teamRowLines({ about: membershipStatus ? "" : about, presence, unread, unreadTitle, leaving })));
     actions.bindMemberPreview(member.handle, button);
     return el("li", { className: `team-item${left ? " is-departed" : ""}` }, button);
+  }
+
+  // teamRowLines lays out a roster row's text under its handle. An unread
+  // count or a leave request takes the role's place and puts presence on
+  // its own line; otherwise role and presence share one line.
+  function teamRowLines({ about, presence, unread, unreadTitle, leaving }) {
+    const line = (className, text, title = text) => el("span", { className, title }, text);
+    const exception = unread
+      ? line("team-role is-unread", unread, unreadTitle)
+      : leaving ? line("team-role is-leaving", leaving.label, leaving.detail) : null;
+    if (exception) return [exception, presence ? line("team-role", presence) : null];
+    const text = [about, presence].filter(Boolean).join(" · ");
+    return [text ? line("team-role", text) : null];
   }
 
   // prefersReducedMotion reports whether the OS/user requests reduced motion.
@@ -4025,9 +4067,9 @@
   // an available handle when the selected handle is already in use.
   async function publishHumanMessage(swarm, args) {
     const { agent, to, text, reply_to, reply_position } = args;
-    if (!swarm) throw new Error("Select a workspace before sending.");
+    if (!swarm) throw new Error("Select a project before sending.");
     if (state.activeSwarm !== swarm || state.view?.swarm !== swarm) {
-      throw new Error(`Return to workspace ${swarm} and wait for it to load before sending.`);
+      throw new Error(`Return to project ${swarm} and wait for it to load before sending.`);
     }
     const scopedBase = scopedHumanHandle(swarm);
     const possibleSenders = reply_position ? [agent] : [
@@ -4041,7 +4083,7 @@
     );
     if (candidates.length === 0) {
       if (reply_position) throw new Error("The handle for this reply is unavailable. Cancel the reply to send a new message.");
-      throw new Error("No available participant handle in this workspace.");
+      throw new Error("No available participant handle in this project.");
     }
     if (!/^(#|@)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(to)) {
       throw new Error("Select a channel or participant before sending.");
@@ -4136,8 +4178,8 @@
   // known error name, otherwise the server's message.
   async function departureCall(swarm, method, path, body, refusals) {
     const viewer = effectivePersonHandle();
-    if (!swarm || state.view?.swarm !== swarm) throw new Error(`Return to workspace ${swarm} and wait for it to load.`);
-    if (!viewer) throw new Error("No available participant handle in this workspace.");
+    if (!swarm || state.view?.swarm !== swarm) throw new Error(`Return to project ${swarm} and wait for it to load.`);
+    if (!viewer) throw new Error("No available participant handle in this project.");
     const headers = { Accept: "application/json", "Chorus-Viewer": viewer };
     if (body) headers["Content-Type"] = "application/json";
     const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
@@ -4921,7 +4963,7 @@
         live: state.connectionState === "live",
       }),
       publish: (swarm, to, text) => publishHumanMessage(swarm, { agent: currentUserHandle(), to, text }),
-      notePlace: noteReadingPlace,
+      notePlace: catchUpPlace,
       onFailed: (swarm, channel, handle) => {
         const target = { kind: "channel", name: channel };
         addSendFailure(swarm, target, `chorus_draft:${targetSigFor(swarm, target)}`,
@@ -4938,7 +4980,7 @@
         renderAll();
       },
       onShowRequest: (swarm, channel, seq) => {
-        if (state.activeSwarm === swarm) bringRequest(channel, seq, noteReadingPlace());
+        if (state.activeSwarm === swarm) bringToMessage(channel, seq, catchUpPlace(), true);
       },
       onOpenLatest: (swarm, channel) => {
         if (state.activeSwarm !== swarm) return;

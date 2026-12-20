@@ -463,6 +463,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     makeId('div', 'send-failures'),
     composerDock,
   );
+  byId.get('btn-return-place').append(Object.assign(new FakeNode('span'), { className: 'return-place-arrow' }));
   byId.get('filter-anchor').append(makeId('button', 'filter-button'), makeId('div', 'filter-menu', { hidden: true }));
   byId.get('more-anchor').append(makeId('button', 'more-button'), makeId('div', 'more-menu', { hidden: true }));
   if (agentLaunchFetch) {
@@ -1337,6 +1338,78 @@ test('a Catch me up request comes to a reader who stayed put, with a way back, a
   assert.equal(show.hidden, true);
   assert.equal(state.searchQuery, '', 'showing it clears the search, as any jump to a message does');
   assert.equal(h.document.activeElement.dataset.messageKey, '#orders:103');
+});
+
+test('a direct reply sent from the dashboard quotes its original by exact position, and the quote’s jump offers a way back', async () => {
+  const view = ordersProject();
+  const dm = (seq, sender, text, at, more = {}) => ({ seq, sender, sent_at_ms: at, text,
+    position: { generation: '7', anchor: `${sender}-${seq}` }, ...more });
+  const incoming = [dm(1, 'nora', 'Should the carrier retry twice?', 10_000), dm(2, 'nora', 'Labels can wait.', 11_000)];
+  view.inboxes = [
+    { recipient: 'sam', head_seq: 2, read_seq: 2, messages: incoming },
+    { recipient: 'nora', head_seq: 4, read_seq: 4, messages: [
+      dm(1, 'sam', 'Labels first.', 12_000, { human: true, reply_position: { generation: '7', anchor: 'nora-2' } }),
+      dm(2, 'sam', 'Retry twice, then alert.', 13_000, { human: true, reply_position: { generation: '7', anchor: 'nora-1' } }),
+      dm(3, 'sam', 'Also the label size.', 14_000, { human: true, reply_to: 1 }),
+      dm(4, 'sam', 'And the old one.', 15_000, { human: true, reply_position: { generation: '6', anchor: 'nora-1' } }),
+    ] },
+  ];
+  const h = createWorkspaceHarness({ initialView: view, swarms: ['orders'], handle: 'sam', hash: '#swarm=orders&target=%40nora' });
+  await h.flush();
+  const { state } = h.window.ChorusUI;
+  assert.equal(state.selectedTarget.kind, 'dm');
+  const stream = h.byId.get('message-stream');
+  const back = h.byId.get('btn-return-place');
+  const rows = () => stream.querySelectorAll('[data-message-key]');
+  const row = (key) => rows().find((item) => item.dataset.messageKey === key);
+  const quote = (key) => row(key).querySelector('.message-parent-quote');
+
+  // Only the reply whose original is not just above it quotes, and only by
+  // the position the dashboard sent. A bare number or another stream's
+  // position names no message in this inbox.
+  assert.equal(quote('@nora:1'), null, 'the original is just above the reply');
+  assert.equal(quote('@nora:2').querySelector('.parent-quote-sender').textContent, '@nora');
+  assert.equal(quote('@nora:2').querySelector('.message-parent-excerpt').textContent, 'Should the carrier retry twice?');
+  assert.equal(quote('@nora:2').querySelector('.parent-quote-jump').getAttribute('aria-label'), 'Jump to @nora’s message');
+  assert.equal(quote('@nora:3'), null, 'a direct message’s reply_to names no inbox');
+  assert.equal(quote('@nora:4'), null, 'an earlier stream’s position names another message');
+
+  // Rows are 200px apart; the reader is at the newest message.
+  const proto = Object.getPrototypeOf(stream);
+  const rect = proto.getBoundingClientRect;
+  proto.getBoundingClientRect = function () {
+    if (this === stream) return { top: 0, bottom: 400, left: 0, right: 800, width: 800, height: 400 };
+    const index = rows().indexOf(this);
+    if (index < 0) return rect.call(this);
+    const top = index * 200 - stream.scrollTop;
+    return { top, bottom: top + 180, left: 0, right: 800, width: 800, height: 180 };
+  };
+  proto.scrollIntoView = function () {
+    const index = rows().indexOf(this);
+    if (index >= 0) stream.scrollTop = index * 200;
+  };
+  Object.assign(stream, { scrollHeight: 1200, clientHeight: 400, scrollTop: 800 });
+  assert.equal(state.pinnedToBottom, true);
+
+  const jump = quote('@nora:2').querySelector('.parent-quote-jump');
+  await jump.click();
+  assert.deepEqual({ ...state.selectedMessage }, { target: '@sam', seq: 1 });
+  assert.equal(stream.scrollTop, 0);
+  assert.equal(state.pinnedToBottom, false);
+  assert.equal(back.hidden, false, 'a reader the quote moved gets a way back');
+  assert.equal(back.querySelector('.return-place-arrow').textContent, '↓', 'the way back is down, to the reply');
+  await back.click();
+  assert.equal(back.hidden, true);
+  assert.equal(state.selectedMessage, null);
+  assert.equal(state.pinnedToBottom, true, 'back at the newest messages, which keep arriving');
+  assert.equal(h.document.activeElement.dataset.focusKey, 'parent:@nora:2', 'focus returns to the quote');
+
+  // A reply rebuilds when its original leaves the retained stream.
+  const trimmed = structuredClone(view);
+  trimmed.inboxes[0].messages = [incoming[1]];
+  h.pushLiveView(trimmed, '"v-trimmed"');
+  await h.flush();
+  assert.equal(quote('@nora:2'), null);
 });
 
 test('Add agent opens a chooser for the channel being read and never posts to chat', async () => {
@@ -3433,8 +3506,8 @@ test('flat typographic stream distinguishes unanswered questions from FYI @menti
   assert.equal(zeroSwarmsH.byId.get('message-stream').querySelector('.cold-start-code')?.textContent, '/chorus');
   const firstWorkspaceHint = zeroSwarmsH.byId.get('message-stream').querySelector('.cold-start-desc')?.textContent;
   assert.deepEqual([namedWorkspaceHint, firstWorkspaceHint], [
-    'Paste this in Claude Code, Codex, Antigravity, or Cursor so your agents join workspace "fresh-project":',
-    'Start Chorus in Claude Code, Codex, Antigravity, or Cursor so your agents join this workspace:',
+    'Paste this in Claude Code, Codex, Antigravity, or Cursor so your agents join project "fresh-project":',
+    'Start Chorus in Claude Code, Codex, Antigravity, or Cursor so your agents join this project:',
   ]);
   await zeroSwarmsH.dispatchDocument('keydown', { key: '/' });
   assert.notEqual(zeroSwarmsH.document.activeElement, zeroSwarmsH.byId.get('search-input'));
@@ -5108,11 +5181,14 @@ test('the roster distinguishes inactive agents from former members across live u
   assert.equal(resolveIdentity('ember', 'unrelated').provider, null);
   assert.equal(resolveIdentity('ember', 'human').provider, 'human');
   assert.deepEqual(rows.map((row) => row.classList.contains('is-departed')), [false, false, false, false]);
-  // The wake diagnosis stays visible beside the unread count's own line.
-  assert.deepEqual(lines(rows[0]), ['1 unread mention · 14m', 'no Chorus watch running']);
-  assert.deepEqual(lines(rows[1]), ['3 unread mentions · 2h', 'notified, messages unread']);
+  // Each present agent says what Chorus knows of its attention: when it was
+  // last heard from, that its watch notified it, or that it is listening.
+  // An unread count takes the role's place, and the attention moves to its
+  // own line.
+  assert.deepEqual(lines(rows[0]), ['1 unread mention · 14m', 'seen 3m ago']);
+  assert.deepEqual(lines(rows[1]), ['3 unread mentions · 2h', 'notified, not read']);
   assert.equal(rows[1].querySelector('.team-role').getAttribute('title'), '3 unread mentions · oldest 2h ago');
-  assert.deepEqual(lines(rows[2]), ['Tech Lead']);
+  assert.deepEqual(lines(rows[2]), ['Tech Lead · listening']);
   assert.deepEqual(lines(rows[3]), ['Inactive · last seen 8h ago', '6 unread mentions · 7h']);
   assert.equal(status(rows[0]), 'Present · registered · no Chorus watch running');
   assert.equal(status(rows[1]), 'Present · listening for messages · notified, messages unread');
@@ -5168,7 +5244,7 @@ test('the roster distinguishes inactive agents from former members across live u
   elapsed = 60000;
   h.answerUnchanged();
   await h.flush();
-  assert.deepEqual(lines(teamRows()[0]), ['1 unread mention · 15m', 'no Chorus watch running']);
+  assert.deepEqual(lines(teamRows()[0]), ['1 unread mention · 15m', 'seen 4m ago']);
   assert.deepEqual(lines(teamRows()[4]), ['Left 23m ago']);
   assert.equal(facts().Status, 'Left 23m ago', 'the open card follows');
   assert.equal(toggle().getAttribute('aria-expanded'), 'true', 'a poll preserves the disclosure');
@@ -5202,6 +5278,16 @@ test('the roster distinguishes inactive agents from former members across live u
   await h.flush();
   assert.equal(handles().filter((handle) => handle === '@aux').length, 1);
   assert.equal(facts().Status, 'Present · listening for messages');
+
+  // A watch that has just delivered a message and not yet restarted leaves
+  // the agent seen moments ago, which is what the row says.
+  const delivered = structuredClone(resumed);
+  const lead = delivered.agents.find((agent) => agent.handle === 'lead');
+  Object.assign(lead, { watching_on_this_server: false, last_seen_unix: Math.floor((now + elapsed) / 1000) - 5 });
+  h.pushLiveView(delivered, '"delivered"');
+  await h.flush();
+  const leadRow = teamRows().find((row) => row.querySelector('.team-handle').textContent === '@lead');
+  assert.deepEqual(lines(leadRow), ['Tech Lead · seen 5s ago']);
 
   h.pushLiveView({ ...resumed, departed: [] }, '"no-departures"');
   await h.flush();
@@ -6675,13 +6761,21 @@ test('All conversations composer requires an explicit Send to destination first,
   assert.equal(streamEl.querySelector('[data-message-key="#library:1"]').classList.contains('is-reply-target'), true);
   const replyContext = h.byId.get('composer-context-bar');
   assert.equal(replyContext.querySelector('.reply-context-address')?.textContent.replace(/\s+/g, ' '), 'Replying to @alder in #library');
+  assert.equal(h.byId.get('composer-sendto').hidden, true, 'the reply names its destination, so there is no second To row');
+  assert.equal(textarea.placeholder, 'Reply in #library…');
 
-  // Switching recipient to #reviews drops #library's reply binding so cross-channel reply_to is impossible.
-  await trigger.click();
-  await list.querySelector('[data-sendto-target="#reviews"]').click();
+  // Replying to another conversation's message moves the reply and its
+  // destination together, so a cross-channel reply_to is impossible.
+  await streamEl.querySelector('[data-focus-key="reply:#reviews:1"]').dispatch('click', { detail: 1, pointerType: 'mouse' });
   assert.equal(sendTarget.value, '#reviews');
-  assert.equal(state.replyTo, null);
+  assert.equal(state.replyTo.target, '#reviews');
   assert.equal(streamEl.querySelector('[data-message-key="#library:1"]').classList.contains('is-reply-target'), false);
+  // Cancelling the reply brings Send to back with the same destination.
+  await replyContext.querySelector('.reply-cancel-btn').click();
+  assert.equal(state.replyTo, null);
+  assert.equal(h.byId.get('composer-sendto').hidden, false);
+  assert.equal(sendTarget.value, '#reviews');
+  assert.equal(textarea.placeholder, 'Message #reviews…');
 
   // Reply on viewer's incoming DM in All binds @alder in place, quotes it, and posts without cross-inbox reply_to seq.
   await streamEl.querySelector('[data-focus-key="reply:@sam:1"]').dispatch('click', { detail: 1, pointerType: 'mouse' });
@@ -6690,6 +6784,7 @@ test('All conversations composer requires an explicit Send to destination first,
   assert.equal(textarea.value, 'draft-dm-alder');
   assert.equal(streamEl.querySelector('[data-message-key="@sam:1"]').classList.contains('is-reply-target'), true);
   assert.equal(replyContext.querySelector('.reply-context-address')?.textContent, 'Replying to @alder');
+  assert.equal(textarea.placeholder, 'Reply to @alder…');
   await h.byId.get('composer-form').dispatch('submit');
   await h.flush();
   assert.equal(h.posted.length, 1);
