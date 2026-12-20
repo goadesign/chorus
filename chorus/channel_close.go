@@ -6,11 +6,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+	"goa.design/pulse/streaming"
+	"goa.design/pulse/streaming/options"
 
 	genchorus "github.com/goadesign/chorus/gen/chorus"
 	genview "github.com/goadesign/chorus/gen/view"
@@ -293,7 +298,7 @@ func (s *swarmHandle) publishCloseEvent(
 		return err
 	}
 	if current != generation {
-		return errChannelChanged
+		return nil
 	}
 	var wake []string
 	if event.ChannelClose != nil {
@@ -310,7 +315,9 @@ func (s *swarmHandle) publishCloseEvent(
 			return s.republishMessage(ctx, channel, msg.Seq, wake)
 		}
 	}
-	if _, _, err := s.storeMessage(ctx, channel, &event); err != nil {
+	head, _ := s.state.Get(headMapKey(channel))
+	first := event.ChannelClose != nil && event.ChannelClose.State == "requested" && parseSeq(head) == 0
+	if saved, err := s.storeRetainedChannelMessage(ctx, channel, &event, generation, first); err != nil || !saved {
 		return err
 	}
 	return s.commitMessage(ctx, channel, event.Seq, wake)
@@ -383,16 +390,52 @@ func (s *swarmHandle) requireOpenChannel(ctx context.Context, target string) err
 	return err
 }
 
-// canTellChannel permits internal departures to append to a closing
-// channel only while the messages still belong to its original stream.
-func (s *swarmHandle) canTellChannel(ctx context.Context, name string) (bool, error) {
-	close, err := s.channelClose(name)
-	if err != nil || close.ArchivedAt != 0 {
+// storeDepartureMessage keeps internal notices in their channel's original
+// history while closing. An ordinary open channel uses its existing writer.
+func (s *swarmHandle) storeDepartureMessage(
+	ctx context.Context, channel string, event *messageEvent, close channelClose,
+) (bool, error) {
+	if close.ArchivedAt != 0 {
+		return false, nil
+	}
+	if close.closing() {
+		return s.storeRetainedChannelMessage(ctx, channel, event, close.Generation, false)
+	}
+	_, _, err := s.storeMessage(ctx, channel, event)
+	return err == nil, err
+}
+
+// storeRetainedChannelMessage binds the handle without opening a generation.
+// Pulse checks that same generation and the original event stream at Add.
+// The first close notice on a channel with no posts may establish its history
+// within the already existing generation.
+func (s *swarmHandle) storeRetainedChannelMessage(
+	ctx context.Context, channel string, event *messageEvent, generation string, first bool,
+) (bool, error) {
+	stream, err := s.openStream(channel)
+	if err != nil {
 		return false, err
 	}
-	if !close.closing() {
-		return true, nil
+	reader, err := stream.NewReplayReader(ctx, "0-0", streaming.ReplayReaderOptions{
+		MaxEvents: 1, MaxBytes: math.MaxInt64, BlockDuration: time.Millisecond,
+	})
+	if errors.Is(err, streaming.ErrStreamNotFound) || errors.Is(err, streaming.ErrStreamDestroyed) {
+		return false, nil
 	}
-	generation, err := s.currentChannelGeneration(ctx, name)
-	return generation == close.Generation, err
+	if err != nil {
+		return false, fmt.Errorf("bind retained channel %s: %w", channel, err)
+	}
+	reader.Close()
+	if stream.Generation() != generation {
+		return false, nil
+	}
+	var opts []options.AddEvent
+	if !first {
+		opts = []options.AddEvent{options.WithOnlyIfStreamExists()}
+	}
+	_, pos, err := s.storeMessageOnStream(ctx, channel, event, stream, opts...)
+	if errors.Is(err, streaming.ErrStreamNotFound) || errors.Is(err, streaming.ErrStreamDestroyed) {
+		return false, nil
+	}
+	return pos.Anchor != "", err
 }

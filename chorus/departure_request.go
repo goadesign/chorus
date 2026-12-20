@@ -565,9 +565,6 @@ func (s *swarmHandle) publishDepartureLine(
 	if err := s.state.Sync(ctx); err != nil {
 		return fmt.Errorf("sync swarm before publishing to %s: %w", channel, err)
 	}
-	if allowed, err := s.canTellChannel(ctx, channel); err != nil || !allowed {
-		return err
-	}
 	return s.storeDepartureLine(ctx, channel, event, wake)
 }
 
@@ -578,7 +575,11 @@ func (s *swarmHandle) storeDepartureLine(
 	if _, exists := s.state.Get(channelMapKey(channel)); !exists {
 		return nil
 	}
-	if _, _, err := s.storeMessage(ctx, channel, &event); err != nil {
+	close, err := s.channelClose(channel)
+	if err != nil {
+		return err
+	}
+	if saved, err := s.storeDepartureMessage(ctx, channel, &event, close); err != nil || !saved {
 		return err
 	}
 	if event.Human {

@@ -66,6 +66,9 @@ func TestCloseIsAvailableOnlyForExtraChannels(t *testing.T) {
 		"revision": extra.Lifecycle.Value.Revision,
 	}, http.StatusOK)
 	assert.Equal(t, "closing", decision.Kind)
+	out := writer.call("read", map[string]any{})
+	assert.Contains(t, out, "#notices#1 ! @sara asked the agents to finish")
+	assert.Contains(t, out, "call complete_channel_close with channel \"#notices\"")
 }
 
 func TestCloseChannelFollowsTheCurrentRequest(t *testing.T) {
@@ -326,6 +329,45 @@ func TestExpiredClosingChannelStaysExpiredWhenARequestEnds(t *testing.T) {
 	require.Len(t, closing.Lifecycle.Value.Remaining, 1)
 	assert.Equal(t, "editor", closing.Lifecycle.Value.Remaining[0].Handle)
 	assert.Empty(t, closing.Departures)
+}
+
+// TestCloseNoticeCannotRecreateHistory loses the stream after its
+// generation was checked but before the append can publish the notice.
+func TestCloseNoticeCannotRecreateHistory(t *testing.T) {
+	for _, loss := range []string{"generation", "events"} {
+		t.Run(loss, func(t *testing.T) {
+			c := newTestCluster(t, 2, nil)
+			const swarm = "reports"
+			base := c.replicas[0].httpServer.URL
+			writer := c.newAgent(0, swarm, "writer")
+			writer.call("join", map[string]any{"channels": []string{"#daily"}})
+			writer.call("send", map[string]any{"to": "#daily", "text": "Earlier report"})
+			open := readCloseChannel(t, base, swarm, "#daily")
+			stream, err := streaming.NewStream("chorus:reports:chan:daily", c.rdb)
+			require.NoError(t, err)
+			lost := make(chan error, 1)
+			beforeNextRedisCommand(c, "seq:#daily", func() {
+				if loss == "generation" {
+					lost <- stream.Destroy(t.Context())
+					return
+				}
+				lost <- c.rdb.PExpire(t.Context(), "pulse:stream:chorus:reports:chan:daily", 0).Err()
+			})
+			decision := closeChannelAction(t, base, "/swarms/reports/channels/daily/close", "sara", map[string]string{
+				"revision": open.Lifecycle.Value.Revision,
+			}, http.StatusOK)
+			select {
+			case err := <-lost:
+				require.NoError(t, err)
+			default:
+				t.Fatal("the stream-loss hook never ran")
+			}
+			assert.Equal(t, "closing", decision.Kind)
+			view := readCloseChannel(t, c.replicas[1].httpServer.URL, swarm, "#daily")
+			assert.Equal(t, decision, view.Lifecycle)
+			assert.Empty(t, view.Messages, "the close notice did not recreate expired history")
+		})
+	}
 }
 
 func closeChannelAction(t *testing.T, base, path, viewer string, body map[string]string, status int) closePhase {

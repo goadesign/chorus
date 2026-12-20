@@ -1364,11 +1364,12 @@ func (s *swarmHandle) appendDeparture(
 	if _, exists := s.state.Get(channelMapKey(channel)); !exists {
 		return nil
 	}
-	if allowed, err := s.canTellChannel(ctx, channel); err != nil || !allowed {
+	close, err := s.channelClose(channel)
+	if err != nil || close.ArchivedAt != 0 {
 		return err
 	}
-	events, _, err := s.snapshotTarget(ctx, channel)
-	if err != nil {
+	events, generation, err := s.snapshotTarget(ctx, channel)
+	if err != nil || close.closing() && generation != close.Generation {
 		return err
 	}
 	// read is the last message of channel that handle read.
@@ -1448,7 +1449,7 @@ func (s *swarmHandle) appendDeparture(
 	if requestID != "" {
 		event.Departure = &departureLine{RequestID: requestID, Handle: handle, State: departureCompleted}
 	}
-	if _, _, err := s.storeMessage(ctx, channel, &event); err != nil {
+	if saved, err := s.storeDepartureMessage(ctx, channel, &event, close); err != nil || !saved {
 		return err
 	}
 	return s.commitMessage(ctx, channel, event.Seq, wake)
@@ -2279,6 +2280,19 @@ func (s *swarmHandle) appendUnderSemaphore(
 func (s *swarmHandle) storeMessage(
 	ctx context.Context, target string, event *messageEvent,
 ) ([]byte, messagePosition, error) {
+	stream, err := s.openStream(target)
+	if err != nil {
+		return nil, messagePosition{}, err
+	}
+	return s.storeMessageOnStream(ctx, target, event, stream)
+}
+
+// storeMessageOnStream allocates a Chorus sequence and appends the event
+// using the stream lifetime and options selected by its caller.
+func (s *swarmHandle) storeMessageOnStream(
+	ctx context.Context, target string, event *messageEvent, stream *streaming.Stream,
+	opts ...options.AddEvent,
+) ([]byte, messagePosition, error) {
 	seq, err := s.state.Inc(ctx, seqMapKey(target), 1)
 	if err != nil {
 		return nil, messagePosition{}, fmt.Errorf("increment sequence for %s: %w", target, err)
@@ -2288,11 +2302,7 @@ func (s *swarmHandle) storeMessage(
 	if err != nil {
 		return nil, messagePosition{}, fmt.Errorf("encode message payload: %w", err)
 	}
-	stream, err := s.openStream(target)
-	if err != nil {
-		return nil, messagePosition{}, err
-	}
-	entryID, err := stream.Add(ctx, eventTypeMessage, payload)
+	entryID, err := stream.Add(ctx, eventTypeMessage, payload, opts...)
 	if err != nil {
 		return nil, messagePosition{}, fmt.Errorf("append message to %s stream: %w", target, err)
 	}
