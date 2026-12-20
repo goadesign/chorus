@@ -1535,6 +1535,51 @@ test('a project with one conversation opens it and keeps it, with its draft, whe
   assert.equal(h.byId.get('nav-conversations').hidden, false, 'the project now has its home, one click away');
 });
 
+test('All conversations marks the unseen messages addressed to the person once, under a divider fixed when the view opens', async () => {
+  const at = (source, seq, sender, sent_at_ms, text) => ({
+    seq, sender, sent_at_ms, text, position: { generation: `generation-${source}`, anchor: `${1000 * seq}-0` },
+  });
+  const orders = {
+    name: '#orders', head_seq: 3, positions: [],
+    messages: [
+      at('#orders', 1, 'nora', 1000, 'Refund handler merged.'),
+      at('#orders', 2, 'kai', 2000, '@dana migration 0042 is ready for your review.'),
+      at('#orders', 3, 'eli', 3000, 'Contract tests pass.'),
+    ],
+  };
+  const inbox = { recipient: 'dana', head_seq: 7, read_seq: 0, messages: [at('@dana', 7, 'nora', 4000, 'Reject or cap?')] };
+  // #orders 3 has the right number but another stored entry, so it is not the unseen message.
+  const stale = { ...unseenCounter('#orders', 3, 1), unseen: [{ seq: 3, anchor: '9-0' }] };
+  const view = {
+    swarm: 'shop',
+    attention: { viewer: 'dana', conversations: [unseenCounter('#orders', 2, 1), unseenCounter('@dana', 7, 1, 'nora'), stale] },
+    agents: ['nora', 'kai', 'eli'].map((handle) => ({ handle, model: 'test', channels: ['#orders'], last_seen_unix: 100, watching_on_this_server: true })),
+    channels: [orders],
+    inboxes: [inbox],
+  };
+  const h = createWorkspaceHarness({ handle: 'dana', swarms: ['shop'], initialView: view });
+  await h.flush();
+  assert.equal(h.window.ChorusUI.state.selectedTarget.kind, 'conversations');
+  const stream = h.byId.get('message-stream');
+  const layout = () => stream.childNodes.map((node) => node.classList.contains('new-for-you-divider')
+    ? node.textContent
+    : `${node.dataset.messageKey}${node.classList.contains('is-new-for-you') ? ' new' : ''}`);
+  const opened = ['#orders:1', '2 new for you', '#orders:2 new', '#orders:3', '@dana:7 new'];
+  assert.deepEqual(layout(), opened);
+
+  // Reading the marked rows acknowledges them; the open view keeps its divider and count.
+  h.pushLiveView({ ...view, attention: { viewer: 'dana', conversations: [] } });
+  await h.flush();
+  assert.deepEqual(layout(), opened);
+
+  // Opening another conversation and coming back opens a new view, with nothing unseen left.
+  await h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#orders"]').click();
+  await h.flush();
+  await h.byId.get('nav-conversations').click();
+  await h.flush();
+  assert.deepEqual(layout(), ['#orders:1', '#orders:2', '#orders:3', '@dana:7']);
+});
+
 test('a delayed direct answer addresses only the selected question', async () => {
   const position = { generation: 'incoming', anchor: '1000-0' };
   const question = { seq: 4, sender: 'codex', sent_at_ms: 1000, position, text: 'Should I merge?' };
@@ -5306,8 +5351,8 @@ test('All conversations renders a bounded chronological feed at 2000-turn scale 
     attention: {
       viewer: 'dana',
       conversations: [
-        { count: 2, oldest_seq: 399, position: { source: '#ops', peer: '', seq: 400 } },
-        { count: 1, oldest_seq: 400, position: { source: '@dana', peer: 'bot', seq: 400 } },
+        unseenCounter('#ops', 399, 2),
+        unseenCounter('@dana', 400, 1, 'bot'),
       ],
     },
     agents: [

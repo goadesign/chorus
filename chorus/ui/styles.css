@@ -2058,6 +2058,35 @@ html, body {
   border-inline-start: 2px solid var(--attention);
 }
 
+/* Messages addressed to the person that were unseen when the view opened,
+   counted by the divider above the oldest of them. A question keeps its own
+   attention mark. */
+.message-row.is-new-for-you:not(.is-unanswered) {
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--accent);
+}
+
+.new-for-you-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: min(100%, var(--reading-max-w));
+  margin: 8px auto;
+  padding-inline: var(--row-padding-inline);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.new-for-you-divider::before,
+.new-for-you-divider::after {
+  content: "";
+  flex: 1;
+  block-size: 1px;
+  background: currentColor;
+  opacity: 0.35;
+}
+
 .message-row.is-selected {
   background: var(--accent-soft);
   border-radius: 6px;

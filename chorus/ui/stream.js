@@ -128,6 +128,9 @@
   // added or modified messages. It also records the displayed scope and its
   // newest message, so the next render can tell which rows arrived.
   const streamRowCaches = new WeakMap();
+  // newForYouViews keeps, per stream element, which rows of the open view
+  // were unseen messages addressed to the person when the view opened.
+  const newForYouViews = new WeakMap();
 
   // participantRosterSig summarizes known handles and models in view so cached
   // Markdown @mentions and sender badges invalidate only when participant identity changes.
@@ -959,11 +962,14 @@
     const resetToTail = switchedTarget || Boolean(els.forceBottom);
     const snapshot = resetToTail ? null : els.scrollSnapshot || captureScrollSnapshot(els.streamEl, scrollEl);
 
+    const newForYou = newForYouView(els.streamEl, state, me, visible,
+      [nextTargetSig, state.memberFilter || "", state.searchQuery || ""].join("\u0001"));
     renderStreamMessages(els.streamEl, visible, targetEntries, state, actions, {
       byTarget,
       me,
       unansweredKeys,
       waitingKeys,
+      newForYou,
       scrollEl,
       targetSig: nextTargetSig,
       resetToTail,
@@ -3220,6 +3226,30 @@
     return clauses.length >= 2 ? clauses : [];
   }
 
+  // newForYouView fixes, when a view opens, which of its rows are messages
+  // addressed to the person that they had not seen: the exact entries the
+  // server lists in attention.conversations[].unseen, matched by stored entry
+  // identifier. Reading those rows acknowledges them, but the divider and its
+  // count stay as they were when the view opened. Another conversation,
+  // filter or search opens a new view. Without the person's own unseen list
+  // nothing is fixed yet, so the first view that carries it decides.
+  function newForYouView(root, state, me, visible, sig) {
+    const prev = newForYouViews.get(root);
+    const attention = me && state.view?.attention?.viewer === me ? state.view.attention : null;
+    if (prev?.sig === sig && (prev.settled || !attention)) return prev;
+    const unseen = new Set();
+    for (const conversation of attention?.conversations || []) {
+      for (const message of conversation.unseen) unseen.add(`${conversation.position.source}:${message.anchor}`);
+    }
+    const keys = new Set(visible
+      .filter((entry) => unseen.has(`${entry.target}:${entry.message.position?.anchor}`))
+      .map(coordinate));
+    const first = visible.find((entry) => keys.has(coordinate(entry)));
+    const view = { sig, settled: Boolean(attention), keys, first: first ? coordinate(first) : "" };
+    newForYouViews.set(root, view);
+    return view;
+  }
+
   // renderStreamMessages renders flat chronological message rows, a cold-start
   // kickoff card when empty, and an inline waiting indicator after a human send
   // (keeping unchanged <article class="message-row"> nodes and any active
@@ -3402,6 +3432,15 @@
       } else {
         if (!openMdDetails) openMdDetails = captureOpenMdDetails(root);
         rowNode = renderMessageRow(entry, prevEntry, state, actions, ctx, openMdDetails, sourceInfo);
+      }
+      rowNode.classList.toggle("is-new-for-you", ctx.newForYou.keys.has(key));
+      if (key === ctx.newForYou.first) {
+        const count = ctx.newForYou.keys.size;
+        const sig = String(count);
+        const hit = prevRows?.get(NEW_FOR_YOU_KEY);
+        const divider = hit && hit.sig === sig ? hit.node : element("div", "new-for-you-divider", `${count} new for you`);
+        nextRows.set(NEW_FOR_YOU_KEY, { sig, node: divider });
+        nodes.push(divider);
       }
       nextRows.set(key, { sig: rowSig, node: rowNode });
       nodes.push(rowNode);
@@ -5572,6 +5611,8 @@
   // cache. Message rows are keyed "<target>:<seq>" and a target starts with
   // "#" or "@", so this key cannot be a message's.
   const UNDECODED_NOTE_KEY = "undecoded-note";
+  // NEW_FOR_YOU_KEY keeps the "N new for you" divider across renders like a row.
+  const NEW_FOR_YOU_KEY = "new-for-you";
 
   function coordinate(entry) { return `${entry.target}:${entry.message.seq}`; }
   // senderColorClass returns the theme-adapted color class for handle.
