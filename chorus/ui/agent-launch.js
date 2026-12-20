@@ -9,10 +9,10 @@
   let body;
   let retry;
 
-  // Mount on the plus beside the Agents heading without replacing its state.
+  // Mount on Add agent beside the Agents heading without replacing its state.
   function mount(control) {
     button = control;
-    button.addEventListener("click", () => void choose(current));
+    button.addEventListener("click", () => void choose(current, button));
 
     dialog = document.createElement("dialog");
     dialog.className = "agent-launch-dialog";
@@ -47,11 +47,12 @@
     document.body.append(dialog);
   }
 
-  // Return people who cancel the team choice to the action that opened it.
+  // Return people who cancel the team choice to the action that opened it:
+  // Add agent, or on a phone the More menu that offered it.
   function dismiss() {
     const selectingTeam = dialog.matches(":modal");
     dialog.close();
-    if (selectingTeam) button.focus();
+    if (selectingTeam) current.invoker.focus();
   }
 
   // render keeps pending choices from one channel out of another.
@@ -66,7 +67,7 @@
       : null;
     if (current?.route === route) return;
     current?.reads.abort();
-    if (dialog.open) dialog.close();
+    if (dialog.open) dismiss();
     button.hidden = route === null;
     button.disabled = false;
     const label = channel ? `Add agent to ${channel}` : "Add agent";
@@ -85,9 +86,11 @@
     return response.json();
   }
 
-  // Choose only from tabs the server verified for this channel.
-  async function choose(target) {
+  // Choose only from tabs the server verified for this channel. invoker is
+  // the control that asked, for focus to return to; Retry keeps the first one.
+  async function choose(target, invoker) {
     if (!target?.route || button.disabled) return;
+    if (invoker) target.invoker = invoker;
     button.disabled = true;
     retry.disabled = true;
     try {
@@ -174,5 +177,6 @@
     else dialog.show();
   }
 
-  window.ChorusAgentLaunch = { render };
+  // open starts Add agent from another control, such as the phone's More menu.
+  window.ChorusAgentLaunch = { render, open: invoker => void choose(current, invoker) };
 })();
