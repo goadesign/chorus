@@ -1814,6 +1814,57 @@ test('dismissed questions leave attention across tabs and an exact saved batch c
   reopened.window.ChorusUI.state.pollAbort?.abort();
 });
 
+test('a pending dismissal keeps its own focus and leaves later keyboard navigation alone', async () => {
+  const messages = ['Should we ship?', 'Did the check pass?', 'Did you read the report?'].map((text, index) => ({
+    seq: index + 1, sender: 'bot', sent_at_ms: (index + 1) * 1000, text: `@dana ${text}`,
+    position: { generation: 'release-generation', anchor: `${(index + 1) * 1000}-0` },
+  }));
+  const view = {
+    swarm: 'release',
+    attention: { viewer: 'dana', conversations: [], dismissed_questions: [] },
+    agents: [{ handle: 'bot', model: 'test', channels: ['#ops'], watching_on_this_server: true }],
+    channels: [{ name: '#ops', head_seq: messages.length, positions: [], pin: null, messages }],
+    inboxes: [],
+  };
+  const responses = [];
+  const h = createWorkspaceHarness({
+    initialView: view, handle: 'dana', swarms: ['release'], hash: '#swarm=release&target=%23ops',
+    draftStorage: new Map([['chorus_later:["release","dana"]', JSON.stringify(['#ops:2:2000', '#ops:3:3000'])]]),
+    dismissQuestionsFetch: async () => new Promise(resolve => responses.push(resolve)),
+  });
+  await h.flush();
+  const bar = h.byId.get('composer-context-bar');
+  const list = h.byId.get('question-list');
+  const textarea = h.byId.get('send-text');
+  const dismiss = bar.querySelector('.question-dismiss-btn');
+  dismiss.focus();
+  await dismiss.click();
+  const pending = bar.querySelector('.question-dismiss-btn');
+  assert.equal(h.document.activeElement, pending, 'the pending action retains focus');
+  assert.equal(pending.getAttribute('aria-disabled'), 'true');
+  await pending.click();
+  assert.equal(responses.length, 1, 'a second activation cannot send another request');
+  const header = h.byId.get('question-link');
+  header.focus();
+  view.attention.dismissed_questions = [{ source: '#ops', position: messages[0].position }];
+  responses[0]({ ok: true, status: 204 });
+  await h.flush();
+  assert.equal(h.document.activeElement, header, 'successful dismissal keeps focus on the newly chosen control');
+
+  await header.click();
+  await list.querySelector('.dismiss-saved-start').click();
+  await list.querySelector('.dismiss-saved-confirm').click();
+  const confirmation = list.querySelector('.dismiss-saved-confirm');
+  assert.equal(h.document.activeElement, confirmation);
+  assert.equal(confirmation.getAttribute('aria-disabled'), 'true');
+  textarea.focus();
+  responses[1]({ ok: false, status: 500 });
+  await h.flush();
+  assert.equal(h.document.activeElement, textarea, 'failed dismissal leaves focus in the composer');
+  assert.match(list.textContent, /Try again/);
+  h.window.ChorusUI.state.pollAbort?.abort();
+});
+
 test('channel and direct-message drafts keep their own text and reply across navigation and tab reload', async () => {
   const initialView = {
     swarm: 'release',

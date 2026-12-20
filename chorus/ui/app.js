@@ -1361,7 +1361,8 @@
           },
         }, "Cancel"),
         el("button", {
-          type: "button", className: "question-dismiss-btn dismiss-saved-confirm", disabled: batch.pending,
+          type: "button", className: "question-dismiss-btn dismiss-saved-confirm",
+          "aria-disabled": batch.pending ? "true" : null,
           dataset: { focusKey: "dismiss-saved-confirm" },
           onClick: (event) => void dismissQuestions(batch, event),
         }, batch.pending ? "Dismissing…" : `Dismiss ${count}`)));
@@ -1551,51 +1552,50 @@
   // sends only original positions that still need confirmation.
   async function dismissQuestions(request, event) {
     if (!request || request !== currentQuestionDismissal() || request.pending) return;
-    const startTarget = state.selectedTarget;
     const touch = isTouchActivation(event);
-    const restoreFocus = document.activeElement === event.currentTarget || touch;
     request.pending = true;
     request.error = "";
     renderAll();
+    let saved = false;
     try {
       const response = await fetch(`/swarms/${encodeURIComponent(request.swarm)}/questions/dismiss`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Chorus-Viewer": request.viewer },
         body: JSON.stringify({ questions: request.questions }),
       });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      if (currentQuestionDismissal() !== request) {
-        if (state.questionDismissal === request) state.questionDismissal = null;
-        return;
-      }
+      saved = response.ok;
+    } catch {
+      // The server may have saved entries even if its response did not arrive.
+    }
+    if (currentQuestionDismissal() !== request) {
+      if (state.questionDismissal === request) state.questionDismissal = null;
+      return;
+    }
+    // The person may have tabbed elsewhere during the request. Only move focus
+    // when removing the exact action that still holds it.
+    const focused = document.activeElement;
+    const ownsFocus = focused?.classList.contains("question-dismiss-btn") &&
+      focused.dataset.focusKey === (request.key ?? "dismiss-saved-confirm");
+    if (saved) {
       const attention = state.view?.attention;
       if (attention?.viewer === request.viewer) {
-        const saved = attention.dismissed_questions || [];
-        const savedPositions = new Set(saved.map(({ source, position }) => positionKey(position, source)));
-        attention.dismissed_questions = [...saved, ...request.questions.filter(
+        const dismissed = attention.dismissed_questions || [];
+        const savedPositions = new Set(dismissed.map(({ source, position }) => positionKey(position, source)));
+        attention.dismissed_questions = [...dismissed, ...request.questions.filter(
           ({ source, position }) => !savedPositions.has(positionKey(position, source)))];
       }
       state.questionDismissal = null;
-      renderAll();
-      if (restoreFocus && isSameTarget(state.selectedTarget, startTarget)) {
-        if (request.key === null && !document.getElementById("question-links").hidden) {
-          document.getElementById("question-link").focus();
-        }
-        else if (request.key !== null && !touch && !document.getElementById("send-text").disabled) {
-          document.getElementById("send-text").focus({ preventScroll: true });
-        } else focusConversation();
-      }
-    } catch {
-      if (currentQuestionDismissal() !== request) {
-        if (state.questionDismissal === request) state.questionDismissal = null;
-        return;
-      }
+    } else {
       request.pending = false;
       request.error = request.key === null ? "Some questions may still be saved. Try again." : "Couldn't dismiss the question. Try again.";
-      renderAll();
-      if (restoreFocus && isSameTarget(state.selectedTarget, startTarget)) {
-        document.querySelector(request.key === null ? ".dismiss-saved-confirm" : ".question-dismiss-btn")?.focus();
-      }
+    }
+    renderAll();
+    if (saved && ownsFocus) {
+      if (request.key === null && !document.getElementById("question-links").hidden) {
+        document.getElementById("question-link").focus({ preventScroll: true });
+      } else if (request.key !== null && !touch && !document.getElementById("send-text").disabled) {
+        document.getElementById("send-text").focus({ preventScroll: true });
+      } else focusConversation();
     }
     // A previous long poll may still hold the old snapshot. Restart it from
     // the server after this request, including after a lost response.
@@ -1607,14 +1607,17 @@
   // questionDismissButton dismisses one question without sending a reply.
   function questionDismissButton(question) {
     const request = currentQuestionDismissal();
+    const pending = request?.key === question.key && request.pending;
     return el("button", {
       type: "button",
       className: "question-dismiss-btn",
       "aria-label": "Dismiss question",
-      disabled: !question.position || Boolean(request?.pending),
+      "aria-disabled": pending ? "true" : null,
+      dataset: { focusKey: question.key },
+      disabled: !question.position || Boolean(request?.pending && !pending),
       onClick: (event) => void dismissQuestions(request?.key === question.key ? request :
         chooseQuestionDismissal([{ source: question.source, position: question.position }], question.key), event),
-    }, request?.key === question.key && request.pending ? "Dismissing…" : "Dismiss");
+    }, pending ? "Dismissing…" : "Dismiss");
   }
 
   // renderComposerContextBar renders the active reply banner above #send-text.
@@ -1639,6 +1642,8 @@
     const shown = JSON.stringify([reply, text, references, Boolean(dismissal?.pending), dismissalError]);
     if (bar.dataset.reply === shown) return;
     bar.dataset.reply = shown;
+    const focused = document.activeElement;
+    const keepDismissalFocus = question && bar.contains(focused) && focused.dataset?.focusKey === question.key;
 
     bar.classList.toggle("is-question", Boolean(question));
     if (question) {
@@ -1696,6 +1701,7 @@
 
     bar.hidden = nodes.length === 0;
     bar.replaceChildren(...nodes);
+    if (keepDismissalFocus) bar.querySelector(".question-dismiss-btn")?.focus({ preventScroll: true });
   }
 
   // Drag the upper edge to give the question more room. Store only the

@@ -2909,7 +2909,8 @@ input[type="search"]::-webkit-search-decoration {
   outline-offset: 1px;
 }
 
-.question-dismiss-btn:disabled {
+.question-dismiss-btn:disabled,
+.question-dismiss-btn[aria-disabled="true"] {
   cursor: default;
   opacity: 0.65;
 }
