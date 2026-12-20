@@ -204,11 +204,19 @@ func (s *Service) checkRegistrationOrigin(
 func (s *Service) checkNativeTerminal(
 	ctx context.Context, sw *swarmHandle, handle string, origin *registrationOrigin,
 ) error {
+	if origin.Terminal != "" && requestTerminal(ctx) != origin.Terminal {
+		return originRefused(handle)
+	}
+	return s.checkNativeTerminalOwner(ctx, sw, handle, origin)
+}
+
+// checkNativeTerminalOwner verifies that the managed terminal still runs the
+// registered program. Local registrations without a managed terminal need no check.
+func (s *Service) checkNativeTerminalOwner(
+	ctx context.Context, sw *swarmHandle, handle string, origin *registrationOrigin,
+) error {
 	if origin.Terminal == "" {
 		return nil
-	}
-	if requestTerminal(ctx) != origin.Terminal {
-		return originRefused(handle)
 	}
 	owner, err := s.managedOriginOwner(ctx, sw, handle, origin.Terminal)
 	if err != nil {
@@ -244,18 +252,24 @@ func (s *Service) enableNativeOrigin(ctx context.Context, sw *swarmHandle, handl
 			return "", err
 		}
 		claimCtx := s.nativeTerminalContext(ctx, record.Origin)
+		origin := *record.Origin
+		address := requestTerminal(claimCtx)
+		if origin.Terminal != "" && origin.Terminal != address {
+			process, _ := ctx.Value(watchProcessContextKey{}).(string)
+			if address == "" && process == "" {
+				return "", originRefused(handle)
+			}
+			return "", fmt.Errorf("%w: %w for %q; if this command used a separate terminal, "+
+				"rerun the same command in this Codex conversation with tty omitted or set to false",
+				errInvalidCallerState, errOriginChanged, handle)
+		}
 		if record.Origin.NativeWake {
-			if err := s.checkNativeTerminal(claimCtx, sw, handle, record.Origin); err != nil {
+			if err := s.checkNativeTerminalOwner(claimCtx, sw, handle, record.Origin); err != nil {
 				return "", err
 			}
 			return record.RegistrationID, nil
 		}
-		origin := *record.Origin
 		origin.NativeWake = true
-		address := requestTerminal(claimCtx)
-		if origin.Terminal != "" && origin.Terminal != address {
-			return "", originRefused(handle)
-		}
 		if address != "" {
 			if s.terminalBindings == nil {
 				return "", originRefused(handle)

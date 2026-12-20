@@ -206,6 +206,7 @@ func TestNativeWakeVerifiesThreadBeforeBinding(t *testing.T) {
 func TestNativeWakeRechecksCallerAncestry(t *testing.T) {
 	const swarm, worker = "native-wake-process", "worker"
 	const refusal = "resume the owning Codex conversation or join with a different Chorus handle"
+	const retry = "rerun the same command in this Codex conversation with tty omitted or set to false"
 	owner := "11:" + strings.Repeat("1", 64)
 	caller := "22:" + strings.Repeat("2", 64)
 	otherCaller := "33:" + strings.Repeat("3", 64)
@@ -238,10 +239,13 @@ func TestNativeWakeRechecksCallerAncestry(t *testing.T) {
 	payload := &genwatch.ClaimWakePayload{
 		Agent: worker, ThreadID: codexRoot, ProcessLifetime: &caller, WaitSec: 5,
 	}
-	for _, explicit := range []string{"t2", ""} {
-		httpClient.Transport = claimedTerminalTransport{RoundTripper: transport, address: explicit}
+	for _, test := range []struct{ address, message string }{{"t2", retry}, {"", refusal}} {
+		httpClient.Transport = claimedTerminalTransport{RoundTripper: transport, address: test.address}
 		_, err := client.ClaimWake()(t.Context(), payload)
-		require.ErrorContains(t, err, refusal)
+		var refused *goa.ServiceError
+		require.ErrorAs(t, err, &refused)
+		assert.Equal(t, "invalid_caller", refused.Name)
+		assert.Contains(t, refused.Message, test.message)
 	}
 
 	body := `{"agent":"worker","thread_id":"` + codexRoot + `","wait_sec":1}`
@@ -258,7 +262,8 @@ func TestNativeWakeRechecksCallerAncestry(t *testing.T) {
 	httpClient.Transport = transport
 	payload.ProcessLifetime = &otherCaller
 	_, err := client.ClaimWake()(t.Context(), payload)
-	require.ErrorContains(t, err, refusal)
+	require.ErrorContains(t, err, retry)
+	assert.NotContains(t, err.Error(), refusal)
 	payload.ProcessLifetime = &caller
 
 	// Change process ancestry after registration but before submitting work.
