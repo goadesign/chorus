@@ -2852,6 +2852,7 @@ test('a Remove warning or a late cancel answers only the close request and agent
   const second = '9d2e7b40-5a1f-4c3e-8b6d-1f0e2d3c4b5a';
   const third = '2b8f0c61-7e3d-4a9b-a5c2-6d1e0f9a8b7c';
   const fourth = 'c4a1e9d7-3b2f-4e8a-9c6d-5f0b1a2e3d4c';
+  const fifth = '7f3b2a10-6c8d-4e9f-b1a2-0d3e4c5b6a79';
   const decisions = [];
   const held = [];
   const h = createWorkspaceHarness({
@@ -2915,12 +2916,58 @@ test('a Remove warning or a late cancel answers only the close request and agent
   await h.flush();
   assert.equal(outcome(), '', 'the refusal was about the second request');
 
-  // Her cancel of the third request arrives after a fourth: the notice says
+  // With the list open, she confirms Remove under the third request, and the
+  // list shows a fourth before Chorus refuses it. The line about the fourth
+  // stays; the refusal was about the third.
+  await button(notice, 'Show agents').click();
+  await h.flush();
+  await removeApi().click();
+  await h.flush();
+  await button(dialog(), 'Remove').click();
+  await h.flush();
+  h.pushLiveView(refundsProject({ refunds: renewed(fourth, 'reg-api-2') }), '"fourth"');
+  await h.flush();
+  const closedAgain = '#refunds was closed again since you chose Remove. Check the list, then choose Remove again.';
+  assert.equal(error(), closedAgain);
+  held.shift()(refusalReply('channel_changed'));
+  await h.flush();
+  assert.equal(error(), closedAgain, 'the refusal was about the third request');
+
+  // The same holds when @api starts a new session under the fourth request
+  // before Chorus refuses her Remove of the earlier one.
+  await removeApi().click();
+  await h.flush();
+  await button(dialog(), 'Remove').click();
+  await h.flush();
+  assert.deepEqual(decisions.at(-1).body, { handle: 'api', registration_id: 'reg-api-2' });
+  h.pushLiveView(refundsProject({ refunds: renewed(fourth, 'reg-api-3') }), '"api-renewed-again"');
+  await h.flush();
+  const newSession = '@api started a new session since you chose Remove. Choose Remove again to remove it.';
+  assert.equal(error(), newSession);
+  held.shift()(refusalReply('channel_changed'));
+  await h.flush();
+  assert.equal(error(), newSession, 'the refusal was about the earlier session');
+  assert.equal(outcome(), '', 'nor does the notice repeat it');
+
+  // Her next Remove in the same list is refused as it stands, and says so.
+  await removeApi().click();
+  await h.flush();
+  await button(dialog(), 'Remove').click();
+  await h.flush();
+  assert.deepEqual(decisions.at(-1).body, { handle: 'api', registration_id: 'reg-api-3' });
+  held.shift()(refusalReply('channel_changed'));
+  await h.flush();
+  assert.equal(error(), '@api or #refunds changed before Chorus received this. Check the list again.');
+  await button(dialog(), 'Done').click();
+  await h.flush();
+  assert.equal(outcome(), '');
+
+  // Her cancel of the fourth request arrives after a fifth: the notice says
   // #refunds was closed again, not that the same close goes on.
   await button(notice, 'Cancel closing').click();
   await h.flush();
-  assert.equal(decisions.at(-1).url, `/swarms/billing/channels/refunds/close/${third}/cancel`);
-  h.pushLiveView(refundsProject({ refunds: renewed(fourth) }), '"fourth"');
+  assert.equal(decisions.at(-1).url, `/swarms/billing/channels/refunds/close/${fourth}/cancel`);
+  h.pushLiveView(refundsProject({ refunds: renewed(fifth) }), '"fifth"');
   await h.flush();
   held.shift()(refusalReply('channel_changed'));
   await h.flush();

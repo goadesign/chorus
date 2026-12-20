@@ -28,6 +28,9 @@
   // it: { handle, registration, request }. A later session of the agent or
   // a later close request is a different decision, never this one.
   let removing = null;
+  // explained is the session of a sent Remove that the agents list already
+  // called outdated (renderAgents), so its late refusal says nothing.
+  let explained = -1;
   // busy holds one request at a time. Controls stay focusable while it runs,
   // marked aria-disabled, because a disabled button would drop focus.
   let busy = false;
@@ -247,21 +250,26 @@
   // Remove, and the warning before one is removed. A warning holds only for
   // the request and registration it showed: when either changes, its row
   // goes back to Remove… and a line says why the choice must be made again.
+  // That line also answers a Remove sent before the change, so its late
+  // refusal says nothing (decide).
   function renderAgents(channel) {
     const { request_id: request, remaining } = channel.lifecycle.value;
     title.textContent = `Agents leaving ${channel.name}`;
     confirm.hidden = true;
     dismissButton.textContent = "Done";
+    const outdated = (reason) => {
+      errorLine.textContent = reason;
+      removing = null;
+      explained = session++;
+    };
     if (removing) {
       const member = remaining.find(entry => entry.handle === removing.handle);
       if (!member) {
         removing = null;
       } else if (removing.request !== request) {
-        errorLine.textContent = `${channel.name} was closed again since you chose Remove. Check the list, then choose Remove again.`;
-        removing = null;
+        outdated(`${channel.name} was closed again since you chose Remove. Check the list, then choose Remove again.`);
       } else if (removing.registration !== member.registration_id) {
-        errorLine.textContent = `@${member.handle} started a new session since you chose Remove. Choose Remove again to remove it.`;
-        removing = null;
+        outdated(`@${member.handle} started a new session since you chose Remove. Choose Remove again to remove it.`);
       }
     }
     const list = document.createElement("ul");
@@ -402,6 +410,7 @@
     const asked = session;
     const from = channel.lifecycle;
     const show = (reason) => {
+      if (asked === explained) return;
       if (dialog.open && session === asked) errorLine.textContent = reason;
       else outcome = { swarm, channel: channel.name, phase: phaseKey(from), text: reason };
     };
