@@ -8,7 +8,9 @@ var HerdrTeam = Type("HerdrTeam", func() {
 	Attribute("id", String, "Identifier of this verified Herdr team and checkout.")
 	Attribute("space", String, "Name of the team's Herdr space.")
 	Attribute("folder", String, "Local checkout the new agent will use.")
-	Required("id", "space", "folder")
+	Attribute("tab_name", String, "Title shown on the destination tab in Herdr, or an empty string for an untitled tab.")
+	Attribute("member", String, "Subscribed Chorus agent whose terminal the new pane opens beside.")
+	Required("id", "space", "folder", "tab_name", "member")
 })
 
 // agentLaunchMethods keeps desktop chooser actions on the local dashboard API.

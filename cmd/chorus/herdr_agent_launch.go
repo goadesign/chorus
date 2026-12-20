@@ -33,6 +33,7 @@ type (
 			Machine *string `json:"machine"`
 			Tabs    []struct {
 				ID        string      `json:"id"`
+				Name      string      `json:"name"`
 				Terminals []herdrPane `json:"terminals"`
 			} `json:"tabs"`
 		} `json:"spaces"`
@@ -78,8 +79,8 @@ func localHerdrAgentLauncher(home, addr string) *herdrAgentLauncher {
 	return &herdrAgentLauncher{command: app, origin: "http://" + addr}
 }
 
-// Teams intersects a verified terminal list with the app's live local layout.
-// The same tab appears once even when several members are subscribed.
+// Teams intersects verified terminals with the app's live local layout. Each
+// tab and checkout appears once even when several members subscribe from it.
 func (h *herdrAgentLauncher) Teams(
 	ctx context.Context, terminals []hcdriver.Terminal,
 ) ([]chorus.HerdrTeam, error) {
@@ -112,7 +113,7 @@ func (h *herdrAgentLauncher) Teams(
 					continue
 				}
 				teams = append(teams, chorus.HerdrTeam{
-					Space: space.ID, Name: space.Name, Tab: tab.ID,
+					Space: space.ID, Name: space.Name, Tab: tab.ID, TabName: tab.Name,
 					Folder: folder, Terminal: term.Address, Member: member,
 					Process: term.Labels["chorus.process-start"],
 				})

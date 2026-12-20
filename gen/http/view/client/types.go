@@ -583,6 +583,11 @@ type HerdrTeamResponseBody struct {
 	Space *string `form:"space,omitempty" json:"space,omitempty" xml:"space,omitempty"`
 	// Local checkout the new agent will use.
 	Folder *string `form:"folder,omitempty" json:"folder,omitempty" xml:"folder,omitempty"`
+	// Title shown on the destination tab in Herdr, or an empty string for an
+	// untitled tab.
+	TabName *string `form:"tab_name,omitempty" json:"tab_name,omitempty" xml:"tab_name,omitempty"`
+	// Subscribed Chorus agent whose terminal the new pane opens beside.
+	Member *string `form:"member,omitempty" json:"member,omitempty" xml:"member,omitempty"`
 }
 
 // AgentResponseBody is used to define fields on response body types.
@@ -2386,6 +2391,12 @@ func ValidateHerdrTeamResponseBody(body *HerdrTeamResponseBody) (err error) {
 	if body.Folder == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("folder", "body"))
 	}
+	if body.TabName == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("tab_name", "body"))
+	}
+	if body.Member == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("member", "body"))
+	}
 	return
 }
 
@@ -2400,6 +2411,12 @@ func validateHerdrTeamResponseBody(body *HerdrTeamResponseBody, path string) (er
 	}
 	if body.Folder == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("folder", path))
+	}
+	if body.TabName == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("tab_name", path))
+	}
+	if body.Member == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("member", path))
 	}
 	return
 }
