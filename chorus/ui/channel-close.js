@@ -11,6 +11,9 @@
   // agents a closing channel waits for so one can be removed ("agents").
   let dialog;
   let mode = "";
+  // session counts each showing of the dialog, so a reply to a request sent
+  // from an earlier showing leaves the current one alone (decide).
+  let session = 0;
   let title;
   let body;
   let errorLine;
@@ -49,8 +52,9 @@
   //   draft     draft() reports whether the message box holds unsent text
   //             for it, read when the confirmation draws
   //   questions how many questions for the person wait in it
-  //   accept    accept(channel, lifecycle) records the phase Chorus
-  //             returned, or with null only reloads the view
+  //   accept    accept(channel, lifecycle, from) records the phase Chorus
+  //             saved for a decision made while the view showed from, or
+  //             with a null lifecycle only reloads the view
   function render(ctx) {
     if (!dialog) mount();
     const switched = context?.channel?.name !== ctx.channel?.name || context?.swarm !== ctx.swarm;
@@ -77,6 +81,7 @@
     if (!offered()) return;
     invoker = from;
     mode = "confirm";
+    session++;
     errorLine.textContent = "";
     renderDialog();
     dialog.showModal();
@@ -298,6 +303,7 @@
   function openAgents(from) {
     invoker = from;
     mode = "agents";
+    session++;
     removing = "";
     errorLine.textContent = "";
     renderDialog();
@@ -313,6 +319,7 @@
     const wasOpen = dialog.open;
     dialog.close();
     mode = "";
+    session++;
     removing = "";
     focusTargets = new Map();
     if (!wasOpen) return;
@@ -357,35 +364,49 @@
   }
 
   // decide sends one of the person's decisions about channel and records the
-  // phase Chorus returns; a saved close also ends the confirmation that asked
-  // for it. For a refusal it reloads the view, shows the reason in the open
-  // dialog or the notice, and returns the refusal's name. refusals gives the
-  // words for refusals the person can act on; others show Chorus's own
-  // message. It returns null otherwise: saved, no answer from Chorus, or
-  // another decision still running.
+  // phase Chorus saved, the lifecycle member of its reply; a saved close also
+  // ends the confirmation that asked for it. For a refusal it reloads the
+  // view, shows the reason in the dialog that asked or below the channel's
+  // notice, and returns the refusal's name. refusals gives the words for
+  // refusals the person can act on; others show Chorus's own message. It
+  // returns null otherwise: saved, no answer from Chorus, or another decision
+  // still running. A reply that arrives after the person closed that dialog,
+  // or opened another, changes only its own channel.
   async function decide(channel, action, payload, refusals) {
     if (busy) return null;
     const { swarm, viewer, accept } = context;
+    const asked = session;
+    const from = channel.lifecycle;
+    const show = (reason) => {
+      if (dialog.open && session === asked) errorLine.textContent = reason;
+      else outcome = { channel: channel.name, text: reason };
+    };
     busy = true;
     outcome = null;
     errorLine.textContent = "";
     refresh();
     try {
-      const response = await fetch(
-        `/swarms/${encodeURIComponent(swarm)}/channels/${encodeURIComponent(channel.name.slice(1))}/${action}`, {
-          method: "POST",
-          headers: {
-            Accept: "application/json",
-            "Chorus-Viewer": viewer,
-            ...(payload ? { "Content-Type": "application/json" } : {}),
-          },
-          body: payload ? JSON.stringify(payload) : undefined,
-        });
+      let response;
+      try {
+        response = await fetch(
+          `/swarms/${encodeURIComponent(swarm)}/channels/${encodeURIComponent(channel.name.slice(1))}/${action}`, {
+            method: "POST",
+            headers: {
+              Accept: "application/json",
+              "Chorus-Viewer": viewer,
+              ...(payload ? { "Content-Type": "application/json" } : {}),
+            },
+            body: payload ? JSON.stringify(payload) : undefined,
+          });
+      } catch {
+        show("Chorus did not answer. Check that it is running, then try again.");
+        return null;
+      }
       if (response.ok) {
-        accept(channel.name, await response.json());
+        accept(channel.name, (await response.json()).lifecycle, from);
         // Focus rests on Show agents, never on Cancel closing, where a second
         // Enter would undo the close.
-        if (mode === "confirm") dismiss([showAgents, document.getElementById("active-title")]);
+        if (mode === "confirm" && session === asked) dismiss([showAgents, document.getElementById("active-title")]);
         return null;
       }
       const refusal = await response.json().catch(() => null);
@@ -393,11 +414,8 @@
       if (refusal?.name !== "channel_changed" || refusals.channel_changed) {
         show(refusals[refusal?.name] || refusal?.message || `Chorus refused the request (HTTP ${response.status}).`);
       }
-      accept(channel.name, null);
+      accept(channel.name, null, from);
       return name;
-    } catch {
-      show("Chorus did not answer. Check that it is running, then try again.");
-      return null;
     } finally {
       busy = false;
       refresh();
@@ -408,15 +426,6 @@
   function refresh() {
     renderNotice();
     if (dialog.open) renderDialog();
-  }
-
-  // show puts reason in the open dialog, or below the notice.
-  function show(reason) {
-    if (dialog.open) {
-      errorLine.textContent = reason;
-    } else if (context.channel) {
-      outcome = { channel: context.channel.name, text: reason };
-    }
   }
 
   // setBusy marks control unavailable while a request runs, keeping it
