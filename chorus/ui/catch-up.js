@@ -136,6 +136,7 @@
     const requests = new Map();
     if (!view || view.swarm !== swarm || !viewer) return requests;
     for (const channel of view.channels) {
+      if (channel.lifecycle?.kind === "closing" || channel.lifecycle?.kind === "archived") continue;
       const request = currentRequest(swarm, viewer, channel);
       const status = request && requestStatus(view, channel, request);
       if (status) requests.set(`${channel.name}:${request.seq}`, status);
@@ -166,7 +167,8 @@
     // The All view can offer every real channel. An open channel only offers itself.
     function channelsFor({ view, swarm, scope }) {
       if (view?.swarm !== swarm) return [];
-      return scope === "conversations" ? view.channels : view.channels.filter(channel => channel.name === scope);
+      return view.channels.filter((channel) => channel.lifecycle?.kind !== "closing" &&
+        channel.lifecycle?.kind !== "archived" && (scope === "conversations" || channel.name === scope));
     }
 
     // waitingIn returns the channel's current request in this tab, with its

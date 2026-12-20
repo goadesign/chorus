@@ -8368,3 +8368,99 @@ test('The line that ends a request to leave is written by Chorus, not by the age
   assert.deepEqual(map.querySelectorAll('.map-dot').map((dot) => dot.dataset.focusKey),
     ['map-dot:#shipping:1', 'map-dot:@sam:1'], 'the channel timeline plots the messages people sent');
 });
+
+test('an archive leaves the active feed while the reader and retained links stay in place', async () => {
+  const view = ordersProject({ messages: [{ seq: 4, sender: 'kai', text: 'The handoff is in #reports#1.' }] });
+  const report = {
+    name: '#reports', generation: '9', head_seq: 2, undecoded: 0, departures: [], positions: [],
+    lifecycle: { kind: 'open', value: { revision: '9', can_close: true } },
+    messages: [
+      { seq: 1, sender: 'nora', text: 'The archived shipping summary.', sent_at_ms: 1000, position: { generation: '9', anchor: '1-0' } },
+      { seq: 2, sender: 'kai', text: '@sam Could you approve this?', sent_at_ms: 2000, position: { generation: '9', anchor: '2-0' } },
+    ],
+  };
+  view.channels.push(report);
+  view.inboxes.push({ recipient: 'sam', head_seq: 1, read_seq: 1, messages: [
+    { seq: 1, sender: 'nora', text: 'The same discussion in the inbox.', sent_at_ms: 1200,
+      channel: '#reports', position: { generation: '3', anchor: '1-0' } },
+  ] });
+  view.attention = { viewer: 'sam', conversations: [unseenCounter('#reports', 2, 1)] };
+  const h = createWorkspaceHarness({ initialView: view, handle: 'sam', swarms: ['orders'],
+    hash: '#swarm=orders&target=%23reports' });
+  await h.flush();
+  const { actions, state } = h.window.ChorusUI;
+  const nav = h.byId.get('primary-nav');
+  const stream = h.byId.get('message-stream');
+  const reportRow = () => nav.querySelector('[data-nav-key="channel:#reports"]');
+  const archiveToggle = () => nav.querySelector('[data-focus-key="archive-channels"]');
+  const row = (key) => stream.querySelector(`[data-message-key="${key}"]`);
+  const reply = (key) => row(key)?.querySelector(`[data-focus-key="reply:${key}"]`);
+  assert.equal(reply('#reports:1').textContent.trim(), 'Reply');
+  assert.match(h.document.title, /^\(1\)/);
+  assert.equal(archiveToggle(), null);
+
+  const notice = { seq: 3, sender: 'sam', human: true, sent_at_ms: 3000, position: { generation: '9', anchor: '3-0' },
+    text: '@sam asked the agents to finish their work and leave #reports.',
+    channel_close: { request_id: 'close-9', by: 'sam', state: 'requested' } };
+  const closing = { ...report, head_seq: 3, messages: [...report.messages, notice],
+    lifecycle: { kind: 'closing', value: { request_id: 'close-9', remaining: [{ handle: 'nora', registration_id: 'nora-1' }] } } };
+  h.pushLiveView({ ...view, channels: [view.channels[0], closing] }, '"closing"');
+  await h.flush();
+  assert.match(reportRow().textContent, /Closing/);
+  assert.equal(h.byId.get('catch-up-action').hidden, true, 'the closed channel no longer accepts a Catch me up post');
+  assert.match(row('#reports:3').querySelector('.plan-event-summary').textContent, /asked the agents to finish/);
+  assert.equal(row('#reports:3').querySelector('.message-actions'), null);
+  assert.equal(reply('#reports:1').getAttribute('aria-label'), 'Message @nora', 'a registered sender still accepts a direct message');
+  assert.equal(reply('@sam:1').textContent.trim(), 'Reply', 'an attributed inbox message still accepts a direct reply');
+
+  reportRow().focus();
+  const archived = { ...closing, lifecycle: { kind: 'archived', value: { archived_at_ms: 5000 } } };
+  const archivedView = { ...view, channels: [view.channels[0], archived] };
+  h.pushLiveView(archivedView, '"archived"');
+  await h.flush();
+  assert.equal(state.selectedTarget.name, '#reports', 'archiving leaves the open channel in place');
+  assert.equal(reportRow(), null, 'the archived channel is no longer in the active list');
+  assert.equal(h.document.activeElement, archiveToggle(), 'focus follows the row into its collapsed disclosure');
+  assert.equal(archiveToggle().getAttribute('aria-current'), 'location');
+  assert.equal(archiveToggle().getAttribute('aria-expanded'), 'false');
+  assert.match(archiveToggle().textContent, /Archived · 1/);
+  assert.doesNotMatch(h.document.title, /^\(1\)/, 'archived posts do not count as unseen in the active workspace');
+  assert.equal(h.byId.get('question-links').hidden, true);
+  assert.ok(row('@sam:1'), 'the archived channel keeps its attributed inbox history');
+
+  await archiveToggle().click();
+  assert.equal(reportRow().closest('#archived-channel-list').hidden, false);
+  assert.equal(reportRow().getAttribute('aria-current'), 'page');
+  const input = h.byId.get('search-input');
+  input.value = 'shipping summary';
+  await input.dispatch('input');
+  assert.ok(row('#reports:1'), 'the archive can be filtered while open');
+  assert.equal(row('#reports:2'), null);
+  await h.byId.get('nav-conversations').click();
+  assert.equal(row('#reports:1'), null, 'All conversations omits archived channel posts');
+  assert.ok(row('@sam:1'), 'the inbox remains available in All conversations');
+  await h.byId.get('filter-menu').querySelector('[data-overview="grouped"]').click();
+  const groups = h.byId.get('conversation-list');
+  assert.equal(groups.querySelector('[data-nav-key="channel:#reports"]'), null, 'grouping excludes the archived conversation too');
+  assert.ok(groups.querySelector('[data-nav-key="dm:nora↔sam"]'));
+  await h.byId.get('nav-conversations').click();
+  await stream.querySelector('button.message-ref').click();
+  assert.equal(state.selectedTarget.name, '#reports');
+  assert.equal(state.selectedMessage?.seq, 1, 'a retained reference opens the archived channel and selects its message');
+  assert.ok(row('#reports:1').classList.contains('is-selected'));
+  assert.equal(reply('#reports:1').getAttribute('aria-label'), 'Message @nora');
+  await reply('#reports:1').click();
+  assert.equal(state.selectedTarget.kind, 'dm');
+  assert.equal(state.selectedTarget.pairKey, 'nora↔sam');
+  assert.equal(h.posted.length, 0, 'reading and navigation never send a message');
+
+  const archiveOnly = createWorkspaceHarness({ initialView: { ...archivedView, channels: [archived], agents: [],
+    inboxes: [], attention: undefined }, handle: 'sam', swarms: ['orders'], initialStorage: [...h.storage] });
+  await archiveOnly.flush();
+  assert.equal(archiveOnly.window.ChorusUI.state.selectedTarget.name, '#reports', 'a project with only an archive lands on its history');
+  const archiveNav = archiveOnly.byId.get('primary-nav');
+  assert.equal(archiveNav.querySelector('[data-focus-key="archive-channels"]').getAttribute('aria-expanded'), 'true',
+    'the disclosure reopens after a reload in the same project');
+  assert.equal(archiveNav.querySelector('[data-nav-key="channel:#reports"]').getAttribute('aria-current'), 'page');
+  assert.equal(archiveOnly.byId.get('btn-toggle-search').hidden, false);
+});

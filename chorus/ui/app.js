@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  const { computeAttention: rawComputeAttention, questionKey, positionKey, matchesMember, mentionedHandles, mentionsHandle } = window.ChorusStream;
+  const { activeChannels, computeAttention: rawComputeAttention, questionKey, positionKey, matchesMember, mentionedHandles, mentionsHandle } = window.ChorusStream;
   // SWARM_HASH_RE validates workspace identifiers in URL location hashes.
   const SWARM_HASH_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
   const conversationFilters = { all: "All", channels: "Channels", mine: "My DMs", team: "Team DMs" };
@@ -108,6 +108,7 @@
     terminalHandle: "",
     mapCollapsed: false,
     mobileNavOpen: false,
+    archivedChannelsOpen: false,
     departedTeamOpen: false,
     teamConversationsOpen: false,
     earlierDMsOpen: false,
@@ -684,7 +685,8 @@
       const me = currentUserHandle() || "you";
       return pairForHandles(me, peer);
     }
-    if (hashTarget?.startsWith("#") && channels.some((c) => c.name === hashTarget)) {
+    if (hashTarget?.startsWith("#") && (channels.some((c) => c.name === hashTarget)
+      || state.view?.channels.some((c) => c.name === hashTarget))) {
       return { kind: "channel", name: hashTarget };
     }
 
@@ -697,7 +699,8 @@
       const p = pairedDMs[0];
       return { kind: "dm", pairKey: p.pairKey, a: p.a, b: p.b };
     }
-    return { kind: "workspace" };
+    const archive = archivedChannels()[0];
+    return archive ? { kind: "channel", name: archive.name } : { kind: "workspace" };
   }
 
   // latestMsgMs returns the sent_at_ms timestamp of the newest message in messages.
@@ -712,7 +715,7 @@
   // arrives first. It is a navigation choice only, with no messages or
   // timeline, and it is marked as a draft only while it holds text.
   function navigationChannels() {
-    const channels = state.view?.channels || [];
+    const channels = activeChannels(state.view);
     if (!state.view) return channels;
     const name = workspaceChannel();
     if (channels.some((channel) => channel.name === name)) return channels;
@@ -721,6 +724,12 @@
       ? document.getElementById("send-text").value : readComposerDraft(key)?.text;
     const open = state.selectedTarget?.kind === "channel" && state.selectedTarget.name === name;
     return text || open ? [{ name, draft: Boolean(text) }, ...channels] : channels;
+  }
+
+  // archivedChannels keeps retained history reachable without adding it to All conversations.
+  function archivedChannels() {
+    return (state.view?.channels || []).filter((channel) => channel.lifecycle?.kind === "archived")
+      .sort((a, b) => b.lifecycle.value.archived_at_ms - a.lifecycle.value.archived_at_ms || a.name.localeCompare(b.name));
   }
 
   // reconcileSelectedTarget preserves a valid user-chosen conversation across
@@ -740,7 +749,8 @@
         return;
       }
       if (state.selectedTarget.kind === "channel") {
-        const activeCh = channels.find((c) => c.name === state.selectedTarget.name);
+        const activeCh = channels.find((c) => c.name === state.selectedTarget.name)
+          || view.channels.find((c) => c.name === state.selectedTarget.name);
         if (activeCh) {
           if (!activeCh.pin) state.planOpen = false;
           return;
@@ -753,7 +763,7 @@
     }
     state.selectedTarget = resolveTarget(hashTarget, channels, pairedDMs);
     const selectedCh = state.selectedTarget.kind === "channel"
-      ? channels.find((c) => c.name === state.selectedTarget.name)
+      ? view.channels.find((c) => c.name === state.selectedTarget.name)
       : null;
     if (!selectedCh?.pin) {
       state.planOpen = false;
@@ -2108,7 +2118,10 @@
     if (view?.swarm !== state.activeSwarm || view?.attention?.viewer !== handle) {
       return null;
     }
-    return view.attention;
+    const archived = new Set(archivedChannels().map((channel) => channel.name));
+    if (archived.size === 0) return view.attention;
+    return { ...view.attention, conversations: (view.attention.conversations || [])
+      .filter(({ position }) => !archived.has(position.source)) };
   }
 
   // sidebarTargetKey names the exact channel or DM pair represented by a row.
@@ -2480,6 +2493,10 @@
     // a channel that shows it, as it shows the direct messages that belong to
     // it. Otherwise it delegates to revealMessage.
     jumpToMessage(target, seq) {
+      if (state.view?.channels.some((ch) => ch.name === target && ch.lifecycle?.kind === "archived")) {
+        actions.revealMessage(target, seq);
+        return;
+      }
       if (state.selectedTarget?.kind === "channel" && target.startsWith("@")) {
         const msg = findViewMessage(state.view, target, seq);
         if (msg?.channel === state.selectedTarget.name) {
@@ -3235,9 +3252,12 @@
     renderLiveStatus();
 
     const channels = navigationChannels();
+    const archives = archivedChannels();
     const agents = state.view?.agents || [];
     const pairedDMs = state.pairedDMs || [];
-    const totalMsgs = channels.reduce((n, c) => n + (c.messages?.length || 0), 0)
+    const openArchive = state.selectedTarget?.kind === "channel"
+      ? archives.find((ch) => ch.name === state.selectedTarget.name) : null;
+    const totalMsgs = (openArchive ? openArchive.messages?.length || 0 : channels.reduce((n, c) => n + (c.messages?.length || 0), 0))
       + (state.view?.inboxes || []).reduce((n, i) => n + (i.messages?.length || 0), 0);
 
     // Keep message filter tucked behind the header search button or "/" unless active.
@@ -3268,7 +3288,7 @@
       const folded = foldedChannel();
       const onlyChannelReachable = Boolean(folded)
         || Boolean(only && state.selectedTarget?.kind === "channel" && state.selectedTarget.name === only.name);
-      const showChannels = Boolean(state.view) && channels.length > 0 && !onlyChannelReachable;
+      const showChannels = archives.length > 0 || (Boolean(state.view) && channels.length > 0 && !onlyChannelReachable);
       // A folded channel's attention shows on All conversations, where its
       // messages are read.
       const home = document.getElementById("nav-conversations");
@@ -3290,31 +3310,44 @@
       document.getElementById("channel-section").hidden = !showChannels;
       primaryNav.hidden = !showChannels;
       if (!showChannels) {
+        const hadFocus = primaryNav.contains(document.activeElement);
         primaryNav.replaceChildren();
+        if (hadFocus) focusConversation();
       } else {
-        replaceSidebarKeepingFocus(primaryNav, channels.map((ch) => {
+        const rows = channels.map((ch) => {
           const isActive = state.selectedTarget?.kind === "channel" && state.selectedTarget.name === ch.name;
           const target = { kind: "channel", name: ch.name };
           const navKey = sidebarTargetKey(target);
           const counter = unseen.get(navKey);
           const chAttn = counter?.count || 0;
           const hasQuestion = Boolean(pendingAttention?.byChannel.has(ch.name));
+          const closing = ch.lifecycle?.kind === "closing";
+          const detail = chAttn > 0 ? unseenLabel(chAttn) : hasQuestion ? "question for you" : "";
           return el("button", {
             type: "button",
             className: `nav-item${isActive ? " active" : ""}${chAttn > 0 || hasQuestion ? " has-attention" : ""}`,
             dataset: { navKey },
-            "aria-label": chAttn > 0 ? `${ch.name}, ${unseenLabel(chAttn)}` : hasQuestion ? `${ch.name}, question for you` : null,
+            "aria-label": closing || detail ? [ch.name, closing ? "closing" : "", detail].filter(Boolean).join(", ") : null,
             onClick: (ev) => openConversation(target, { event: ev, revealQuestion: hasQuestion }),
           },
           svgIcon("hash", "icon icon-sm nav-icon"),
           el("span", { className: "nav-label", title: ch.name }, ch.name.replace(/^#/, "")),
           ch.draft ? el("span", {}, "Draft") : null,
+          closing ? el("span", { className: "channel-nav-status" }, "Closing") : null,
           chAttn > 0
             ? el("span", { className: "attention-pill", "aria-hidden": "true", title: unseenLabel(chAttn) }, String(chAttn))
             : hasQuestion
               ? el("span", { className: "question-pill", "aria-hidden": "true", title: "Question for you" }, "?")
               : null);
-        }));
+        });
+        if (archives.length > 0) renderArchivedNavigation(primaryNav, rows, archives, openArchive);
+        else {
+          const archiveFocused = document.activeElement && primaryNav.contains(document.activeElement)
+            && (document.activeElement.dataset?.focusKey === "archive-channels"
+              || document.activeElement.closest?.("#archived-channel-list"));
+          replaceSidebarKeepingFocus(primaryNav, rows);
+          if (archiveFocused && !primaryNav.contains(document.activeElement)) focusConversation();
+        }
       }
     }
 
@@ -3415,6 +3448,52 @@
         : hasQuestion
           ? el("span", { className: "question-pill", "aria-hidden": "true", title: "Question for you" }, "?")
           : null);
+    }
+  }
+
+  // renderArchivedNavigation keeps the selected archive open when its sidebar group is collapsed.
+  function renderArchivedNavigation(nav, rows, archives, openArchive) {
+    const expanded = state.archivedChannelsOpen;
+    const active = document.activeElement;
+    const focused = active && nav.contains(active);
+    const focusedArchive = focused && archives.some((ch) => active.dataset?.navKey === `channel:${ch.name}`);
+    const focusedInsideList = focused && active.closest?.("#archived-channel-list");
+    const activeRows = new Set([...nav.children].map((row) => row.dataset?.navKey));
+    const moved = archives.find((ch) => activeRows.has(`channel:${ch.name}`));
+    const toggle = el("button", {
+      type: "button", className: `nav-item dm-disclosure${openArchive && !expanded ? " active" : ""}`,
+      dataset: { focusKey: "archive-channels" },
+      "aria-controls": "archived-channel-list", "aria-expanded": String(expanded),
+      "aria-current": openArchive && !expanded ? "location" : null,
+      onClick: () => {
+        state.archivedChannelsOpen = !expanded;
+        try {
+          localStorage.setItem(`chorus_archives:${state.activeSwarm}`, String(!expanded));
+        } catch {
+          // The open workspace still keeps the person's disclosure choice.
+        }
+        renderSidebar(effectivePersonHandle());
+      },
+    }, svgIcon("chevronRight", "icon icon-xs"), `Archived · ${archives.length}`);
+    const list = el("div", { id: "archived-channel-list", hidden: !expanded, className: "sidebar-nav archived-channel-list" },
+      expanded ? archives.map((ch) => {
+        const target = { kind: "channel", name: ch.name };
+        return el("button", {
+          type: "button", className: `nav-item${openArchive === ch ? " active" : ""}`,
+          dataset: { navKey: sidebarTargetKey(target) }, "aria-current": openArchive === ch ? "page" : null,
+          onClick: (event) => openConversation(target, { event }),
+        }, svgIcon("hash", "icon icon-sm nav-icon"),
+        el("span", { className: "nav-label", title: ch.name }, ch.name.slice(1)));
+      }) : []);
+    replaceSidebarKeepingFocus(nav, [...rows, toggle, list]);
+    const liveToggle = nav.querySelector('[data-focus-key="archive-channels"]');
+    if ((focusedArchive || focusedInsideList) && !nav.contains(document.activeElement)) {
+      liveToggle.focus({ preventScroll: true });
+    }
+    if (moved && !focused && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const movedRow = expanded ? list.querySelector(`[data-nav-key="channel:${moved.name}"]`) : liveToggle;
+      movedRow?.animate?.([{ opacity: 0.55, transform: "translateY(-4px)" }, { opacity: 1, transform: "translateY(0)" }],
+        { duration: 180, easing: "ease-out" });
     }
   }
 
@@ -3979,6 +4058,13 @@
     const prevSwarm = state.activeSwarm;
     const switchedSwarm = Boolean(prevSwarm) && prevSwarm !== nextSwarm;
     state.activeSwarm = nextSwarm;
+    if (prevSwarm !== nextSwarm) {
+      try {
+        state.archivedChannelsOpen = localStorage.getItem(`chorus_archives:${nextSwarm}`) === "true";
+      } catch {
+        state.archivedChannelsOpen = false;
+      }
+    }
     state.etag = "";
     state.connectionState = "connecting";
     state.retryCountdownSec = 0;

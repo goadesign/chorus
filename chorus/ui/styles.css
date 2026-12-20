@@ -704,6 +704,16 @@ html, body {
   text-overflow: ellipsis;
 }
 
+.channel-nav-status {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.archived-channel-list {
+  padding-inline-start: 14px;
+}
+
 .attention-pill {
   flex-shrink: 0;
   padding: 1px 7px;
