@@ -185,7 +185,7 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 	}
 
 	lead := c.newAgent(0, "", "lead")
-	wantTools := []string{"who", "join", "leave", "send", "read"}
+	wantTools := []string{"who", "join", "leave", "send", "read", "complete_channel_close"}
 	if len(lead.schemas) != len(wantTools) {
 		t.Fatalf("expected %d tools, got %d", len(wantTools), len(lead.schemas))
 	}

@@ -130,9 +130,27 @@ func (a *MCPAdapter) ServerDiscover(ctx context.Context, _ *DiscoverPayload) (*D
 	}, nil
 }
 
-// invokeMCPMethod0 sends validated input to the configured Who endpoint
+// invokeMCPMethod0 sends validated input to the configured CompleteChannelClose endpoint
 // and returns its declared result. An unexpected Go type is an internal error.
-func (a *MCPAdapter) invokeMCPMethod0(ctx context.Context, payload *chorus.WhoPayload) (*chorus.TextResult, error) {
+func (a *MCPAdapter) invokeMCPMethod0(ctx context.Context, payload *chorus.CompleteChannelClosePayload) (*chorus.TextResult, error) {
+	// The original endpoint middleware observes its authored service and method.
+	ctx = context.WithValue(ctx, goa.ServiceKey, "chorus")
+	ctx = context.WithValue(ctx, goa.MethodKey, "complete_channel_close")
+	raw, err := a.endpoints.CompleteChannelClose(ctx, payload)
+	var zero *chorus.TextResult
+	if err != nil {
+		return zero, err
+	}
+	result, ok := raw.(*chorus.TextResult)
+	if !ok {
+		return zero, &endpointResultError{method: "CompleteChannelClose"}
+	}
+	return result, nil
+}
+
+// invokeMCPMethod1 sends validated input to the configured Who endpoint
+// and returns its declared result. An unexpected Go type is an internal error.
+func (a *MCPAdapter) invokeMCPMethod1(ctx context.Context, payload *chorus.WhoPayload) (*chorus.TextResult, error) {
 	// The original endpoint middleware observes its authored service and method.
 	ctx = context.WithValue(ctx, goa.ServiceKey, "chorus")
 	ctx = context.WithValue(ctx, goa.MethodKey, "who")
@@ -148,9 +166,9 @@ func (a *MCPAdapter) invokeMCPMethod0(ctx context.Context, payload *chorus.WhoPa
 	return result, nil
 }
 
-// invokeMCPMethod1 sends validated input to the configured Join endpoint
+// invokeMCPMethod2 sends validated input to the configured Join endpoint
 // and returns its declared result. An unexpected Go type is an internal error.
-func (a *MCPAdapter) invokeMCPMethod1(ctx context.Context, payload *chorus.JoinPayload) (*chorus.TextResult, error) {
+func (a *MCPAdapter) invokeMCPMethod2(ctx context.Context, payload *chorus.JoinPayload) (*chorus.TextResult, error) {
 	// The original endpoint middleware observes its authored service and method.
 	ctx = context.WithValue(ctx, goa.ServiceKey, "chorus")
 	ctx = context.WithValue(ctx, goa.MethodKey, "join")
@@ -166,9 +184,9 @@ func (a *MCPAdapter) invokeMCPMethod1(ctx context.Context, payload *chorus.JoinP
 	return result, nil
 }
 
-// invokeMCPMethod2 sends validated input to the configured Leave endpoint
+// invokeMCPMethod3 sends validated input to the configured Leave endpoint
 // and returns its declared result. An unexpected Go type is an internal error.
-func (a *MCPAdapter) invokeMCPMethod2(ctx context.Context, payload *chorus.LeavePayload) (*chorus.TextResult, error) {
+func (a *MCPAdapter) invokeMCPMethod3(ctx context.Context, payload *chorus.LeavePayload) (*chorus.TextResult, error) {
 	// The original endpoint middleware observes its authored service and method.
 	ctx = context.WithValue(ctx, goa.ServiceKey, "chorus")
 	ctx = context.WithValue(ctx, goa.MethodKey, "leave")
@@ -184,9 +202,9 @@ func (a *MCPAdapter) invokeMCPMethod2(ctx context.Context, payload *chorus.Leave
 	return result, nil
 }
 
-// invokeMCPMethod3 sends validated input to the configured Send endpoint
+// invokeMCPMethod4 sends validated input to the configured Send endpoint
 // and returns its declared result. An unexpected Go type is an internal error.
-func (a *MCPAdapter) invokeMCPMethod3(ctx context.Context, payload *chorus.SendPayload) (*chorus.TextResult, error) {
+func (a *MCPAdapter) invokeMCPMethod4(ctx context.Context, payload *chorus.SendPayload) (*chorus.TextResult, error) {
 	// The original endpoint middleware observes its authored service and method.
 	ctx = context.WithValue(ctx, goa.ServiceKey, "chorus")
 	ctx = context.WithValue(ctx, goa.MethodKey, "send")
@@ -202,9 +220,9 @@ func (a *MCPAdapter) invokeMCPMethod3(ctx context.Context, payload *chorus.SendP
 	return result, nil
 }
 
-// invokeMCPMethod4 sends validated input to the configured Read endpoint
+// invokeMCPMethod5 sends validated input to the configured Read endpoint
 // and returns its declared result. An unexpected Go type is an internal error.
-func (a *MCPAdapter) invokeMCPMethod4(ctx context.Context, payload *chorus.ReadPayload) (*chorus.TextResult, error) {
+func (a *MCPAdapter) invokeMCPMethod5(ctx context.Context, payload *chorus.ReadPayload) (*chorus.TextResult, error) {
 	// The original endpoint middleware observes its authored service and method.
 	ctx = context.WithValue(ctx, goa.ServiceKey, "chorus")
 	ctx = context.WithValue(ctx, goa.MethodKey, "read")
@@ -243,6 +261,11 @@ func (a *MCPAdapter) ToolsList(ctx context.Context, p *ToolsListPayload) (*Tools
 		return nil, failure
 	}
 	tools := []*ToolInfo{
+		{
+			Name:        "complete_channel_close",
+			Description: stringPtr("Leave a closing channel when your active work is done. Use the close reference supplied in your read result and include a final update if needed. Chorus refuses a request that was cancelled or replaced."),
+			InputSchema: json.RawMessage("{\"$defs\":{\"CompleteChannelClosePayload\":{\"properties\":{\"agent\":{\"description\":\"Your registered agent handle without its leading @.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"The closing channel including its leading #.\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"note\":{\"description\":\"Optional final update to leave in the channel for the person before leaving.\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"request\":{\"description\":\"The exact close reference in the read result for your current subscription.\",\"maxLength\":100,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"agent\",\"channel\",\"request\"],\"title\":\"CompleteChannelClosePayload\",\"type\":\"object\"}},\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your registered agent handle without its leading @.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"The closing channel including its leading #.\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"note\":{\"description\":\"Optional final update to leave in the channel for the person before leaving.\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"request\":{\"description\":\"The exact close reference in the read result for your current subscription.\",\"maxLength\":100,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"agent\",\"channel\",\"request\"],\"title\":\"CompleteChannelClosePayload\",\"type\":\"object\"}"),
+		},
 		{
 			Name:        "join",
 			Description: stringPtr("Join #channels in a swarm and advertise your role. Read any messages under '--- unread ---'. If reading is unavailable, follow the instruction in the result. Call read when more messages are waiting. The last line tells you how to listen while idle. Call join first when starting a session."),
@@ -297,16 +320,16 @@ func (a *MCPAdapter) ToolsCall(ctx context.Context, p *ToolsCallPayload) (*Tools
 	ctx, span := otel.Tracer("goa-ai/mcp").Start(ctx, "mcp.tools/call")
 	defer span.End()
 	switch p.Name {
-	case "join":
+	case "complete_channel_close":
 		arguments := p.Arguments
 		if len(arguments) == 0 {
 			arguments = json.RawMessage("{}")
 		}
-		payload, err := mcpcodec.DecodeJoinPayload(arguments)
+		payload, err := mcpcodec.DecodeCompleteChannelClosePayload(arguments)
 		if err != nil {
 			return toolCallError("invalid arguments: " + err.Error()), nil
 		}
-		result, err := a.invokeMCPMethod1(ctx, payload)
+		result, err := a.invokeMCPMethod0(ctx, payload)
 		if err != nil {
 			failure := a.mapError(err, isEndpointFault(err))
 			span.RecordError(failure.err)
@@ -327,12 +350,12 @@ func (a *MCPAdapter) ToolsCall(ctx context.Context, p *ToolsCallPayload) (*Tools
 			Content:           content,
 			StructuredContent: json.RawMessage(encoded),
 		})}, nil
-	case "leave":
+	case "join":
 		arguments := p.Arguments
 		if len(arguments) == 0 {
 			arguments = json.RawMessage("{}")
 		}
-		payload, err := mcpcodec.DecodeLeavePayload(arguments)
+		payload, err := mcpcodec.DecodeJoinPayload(arguments)
 		if err != nil {
 			return toolCallError("invalid arguments: " + err.Error()), nil
 		}
@@ -357,16 +380,16 @@ func (a *MCPAdapter) ToolsCall(ctx context.Context, p *ToolsCallPayload) (*Tools
 			Content:           content,
 			StructuredContent: json.RawMessage(encoded),
 		})}, nil
-	case "read":
+	case "leave":
 		arguments := p.Arguments
 		if len(arguments) == 0 {
 			arguments = json.RawMessage("{}")
 		}
-		payload, err := mcpcodec.DecodeReadPayload(arguments)
+		payload, err := mcpcodec.DecodeLeavePayload(arguments)
 		if err != nil {
 			return toolCallError("invalid arguments: " + err.Error()), nil
 		}
-		result, err := a.invokeMCPMethod4(ctx, payload)
+		result, err := a.invokeMCPMethod3(ctx, payload)
 		if err != nil {
 			failure := a.mapError(err, isEndpointFault(err))
 			span.RecordError(failure.err)
@@ -387,16 +410,16 @@ func (a *MCPAdapter) ToolsCall(ctx context.Context, p *ToolsCallPayload) (*Tools
 			Content:           content,
 			StructuredContent: json.RawMessage(encoded),
 		})}, nil
-	case "send":
+	case "read":
 		arguments := p.Arguments
 		if len(arguments) == 0 {
 			arguments = json.RawMessage("{}")
 		}
-		payload, err := mcpcodec.DecodeSendPayload(arguments)
+		payload, err := mcpcodec.DecodeReadPayload(arguments)
 		if err != nil {
 			return toolCallError("invalid arguments: " + err.Error()), nil
 		}
-		result, err := a.invokeMCPMethod3(ctx, payload)
+		result, err := a.invokeMCPMethod5(ctx, payload)
 		if err != nil {
 			failure := a.mapError(err, isEndpointFault(err))
 			span.RecordError(failure.err)
@@ -417,16 +440,16 @@ func (a *MCPAdapter) ToolsCall(ctx context.Context, p *ToolsCallPayload) (*Tools
 			Content:           content,
 			StructuredContent: json.RawMessage(encoded),
 		})}, nil
-	case "who":
+	case "send":
 		arguments := p.Arguments
 		if len(arguments) == 0 {
 			arguments = json.RawMessage("{}")
 		}
-		payload, err := mcpcodec.DecodeWhoPayload(arguments)
+		payload, err := mcpcodec.DecodeSendPayload(arguments)
 		if err != nil {
 			return toolCallError("invalid arguments: " + err.Error()), nil
 		}
-		result, err := a.invokeMCPMethod0(ctx, payload)
+		result, err := a.invokeMCPMethod4(ctx, payload)
 		if err != nil {
 			failure := a.mapError(err, isEndpointFault(err))
 			span.RecordError(failure.err)
@@ -447,6 +470,36 @@ func (a *MCPAdapter) ToolsCall(ctx context.Context, p *ToolsCallPayload) (*Tools
 			Content:           content,
 			StructuredContent: json.RawMessage(encoded),
 		})}, nil
+	case "who":
+		arguments := p.Arguments
+		if len(arguments) == 0 {
+			arguments = json.RawMessage("{}")
+		}
+		payload, err := mcpcodec.DecodeWhoPayload(arguments)
+		if err != nil {
+			return toolCallError("invalid arguments: " + err.Error()), nil
+		}
+		result, err := a.invokeMCPMethod1(ctx, payload)
+		if err != nil {
+			failure := a.mapError(err, isEndpointFault(err))
+			span.RecordError(failure.err)
+			span.SetStatus(codes.Error, failure.err.Error())
+			if failure.internal {
+				return nil, failure.err
+			}
+			return toolCallError(failure.err.Error()), nil
+		}
+		content, encoded, metadata, err := convertTool5Result(result)
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+			return nil, goa.PermanentError("internal_error", "%s", err.Error())
+		}
+		return &ToolsCallResult{Outcome: NewToolsCallOutcomeComplete(&ToolsCallCompleteResult{
+			Meta:              metadata,
+			Content:           content,
+			StructuredContent: json.RawMessage(encoded),
+		})}, nil
 	default:
 		return nil, goa.PermanentError("invalid_params", "unknown tool: %s", p.Name)
 	}
@@ -456,7 +509,7 @@ func (a *MCPAdapter) ToolsCall(ctx context.Context, p *ToolsCallPayload) (*Tools
 // structured JSON and host metadata. A service-selected view keeps each output
 // within that view, and host metadata never enters structured model output.
 func convertTool0Result(result *chorus.TextResult) ([]*ContentItem, json.RawMessage, json.RawMessage, error) {
-	if err := mcpcodec.ValidateJoinResultValue(result); err != nil {
+	if err := mcpcodec.ValidateCompleteChannelCloseResultValue(result); err != nil {
 		return nil, nil, nil, err
 	}
 	content := []*ContentItem{}
@@ -475,7 +528,7 @@ func convertTool0Result(result *chorus.TextResult) ([]*ContentItem, json.RawMess
 // structured JSON and host metadata. A service-selected view keeps each output
 // within that view, and host metadata never enters structured model output.
 func convertTool1Result(result *chorus.TextResult) ([]*ContentItem, json.RawMessage, json.RawMessage, error) {
-	if err := mcpcodec.ValidateLeaveResultValue(result); err != nil {
+	if err := mcpcodec.ValidateJoinResultValue(result); err != nil {
 		return nil, nil, nil, err
 	}
 	content := []*ContentItem{}
@@ -494,7 +547,7 @@ func convertTool1Result(result *chorus.TextResult) ([]*ContentItem, json.RawMess
 // structured JSON and host metadata. A service-selected view keeps each output
 // within that view, and host metadata never enters structured model output.
 func convertTool2Result(result *chorus.TextResult) ([]*ContentItem, json.RawMessage, json.RawMessage, error) {
-	if err := mcpcodec.ValidateReadResultValue(result); err != nil {
+	if err := mcpcodec.ValidateLeaveResultValue(result); err != nil {
 		return nil, nil, nil, err
 	}
 	content := []*ContentItem{}
@@ -513,7 +566,7 @@ func convertTool2Result(result *chorus.TextResult) ([]*ContentItem, json.RawMess
 // structured JSON and host metadata. A service-selected view keeps each output
 // within that view, and host metadata never enters structured model output.
 func convertTool3Result(result *chorus.TextResult) ([]*ContentItem, json.RawMessage, json.RawMessage, error) {
-	if err := mcpcodec.ValidateSendResultValue(result); err != nil {
+	if err := mcpcodec.ValidateReadResultValue(result); err != nil {
 		return nil, nil, nil, err
 	}
 	content := []*ContentItem{}
@@ -532,13 +585,32 @@ func convertTool3Result(result *chorus.TextResult) ([]*ContentItem, json.RawMess
 // structured JSON and host metadata. A service-selected view keeps each output
 // within that view, and host metadata never enters structured model output.
 func convertTool4Result(result *chorus.TextResult) ([]*ContentItem, json.RawMessage, json.RawMessage, error) {
-	if err := mcpcodec.ValidateWhoResultValue(result); err != nil {
+	if err := mcpcodec.ValidateSendResultValue(result); err != nil {
 		return nil, nil, nil, err
 	}
 	content := []*ContentItem{}
 	metadata := resultMeta()
 	for _, value := range result.Content {
 		item, err := convertTool4View0Content(value.Content)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		content = append(content, item)
+	}
+	return content, nil, metadata, nil
+}
+
+// convertTool5Result validates the returned service value and separates content from
+// structured JSON and host metadata. A service-selected view keeps each output
+// within that view, and host metadata never enters structured model output.
+func convertTool5Result(result *chorus.TextResult) ([]*ContentItem, json.RawMessage, json.RawMessage, error) {
+	if err := mcpcodec.ValidateWhoResultValue(result); err != nil {
+		return nil, nil, nil, err
+	}
+	content := []*ContentItem{}
+	metadata := resultMeta()
+	for _, value := range result.Content {
+		item, err := convertTool5View0Content(value.Content)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -650,6 +722,31 @@ func convertTool3View0Content(value chorus.Content) (*ContentItem, error) {
 // convertTool4View0Content checks the selected service content branch and converts its fields
 // to MCP. An unset branch or missing selected value returns a validation error.
 func convertTool4View0Content(value chorus.Content) (*ContentItem, error) {
+
+	if err := value.Validate(); err != nil {
+		return nil, err
+	}
+	switch value.Kind() {
+
+	case chorus.ContentKindText:
+		selected, _ := value.AsText()
+
+		out := &ContentItem{
+			Text: &selected.Text,
+		}
+
+		out.Type = "text"
+
+		return out, nil
+
+	default:
+		panic("content reached conversion without validation")
+	}
+}
+
+// convertTool5View0Content checks the selected service content branch and converts its fields
+// to MCP. An unset branch or missing selected value returns a validation error.
+func convertTool5View0Content(value chorus.Content) (*ContentItem, error) {
 
 	if err := value.Validate(); err != nil {
 		return nil, err

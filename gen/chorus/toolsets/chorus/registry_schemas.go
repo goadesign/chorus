@@ -28,13 +28,198 @@ func ToolSchemas() []*genregistry.ToolSchema {
 	declarations := registryDeclarations{}
 	return []*genregistry.ToolSchema{
 		declarations.schema1(),
-		declarations.schema22(),
-		declarations.schema33(),
-		declarations.schema48(),
-		declarations.schema67(),
+		declarations.schema14(),
+		declarations.schema35(),
+		declarations.schema46(),
+		declarations.schema61(),
+		declarations.schema80(),
 	}
 } // schema1 constructs one generated schema declaration.
 func (declarations registryDeclarations) schema1() *genregistry.ToolSchema {
+	registryText1 := "Leave a closing channel when your active work is done. Use the close reference supplied in your read result and include a final update if needed. Chorus refuses a request that was cancelled or replaced."
+	return &genregistry.ToolSchema{
+		Name:                   "chorus.complete_channel_close",
+		Description:            &registryText1,
+		PayloadSchema:          []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your registered agent handle without its leading @.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"The closing channel including its leading #.\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"note\":{\"description\":\"Optional final update to leave in the channel for the person before leaving.\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"request\":{\"description\":\"The exact close reference in the read result for your current subscription.\",\"maxLength\":100,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"agent\",\"channel\",\"request\"],\"type\":\"object\"}"),
+		ExecutionPayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your registered agent handle without its leading @.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"The closing channel including its leading #.\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"note\":{\"description\":\"Optional final update to leave in the channel for the person before leaving.\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"request\":{\"description\":\"The exact close reference in the read result for your current subscription.\",\"maxLength\":100,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"agent\",\"channel\",\"request\"],\"type\":\"object\"}"),
+		ResultSchema:           []byte("{\"type\":\"null\"}"),
+		ConsumerContract: &genregistry.ConsumerContract{
+			Kind:  "service",
+			Title: "Complete Channel Close",
+			Search: &genregistry.ToolSearchDocument{
+				Length: 42,
+				Terms:  map[string]int{"a": 3, "active": 1, "and": 1, "cancelled": 1, "channel": 3, "chorus": 2, "close": 3, "closing": 1, "complete": 2, "done": 1, "final": 1, "if": 1, "in": 1, "include": 1, "is": 1, "leave": 1, "needed": 1, "or": 1, "read": 1, "reference": 1, "refuses": 1, "replaced": 1, "request": 1, "result": 1, "supplied": 1, "that": 1, "the": 1, "update": 1, "use": 1, "was": 1, "when": 1, "work": 1, "your": 2},
+			},
+			RequiresUI: false,
+			TextOnly: &genregistry.TextOnlyToolContract{
+				ExecutionSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your registered agent handle without its leading @.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"The closing channel including its leading #.\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"note\":{\"description\":\"Optional final update to leave in the channel for the person before leaving.\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"request\":{\"description\":\"The exact close reference in the read result for your current subscription.\",\"maxLength\":100,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"agent\",\"channel\",\"request\"],\"type\":\"object\"}"),
+				Description:     "Leave a closing channel when your active work is done. Use the close reference supplied in your read result and include a final update if needed. Chorus refuses a request that was cancelled or replaced.",
+				Search: &genregistry.ToolSearchDocument{
+					Length: 42,
+					Terms:  map[string]int{"a": 3, "active": 1, "and": 1, "cancelled": 1, "channel": 3, "chorus": 2, "close": 3, "closing": 1, "complete": 2, "done": 1, "final": 1, "if": 1, "in": 1, "include": 1, "is": 1, "leave": 1, "needed": 1, "or": 1, "read": 1, "reference": 1, "refuses": 1, "replaced": 1, "request": 1, "result": 1, "supplied": 1, "that": 1, "the": 1, "update": 1, "use": 1, "was": 1, "when": 1, "work": 1, "your": 2},
+				},
+				PayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your registered agent handle without its leading @.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"The closing channel including its leading #.\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"note\":{\"description\":\"Optional final update to leave in the channel for the person before leaving.\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"request\":{\"description\":\"The exact close reference in the read result for your current subscription.\",\"maxLength\":100,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"agent\",\"channel\",\"request\"],\"type\":\"object\"}"),
+				Payload:       declarations.metadata8(),
+			},
+			Payload: declarations.metadata2(),
+		},
+	}
+}
+
+// metadata2 constructs one generated metadata declaration.
+func (declarations registryDeclarations) metadata2() *genregistry.ToolTypeMetadata {
+	registryText1 := "CompleteChannelClosePayload"
+	return &genregistry.ToolTypeMetadata{
+		Name:                     &registryText1,
+		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your registered agent handle without its leading @.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"The closing channel including its leading #.\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"note\":{\"description\":\"Optional final update to leave in the channel for the person before leaving.\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"request\":{\"description\":\"The exact close reference in the read result for your current subscription.\",\"maxLength\":100,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"agent\",\"channel\",\"request\"],\"type\":\"object\"}"),
+		Fields: []*genregistry.ToolFieldMetadata{
+			declarations.field3(),
+			declarations.field4(),
+			declarations.field5(),
+			declarations.field6(),
+			declarations.field7(),
+		},
+	}
+}
+
+// field3 constructs one generated field declaration.
+func (registryDeclarations) field3() *genregistry.ToolFieldMetadata {
+	registryText1 := "object"
+	return &genregistry.ToolFieldMetadata{
+		JSONType: &registryText1,
+	}
+}
+
+// field4 constructs one generated field declaration.
+func (registryDeclarations) field4() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Your registered agent handle without its leading @."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("agent")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field5 constructs one generated field declaration.
+func (registryDeclarations) field5() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "The closing channel including its leading #."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("channel")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field6 constructs one generated field declaration.
+func (registryDeclarations) field6() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "The exact close reference in the read result for your current subscription."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("request")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field7 constructs one generated field declaration.
+func (registryDeclarations) field7() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Optional final update to leave in the channel for the person before leaving."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("note")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// metadata8 constructs one generated metadata declaration.
+func (declarations registryDeclarations) metadata8() *genregistry.ToolTypeMetadata {
+	registryText1 := "CompleteChannelClosePayload"
+	return &genregistry.ToolTypeMetadata{
+		Name:                     &registryText1,
+		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your registered agent handle without its leading @.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"The closing channel including its leading #.\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"note\":{\"description\":\"Optional final update to leave in the channel for the person before leaving.\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"request\":{\"description\":\"The exact close reference in the read result for your current subscription.\",\"maxLength\":100,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"agent\",\"channel\",\"request\"],\"type\":\"object\"}"),
+		Fields: []*genregistry.ToolFieldMetadata{
+			declarations.field9(),
+			declarations.field10(),
+			declarations.field11(),
+			declarations.field12(),
+			declarations.field13(),
+		},
+	}
+}
+
+// field9 constructs one generated field declaration.
+func (registryDeclarations) field9() *genregistry.ToolFieldMetadata {
+	registryText1 := "object"
+	return &genregistry.ToolFieldMetadata{
+		JSONType: &registryText1,
+	}
+}
+
+// field10 constructs one generated field declaration.
+func (registryDeclarations) field10() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Your registered agent handle without its leading @."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("agent")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field11 constructs one generated field declaration.
+func (registryDeclarations) field11() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "The closing channel including its leading #."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("channel")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field12 constructs one generated field declaration.
+func (registryDeclarations) field12() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "The exact close reference in the read result for your current subscription."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("request")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field13 constructs one generated field declaration.
+func (registryDeclarations) field13() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Optional final update to leave in the channel for the person before leaving."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("note")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// schema14 constructs one generated schema declaration.
+func (declarations registryDeclarations) schema14() *genregistry.ToolSchema {
 	registryText1 := "Join #channels in a swarm and advertise your role. Read any messages under '--- unread ---'. If reading is unavailable, follow the instruction in the result. Call read when more messages are waiting. The last line tells you how to listen while idle. Call join first when starting a session."
 	return &genregistry.ToolSchema{
 		Name:                   "chorus.join",
@@ -58,221 +243,48 @@ func (declarations registryDeclarations) schema1() *genregistry.ToolSchema {
 					Terms:  map[string]int{"a": 2, "advertise": 1, "and": 1, "any": 1, "are": 1, "call": 2, "channels": 1, "chorus": 1, "first": 1, "follow": 1, "how": 1, "idle": 1, "if": 1, "in": 2, "instruction": 1, "is": 1, "join": 4, "last": 1, "line": 1, "listen": 1, "messages": 2, "more": 1, "read": 2, "reading": 1, "result": 1, "role": 1, "session": 1, "starting": 1, "swarm": 1, "tells": 1, "the": 3, "to": 1, "unavailable": 1, "under": 1, "unread": 1, "waiting": 1, "when": 2, "while": 1, "you": 1, "your": 1},
 				},
 				PayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to create or subscribe to (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"channels\",\"model\"],\"type\":\"object\"}"),
-				Payload:       declarations.metadata12(),
+				Payload:       declarations.metadata25(),
 			},
-			Payload: declarations.metadata2(),
+			Payload: declarations.metadata15(),
 		},
 	}
 }
 
-// metadata2 constructs one generated metadata declaration.
-func (declarations registryDeclarations) metadata2() *genregistry.ToolTypeMetadata {
+// metadata15 constructs one generated metadata declaration.
+func (declarations registryDeclarations) metadata15() *genregistry.ToolTypeMetadata {
 	registryText1 := "JoinPayload"
 	return &genregistry.ToolTypeMetadata{
 		Name:                     &registryText1,
 		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to create or subscribe to (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"channels\",\"model\"],\"type\":\"object\"}"),
 		Fields: []*genregistry.ToolFieldMetadata{
-			declarations.field3(),
-			declarations.field4(),
-			declarations.field5(),
-			declarations.field6(),
-			declarations.field7(),
-			declarations.field8(),
-			declarations.field9(),
-			declarations.field10(),
-			declarations.field11(),
-		},
-	}
-}
-
-// field3 constructs one generated field declaration.
-func (registryDeclarations) field3() *genregistry.ToolFieldMetadata {
-	registryText1 := "object"
-	return &genregistry.ToolFieldMetadata{
-		JSONType: &registryText1,
-	}
-}
-
-// field4 constructs one generated field declaration.
-func (registryDeclarations) field4() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("agent")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field5 constructs one generated field declaration.
-func (registryDeclarations) field5() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("swarm")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field6 constructs one generated field declaration.
-func (registryDeclarations) field6() *genregistry.ToolFieldMetadata {
-	registryText1 := "array"
-	registryText2 := "Channels to create or subscribe to (each prefixed with '#')."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("channels")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field7 constructs one generated field declaration.
-func (registryDeclarations) field7() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Channels to create or subscribe to (each prefixed with '#')."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("channels")},
-			{Segment: genregistry.NewToolFieldSegmentElement(&genregistry.ToolCollectionElement{})},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field8 constructs one generated field declaration.
-func (registryDeclarations) field8() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Optional channel topic to set on the joined channel(s)."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("topic")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field9 constructs one generated field declaration.
-func (registryDeclarations) field9() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Optional role description to advertise for the calling agent."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("role")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field10 constructs one generated field declaration.
-func (registryDeclarations) field10() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("model")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field11 constructs one generated field declaration.
-func (registryDeclarations) field11() *genregistry.ToolFieldMetadata {
-	registryText1 := "integer"
-	registryText2 := "Maximum recent messages to return per joined channel."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("tail")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// metadata12 constructs one generated metadata declaration.
-func (declarations registryDeclarations) metadata12() *genregistry.ToolTypeMetadata {
-	registryText1 := "JoinPayload"
-	return &genregistry.ToolTypeMetadata{
-		Name:                     &registryText1,
-		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to create or subscribe to (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"channels\",\"model\"],\"type\":\"object\"}"),
-		Fields: []*genregistry.ToolFieldMetadata{
-			declarations.field13(),
-			declarations.field14(),
-			declarations.field15(),
 			declarations.field16(),
 			declarations.field17(),
 			declarations.field18(),
 			declarations.field19(),
 			declarations.field20(),
 			declarations.field21(),
+			declarations.field22(),
+			declarations.field23(),
+			declarations.field24(),
 		},
 	}
 }
 
-// field13 constructs one generated field declaration.
-func (registryDeclarations) field13() *genregistry.ToolFieldMetadata {
+// field16 constructs one generated field declaration.
+func (registryDeclarations) field16() *genregistry.ToolFieldMetadata {
 	registryText1 := "object"
 	return &genregistry.ToolFieldMetadata{
 		JSONType: &registryText1,
 	}
 }
 
-// field14 constructs one generated field declaration.
-func (registryDeclarations) field14() *genregistry.ToolFieldMetadata {
+// field17 constructs one generated field declaration.
+func (registryDeclarations) field17() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
 	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
 	return &genregistry.ToolFieldMetadata{
 		Path: []*genregistry.ToolFieldPathSegment{
 			{Segment: genregistry.NewToolFieldSegmentField("agent")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field15 constructs one generated field declaration.
-func (registryDeclarations) field15() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("swarm")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field16 constructs one generated field declaration.
-func (registryDeclarations) field16() *genregistry.ToolFieldMetadata {
-	registryText1 := "array"
-	registryText2 := "Channels to create or subscribe to (each prefixed with '#')."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("channels")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field17 constructs one generated field declaration.
-func (registryDeclarations) field17() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Channels to create or subscribe to (each prefixed with '#')."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("channels")},
-			{Segment: genregistry.NewToolFieldSegmentElement(&genregistry.ToolCollectionElement{})},
 		},
 		JSONType:    &registryText1,
 		Description: &registryText2,
@@ -282,6 +294,46 @@ func (registryDeclarations) field17() *genregistry.ToolFieldMetadata {
 // field18 constructs one generated field declaration.
 func (registryDeclarations) field18() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
+	registryText2 := "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("swarm")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field19 constructs one generated field declaration.
+func (registryDeclarations) field19() *genregistry.ToolFieldMetadata {
+	registryText1 := "array"
+	registryText2 := "Channels to create or subscribe to (each prefixed with '#')."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("channels")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field20 constructs one generated field declaration.
+func (registryDeclarations) field20() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Channels to create or subscribe to (each prefixed with '#')."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("channels")},
+			{Segment: genregistry.NewToolFieldSegmentElement(&genregistry.ToolCollectionElement{})},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field21 constructs one generated field declaration.
+func (registryDeclarations) field21() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
 	registryText2 := "Optional channel topic to set on the joined channel(s)."
 	return &genregistry.ToolFieldMetadata{
 		Path: []*genregistry.ToolFieldPathSegment{
@@ -292,8 +344,8 @@ func (registryDeclarations) field18() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// field19 constructs one generated field declaration.
-func (registryDeclarations) field19() *genregistry.ToolFieldMetadata {
+// field22 constructs one generated field declaration.
+func (registryDeclarations) field22() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
 	registryText2 := "Optional role description to advertise for the calling agent."
 	return &genregistry.ToolFieldMetadata{
@@ -305,8 +357,8 @@ func (registryDeclarations) field19() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// field20 constructs one generated field declaration.
-func (registryDeclarations) field20() *genregistry.ToolFieldMetadata {
+// field23 constructs one generated field declaration.
+func (registryDeclarations) field23() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
 	registryText2 := "The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version."
 	return &genregistry.ToolFieldMetadata{
@@ -318,8 +370,8 @@ func (registryDeclarations) field20() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// field21 constructs one generated field declaration.
-func (registryDeclarations) field21() *genregistry.ToolFieldMetadata {
+// field24 constructs one generated field declaration.
+func (registryDeclarations) field24() *genregistry.ToolFieldMetadata {
 	registryText1 := "integer"
 	registryText2 := "Maximum recent messages to return per joined channel."
 	return &genregistry.ToolFieldMetadata{
@@ -331,8 +383,141 @@ func (registryDeclarations) field21() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// schema22 constructs one generated schema declaration.
-func (declarations registryDeclarations) schema22() *genregistry.ToolSchema {
+// metadata25 constructs one generated metadata declaration.
+func (declarations registryDeclarations) metadata25() *genregistry.ToolTypeMetadata {
+	registryText1 := "JoinPayload"
+	return &genregistry.ToolTypeMetadata{
+		Name:                     &registryText1,
+		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to create or subscribe to (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"channels\",\"model\"],\"type\":\"object\"}"),
+		Fields: []*genregistry.ToolFieldMetadata{
+			declarations.field26(),
+			declarations.field27(),
+			declarations.field28(),
+			declarations.field29(),
+			declarations.field30(),
+			declarations.field31(),
+			declarations.field32(),
+			declarations.field33(),
+			declarations.field34(),
+		},
+	}
+}
+
+// field26 constructs one generated field declaration.
+func (registryDeclarations) field26() *genregistry.ToolFieldMetadata {
+	registryText1 := "object"
+	return &genregistry.ToolFieldMetadata{
+		JSONType: &registryText1,
+	}
+}
+
+// field27 constructs one generated field declaration.
+func (registryDeclarations) field27() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("agent")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field28 constructs one generated field declaration.
+func (registryDeclarations) field28() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("swarm")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field29 constructs one generated field declaration.
+func (registryDeclarations) field29() *genregistry.ToolFieldMetadata {
+	registryText1 := "array"
+	registryText2 := "Channels to create or subscribe to (each prefixed with '#')."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("channels")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field30 constructs one generated field declaration.
+func (registryDeclarations) field30() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Channels to create or subscribe to (each prefixed with '#')."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("channels")},
+			{Segment: genregistry.NewToolFieldSegmentElement(&genregistry.ToolCollectionElement{})},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field31 constructs one generated field declaration.
+func (registryDeclarations) field31() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Optional channel topic to set on the joined channel(s)."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("topic")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field32 constructs one generated field declaration.
+func (registryDeclarations) field32() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Optional role description to advertise for the calling agent."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("role")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field33 constructs one generated field declaration.
+func (registryDeclarations) field33() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("model")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field34 constructs one generated field declaration.
+func (registryDeclarations) field34() *genregistry.ToolFieldMetadata {
+	registryText1 := "integer"
+	registryText2 := "Maximum recent messages to return per joined channel."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("tail")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// schema35 constructs one generated schema declaration.
+func (declarations registryDeclarations) schema35() *genregistry.ToolSchema {
 	registryText1 := "Unsubscribe from #channels. The members who stay are told with a line such as '#arch#16 ! db left #arch'. When the last subscribed member leaves a #channel, the channel is removed from the swarm directory. If a person asked you to leave a #channel, the leave is refused until you complete the steps your read showed after the request; the refusal names the missing step."
 	return &genregistry.ToolSchema{
 		Name:                   "chorus.leave",
@@ -356,180 +541,20 @@ func (declarations registryDeclarations) schema22() *genregistry.ToolSchema {
 					Terms:  map[string]int{"16": 1, "a": 4, "after": 1, "arch": 2, "are": 1, "as": 1, "asked": 1, "channel": 3, "channels": 1, "chorus": 1, "complete": 1, "db": 1, "directory": 1, "from": 2, "if": 1, "is": 2, "last": 1, "leave": 4, "leaves": 1, "left": 1, "line": 1, "member": 1, "members": 1, "missing": 1, "names": 1, "person": 1, "read": 1, "refusal": 1, "refused": 1, "removed": 1, "request": 1, "showed": 1, "stay": 1, "step": 1, "steps": 1, "subscribed": 1, "such": 1, "swarm": 1, "the": 9, "to": 1, "told": 1, "unsubscribe": 1, "until": 1, "when": 1, "who": 1, "with": 1, "you": 2, "your": 1},
 				},
 				PayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to unsubscribe from (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"}},\"required\":[\"agent\",\"channels\"],\"type\":\"object\"}"),
-				Payload:       declarations.metadata28(),
-			},
-			Payload: declarations.metadata23(),
-		},
-	}
-}
-
-// metadata23 constructs one generated metadata declaration.
-func (declarations registryDeclarations) metadata23() *genregistry.ToolTypeMetadata {
-	registryText1 := "LeavePayload"
-	return &genregistry.ToolTypeMetadata{
-		Name:                     &registryText1,
-		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to unsubscribe from (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"}},\"required\":[\"agent\",\"channels\"],\"type\":\"object\"}"),
-		Fields: []*genregistry.ToolFieldMetadata{
-			declarations.field24(),
-			declarations.field25(),
-			declarations.field26(),
-			declarations.field27(),
-		},
-	}
-}
-
-// field24 constructs one generated field declaration.
-func (registryDeclarations) field24() *genregistry.ToolFieldMetadata {
-	registryText1 := "object"
-	return &genregistry.ToolFieldMetadata{
-		JSONType: &registryText1,
-	}
-}
-
-// field25 constructs one generated field declaration.
-func (registryDeclarations) field25() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("agent")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field26 constructs one generated field declaration.
-func (registryDeclarations) field26() *genregistry.ToolFieldMetadata {
-	registryText1 := "array"
-	registryText2 := "Channels to unsubscribe from (each prefixed with '#')."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("channels")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field27 constructs one generated field declaration.
-func (registryDeclarations) field27() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Channels to unsubscribe from (each prefixed with '#')."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("channels")},
-			{Segment: genregistry.NewToolFieldSegmentElement(&genregistry.ToolCollectionElement{})},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// metadata28 constructs one generated metadata declaration.
-func (declarations registryDeclarations) metadata28() *genregistry.ToolTypeMetadata {
-	registryText1 := "LeavePayload"
-	return &genregistry.ToolTypeMetadata{
-		Name:                     &registryText1,
-		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to unsubscribe from (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"}},\"required\":[\"agent\",\"channels\"],\"type\":\"object\"}"),
-		Fields: []*genregistry.ToolFieldMetadata{
-			declarations.field29(),
-			declarations.field30(),
-			declarations.field31(),
-			declarations.field32(),
-		},
-	}
-}
-
-// field29 constructs one generated field declaration.
-func (registryDeclarations) field29() *genregistry.ToolFieldMetadata {
-	registryText1 := "object"
-	return &genregistry.ToolFieldMetadata{
-		JSONType: &registryText1,
-	}
-}
-
-// field30 constructs one generated field declaration.
-func (registryDeclarations) field30() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("agent")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field31 constructs one generated field declaration.
-func (registryDeclarations) field31() *genregistry.ToolFieldMetadata {
-	registryText1 := "array"
-	registryText2 := "Channels to unsubscribe from (each prefixed with '#')."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("channels")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field32 constructs one generated field declaration.
-func (registryDeclarations) field32() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Channels to unsubscribe from (each prefixed with '#')."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("channels")},
-			{Segment: genregistry.NewToolFieldSegmentElement(&genregistry.ToolCollectionElement{})},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// schema33 constructs one generated schema declaration.
-func (declarations registryDeclarations) schema33() *genregistry.ToolSchema {
-	registryText1 := "Read unread messages across subscribed #channels and @direct messages. A line with '!' in place of '@sender:' is Chorus recording that a member became unreachable or left, not a message from it: '#arch#15 ! api became unreachable' or '#arch#16 ! db left #arch'. Chorus changes nothing else: the member's tasks stay as pinned. While a watch runs, omit wait_sec and use that command to wait for a signal. Set a positive wait_sec to wait for messages only when no watch is running. Follow the wake instructions in the join result to listen in the background."
-	return &genregistry.ToolSchema{
-		Name:                   "chorus.read",
-		Description:            &registryText1,
-		PayloadSchema:          []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"from\":{\"description\":\"Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages.\",\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"limit\":{\"default\":20,\"description\":\"Maximum unread messages to return per target.\",\"example\":20,\"format\":\"int64\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"mentions_only\":{\"default\":false,\"description\":\"When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread.\",\"example\":true,\"type\":\"boolean\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for new messages when none are unread. Use 0 while a watch is running.\",\"example\":20,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\"],\"type\":\"object\"}"),
-		ExecutionPayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"from\":{\"description\":\"Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages.\",\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"limit\":{\"default\":20,\"description\":\"Maximum unread messages to return per target.\",\"example\":20,\"format\":\"int64\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"mentions_only\":{\"default\":false,\"description\":\"When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread.\",\"example\":true,\"type\":\"boolean\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for new messages when none are unread. Use 0 while a watch is running.\",\"example\":20,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\"],\"type\":\"object\"}"),
-		ResultSchema:           []byte("{\"type\":\"null\"}"),
-		ConsumerContract: &genregistry.ConsumerContract{
-			Kind:  "service",
-			Title: "Read",
-			Search: &genregistry.ToolSearchDocument{
-				Length: 100,
-				Terms:  map[string]int{"15": 1, "16": 1, "a": 6, "across": 1, "and": 2, "api": 1, "arch": 3, "as": 1, "background": 1, "became": 2, "changes": 1, "channels": 1, "chorus": 3, "command": 1, "db": 1, "direct": 1, "else": 1, "follow": 1, "for": 2, "from": 1, "in": 3, "instructions": 1, "is": 2, "it": 1, "join": 1, "left": 2, "line": 1, "listen": 1, "member": 2, "message": 1, "messages": 3, "no": 1, "not": 1, "nothing": 1, "of": 1, "omit": 1, "only": 1, "or": 2, "pinned": 1, "place": 1, "positive": 1, "read": 3, "recording": 1, "result": 1, "running": 1, "runs": 1, "s": 1, "sec": 2, "sender": 1, "set": 1, "signal": 1, "stay": 1, "subscribed": 1, "tasks": 1, "that": 2, "the": 4, "to": 3, "unreachable": 2, "unread": 1, "use": 1, "wait": 4, "wake": 1, "watch": 2, "when": 1, "while": 1, "with": 1},
-			},
-			RequiresUI: false,
-			TextOnly: &genregistry.TextOnlyToolContract{
-				ExecutionSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"from\":{\"description\":\"Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages.\",\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"limit\":{\"default\":20,\"description\":\"Maximum unread messages to return per target.\",\"example\":20,\"format\":\"int64\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"mentions_only\":{\"default\":false,\"description\":\"When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread.\",\"example\":true,\"type\":\"boolean\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for new messages when none are unread. Use 0 while a watch is running.\",\"example\":20,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\"],\"type\":\"object\"}"),
-				Description:     "Read unread messages across subscribed #channels and @direct messages. A line with '!' in place of '@sender:' is Chorus recording that a member became unreachable or left, not a message from it: '#arch#15 ! api became unreachable' or '#arch#16 ! db left #arch'. Chorus changes nothing else: the member's tasks stay as pinned. While a watch runs, omit wait_sec and use that command to wait for a signal. Set a positive wait_sec to wait for messages only when no watch is running. Follow the wake instructions in the join result to listen in the background.",
-				Search: &genregistry.ToolSearchDocument{
-					Length: 100,
-					Terms:  map[string]int{"15": 1, "16": 1, "a": 6, "across": 1, "and": 2, "api": 1, "arch": 3, "as": 1, "background": 1, "became": 2, "changes": 1, "channels": 1, "chorus": 3, "command": 1, "db": 1, "direct": 1, "else": 1, "follow": 1, "for": 2, "from": 1, "in": 3, "instructions": 1, "is": 2, "it": 1, "join": 1, "left": 2, "line": 1, "listen": 1, "member": 2, "message": 1, "messages": 3, "no": 1, "not": 1, "nothing": 1, "of": 1, "omit": 1, "only": 1, "or": 2, "pinned": 1, "place": 1, "positive": 1, "read": 3, "recording": 1, "result": 1, "running": 1, "runs": 1, "s": 1, "sec": 2, "sender": 1, "set": 1, "signal": 1, "stay": 1, "subscribed": 1, "tasks": 1, "that": 2, "the": 4, "to": 3, "unreachable": 2, "unread": 1, "use": 1, "wait": 4, "wake": 1, "watch": 2, "when": 1, "while": 1, "with": 1},
-				},
-				PayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"from\":{\"description\":\"Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages.\",\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"limit\":{\"default\":20,\"description\":\"Maximum unread messages to return per target.\",\"example\":20,\"format\":\"int64\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"mentions_only\":{\"default\":false,\"description\":\"When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread.\",\"example\":true,\"type\":\"boolean\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for new messages when none are unread. Use 0 while a watch is running.\",\"example\":20,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\"],\"type\":\"object\"}"),
 				Payload:       declarations.metadata41(),
 			},
-			Payload: declarations.metadata34(),
+			Payload: declarations.metadata36(),
 		},
 	}
 }
 
-// metadata34 constructs one generated metadata declaration.
-func (declarations registryDeclarations) metadata34() *genregistry.ToolTypeMetadata {
-	registryText1 := "ReadPayload"
+// metadata36 constructs one generated metadata declaration.
+func (declarations registryDeclarations) metadata36() *genregistry.ToolTypeMetadata {
+	registryText1 := "LeavePayload"
 	return &genregistry.ToolTypeMetadata{
 		Name:                     &registryText1,
-		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"from\":{\"description\":\"Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages.\",\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"limit\":{\"default\":20,\"description\":\"Maximum unread messages to return per target.\",\"example\":20,\"format\":\"int64\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"mentions_only\":{\"default\":false,\"description\":\"When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread.\",\"example\":true,\"type\":\"boolean\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for new messages when none are unread. Use 0 while a watch is running.\",\"example\":20,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\"],\"type\":\"object\"}"),
+		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to unsubscribe from (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"}},\"required\":[\"agent\",\"channels\"],\"type\":\"object\"}"),
 		Fields: []*genregistry.ToolFieldMetadata{
-			declarations.field35(),
-			declarations.field36(),
 			declarations.field37(),
 			declarations.field38(),
 			declarations.field39(),
@@ -538,16 +563,16 @@ func (declarations registryDeclarations) metadata34() *genregistry.ToolTypeMetad
 	}
 }
 
-// field35 constructs one generated field declaration.
-func (registryDeclarations) field35() *genregistry.ToolFieldMetadata {
+// field37 constructs one generated field declaration.
+func (registryDeclarations) field37() *genregistry.ToolFieldMetadata {
 	registryText1 := "object"
 	return &genregistry.ToolFieldMetadata{
 		JSONType: &registryText1,
 	}
 }
 
-// field36 constructs one generated field declaration.
-func (registryDeclarations) field36() *genregistry.ToolFieldMetadata {
+// field38 constructs one generated field declaration.
+func (registryDeclarations) field38() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
 	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
 	return &genregistry.ToolFieldMetadata{
@@ -559,39 +584,13 @@ func (registryDeclarations) field36() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// field37 constructs one generated field declaration.
-func (registryDeclarations) field37() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("from")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field38 constructs one generated field declaration.
-func (registryDeclarations) field38() *genregistry.ToolFieldMetadata {
-	registryText1 := "integer"
-	registryText2 := "Seconds to wait for new messages when none are unread. Use 0 while a watch is running."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("wait_sec")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
 // field39 constructs one generated field declaration.
 func (registryDeclarations) field39() *genregistry.ToolFieldMetadata {
-	registryText1 := "boolean"
-	registryText2 := "When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread."
+	registryText1 := "array"
+	registryText2 := "Channels to unsubscribe from (each prefixed with '#')."
 	return &genregistry.ToolFieldMetadata{
 		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("mentions_only")},
+			{Segment: genregistry.NewToolFieldSegmentField("channels")},
 		},
 		JSONType:    &registryText1,
 		Description: &registryText2,
@@ -600,11 +599,12 @@ func (registryDeclarations) field39() *genregistry.ToolFieldMetadata {
 
 // field40 constructs one generated field declaration.
 func (registryDeclarations) field40() *genregistry.ToolFieldMetadata {
-	registryText1 := "integer"
-	registryText2 := "Maximum unread messages to return per target."
+	registryText1 := "string"
+	registryText2 := "Channels to unsubscribe from (each prefixed with '#')."
 	return &genregistry.ToolFieldMetadata{
 		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("limit")},
+			{Segment: genregistry.NewToolFieldSegmentField("channels")},
+			{Segment: genregistry.NewToolFieldSegmentElement(&genregistry.ToolCollectionElement{})},
 		},
 		JSONType:    &registryText1,
 		Description: &registryText2,
@@ -613,17 +613,15 @@ func (registryDeclarations) field40() *genregistry.ToolFieldMetadata {
 
 // metadata41 constructs one generated metadata declaration.
 func (declarations registryDeclarations) metadata41() *genregistry.ToolTypeMetadata {
-	registryText1 := "ReadPayload"
+	registryText1 := "LeavePayload"
 	return &genregistry.ToolTypeMetadata{
 		Name:                     &registryText1,
-		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"from\":{\"description\":\"Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages.\",\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"limit\":{\"default\":20,\"description\":\"Maximum unread messages to return per target.\",\"example\":20,\"format\":\"int64\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"mentions_only\":{\"default\":false,\"description\":\"When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread.\",\"example\":true,\"type\":\"boolean\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for new messages when none are unread. Use 0 while a watch is running.\",\"example\":20,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\"],\"type\":\"object\"}"),
+		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to unsubscribe from (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"}},\"required\":[\"agent\",\"channels\"],\"type\":\"object\"}"),
 		Fields: []*genregistry.ToolFieldMetadata{
 			declarations.field42(),
 			declarations.field43(),
 			declarations.field44(),
 			declarations.field45(),
-			declarations.field46(),
-			declarations.field47(),
 		},
 	}
 }
@@ -651,6 +649,103 @@ func (registryDeclarations) field43() *genregistry.ToolFieldMetadata {
 
 // field44 constructs one generated field declaration.
 func (registryDeclarations) field44() *genregistry.ToolFieldMetadata {
+	registryText1 := "array"
+	registryText2 := "Channels to unsubscribe from (each prefixed with '#')."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("channels")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field45 constructs one generated field declaration.
+func (registryDeclarations) field45() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Channels to unsubscribe from (each prefixed with '#')."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("channels")},
+			{Segment: genregistry.NewToolFieldSegmentElement(&genregistry.ToolCollectionElement{})},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// schema46 constructs one generated schema declaration.
+func (declarations registryDeclarations) schema46() *genregistry.ToolSchema {
+	registryText1 := "Read unread messages across subscribed #channels and @direct messages. A line with '!' in place of '@sender:' is Chorus recording that a member became unreachable or left, not a message from it: '#arch#15 ! api became unreachable' or '#arch#16 ! db left #arch'. Chorus changes nothing else: the member's tasks stay as pinned. While a watch runs, omit wait_sec and use that command to wait for a signal. Set a positive wait_sec to wait for messages only when no watch is running. Follow the wake instructions in the join result to listen in the background."
+	return &genregistry.ToolSchema{
+		Name:                   "chorus.read",
+		Description:            &registryText1,
+		PayloadSchema:          []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"from\":{\"description\":\"Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages.\",\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"limit\":{\"default\":20,\"description\":\"Maximum unread messages to return per target.\",\"example\":20,\"format\":\"int64\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"mentions_only\":{\"default\":false,\"description\":\"When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread.\",\"example\":true,\"type\":\"boolean\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for new messages when none are unread. Use 0 while a watch is running.\",\"example\":20,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\"],\"type\":\"object\"}"),
+		ExecutionPayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"from\":{\"description\":\"Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages.\",\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"limit\":{\"default\":20,\"description\":\"Maximum unread messages to return per target.\",\"example\":20,\"format\":\"int64\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"mentions_only\":{\"default\":false,\"description\":\"When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread.\",\"example\":true,\"type\":\"boolean\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for new messages when none are unread. Use 0 while a watch is running.\",\"example\":20,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\"],\"type\":\"object\"}"),
+		ResultSchema:           []byte("{\"type\":\"null\"}"),
+		ConsumerContract: &genregistry.ConsumerContract{
+			Kind:  "service",
+			Title: "Read",
+			Search: &genregistry.ToolSearchDocument{
+				Length: 100,
+				Terms:  map[string]int{"15": 1, "16": 1, "a": 6, "across": 1, "and": 2, "api": 1, "arch": 3, "as": 1, "background": 1, "became": 2, "changes": 1, "channels": 1, "chorus": 3, "command": 1, "db": 1, "direct": 1, "else": 1, "follow": 1, "for": 2, "from": 1, "in": 3, "instructions": 1, "is": 2, "it": 1, "join": 1, "left": 2, "line": 1, "listen": 1, "member": 2, "message": 1, "messages": 3, "no": 1, "not": 1, "nothing": 1, "of": 1, "omit": 1, "only": 1, "or": 2, "pinned": 1, "place": 1, "positive": 1, "read": 3, "recording": 1, "result": 1, "running": 1, "runs": 1, "s": 1, "sec": 2, "sender": 1, "set": 1, "signal": 1, "stay": 1, "subscribed": 1, "tasks": 1, "that": 2, "the": 4, "to": 3, "unreachable": 2, "unread": 1, "use": 1, "wait": 4, "wake": 1, "watch": 2, "when": 1, "while": 1, "with": 1},
+			},
+			RequiresUI: false,
+			TextOnly: &genregistry.TextOnlyToolContract{
+				ExecutionSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"from\":{\"description\":\"Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages.\",\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"limit\":{\"default\":20,\"description\":\"Maximum unread messages to return per target.\",\"example\":20,\"format\":\"int64\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"mentions_only\":{\"default\":false,\"description\":\"When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread.\",\"example\":true,\"type\":\"boolean\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for new messages when none are unread. Use 0 while a watch is running.\",\"example\":20,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\"],\"type\":\"object\"}"),
+				Description:     "Read unread messages across subscribed #channels and @direct messages. A line with '!' in place of '@sender:' is Chorus recording that a member became unreachable or left, not a message from it: '#arch#15 ! api became unreachable' or '#arch#16 ! db left #arch'. Chorus changes nothing else: the member's tasks stay as pinned. While a watch runs, omit wait_sec and use that command to wait for a signal. Set a positive wait_sec to wait for messages only when no watch is running. Follow the wake instructions in the join result to listen in the background.",
+				Search: &genregistry.ToolSearchDocument{
+					Length: 100,
+					Terms:  map[string]int{"15": 1, "16": 1, "a": 6, "across": 1, "and": 2, "api": 1, "arch": 3, "as": 1, "background": 1, "became": 2, "changes": 1, "channels": 1, "chorus": 3, "command": 1, "db": 1, "direct": 1, "else": 1, "follow": 1, "for": 2, "from": 1, "in": 3, "instructions": 1, "is": 2, "it": 1, "join": 1, "left": 2, "line": 1, "listen": 1, "member": 2, "message": 1, "messages": 3, "no": 1, "not": 1, "nothing": 1, "of": 1, "omit": 1, "only": 1, "or": 2, "pinned": 1, "place": 1, "positive": 1, "read": 3, "recording": 1, "result": 1, "running": 1, "runs": 1, "s": 1, "sec": 2, "sender": 1, "set": 1, "signal": 1, "stay": 1, "subscribed": 1, "tasks": 1, "that": 2, "the": 4, "to": 3, "unreachable": 2, "unread": 1, "use": 1, "wait": 4, "wake": 1, "watch": 2, "when": 1, "while": 1, "with": 1},
+				},
+				PayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"from\":{\"description\":\"Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages.\",\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"limit\":{\"default\":20,\"description\":\"Maximum unread messages to return per target.\",\"example\":20,\"format\":\"int64\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"mentions_only\":{\"default\":false,\"description\":\"When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread.\",\"example\":true,\"type\":\"boolean\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for new messages when none are unread. Use 0 while a watch is running.\",\"example\":20,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\"],\"type\":\"object\"}"),
+				Payload:       declarations.metadata54(),
+			},
+			Payload: declarations.metadata47(),
+		},
+	}
+}
+
+// metadata47 constructs one generated metadata declaration.
+func (declarations registryDeclarations) metadata47() *genregistry.ToolTypeMetadata {
+	registryText1 := "ReadPayload"
+	return &genregistry.ToolTypeMetadata{
+		Name:                     &registryText1,
+		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"from\":{\"description\":\"Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages.\",\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"limit\":{\"default\":20,\"description\":\"Maximum unread messages to return per target.\",\"example\":20,\"format\":\"int64\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"mentions_only\":{\"default\":false,\"description\":\"When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread.\",\"example\":true,\"type\":\"boolean\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for new messages when none are unread. Use 0 while a watch is running.\",\"example\":20,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\"],\"type\":\"object\"}"),
+		Fields: []*genregistry.ToolFieldMetadata{
+			declarations.field48(),
+			declarations.field49(),
+			declarations.field50(),
+			declarations.field51(),
+			declarations.field52(),
+			declarations.field53(),
+		},
+	}
+}
+
+// field48 constructs one generated field declaration.
+func (registryDeclarations) field48() *genregistry.ToolFieldMetadata {
+	registryText1 := "object"
+	return &genregistry.ToolFieldMetadata{
+		JSONType: &registryText1,
+	}
+}
+
+// field49 constructs one generated field declaration.
+func (registryDeclarations) field49() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("agent")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field50 constructs one generated field declaration.
+func (registryDeclarations) field50() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
 	registryText2 := "Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages."
 	return &genregistry.ToolFieldMetadata{
@@ -662,8 +757,8 @@ func (registryDeclarations) field44() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// field45 constructs one generated field declaration.
-func (registryDeclarations) field45() *genregistry.ToolFieldMetadata {
+// field51 constructs one generated field declaration.
+func (registryDeclarations) field51() *genregistry.ToolFieldMetadata {
 	registryText1 := "integer"
 	registryText2 := "Seconds to wait for new messages when none are unread. Use 0 while a watch is running."
 	return &genregistry.ToolFieldMetadata{
@@ -675,8 +770,8 @@ func (registryDeclarations) field45() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// field46 constructs one generated field declaration.
-func (registryDeclarations) field46() *genregistry.ToolFieldMetadata {
+// field52 constructs one generated field declaration.
+func (registryDeclarations) field52() *genregistry.ToolFieldMetadata {
 	registryText1 := "boolean"
 	registryText2 := "When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread."
 	return &genregistry.ToolFieldMetadata{
@@ -688,8 +783,8 @@ func (registryDeclarations) field46() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// field47 constructs one generated field declaration.
-func (registryDeclarations) field47() *genregistry.ToolFieldMetadata {
+// field53 constructs one generated field declaration.
+func (registryDeclarations) field53() *genregistry.ToolFieldMetadata {
 	registryText1 := "integer"
 	registryText2 := "Maximum unread messages to return per target."
 	return &genregistry.ToolFieldMetadata{
@@ -701,8 +796,98 @@ func (registryDeclarations) field47() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// schema48 constructs one generated schema declaration.
-func (declarations registryDeclarations) schema48() *genregistry.ToolSchema {
+// metadata54 constructs one generated metadata declaration.
+func (declarations registryDeclarations) metadata54() *genregistry.ToolTypeMetadata {
+	registryText1 := "ReadPayload"
+	return &genregistry.ToolTypeMetadata{
+		Name:                     &registryText1,
+		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"from\":{\"description\":\"Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages.\",\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"limit\":{\"default\":20,\"description\":\"Maximum unread messages to return per target.\",\"example\":20,\"format\":\"int64\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"},\"mentions_only\":{\"default\":false,\"description\":\"When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread.\",\"example\":true,\"type\":\"boolean\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for new messages when none are unread. Use 0 while a watch is running.\",\"example\":20,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\"],\"type\":\"object\"}"),
+		Fields: []*genregistry.ToolFieldMetadata{
+			declarations.field55(),
+			declarations.field56(),
+			declarations.field57(),
+			declarations.field58(),
+			declarations.field59(),
+			declarations.field60(),
+		},
+	}
+}
+
+// field55 constructs one generated field declaration.
+func (registryDeclarations) field55() *genregistry.ToolFieldMetadata {
+	registryText1 := "object"
+	return &genregistry.ToolFieldMetadata{
+		JSONType: &registryText1,
+	}
+}
+
+// field56 constructs one generated field declaration.
+func (registryDeclarations) field56() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("agent")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field57 constructs one generated field declaration.
+func (registryDeclarations) field57() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Optional channel filter ('#channel'); omit to read across all subscribed channels and direct messages."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("from")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field58 constructs one generated field declaration.
+func (registryDeclarations) field58() *genregistry.ToolFieldMetadata {
+	registryText1 := "integer"
+	registryText2 := "Seconds to wait for new messages when none are unread. Use 0 while a watch is running."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("wait_sec")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field59 constructs one generated field declaration.
+func (registryDeclarations) field59() *genregistry.ToolFieldMetadata {
+	registryText1 := "boolean"
+	registryText2 := "When true, only wake and drain when a direct message, @agent/@all mention, or reply to your message is unread."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("mentions_only")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field60 constructs one generated field declaration.
+func (registryDeclarations) field60() *genregistry.ToolFieldMetadata {
+	registryText1 := "integer"
+	registryText2 := "Maximum unread messages to return per target."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("limit")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// schema61 constructs one generated schema declaration.
+func (declarations registryDeclarations) schema61() *genregistry.ToolSchema {
 	registryText1 := "Send a message to @agent or #channel and return unread messages under '--- unread ---'. A sent line confirms the message was stored. If reading is unavailable, follow the instruction in the result. Notices describe addressed recipients just before the message was posted. '! no chorus watch running at send' means there was no active watch during that check. '! notified, messages unread' reports an earlier signal the recipient still needs to read. '! not reachable' means the agent stopped calling and remains registered in the swarm. The 'saved for its next read' suffix means the agent can read this message on its next call. '! not present' means it left. '! not in #channel' means it is present but not subscribed. '! unknown handle' means the swarm has no record of it. Omit wait_sec when continuing work or using an existing watch. Set a positive wait_sec to wait for a reply only when no watch is running. Set pin=true on a #channel message to pin or update the channel's collaboration manifest. A reply to a person's request that you leave a #channel is your handoff report, and a line after 'sent' says whether it was recorded. A direct message to another agent appears in the view of the one channel you both are subscribed to; when you share several, pass channel with the one it belongs to, or 'none'."
 	return &genregistry.ToolSchema{
 		Name:                   "chorus.send",
@@ -726,217 +911,47 @@ func (declarations registryDeclarations) schema48() *genregistry.ToolSchema {
 					Terms:  map[string]int{"a": 10, "active": 1, "addressed": 1, "after": 1, "agent": 4, "an": 2, "and": 3, "another": 1, "appears": 1, "are": 1, "at": 1, "before": 1, "belongs": 1, "both": 1, "but": 1, "call": 1, "calling": 1, "can": 1, "channel": 7, "check": 1, "chorus": 2, "collaboration": 1, "confirms": 1, "continuing": 1, "describe": 1, "direct": 1, "during": 1, "earlier": 1, "existing": 1, "follow": 1, "for": 2, "handle": 1, "handoff": 1, "has": 1, "if": 1, "in": 4, "instruction": 1, "is": 4, "it": 5, "its": 2, "just": 1, "leave": 1, "left": 1, "line": 2, "manifest": 1, "means": 6, "message": 6, "messages": 2, "needs": 1, "next": 2, "no": 4, "none": 1, "not": 4, "notices": 1, "notified": 1, "of": 2, "omit": 1, "on": 2, "one": 2, "only": 1, "or": 4, "pass": 1, "person": 1, "pin": 2, "positive": 1, "posted": 1, "present": 2, "reachable": 1, "read": 3, "reading": 1, "recipient": 1, "recipients": 1, "record": 1, "recorded": 1, "registered": 1, "remains": 1, "reply": 2, "report": 1, "reports": 1, "request": 1, "result": 1, "return": 1, "running": 2, "s": 2, "saved": 1, "says": 1, "sec": 2, "send": 4, "sent": 2, "set": 2, "several": 1, "share": 1, "signal": 1, "still": 1, "stopped": 1, "stored": 1, "subscribed": 2, "suffix": 1, "swarm": 2, "that": 2, "the": 14, "there": 1, "this": 1, "to": 8, "true": 1, "unavailable": 1, "under": 1, "unknown": 1, "unread": 3, "update": 1, "using": 1, "view": 1, "wait": 3, "was": 4, "watch": 4, "when": 3, "whether": 1, "with": 1, "work": 1, "you": 3, "your": 1},
 				},
 				PayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"Only on a direct message: the '#channel' whose view also shows the message, which must be one you are subscribed to, or 'none'. When omitted, Chorus shows a direct message between two agents in the one channel they share, and in no channel view when they share none or several.\",\"example\":\"#arch\",\"pattern\":\"^(none|#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31})$\",\"type\":\"string\"},\"pin\":{\"default\":false,\"description\":\"When true on a #channel message, pins this message as the channel's active collaboration manifest (replacing any previous pin) so joining agents always see it. Pinning adds no wake of its own: the message wakes the same members as any channel message.\",\"example\":true,\"type\":\"boolean\"},\"reply_to\":{\"description\":\"Optional sequence number in the target conversation being replied to.\",\"example\":14,\"format\":\"int64\",\"minimum\":1,\"type\":\"integer\"},\"text\":{\"description\":\"Message text to send.\",\"example\":\"migration 004 applied cleanly\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"to\":{\"description\":\"Target '@agent' for direct messages or '#channel' for channel messages.\",\"example\":\"#arch\",\"pattern\":\"^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for a reply, @mention, @all, or direct message after sending. Use 0 while a watch is running.\",\"example\":60,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\",\"to\",\"text\"],\"type\":\"object\"}"),
-				Payload:       declarations.metadata58(),
+				Payload:       declarations.metadata71(),
 			},
-			Payload: declarations.metadata49(),
+			Payload: declarations.metadata62(),
 		},
 	}
 }
 
-// metadata49 constructs one generated metadata declaration.
-func (declarations registryDeclarations) metadata49() *genregistry.ToolTypeMetadata {
+// metadata62 constructs one generated metadata declaration.
+func (declarations registryDeclarations) metadata62() *genregistry.ToolTypeMetadata {
 	registryText1 := "SendPayload"
 	return &genregistry.ToolTypeMetadata{
 		Name:                     &registryText1,
 		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"Only on a direct message: the '#channel' whose view also shows the message, which must be one you are subscribed to, or 'none'. When omitted, Chorus shows a direct message between two agents in the one channel they share, and in no channel view when they share none or several.\",\"example\":\"#arch\",\"pattern\":\"^(none|#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31})$\",\"type\":\"string\"},\"pin\":{\"default\":false,\"description\":\"When true on a #channel message, pins this message as the channel's active collaboration manifest (replacing any previous pin) so joining agents always see it. Pinning adds no wake of its own: the message wakes the same members as any channel message.\",\"example\":true,\"type\":\"boolean\"},\"reply_to\":{\"description\":\"Optional sequence number in the target conversation being replied to.\",\"example\":14,\"format\":\"int64\",\"minimum\":1,\"type\":\"integer\"},\"text\":{\"description\":\"Message text to send.\",\"example\":\"migration 004 applied cleanly\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"to\":{\"description\":\"Target '@agent' for direct messages or '#channel' for channel messages.\",\"example\":\"#arch\",\"pattern\":\"^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for a reply, @mention, @all, or direct message after sending. Use 0 while a watch is running.\",\"example\":60,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\",\"to\",\"text\"],\"type\":\"object\"}"),
 		Fields: []*genregistry.ToolFieldMetadata{
-			declarations.field50(),
-			declarations.field51(),
-			declarations.field52(),
-			declarations.field53(),
-			declarations.field54(),
-			declarations.field55(),
-			declarations.field56(),
-			declarations.field57(),
-		},
-	}
-}
-
-// field50 constructs one generated field declaration.
-func (registryDeclarations) field50() *genregistry.ToolFieldMetadata {
-	registryText1 := "object"
-	return &genregistry.ToolFieldMetadata{
-		JSONType: &registryText1,
-	}
-}
-
-// field51 constructs one generated field declaration.
-func (registryDeclarations) field51() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("agent")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field52 constructs one generated field declaration.
-func (registryDeclarations) field52() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Target '@agent' for direct messages or '#channel' for channel messages."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("to")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field53 constructs one generated field declaration.
-func (registryDeclarations) field53() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Message text to send."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("text")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field54 constructs one generated field declaration.
-func (registryDeclarations) field54() *genregistry.ToolFieldMetadata {
-	registryText1 := "integer"
-	registryText2 := "Optional sequence number in the target conversation being replied to."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("reply_to")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field55 constructs one generated field declaration.
-func (registryDeclarations) field55() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Only on a direct message: the '#channel' whose view also shows the message, which must be one you are subscribed to, or 'none'. When omitted, Chorus shows a direct message between two agents in the one channel they share, and in no channel view when they share none or several."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("channel")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field56 constructs one generated field declaration.
-func (registryDeclarations) field56() *genregistry.ToolFieldMetadata {
-	registryText1 := "boolean"
-	registryText2 := "When true on a #channel message, pins this message as the channel's active collaboration manifest (replacing any previous pin) so joining agents always see it. Pinning adds no wake of its own: the message wakes the same members as any channel message."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("pin")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field57 constructs one generated field declaration.
-func (registryDeclarations) field57() *genregistry.ToolFieldMetadata {
-	registryText1 := "integer"
-	registryText2 := "Seconds to wait for a reply, @mention, @all, or direct message after sending. Use 0 while a watch is running."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("wait_sec")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// metadata58 constructs one generated metadata declaration.
-func (declarations registryDeclarations) metadata58() *genregistry.ToolTypeMetadata {
-	registryText1 := "SendPayload"
-	return &genregistry.ToolTypeMetadata{
-		Name:                     &registryText1,
-		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"Only on a direct message: the '#channel' whose view also shows the message, which must be one you are subscribed to, or 'none'. When omitted, Chorus shows a direct message between two agents in the one channel they share, and in no channel view when they share none or several.\",\"example\":\"#arch\",\"pattern\":\"^(none|#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31})$\",\"type\":\"string\"},\"pin\":{\"default\":false,\"description\":\"When true on a #channel message, pins this message as the channel's active collaboration manifest (replacing any previous pin) so joining agents always see it. Pinning adds no wake of its own: the message wakes the same members as any channel message.\",\"example\":true,\"type\":\"boolean\"},\"reply_to\":{\"description\":\"Optional sequence number in the target conversation being replied to.\",\"example\":14,\"format\":\"int64\",\"minimum\":1,\"type\":\"integer\"},\"text\":{\"description\":\"Message text to send.\",\"example\":\"migration 004 applied cleanly\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"to\":{\"description\":\"Target '@agent' for direct messages or '#channel' for channel messages.\",\"example\":\"#arch\",\"pattern\":\"^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for a reply, @mention, @all, or direct message after sending. Use 0 while a watch is running.\",\"example\":60,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\",\"to\",\"text\"],\"type\":\"object\"}"),
-		Fields: []*genregistry.ToolFieldMetadata{
-			declarations.field59(),
-			declarations.field60(),
-			declarations.field61(),
-			declarations.field62(),
 			declarations.field63(),
 			declarations.field64(),
 			declarations.field65(),
 			declarations.field66(),
+			declarations.field67(),
+			declarations.field68(),
+			declarations.field69(),
+			declarations.field70(),
 		},
-	}
-}
-
-// field59 constructs one generated field declaration.
-func (registryDeclarations) field59() *genregistry.ToolFieldMetadata {
-	registryText1 := "object"
-	return &genregistry.ToolFieldMetadata{
-		JSONType: &registryText1,
-	}
-}
-
-// field60 constructs one generated field declaration.
-func (registryDeclarations) field60() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("agent")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field61 constructs one generated field declaration.
-func (registryDeclarations) field61() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Target '@agent' for direct messages or '#channel' for channel messages."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("to")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field62 constructs one generated field declaration.
-func (registryDeclarations) field62() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Message text to send."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("text")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
 	}
 }
 
 // field63 constructs one generated field declaration.
 func (registryDeclarations) field63() *genregistry.ToolFieldMetadata {
-	registryText1 := "integer"
-	registryText2 := "Optional sequence number in the target conversation being replied to."
+	registryText1 := "object"
 	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("reply_to")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
+		JSONType: &registryText1,
 	}
 }
 
 // field64 constructs one generated field declaration.
 func (registryDeclarations) field64() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
-	registryText2 := "Only on a direct message: the '#channel' whose view also shows the message, which must be one you are subscribed to, or 'none'. When omitted, Chorus shows a direct message between two agents in the one channel they share, and in no channel view when they share none or several."
+	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
 	return &genregistry.ToolFieldMetadata{
 		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("channel")},
+			{Segment: genregistry.NewToolFieldSegmentField("agent")},
 		},
 		JSONType:    &registryText1,
 		Description: &registryText2,
@@ -945,6 +960,58 @@ func (registryDeclarations) field64() *genregistry.ToolFieldMetadata {
 
 // field65 constructs one generated field declaration.
 func (registryDeclarations) field65() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Target '@agent' for direct messages or '#channel' for channel messages."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("to")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field66 constructs one generated field declaration.
+func (registryDeclarations) field66() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Message text to send."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("text")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field67 constructs one generated field declaration.
+func (registryDeclarations) field67() *genregistry.ToolFieldMetadata {
+	registryText1 := "integer"
+	registryText2 := "Optional sequence number in the target conversation being replied to."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("reply_to")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field68 constructs one generated field declaration.
+func (registryDeclarations) field68() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Only on a direct message: the '#channel' whose view also shows the message, which must be one you are subscribed to, or 'none'. When omitted, Chorus shows a direct message between two agents in the one channel they share, and in no channel view when they share none or several."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("channel")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field69 constructs one generated field declaration.
+func (registryDeclarations) field69() *genregistry.ToolFieldMetadata {
 	registryText1 := "boolean"
 	registryText2 := "When true on a #channel message, pins this message as the channel's active collaboration manifest (replacing any previous pin) so joining agents always see it. Pinning adds no wake of its own: the message wakes the same members as any channel message."
 	return &genregistry.ToolFieldMetadata{
@@ -956,8 +1023,8 @@ func (registryDeclarations) field65() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// field66 constructs one generated field declaration.
-func (registryDeclarations) field66() *genregistry.ToolFieldMetadata {
+// field70 constructs one generated field declaration.
+func (registryDeclarations) field70() *genregistry.ToolFieldMetadata {
 	registryText1 := "integer"
 	registryText2 := "Seconds to wait for a reply, @mention, @all, or direct message after sending. Use 0 while a watch is running."
 	return &genregistry.ToolFieldMetadata{
@@ -969,8 +1036,126 @@ func (registryDeclarations) field66() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// schema67 constructs one generated schema declaration.
-func (declarations registryDeclarations) schema67() *genregistry.ToolSchema {
+// metadata71 constructs one generated metadata declaration.
+func (declarations registryDeclarations) metadata71() *genregistry.ToolTypeMetadata {
+	registryText1 := "SendPayload"
+	return &genregistry.ToolTypeMetadata{
+		Name:                     &registryText1,
+		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"Only on a direct message: the '#channel' whose view also shows the message, which must be one you are subscribed to, or 'none'. When omitted, Chorus shows a direct message between two agents in the one channel they share, and in no channel view when they share none or several.\",\"example\":\"#arch\",\"pattern\":\"^(none|#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31})$\",\"type\":\"string\"},\"pin\":{\"default\":false,\"description\":\"When true on a #channel message, pins this message as the channel's active collaboration manifest (replacing any previous pin) so joining agents always see it. Pinning adds no wake of its own: the message wakes the same members as any channel message.\",\"example\":true,\"type\":\"boolean\"},\"reply_to\":{\"description\":\"Optional sequence number in the target conversation being replied to.\",\"example\":14,\"format\":\"int64\",\"minimum\":1,\"type\":\"integer\"},\"text\":{\"description\":\"Message text to send.\",\"example\":\"migration 004 applied cleanly\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"to\":{\"description\":\"Target '@agent' for direct messages or '#channel' for channel messages.\",\"example\":\"#arch\",\"pattern\":\"^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for a reply, @mention, @all, or direct message after sending. Use 0 while a watch is running.\",\"example\":60,\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\",\"to\",\"text\"],\"type\":\"object\"}"),
+		Fields: []*genregistry.ToolFieldMetadata{
+			declarations.field72(),
+			declarations.field73(),
+			declarations.field74(),
+			declarations.field75(),
+			declarations.field76(),
+			declarations.field77(),
+			declarations.field78(),
+			declarations.field79(),
+		},
+	}
+}
+
+// field72 constructs one generated field declaration.
+func (registryDeclarations) field72() *genregistry.ToolFieldMetadata {
+	registryText1 := "object"
+	return &genregistry.ToolFieldMetadata{
+		JSONType: &registryText1,
+	}
+}
+
+// field73 constructs one generated field declaration.
+func (registryDeclarations) field73() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("agent")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field74 constructs one generated field declaration.
+func (registryDeclarations) field74() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Target '@agent' for direct messages or '#channel' for channel messages."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("to")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field75 constructs one generated field declaration.
+func (registryDeclarations) field75() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Message text to send."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("text")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field76 constructs one generated field declaration.
+func (registryDeclarations) field76() *genregistry.ToolFieldMetadata {
+	registryText1 := "integer"
+	registryText2 := "Optional sequence number in the target conversation being replied to."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("reply_to")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field77 constructs one generated field declaration.
+func (registryDeclarations) field77() *genregistry.ToolFieldMetadata {
+	registryText1 := "string"
+	registryText2 := "Only on a direct message: the '#channel' whose view also shows the message, which must be one you are subscribed to, or 'none'. When omitted, Chorus shows a direct message between two agents in the one channel they share, and in no channel view when they share none or several."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("channel")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field78 constructs one generated field declaration.
+func (registryDeclarations) field78() *genregistry.ToolFieldMetadata {
+	registryText1 := "boolean"
+	registryText2 := "When true on a #channel message, pins this message as the channel's active collaboration manifest (replacing any previous pin) so joining agents always see it. Pinning adds no wake of its own: the message wakes the same members as any channel message."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("pin")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// field79 constructs one generated field declaration.
+func (registryDeclarations) field79() *genregistry.ToolFieldMetadata {
+	registryText1 := "integer"
+	registryText2 := "Seconds to wait for a reply, @mention, @all, or direct message after sending. Use 0 while a watch is running."
+	return &genregistry.ToolFieldMetadata{
+		Path: []*genregistry.ToolFieldPathSegment{
+			{Segment: genregistry.NewToolFieldSegmentField("wait_sec")},
+		},
+		JSONType:    &registryText1,
+		Description: &registryText2,
+	}
+}
+
+// schema80 constructs one generated schema declaration.
+func (declarations registryDeclarations) schema80() *genregistry.ToolSchema {
 	registryText1 := "List present participants (@agent: registered and reachable) with the channel mentions each has not read, agents that are not reachable but still subscribed, agents that left with when they were last seen, channels (#channel), and your unread counts (call join first when you already know which #channel to enter)."
 	return &genregistry.ToolSchema{
 		Name:                   "chorus.who",
@@ -994,39 +1179,39 @@ func (declarations registryDeclarations) schema67() *genregistry.ToolSchema {
 					Terms:  map[string]int{"agent": 1, "agents": 2, "already": 1, "and": 2, "are": 1, "but": 1, "call": 1, "channel": 3, "channels": 1, "chorus": 1, "counts": 1, "each": 1, "enter": 1, "first": 1, "has": 1, "join": 1, "know": 1, "last": 1, "left": 1, "list": 1, "mentions": 1, "not": 2, "participants": 1, "present": 1, "reachable": 2, "read": 1, "registered": 1, "seen": 1, "still": 1, "subscribed": 1, "that": 2, "the": 1, "they": 1, "to": 1, "unread": 1, "were": 1, "when": 2, "which": 1, "who": 2, "with": 2, "you": 1, "your": 1},
 				},
 				PayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise to peers in this swarm.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"model\"],\"type\":\"object\"}"),
-				Payload:       declarations.metadata74(),
+				Payload:       declarations.metadata87(),
 			},
-			Payload: declarations.metadata68(),
+			Payload: declarations.metadata81(),
 		},
 	}
 }
 
-// metadata68 constructs one generated metadata declaration.
-func (declarations registryDeclarations) metadata68() *genregistry.ToolTypeMetadata {
+// metadata81 constructs one generated metadata declaration.
+func (declarations registryDeclarations) metadata81() *genregistry.ToolTypeMetadata {
 	registryText1 := "WhoPayload"
 	return &genregistry.ToolTypeMetadata{
 		Name:                     &registryText1,
 		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise to peers in this swarm.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"model\"],\"type\":\"object\"}"),
 		Fields: []*genregistry.ToolFieldMetadata{
-			declarations.field69(),
-			declarations.field70(),
-			declarations.field71(),
-			declarations.field72(),
-			declarations.field73(),
+			declarations.field82(),
+			declarations.field83(),
+			declarations.field84(),
+			declarations.field85(),
+			declarations.field86(),
 		},
 	}
 }
 
-// field69 constructs one generated field declaration.
-func (registryDeclarations) field69() *genregistry.ToolFieldMetadata {
+// field82 constructs one generated field declaration.
+func (registryDeclarations) field82() *genregistry.ToolFieldMetadata {
 	registryText1 := "object"
 	return &genregistry.ToolFieldMetadata{
 		JSONType: &registryText1,
 	}
 }
 
-// field70 constructs one generated field declaration.
-func (registryDeclarations) field70() *genregistry.ToolFieldMetadata {
+// field83 constructs one generated field declaration.
+func (registryDeclarations) field83() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
 	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
 	return &genregistry.ToolFieldMetadata{
@@ -1038,8 +1223,8 @@ func (registryDeclarations) field70() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// field71 constructs one generated field declaration.
-func (registryDeclarations) field71() *genregistry.ToolFieldMetadata {
+// field84 constructs one generated field declaration.
+func (registryDeclarations) field84() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
 	registryText2 := "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git."
 	return &genregistry.ToolFieldMetadata{
@@ -1051,8 +1236,8 @@ func (registryDeclarations) field71() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// field72 constructs one generated field declaration.
-func (registryDeclarations) field72() *genregistry.ToolFieldMetadata {
+// field85 constructs one generated field declaration.
+func (registryDeclarations) field85() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
 	registryText2 := "Optional role description to advertise to peers in this swarm."
 	return &genregistry.ToolFieldMetadata{
@@ -1064,8 +1249,8 @@ func (registryDeclarations) field72() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// field73 constructs one generated field declaration.
-func (registryDeclarations) field73() *genregistry.ToolFieldMetadata {
+// field86 constructs one generated field declaration.
+func (registryDeclarations) field86() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
 	registryText2 := "The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version."
 	return &genregistry.ToolFieldMetadata{
@@ -1077,32 +1262,32 @@ func (registryDeclarations) field73() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// metadata74 constructs one generated metadata declaration.
-func (declarations registryDeclarations) metadata74() *genregistry.ToolTypeMetadata {
+// metadata87 constructs one generated metadata declaration.
+func (declarations registryDeclarations) metadata87() *genregistry.ToolTypeMetadata {
 	registryText1 := "WhoPayload"
 	return &genregistry.ToolTypeMetadata{
 		Name:                     &registryText1,
 		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise to peers in this swarm.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"model\"],\"type\":\"object\"}"),
 		Fields: []*genregistry.ToolFieldMetadata{
-			declarations.field75(),
-			declarations.field76(),
-			declarations.field77(),
-			declarations.field78(),
-			declarations.field79(),
+			declarations.field88(),
+			declarations.field89(),
+			declarations.field90(),
+			declarations.field91(),
+			declarations.field92(),
 		},
 	}
 }
 
-// field75 constructs one generated field declaration.
-func (registryDeclarations) field75() *genregistry.ToolFieldMetadata {
+// field88 constructs one generated field declaration.
+func (registryDeclarations) field88() *genregistry.ToolFieldMetadata {
 	registryText1 := "object"
 	return &genregistry.ToolFieldMetadata{
 		JSONType: &registryText1,
 	}
 }
 
-// field76 constructs one generated field declaration.
-func (registryDeclarations) field76() *genregistry.ToolFieldMetadata {
+// field89 constructs one generated field declaration.
+func (registryDeclarations) field89() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
 	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
 	return &genregistry.ToolFieldMetadata{
@@ -1114,8 +1299,8 @@ func (registryDeclarations) field76() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// field77 constructs one generated field declaration.
-func (registryDeclarations) field77() *genregistry.ToolFieldMetadata {
+// field90 constructs one generated field declaration.
+func (registryDeclarations) field90() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
 	registryText2 := "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git."
 	return &genregistry.ToolFieldMetadata{
@@ -1127,8 +1312,8 @@ func (registryDeclarations) field77() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// field78 constructs one generated field declaration.
-func (registryDeclarations) field78() *genregistry.ToolFieldMetadata {
+// field91 constructs one generated field declaration.
+func (registryDeclarations) field91() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
 	registryText2 := "Optional role description to advertise to peers in this swarm."
 	return &genregistry.ToolFieldMetadata{
@@ -1140,8 +1325,8 @@ func (registryDeclarations) field78() *genregistry.ToolFieldMetadata {
 	}
 }
 
-// field79 constructs one generated field declaration.
-func (registryDeclarations) field79() *genregistry.ToolFieldMetadata {
+// field92 constructs one generated field declaration.
+func (registryDeclarations) field92() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
 	registryText2 := "The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version."
 	return &genregistry.ToolFieldMetadata{

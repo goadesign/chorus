@@ -302,6 +302,13 @@ func (s *swarmHandle) launchChannelState(
 		return nil, "", fmt.Errorf("read selected channel: %w", err)
 	}
 	snap := s.state.Map()
+	close, err := readChannelClose(snap[channelCloseKey(channel)])
+	if err != nil {
+		return nil, "", err
+	}
+	if close.readOnly() {
+		return nil, "", genview.MakeConflict(errChannelClosed)
+	}
 	if _, exists := snap[channelMapKey(channel)]; !exists {
 		return nil, "", genview.MakeNotFound(errors.New("This channel is no longer available."))
 	}

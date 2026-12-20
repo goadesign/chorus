@@ -1165,7 +1165,7 @@ func TestStatusAndVersion(t *testing.T) {
 		}
 	}
 
-	for _, toolName := range []string{"who", "join", "leave", "send", "read"} {
+	for _, toolName := range []string{"who", "join", "leave", "send", "read", "complete_channel_close"} {
 		err := dispatch([]string{toolName}, &bytes.Buffer{})
 		if err == nil || !strings.Contains(err.Error(), "is a Chorus MCP tool, not a CLI subcommand") {
 			t.Fatalf("expected MCP guidance error from dispatch(%q), got %v", toolName, err)

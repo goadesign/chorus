@@ -83,6 +83,10 @@ type (
 		// its withdrawal, its end, or the agent's leave that completed it.
 		// Such a line never answers a question.
 		Departure *departureLine `json:"departure,omitempty"`
+		// ChannelClose identifies Chorus's notice of a close or cancellation.
+		ChannelClose *channelCloseLine `json:"channel_close,omitempty"`
+		// CloseRemoval identifies a final note or explicit removal for recovery.
+		CloseRemoval string `json:"close_removal,omitempty"`
 	}
 
 	// messagePosition identifies an entry in the selected stream generation.
@@ -185,6 +189,10 @@ type (
 		// any. Its departure line names the request, and a channel that the
 		// leave would empty keeps its messages and only loses its pin.
 		RequestID string `json:"request_id,omitempty"`
+		// Close records the decision and pending effects for a closing subscription.
+		Close *channelCloseLeave `json:"close,omitempty"`
+		// ChannelDone records that a leave already delivered its channel effects.
+		ChannelDone bool `json:"channel_done,omitempty"`
 	}
 
 	// storedMessage is one retained message of a channel or inbox stream
@@ -449,6 +457,9 @@ func formatChannelMembers(
 // still belongs to (see currentChannels), or "" for none.
 func formatMessageLine(target, reader, channel string, msg messageEvent) string {
 	var b strings.Builder
+	if msg.ChannelClose != nil {
+		return fmt.Sprintf("%s#%d ! %s", target, msg.Seq, msg.Text)
+	}
 	if msg.Gone != "" {
 		if msg.Gone == goneExpired {
 			fmt.Fprintf(&b, "%s#%d ! %s", target, msg.Seq, formatDepartureText(msg.Sender, msg.Gone, target))
@@ -1233,7 +1244,8 @@ func countAddressed(msgs []messageEvent, target, handle string) int {
 
 // messageAddresses reports whether this message explicitly reaches handle.
 func messageAddresses(msg messageEvent, target, handle string) bool {
-	return strings.HasPrefix(target, "@") || addressed(extractMentionedHandles(msg.Text), msg.ReplyToSender, handle)
+	return msg.ChannelClose != nil || strings.HasPrefix(target, "@") ||
+		addressed(extractMentionedHandles(msg.Text), msg.ReplyToSender, handle)
 }
 
 // formatTailLines decodes the active pinned manifest line (if any) and up to
@@ -1305,5 +1317,5 @@ func (m messageEvent) sentBy(handle string) bool {
 // forgotten. Nobody reads such a line as their own, and a reply to it
 // addresses nobody.
 func (m messageEvent) writtenByChorus() bool {
-	return m.Gone != "" || m.Departure != nil && m.Departure.State == departureDropped
+	return m.ChannelClose != nil || m.Gone != "" || m.Departure != nil && m.Departure.State == departureDropped
 }
