@@ -333,6 +333,17 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
       return false;
     }
     matches(sel) { return sel === ':modal' ? this.open && this.modal : matchesSelector(this, sel); }
+    // checkVisibility lays out only what decides the narrow breakpoint: the
+    // hidden attribute, mobile-only controls from 768 pixels wide, and the
+    // sidebar below that unless its drawer is open.
+    checkVisibility() {
+      for (let cur = this; cur; cur = cur.parentElement) {
+        if (cur.hidden) return false;
+        if (cur.classList?.contains('mobile-only') && window.innerWidth > 767) return false;
+        if (cur.classList?.contains('sidebar') && window.innerWidth <= 767 && !cur.classList.contains('is-open')) return false;
+      }
+      return true;
+    }
     closest(sel) {
       let cur = this;
       while (cur && cur.nodeType === 1) {
@@ -409,7 +420,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     return n;
   };
 
-  const sidebar = makeId('aside', 'sidebar');
+  const sidebar = makeId('aside', 'sidebar', { className: 'sidebar' });
   sidebar.append(
     makeId('div', 'sidebar-workspace-bar'),
     makeId('div', 'swarm-single', { hidden: true }),
@@ -469,7 +480,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     makeId('div', 'member-filter', { hidden: true }),
     makeId('button', 'btn-toggle-map', { hidden: true }),
     makeId('button', 'btn-toggle-plan', { hidden: true }),
-    makeId('div', 'more-anchor', { hidden: true }),
+    makeId('div', 'more-anchor', { hidden: true, className: 'more-anchor mobile-only' }),
     makeId('section', 'discussion-map', { hidden: true }),
     makeId('div', 'message-stream'),
     makeId('button', 'btn-jump-latest', { hidden: true }),
@@ -485,9 +496,11 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
   );
   byId.get('filter-anchor').append(makeId('button', 'filter-button'), makeId('div', 'filter-menu', { hidden: true }));
   byId.get('more-anchor').append(makeId('button', 'more-button'), makeId('div', 'more-menu', { hidden: true }));
+  // The page always has Add agent beside the Agents heading, hidden until its script offers it.
+  sidebar.append(makeId('button', 'add-channel-agent', { hidden: true }));
   if (agentLaunchFetch) {
-    assert.match(workspaceHTML, /<button\b[^>]*\bid="add-channel-agent"[^>]*\bhidden\b/);
-    stageColumn.append(makeId('button', 'add-channel-agent', { hidden: true }));
+    assert.match(workspaceHTML, /<button\b[^>]*\bid="add-channel-agent"[^>]*\bhidden\b[^>]*>(?:(?!<\/button>)[\s\S])*>\s*Add\s*<\/button>/,
+      'Add agent shows its label beside the Agents heading, not only a plus');
   }
   const sendtoPopover = makeId('div', 'sendto-popover', { hidden: true });
   sendtoPopover.append(
@@ -774,6 +787,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     fetch,
     setTimeout: (fn, ms) => setTimeout(fn, ms).unref(),
     clearTimeout,
+    queueMicrotask,
   };
   const frames = [];
   let nextFrame = 0;
@@ -1848,6 +1862,251 @@ test('a live roster and message update keeps unchanged Reply and Message sender 
   assert.equal(control('reply:#reports:2'), reply);
   assert.equal(control('reply:@reviewer:1'), messageSender);
   assert.equal(h.document.activeElement, messageSender);
+});
+
+test('a team choice dismissed while Herdr opens the tab keeps focus usable, stays quiet on success and reports failure', async () => {
+  const channel = name => ({
+    name, head_seq: 1, positions: [],
+    messages: [{ seq: 1, sender: 'builder', text: 'Ready.', sent_at_ms: 1000 }],
+  });
+  const held = [];
+  const h = createWorkspaceHarness({
+    hash: '#swarm=work&target=%23reports',
+    swarms: ['work'],
+    handle: 'dana',
+    initialView: {
+      swarm: 'work', agents: [], inboxes: [], agent_launch_available: true,
+      channels: [channel('#reports'), channel('#notes')],
+    },
+    // Herdr answers the chooser request only when the test releases it.
+    agentLaunchFetch: (url, opts) => opts.method === 'POST'
+      ? new Promise(resolve => held.push(resolve))
+      : Promise.resolve({ ok: true, status: 200, json: async () => ({
+        generation: '7',
+        teams: [
+          { id: 'one', space: 'Work', folder: '/example/reports', tab_name: 'Writing', member: 'builder' },
+          { id: 'two', space: 'Work', folder: '/example/reports', tab_name: 'Review', member: 'reviewer' },
+        ],
+      }) }),
+  });
+  await h.flush();
+  const button = h.byId.get('add-channel-agent');
+  const message = h.byId.get('send-text');
+  const dialog = () => h.document.body.querySelector('.agent-launch-dialog');
+  // pick chooses the first tab from the sidebar Add agent and returns the
+  // click, which settles only after Herdr answers.
+  const pick = async () => {
+    button.focus();
+    await button.click();
+    await h.flush();
+    assert.equal(dialog().open, true);
+    const picked = dialog().querySelectorAll('.agent-launch-target')[0].click();
+    await h.flush();
+    assert.equal(button.disabled, true, 'Add agent waits for Herdr');
+    return { picked };
+  };
+
+  // Escape before Herdr confirms: Add agent is disabled, so focus goes to
+  // the message box, and the confirmation that follows opens nothing.
+  let { picked } = await pick();
+  await dialog().dispatch('cancel');
+  await h.flush();
+  assert.equal(dialog().open, false);
+  assert.equal(h.document.activeElement, message, 'focus skips the disabled Add agent');
+  held.shift()({ ok: true, status: 204 });
+  await picked;
+  await h.flush();
+  assert.equal(dialog().open, false, 'a late confirmation does not reopen the dialog');
+  assert.equal(button.disabled, false);
+  assert.equal(h.document.activeElement, message);
+
+  // Close before Herdr fails: the failure is still reported, as a notice
+  // that leaves focus in the message box. A browser moves focus into a
+  // dialog it shows, so the fake dialog does too.
+  ({ picked } = await pick());
+  await dialog().querySelectorAll('button').find(control => nodeText(control) === 'Close').click();
+  await h.flush();
+  assert.equal(h.document.activeElement, message);
+  const notice = dialog();
+  const show = notice.show.bind(notice);
+  notice.show = () => {
+    show();
+    notice.querySelectorAll('button').find(control => !control.hidden)?.focus();
+  };
+  held.shift()({ ok: false, status: 502 });
+  await picked;
+  await h.flush();
+  assert.equal(notice.open, true, 'the failure stays visible after the choice was dismissed');
+  assert.equal(notice.classList.contains('agent-launch-notice'), true);
+  assert.match(nodeText(notice), /could not confirm that the chooser opened/);
+  assert.equal(button.disabled, false);
+  assert.equal(h.document.activeElement, message, 'the late notice leaves focus where the person moved it');
+  assert.deepEqual(h.posted, []);
+});
+
+test('on a phone, More adds an agent to the channel being read, where the drawer is out of reach', async () => {
+  const channel = (name, pin) => ({
+    name, head_seq: 1, positions: [], pin,
+    messages: [{ seq: 1, sender: 'builder', text: 'Ready.', sent_at_ms: 1000 }],
+  });
+  const plan = { seq: 1, sender: 'builder', sent_at_ms: 1000, text: 'Goal: weekly reports' };
+  // A direct message gives the one-channel project a home that stands in for the channel.
+  const inbox = {
+    recipient: 'dana', head_seq: 2, read_seq: 2,
+    messages: [{ seq: 2, sender: 'builder', text: 'Draft is up.', sent_at_ms: 2000 }],
+  };
+  const view = {
+    swarm: 'work', agents: [], inboxes: [inbox], agent_launch_available: true,
+    channels: [channel('#reports', plan), channel('#notes')],
+  };
+  const opened = [];
+  const reads = [];
+  const h = createWorkspaceHarness({
+    handle: 'dana',
+    hash: '#swarm=work&target=%23reports',
+    swarms: ['work'],
+    initialView: view,
+    agentLaunchFetch: async (url, opts) => {
+      if (opts.method === 'POST') {
+        opened.push([url, JSON.parse(opts.body)]);
+        return { ok: true, status: 204 };
+      }
+      reads.push(url);
+      return { ok: true, status: 200, json: async () => ({
+        generation: '3',
+        teams: [
+          { id: 'one', space: 'Work', folder: '/example/reports', tab_name: 'Writing', member: 'builder' },
+          { id: 'two', space: 'Work', folder: '/example/reports', tab_name: 'Review', member: 'reviewer' },
+        ],
+      }) };
+    },
+  });
+  h.window.innerWidth = 767;
+  await h.window.dispatch('resize');
+  await h.flush();
+  const actions = h.window.ChorusUI.actions;
+  const more = h.byId.get('more-button');
+  const menu = h.byId.get('more-menu');
+  const addAgent = h.byId.get('add-channel-agent');
+  const items = () => menu.children.map((item) => item.textContent);
+  const openMore = async () => {
+    if (!menu.hidden) await more.click();
+    await more.click();
+  };
+  // chooseAdd reaches Add agent from the keyboard: Down Arrow opens More on
+  // its first item, End moves to its last, and Enter activates it.
+  const chooseAdd = async () => {
+    if (!menu.hidden) await more.click();
+    more.focus();
+    await more.dispatch('keydown', { key: 'ArrowDown' });
+    await menu.dispatch('keydown', { key: 'End' });
+    assert.equal(h.document.activeElement.textContent, 'Add agent');
+    await h.document.activeElement.click();
+    await h.flush();
+  };
+  const escape = async () => {
+    const key = await dialog().dispatch('keydown', { key: 'Escape' });
+    assert.equal(key.propagationStopped, true, 'Escape stays in the open modal');
+    await dialog().dispatch('cancel');
+    await h.flush();
+  };
+  const resize = async (width) => {
+    h.window.innerWidth = width;
+    await h.window.dispatch('resize');
+    await h.flush();
+  };
+  const dialog = () => h.document.body.querySelector('.agent-launch-dialog');
+  // A browser moves focus into a modal it opens; the harness dialog does not.
+  const focusFirstChoice = () => dialog().querySelectorAll('.agent-launch-target')[0].focus();
+
+  // In a channel the back arrow replaces the menu button, so More holds the action.
+  assert.equal(h.byId.get('stage-header').classList.contains('has-back'), true);
+  await openMore();
+  assert.deepEqual(items(), ['Plan', 'Add agent']);
+  const item = menu.children.at(-1);
+  assert.equal(item.getAttribute('role'), 'menuitem');
+  assert.equal(item.getAttribute('aria-checked'), null, 'an action is not a checked choice');
+  assert.equal(item.classList.contains('menu-group-start'), true, 'a rule sets the action apart from the panes');
+
+  // Escape cancels the modal choice and returns focus to More, where it started.
+  await chooseAdd();
+  assert.equal(menu.hidden, true);
+  assert.deepEqual(reads, ['/swarms/work/channels/reports/herdr-teams']);
+  assert.equal(dialog().matches(':modal'), true);
+  assert.match(nodeText(dialog()), /Add agent to #reports/);
+  focusFirstChoice();
+  await escape();
+  assert.equal(dialog().open, false);
+  assert.equal(h.document.activeElement, more, 'cancelling returns to More, not the hidden drawer');
+
+  // Crossing the breakpoint with the choice open returns to the way in the page now shows.
+  await chooseAdd();
+  focusFirstChoice();
+  await resize(768);
+  await escape();
+  assert.equal(h.document.activeElement, addAgent, 'a wider window returns to the sidebar Add agent');
+  await addAgent.click();
+  await h.flush();
+  focusFirstChoice();
+  await resize(767);
+  await escape();
+  assert.equal(h.document.activeElement, more, 'a narrower window returns to More, not the closed drawer');
+
+  // When the channel stops offering the action, the open choice closes back to More.
+  await chooseAdd();
+  assert.equal(dialog().matches(':modal'), true);
+  focusFirstChoice();
+  h.pushLiveView({ ...view, agent_launch_available: false });
+  await h.flush();
+  assert.equal(dialog().open, false);
+  assert.equal(h.document.activeElement, more);
+  await openMore();
+  assert.equal(items().includes('Add agent'), false);
+
+  // The action follows the channel being read.
+  h.pushLiveView(view);
+  await h.flush();
+  await actions.selectTarget({ kind: 'channel', name: '#notes' });
+  await h.flush();
+  assert.equal(h.byId.get('more-anchor').hidden, false, 'More stays for the action alone');
+  await openMore();
+  assert.deepEqual(items(), ['Add agent']);
+  assert.equal(menu.children[0].classList.contains('menu-group-start'), false);
+
+  // When More held only Add agent and the channel stops offering it, More
+  // goes away too, so focus moves to the channel's message box.
+  await chooseAdd();
+  focusFirstChoice();
+  h.pushLiveView({ ...view, agent_launch_available: false });
+  await h.flush();
+  assert.equal(dialog().open, false);
+  assert.equal(h.byId.get('more-anchor').hidden, true);
+  assert.equal(h.document.activeElement, h.byId.get('send-text'));
+  h.pushLiveView(view);
+  await h.flush();
+  await chooseAdd();
+  assert.equal(reads.at(-1), '/swarms/work/channels/notes/herdr-teams');
+  await dialog().querySelectorAll('.agent-launch-target')[1].click();
+  assert.deepEqual(opened, [['/swarms/work/channels/notes/agent-chooser', { team: 'two', generation: '3' }]]);
+
+  // With two channels, All conversations offers it in neither place.
+  await actions.selectTarget({ kind: 'conversations' });
+  await h.flush();
+  assert.equal(addAgent.hidden, true);
+  await openMore();
+  assert.equal(items().includes('Add agent'), false);
+
+  // With one channel, All conversations offers it in the drawer, not in More.
+  h.pushLiveView({ ...view, channels: [channel('#reports', plan)] });
+  await h.flush();
+  assert.equal(addAgent.hidden, false);
+  await openMore();
+  assert.equal(items().includes('Add agent'), false, 'one entry per view');
+  await actions.selectTarget({ kind: 'channel', name: '#reports' });
+  await h.flush();
+  await openMore();
+  assert.equal(items().at(-1), 'Add agent');
+  assert.deepEqual(h.posted, []);
 });
 
 test('connection status announces transitions once and keeps retry ticks outside the live region', async () => {

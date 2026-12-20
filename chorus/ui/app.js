@@ -2886,15 +2886,16 @@
     });
   }
 
-  // menuItem draws choice as an item of a header menu. Choosing it runs pick
-  // with the choice and the click.
+  // menuItem draws choice as an item of a header menu: a radio or checkbox
+  // item with its check, or an action with an empty check column for
+  // alignment. Choosing it runs pick with the choice and the click.
   function menuItem(choice, pick) {
     return el("button", {
       type: "button",
       className: choice.groupStart ? "filter-menu-item menu-group-start" : "filter-menu-item",
       role: choice.role,
       tabindex: "-1",
-      "aria-checked": String(choice.checked),
+      "aria-checked": choice.checked === undefined ? null : String(choice.checked),
       dataset: choice.dataset || {},
       onClick: (ev) => pick(choice, ev),
     }, svgIcon("check", "icon icon-xs filter-menu-check"), choice.label);
@@ -2922,11 +2923,18 @@
     ];
   }
 
+  // moreAddsAgent says whether the phone's More menu offers Add agent. It does
+  // in a channel, where the back arrow replaces the menu button and so the
+  // drawer's Add agent is out of reach. On All conversations the drawer has it.
+  function moreAddsAgent() {
+    return state.selectedTarget?.kind === "channel" && !document.getElementById("add-channel-agent").hidden;
+  }
+
   // fillMoreMenu lists, in the phone's More menu, the header controls the
   // narrow header folds away: on All conversations its filters and grouping,
-  // then Timeline and Plan when the open view has them. Choosing one returns
-  // focus to the More button, unless the choice moves it, as opening Plan
-  // from the keyboard does.
+  // then Timeline and Plan when the open view has them, then Add agent in a
+  // channel. Choosing one returns focus to the More button, unless the choice
+  // moves it, as opening Plan from the keyboard does.
   function fillMoreMenu() {
     const pick = (choice, ev) => {
       closeMenu("more-menu", false);
@@ -2947,14 +2955,21 @@
       });
     }
     if (filters.length && panes.length) panes[0].groupStart = true;
-    document.getElementById("more-menu").replaceChildren(...[...filters, ...panes].map((choice) => menuItem(choice, pick)));
+    const launch = moreAddsAgent() ? [{
+      label: "Add agent",
+      role: "menuitem",
+      groupStart: filters.length + panes.length > 0,
+      choose: () => window.ChorusAgentLaunch.open(document.getElementById("more-button")),
+    }] : [];
+    document.getElementById("more-menu").replaceChildren(
+      ...[...filters, ...panes, ...launch].map((choice) => menuItem(choice, pick)));
   }
 
   // syncMoreButton shows the phone's More button while its menu would list
   // something, and closes an open More menu that would list nothing.
   function syncMoreButton() {
     const anchor = document.getElementById("more-anchor");
-    anchor.hidden = ["filter-anchor", "btn-toggle-map", "btn-toggle-plan"]
+    anchor.hidden = !moreAddsAgent() && ["filter-anchor", "btn-toggle-map", "btn-toggle-plan"]
       .every((id) => document.getElementById(id).hidden);
     if (anchor.hidden) closeMenu("more-menu", false);
   }
