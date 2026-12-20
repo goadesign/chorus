@@ -62,6 +62,10 @@ type Service interface {
 	// named person. Repeated, trimmed or replaced entries succeed without changing
 	// other messages.
 	Seen(context.Context, *SeenPayload) (err error)
+	// Dismiss selected questions for one dashboard viewer. Their original messages
+	// stay available for reading and replies. Repeated, trimmed or replaced
+	// entries succeed without changing other questions.
+	DismissQuestions(context.Context, *DismissQuestionsPayload) (err error)
 	// Open a read-only view of a participant's local Herdr terminal. The browser
 	// acknowledges displayed bytes and receives terminal output until it closes
 	// the pane or the terminal's binding changes.
@@ -82,7 +86,7 @@ const ServiceName = "view"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [10]string{"herdr_teams", "open_agent_chooser", "prepare_agent_join", "swarms", "view", "post_message", "request_departure", "withdraw_departure", "seen", "observe_terminal"}
+var MethodNames = [11]string{"herdr_teams", "open_agent_chooser", "prepare_agent_join", "swarms", "view", "post_message", "request_departure", "withdraw_departure", "seen", "dismiss_questions", "observe_terminal"}
 
 // ObserveTerminalServerStream allows streaming instances of *TerminalEvent to
 // the client.
@@ -200,6 +204,8 @@ type DashboardAttention struct {
 	Viewer string
 	// Conversations with unseen addressed messages, sorted by source and sender.
 	Conversations []*ConversationAttention
+	// Retained questions this viewer dismissed, grouped by original message source.
+	DismissedQuestions []*QuestionPosition
 }
 
 type DashboardMessage struct {
@@ -274,6 +280,17 @@ type DepartureRequestEvent struct {
 	// handle or the agent was forgotten, 'completed' on the agent's own departure
 	// line when its leave fulfilled the request.
 	State string
+}
+
+// DismissQuestionsPayload is the payload type of the view service
+// dismiss_questions method.
+type DismissQuestionsPayload struct {
+	// Swarm containing the original messages.
+	Swarm string
+	// Handle of the addressed person choosing to dismiss the questions.
+	Viewer string
+	// Exact messages selected for dismissal in the viewer's channels and inbox.
+	Questions []*QuestionPosition
 }
 
 // Base64-encoded terminal bytes.
@@ -496,6 +513,14 @@ type PrepareAgentJoinPayload struct {
 	Agent string
 }
 
+// Original message whose question the dashboard can dismiss for its viewer.
+type QuestionPosition struct {
+	// Exact channel name or the addressed person's incoming inbox.
+	Source string
+	// Stream generation and entry of the original message.
+	Position *MessagePosition
+}
+
 // RequestDeparturePayload is the payload type of the view service
 // request_departure method.
 type RequestDeparturePayload struct {
@@ -561,8 +586,8 @@ type SwarmView struct {
 	Channels []*Channel
 	// Direct-message inboxes that hold at least one message, sorted by recipient.
 	Inboxes []*Inbox
-	// Unseen counts for the person named in Chorus-Viewer, present only on that
-	// person's local view request.
+	// Unseen counts and dismissed questions for the person named in a local
+	// Chorus-Viewer request.
 	Attention *DashboardAttention
 	// True when this local dashboard can open the Herdr agent chooser. Read the
 	// channel's teams when the person chooses Add agent.
@@ -1080,6 +1105,8 @@ type jsonDashboardAttentionTransport struct {
 	Viewer *string `json:"viewer"`
 	// Conversations with unseen addressed messages, sorted by source and sender.
 	Conversations []*jsonConversationAttentionTransport `json:"conversations"`
+	// Retained questions this viewer dismissed, grouped by original message source.
+	DismissedQuestions []*jsonQuestionPositionTransport `json:"dismissed_questions"`
 }
 
 // validatejsonDashboardAttentionTransport checks decoded JSON before it becomes a service value.
@@ -1093,9 +1120,19 @@ func validatejsonDashboardAttentionTransport(value *jsonDashboardAttentionTransp
 	if value.Conversations == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("conversations", "body"))
 	}
+	if value.DismissedQuestions == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("dismissed_questions", "body"))
+	}
 	for _, e := range value.Conversations {
 		if e != nil {
 			if err2 := validatejsonConversationAttentionTransport(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	for _, e := range value.DismissedQuestions {
+		if e != nil {
+			if err2 := validatejsonQuestionPositionTransport(e); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
 		}
@@ -1662,6 +1699,36 @@ func validatejsonPostMessageResultTransport(value *jsonPostMessageResultTranspor
 	return err
 }
 
+// jsonQuestionPositionTransport stores JSON fields until they have been validated.
+type jsonQuestionPositionTransport struct {
+	// Exact channel name or the addressed person's incoming inbox.
+	Source *string `json:"source"`
+	// Stream generation and entry of the original message.
+	Position *jsonMessagePositionTransport `json:"position"`
+}
+
+// validatejsonQuestionPositionTransport checks decoded JSON before it becomes a service value.
+func validatejsonQuestionPositionTransport(value *jsonQuestionPositionTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Source == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("source", "body"))
+	}
+	if value.Position == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("position", "body"))
+	}
+	if value.Source != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.source", *value.Source, "^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if value.Position != nil {
+		if err2 := validatejsonMessagePositionTransport(value.Position); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	return err
+}
+
 // jsonSeenConversationTransport stores JSON fields until they have been validated.
 type jsonSeenConversationTransport struct {
 	// Exact channel name or incoming inbox address.
@@ -1771,8 +1838,8 @@ type jsonSwarmViewTransport struct {
 	Channels []*jsonChannelTransport `json:"channels"`
 	// Direct-message inboxes that hold at least one message, sorted by recipient.
 	Inboxes []*jsonInboxTransport `json:"inboxes"`
-	// Unseen counts for the person named in Chorus-Viewer, present only on that
-	// person's local view request.
+	// Unseen counts and dismissed questions for the person named in a local
+	// Chorus-Viewer request.
 	Attention *jsonDashboardAttentionTransport `json:"attention,omitempty"`
 	// True when this local dashboard can open the Herdr agent chooser. Read the
 	// channel's teams when the person chooses Add agent.
@@ -2196,11 +2263,35 @@ func validateDashboardAttentionOriginal(value *DashboardAttention) (err error) {
 	if value.Conversations == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("conversations", "value"))
 	}
+	if value.DismissedQuestions == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("dismissed_questions", "value"))
+	}
 	for _, e := range value.Conversations {
 		if e != nil {
 			if err2 := validateConversationAttentionOriginal(e); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
+		}
+	}
+	for _, e := range value.DismissedQuestions {
+		if e != nil {
+			if err2 := validateQuestionPositionOriginal(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	return err
+}
+
+// validateQuestionPositionOriginal checks the original typed value before JSON conversion.
+func validateQuestionPositionOriginal(value *QuestionPosition) (err error) {
+	if value.Position == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("position", "value"))
+	}
+	err = goa.MergeErrors(err, goa.ValidatePattern("value.source", value.Source, "^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	if value.Position != nil {
+		if err2 := validateMessagePositionOriginal(value.Position); err2 != nil {
+			err = goa.MergeErrors(err, err2)
 		}
 	}
 	return err
@@ -2977,6 +3068,14 @@ func EncodeDashboardAttention(in *DashboardAttention) ([]byte, error) {
 			}
 			body.Conversations[i] = encodeConversationAttentionToConversationAttentionTransport(val)
 		}
+		body.DismissedQuestions = make([]*jsonQuestionPositionTransport, len(in.DismissedQuestions))
+		for i, val := range in.DismissedQuestions {
+			if val == nil {
+				body.DismissedQuestions[i] = nil
+				continue
+			}
+			body.DismissedQuestions[i] = encodeQuestionPositionToQuestionPositionTransport(val)
+		}
 	}
 	if err := validatejsonDashboardAttentionTransport(body); err != nil {
 		return nil, fmt.Errorf("validate DashboardAttention JSON: %w", err)
@@ -3015,6 +3114,14 @@ func ValidateDashboardAttentionValue(in *DashboardAttention) error {
 				continue
 			}
 			body.Conversations[i] = encodeConversationAttentionToConversationAttentionTransport(val)
+		}
+		body.DismissedQuestions = make([]*jsonQuestionPositionTransport, len(in.DismissedQuestions))
+		for i, val := range in.DismissedQuestions {
+			if val == nil {
+				body.DismissedQuestions[i] = nil
+				continue
+			}
+			body.DismissedQuestions[i] = encodeQuestionPositionToQuestionPositionTransport(val)
 		}
 	}
 	if err := validatejsonDashboardAttentionTransport(body); err != nil {
@@ -3058,6 +3165,14 @@ func DecodeDashboardAttention(data []byte) (out *DashboardAttention, err error) 
 				continue
 			}
 			out.Conversations[i] = decodeConversationAttentionTransportToConversationAttention(val)
+		}
+		out.DismissedQuestions = make([]*QuestionPosition, len(body.DismissedQuestions))
+		for i, val := range body.DismissedQuestions {
+			if val == nil {
+				out.DismissedQuestions[i] = nil
+				continue
+			}
+			out.DismissedQuestions[i] = decodeQuestionPositionTransportToQuestionPosition(val)
 		}
 	}
 	return out, nil
@@ -4191,6 +4306,92 @@ func DecodePostMessageResult(data []byte) (out *PostMessageResult, err error) {
 	return out, nil
 }
 
+// EncodeQuestionPosition turns a service value into JSON using the field names in the Goa design.
+func EncodeQuestionPosition(in *QuestionPosition) ([]byte, error) {
+	if err := checkQuestionPositionValue(in); err != nil {
+		return nil, fmt.Errorf("encode QuestionPosition JSON: %w", err)
+	}
+	if err := validateQuestionPositionOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate QuestionPosition value: %w", err)
+	}
+	var body *jsonQuestionPositionTransport
+	{
+		body = &jsonQuestionPositionTransport{
+			Source: &in.Source,
+		}
+		body.Position = encodeMessagePositionToMessagePositionTransport3(in.Position)
+	}
+	if err := validatejsonQuestionPositionTransport(body); err != nil {
+		return nil, fmt.Errorf("validate QuestionPosition JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode QuestionPosition JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateQuestionPositionValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateQuestionPositionValue(in *QuestionPosition) error {
+	if err := checkQuestionPositionValue(in); err != nil {
+		return fmt.Errorf("validate QuestionPosition value: %w", err)
+	}
+	if err := validateQuestionPositionOriginal(in); err != nil {
+		return fmt.Errorf("validate QuestionPosition value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "QuestionPosition")
+	}
+
+	var body *jsonQuestionPositionTransport
+	{
+		body = &jsonQuestionPositionTransport{
+			Source: &in.Source,
+		}
+		body.Position = encodeMessagePositionToMessagePositionTransport3(in.Position)
+	}
+	if err := validatejsonQuestionPositionTransport(body); err != nil {
+		return fmt.Errorf("validate QuestionPosition value: %w", err)
+	}
+	return nil
+}
+
+// DecodeQuestionPosition checks JSON field names from the Goa design and returns a service value.
+func DecodeQuestionPosition(data []byte) (out *QuestionPosition, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode QuestionPosition JSON: %w", err)
+	}
+	if err := validateDashboardAttentionJSONValue4("", root, ""); err != nil {
+		return out, fmt.Errorf("decode QuestionPosition JSON: %w", err)
+	}
+	var body *jsonQuestionPositionTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode QuestionPosition JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode QuestionPosition JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode QuestionPosition JSON after first value: %w", err)
+	}
+	if err := validatejsonQuestionPositionTransport(body); err != nil {
+		return out, fmt.Errorf("validate QuestionPosition JSON: %w", err)
+	}
+	{
+		out = &QuestionPosition{
+			Source: *body.Source,
+		}
+		out.Position = decodeMessagePositionTransportToMessagePosition(body.Position)
+	}
+	return out, nil
+}
+
 // EncodeSeenConversation turns a service value into JSON using the field names in the Goa design.
 func EncodeSeenConversation(in *SeenConversation) ([]byte, error) {
 	if err := checkSeenConversationValue(in); err != nil {
@@ -4996,6 +5197,14 @@ func decodeDashboardAttentionTransportToDashboardAttention(v *jsonDashboardAtten
 		}
 		res.Conversations[i] = decodeConversationAttentionTransportToConversationAttention(val)
 	}
+	res.DismissedQuestions = make([]*QuestionPosition, len(v.DismissedQuestions))
+	for i, val := range v.DismissedQuestions {
+		if val == nil {
+			res.DismissedQuestions[i] = nil
+			continue
+		}
+		res.DismissedQuestions[i] = decodeQuestionPositionTransportToQuestionPosition(val)
+	}
 
 	return res
 }
@@ -5134,6 +5343,15 @@ func decodePositionTransportToPosition(v *jsonPositionTransport) *Position {
 	return res
 }
 
+func decodeQuestionPositionTransportToQuestionPosition(v *jsonQuestionPositionTransport) *QuestionPosition {
+	res := &QuestionPosition{
+		Source: *v.Source,
+	}
+	res.Position = decodeMessagePositionTransportToMessagePosition(v.Position)
+
+	return res
+}
+
 func decodeSeenPositionTransportToSeenPosition(v *jsonSeenPositionTransport) *SeenPosition {
 	res := &SeenPosition{
 		Source:     *v.Source,
@@ -5252,6 +5470,14 @@ func encodeDashboardAttentionToDashboardAttentionTransport(v *DashboardAttention
 		}
 		res.Conversations[i] = encodeConversationAttentionToConversationAttentionTransport(val)
 	}
+	res.DismissedQuestions = make([]*jsonQuestionPositionTransport, len(v.DismissedQuestions))
+	for i, val := range v.DismissedQuestions {
+		if val == nil {
+			res.DismissedQuestions[i] = nil
+			continue
+		}
+		res.DismissedQuestions[i] = encodeQuestionPositionToQuestionPositionTransport(val)
+	}
 
 	return res
 }
@@ -5351,6 +5577,15 @@ func encodeMessagePositionToMessagePositionTransport2(v *MessagePosition) *jsonM
 	return res
 }
 
+func encodeMessagePositionToMessagePositionTransport3(v *MessagePosition) *jsonMessagePositionTransport {
+	res := &jsonMessagePositionTransport{
+		Generation: &v.Generation,
+		Anchor:     &v.Anchor,
+	}
+
+	return res
+}
+
 func encodeMessageToMessageTransport(v *Message) *jsonMessageTransport {
 	res := &jsonMessageTransport{
 		Sender:        &v.Sender,
@@ -5442,6 +5677,15 @@ func encodePositionToPositionTransport(v *Position) *jsonPositionTransport {
 	res.ReadSeq = &readSeq
 	behind := channelIntTransport(v.Behind)
 	res.Behind = &behind
+
+	return res
+}
+
+func encodeQuestionPositionToQuestionPositionTransport(v *QuestionPosition) *jsonQuestionPositionTransport {
+	res := &jsonQuestionPositionTransport{
+		Source: &v.Source,
+	}
+	res.Position = encodeMessagePositionToMessagePositionTransport3(v.Position)
 
 	return res
 }
@@ -6533,6 +6777,13 @@ func validateDashboardAttentionJSONValue(path string, value any, description str
 			); err != nil {
 				return err
 			}
+		case "dismissed_questions":
+			if err := validateDashboardAttentionJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Retained questions this viewer dismissed, grouped by original message source.",
+			); err != nil {
+				return err
+			}
 		case "viewer":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
@@ -6543,6 +6794,7 @@ func validateDashboardAttentionJSONValue(path string, value any, description str
 		default:
 			return unknownJSONFieldError(path, key, []string{
 				"conversations",
+				"dismissed_questions",
 				"viewer",
 			})
 		}
@@ -6572,6 +6824,77 @@ func validateDashboardAttentionJSONValue2(path string, value any, description st
 			item, description,
 		); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// validateDashboardAttentionJSONValue3 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateDashboardAttentionJSONValue3(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "array", "null", description)
+	}
+	typed, ok := value.([]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "array", decodedJSONType(value), description)
+	}
+	for index, item := range typed {
+		if item == nil {
+			continue
+		}
+		if err := validateDashboardAttentionJSONValue4(
+			generatedJSONChildPath(path, strconv.Itoa(index), true),
+			item, description,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateDashboardAttentionJSONValue4 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateDashboardAttentionJSONValue4(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "position":
+			if err := validateChannelJSONValue7(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Stream generation and entry of the original message.",
+			); err != nil {
+				return err
+			}
+		case "source":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Exact channel name or the addressed person's incoming inbox.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"position",
+				"source",
+			})
 		}
 	}
 	return nil
@@ -6976,7 +7299,7 @@ func validateSwarmViewJSONValue(path string, value any, description string) erro
 		case "attention":
 			if err := validateDashboardAttentionJSONValue(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Unseen counts for the person named in Chorus-Viewer, present only on that person's local view request.",
+				typed[key], "Unseen counts and dismissed questions for the person named in a local Chorus-Viewer request.",
 			); err != nil {
 				return err
 			}
@@ -7894,6 +8217,34 @@ func checkDashboardAttentionDashboardAttentionValue(in *DashboardAttention, acti
 				return generatedJSONChildPath(generatedJSONChildPath("", "conversations", false), strconv.Itoa(index1), true) + suffix, err
 			}
 		}
+		for index1, item1 := range in.DismissedQuestions {
+			_ = index1
+			_ = item1
+			if suffix, err := checkDashboardAttentionQuestionPositionValue(item1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "dismissed_questions", false), strconv.Itoa(index1), true) + suffix, err
+			}
+		}
+	}
+	return "", nil
+}
+
+// checkDashboardAttentionQuestionPositionValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkDashboardAttentionQuestionPositionValue(in *QuestionPosition, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.Source)) {
+			return generatedJSONChildPath("", "source", false), fmt.Errorf("invalid UTF-8")
+		}
+		if suffix, err := checkChannelMessagePositionValue(in.Position, active); err != nil {
+			return generatedJSONChildPath("", "position", false) + suffix, err
+		}
 	}
 	return "", nil
 }
@@ -8129,6 +8480,18 @@ func checkPostMessageResultPostMessageResultValue(in *PostMessageResult, active 
 		}
 	}
 	return "", nil
+}
+
+// checkQuestionPositionValue checks text and cycles before conversion.
+func checkQuestionPositionValue(in *QuestionPosition) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkDashboardAttentionQuestionPositionValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
 }
 
 // checkSeenConversationValue checks text and cycles before conversion.

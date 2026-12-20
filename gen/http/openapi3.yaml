@@ -597,6 +597,84 @@ paths:
                                 name: invalid_reply
                                 temporary: false
                                 timeout: false
+    /swarms/{swarm}/questions/dismiss:
+        post:
+            tags:
+                - view
+            summary: dismiss_questions view
+            description: Dismiss selected questions for one dashboard viewer. Their original messages stay available for reading and replies. Repeated, trimmed or replaced entries succeed without changing other questions.
+            operationId: view#dismiss_questions
+            parameters:
+                - name: swarm
+                  in: path
+                  description: Swarm containing the original messages.
+                  required: true
+                  schema:
+                    type: string
+                    description: Swarm containing the original messages.
+                    example: "2"
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                  example: "2"
+                - name: Chorus-Viewer
+                  in: header
+                  description: Handle of the addressed person choosing to dismiss the questions.
+                  required: true
+                  schema:
+                    type: string
+                    description: Handle of the addressed person choosing to dismiss the questions.
+                    example: you
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                  example: you
+            requestBody:
+                description: Request body for dismiss_questions.
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/DismissQuestionsRequestBody'
+                        example:
+                            questions:
+                                - position:
+                                    anchor: 9-0
+                                    generation: "1"
+                                  source: '#review'
+                                - position:
+                                    anchor: 9-0
+                                    generation: "1"
+                                  source: '#review'
+                                - position:
+                                    anchor: 9-0
+                                    generation: "1"
+                                  source: '#review'
+            responses:
+                "204":
+                    description: No Content response.
+                "400":
+                    description: 'invalid_position: A retained message must be addressed to this viewer in its original conversation.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: invalid_position
+                                temporary: false
+                                timeout: false
+                "409":
+                    description: 'invalid_viewer: The viewer handle is reserved or belongs to an active agent or local service.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: invalid_viewer
+                                temporary: false
+                                timeout: false
     /swarms/{swarm}/seen:
         post:
             tags:
@@ -824,6 +902,23 @@ paths:
                                               seq: 521182886835644119
                                             - anchor: 5-0
                                               seq: 521182886835644119
+                                    dismissed_questions:
+                                        - position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          source: '#review'
+                                        - position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          source: '#review'
+                                        - position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          source: '#review'
+                                        - position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          source: '#review'
                                     viewer: you
                                 channels:
                                     - departures:
@@ -2349,6 +2444,28 @@ components:
                               seq: 521182886835644119
                             - anchor: 5-0
                               seq: 521182886835644119
+                dismissed_questions:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/QuestionPosition'
+                    description: Retained questions this viewer dismissed, grouped by original message source.
+                    example:
+                        - position:
+                            anchor: 9-0
+                            generation: "1"
+                          source: '#review'
+                        - position:
+                            anchor: 9-0
+                            generation: "1"
+                          source: '#review'
+                        - position:
+                            anchor: 9-0
+                            generation: "1"
+                          source: '#review'
+                        - position:
+                            anchor: 9-0
+                            generation: "1"
+                          source: '#review'
                 viewer:
                     type: string
                     description: Handle of the person who requested these counts.
@@ -2388,10 +2505,28 @@ components:
                           seq: 521182886835644119
                         - anchor: 5-0
                           seq: 521182886835644119
+                dismissed_questions:
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
                 viewer: you
             required:
                 - viewer
                 - conversations
+                - dismissed_questions
         DashboardMessage:
             type: object
             properties:
@@ -2552,6 +2687,45 @@ components:
                 - request_id
                 - handle
                 - state
+        DismissQuestionsRequestBody:
+            type: object
+            properties:
+                questions:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/QuestionPosition'
+                    description: Exact messages selected for dismissal in the viewer's channels and inbox.
+                    example:
+                        - position:
+                            anchor: 9-0
+                            generation: "1"
+                          source: '#review'
+                        - position:
+                            anchor: 9-0
+                            generation: "1"
+                          source: '#review'
+                        - position:
+                            anchor: 9-0
+                            generation: "1"
+                          source: '#review'
+                    minItems: 1
+            description: Request body for dismiss_questions.
+            example:
+                questions:
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
+            required:
+                - questions
         Error:
             type: object
             properties:
@@ -3178,6 +3352,25 @@ components:
             required:
                 - agent
                 - generation
+        QuestionPosition:
+            type: object
+            properties:
+                position:
+                    $ref: '#/components/schemas/MessagePosition'
+                source:
+                    type: string
+                    description: Exact channel name or the addressed person's incoming inbox.
+                    example: '#review'
+                    pattern: ^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+            description: Original message whose question the dashboard can dismiss for its viewer.
+            example:
+                position:
+                    anchor: 9-0
+                    generation: "1"
+                source: '#review'
+            required:
+                - source
+                - position
         RequestDepartureRequestBody:
             type: object
             properties:
@@ -4130,6 +4323,23 @@ components:
                               seq: 521182886835644119
                             - anchor: 5-0
                               seq: 521182886835644119
+                    dismissed_questions:
+                        - position:
+                            anchor: 9-0
+                            generation: "1"
+                          source: '#review'
+                        - position:
+                            anchor: 9-0
+                            generation: "1"
+                          source: '#review'
+                        - position:
+                            anchor: 9-0
+                            generation: "1"
+                          source: '#review'
+                        - position:
+                            anchor: 9-0
+                            generation: "1"
+                          source: '#review'
                     viewer: you
                 channels:
                     - departures:

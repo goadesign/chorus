@@ -297,7 +297,9 @@ func emptyView(swarm string, viewer *string) (*genview.SwarmView, error) {
 		Inboxes:  []*genview.Inbox{},
 	}
 	if viewer != nil && !strings.EqualFold(*viewer, "all") {
-		res.Attention = &genview.DashboardAttention{Viewer: *viewer, Conversations: []*genview.ConversationAttention{}}
+		res.Attention = &genview.DashboardAttention{
+			Viewer: *viewer, Conversations: []*genview.ConversationAttention{}, DismissedQuestions: []*genview.QuestionPosition{},
+		}
 	}
 	etag, err := viewETag(res)
 	if err != nil {
@@ -468,7 +470,9 @@ func (v *viewService) build(
 	// A browser can only resolve the person's handle once it has the roster.
 	// Always return that roster, even if the requested handle is unavailable.
 	if viewer != nil && !strings.EqualFold(*viewer, "all") && !sw.dashboardViewerClaimed(snap, *viewer, now, bindings) {
-		attention = &genview.DashboardAttention{Viewer: *viewer, Conversations: []*genview.ConversationAttention{}}
+		attention = &genview.DashboardAttention{
+			Viewer: *viewer, Conversations: []*genview.ConversationAttention{}, DismissedQuestions: []*genview.QuestionPosition{},
+		}
 	}
 
 	// Phase 1: present participants with their subscriptions, and the agents
@@ -569,6 +573,7 @@ func (v *viewService) build(
 			if conversation != nil {
 				attention.Conversations = append(attention.Conversations, conversation)
 			}
+			appendQuestionDismissals(attention, snap, name, generation, channel.HeadSeq, msgs)
 		}
 	}
 	slices.SortFunc(channels, func(a, b *genview.Channel) int { return strings.Compare(a.Name, b.Name) })
@@ -594,7 +599,7 @@ func (v *viewService) build(
 	inboxes := []*genview.Inbox{}
 	for r := range recipients {
 		target := "@" + r
-		events, _, err := sw.snapshotTarget(ctx, target)
+		events, generation, err := sw.snapshotTarget(ctx, target)
 		if err != nil {
 			return nil, err
 		}
@@ -617,6 +622,7 @@ func (v *viewService) build(
 		if attention != nil && r == attention.Viewer {
 			attention.Conversations = appendInboxAttention(
 				ctx, snap, attention.Conversations, r, target, events[0].StreamGeneration(), head, stored)
+			appendQuestionDismissals(attention, snap, target, generation, head, stored)
 		}
 		read := parseSeq(snap[cursorMapKey(r, target)])
 		inboxes = append(inboxes, &genview.Inbox{
@@ -629,6 +635,9 @@ func (v *viewService) build(
 	}
 	slices.SortFunc(inboxes, func(a, b *genview.Inbox) int { return strings.Compare(a.Recipient, b.Recipient) })
 	if attention != nil {
+		slices.SortStableFunc(attention.DismissedQuestions, func(a, b *genview.QuestionPosition) int {
+			return strings.Compare(a.Source, b.Source)
+		})
 		slices.SortFunc(attention.Conversations, func(a, b *genview.ConversationAttention) int {
 			if order := strings.Compare(a.Position.Source, b.Position.Source); order != 0 || a.Position.Peer == nil {
 				return order

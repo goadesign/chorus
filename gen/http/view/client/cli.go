@@ -473,6 +473,77 @@ func BuildSeenPayload(viewSeenBody *string, viewSeenSwarm *string, viewSeenViewe
 	return v, nil
 }
 
+// BuildDismissQuestionsPayload builds the payload for the view
+// dismiss_questions endpoint from CLI flags.
+func BuildDismissQuestionsPayload(viewDismissQuestionsBody *string, viewDismissQuestionsSwarm *string, viewDismissQuestionsViewer *string) (*view.DismissQuestionsPayload, error) {
+	var err error
+	var body DismissQuestionsRequestBody
+	{
+		if viewDismissQuestionsBody == nil {
+			return nil, fmt.Errorf("missing required flag --body")
+		}
+		err = json.Unmarshal([]byte(*viewDismissQuestionsBody), &body)
+		if err != nil {
+			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"questions\": [\n         {\n            \"position\": {\n               \"anchor\": \"9-0\",\n               \"generation\": \"1\"\n            },\n            \"source\": \"#review\"\n         },\n         {\n            \"position\": {\n               \"anchor\": \"9-0\",\n               \"generation\": \"1\"\n            },\n            \"source\": \"#review\"\n         },\n         {\n            \"position\": {\n               \"anchor\": \"9-0\",\n               \"generation\": \"1\"\n            },\n            \"source\": \"#review\"\n         }\n      ]\n   }'")
+		}
+		if body.Questions == nil {
+			err = goa.MergeErrors(err, goa.MissingFieldError("questions", "body"))
+		}
+		if len(body.Questions) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.questions", body.Questions, len(body.Questions), 1, true))
+		}
+		for _, e := range body.Questions {
+			if e != nil {
+				if err2 := validateQuestionPositionRequestBody(e, "body.questions[*]"); err2 != nil {
+					err = goa.MergeErrors(err, err2)
+				}
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var swarm string
+	{
+		if viewDismissQuestionsSwarm == nil {
+			return nil, fmt.Errorf("missing required flag --swarm")
+		}
+		swarm = *viewDismissQuestionsSwarm
+		err = goa.MergeErrors(err, goa.ValidatePattern("swarm", swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var viewer string
+	{
+		if viewDismissQuestionsViewer == nil {
+			return nil, fmt.Errorf("missing required flag --viewer")
+		}
+		viewer = *viewDismissQuestionsViewer
+		err = goa.MergeErrors(err, goa.ValidatePattern("viewer", viewer, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	v := &view.DismissQuestionsPayload{}
+	if body.Questions != nil {
+		v.Questions = make([]*view.QuestionPosition, len(body.Questions))
+		for i, val := range body.Questions {
+			if val == nil {
+				v.Questions[i] = nil
+				continue
+			}
+			v.Questions[i] = marshalQuestionPositionRequestBodyToViewQuestionPosition(val)
+		}
+	} else {
+		v.Questions = []*view.QuestionPosition{}
+	}
+	v.Swarm = swarm
+	v.Viewer = viewer
+
+	return v, nil
+}
+
 // BuildObserveTerminalPayload builds the payload for the view observe_terminal
 // endpoint from CLI flags.
 func BuildObserveTerminalPayload(viewObserveTerminalSwarm *string, viewObserveTerminalHandle *string) (*view.ObserveTerminalPayload, error) {

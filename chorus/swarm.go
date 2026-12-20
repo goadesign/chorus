@@ -1937,7 +1937,8 @@ func (s *swarmHandle) purgeChannel(ctx context.Context, channel string, snap map
 		case strings.HasSuffix(k, channelSuffix) &&
 			(strings.HasPrefix(k, prefixMention) || strings.HasPrefix(k, prefixCursor) ||
 				strings.HasPrefix(k, prefixAnnounced) ||
-				strings.HasPrefix(k, prefixDashboardSeen) || strings.HasPrefix(k, prefixDeparture)):
+				strings.HasPrefix(k, prefixDashboardSeen) || strings.HasPrefix(k, prefixQuestionDismissals) ||
+				strings.HasPrefix(k, prefixDeparture)):
 			keys = append(keys, k)
 		case strings.HasSuffix(k, channelSuffix) && strings.HasPrefix(k, prefixLeaving):
 			rec := parseLeaveRecord(snap[k])

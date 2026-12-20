@@ -458,6 +458,62 @@ paths:
                             timeout: false
             schemes:
                 - http
+    /swarms/{swarm}/questions/dismiss:
+        post:
+            tags:
+                - view
+            summary: dismiss_questions view
+            description: Dismiss selected questions for one dashboard viewer. Their original messages stay available for reading and replies. Repeated, trimmed or replaced entries succeed without changing other questions.
+            operationId: view#dismiss_questions
+            parameters:
+                - name: swarm
+                  in: path
+                  description: Swarm containing the original messages.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                - name: Chorus-Viewer
+                  in: header
+                  description: Handle of the addressed person choosing to dismiss the questions.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                - name: dismiss_questions_request_body
+                  in: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/ViewDismissQuestionsRequestBody'
+                    required:
+                        - questions
+            responses:
+                "204":
+                    description: No Content response.
+                "400":
+                    description: 'invalid_position: A retained message must be addressed to this viewer in its original conversation.'
+                    schema:
+                        $ref: '#/definitions/ViewDismissQuestionsInvalidPositionResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: invalid_position
+                            temporary: false
+                            timeout: false
+                "409":
+                    description: 'invalid_viewer: The viewer handle is reserved or belongs to an active agent or local service.'
+                    schema:
+                        $ref: '#/definitions/ViewDismissQuestionsInvalidViewerResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: invalid_viewer
+                            temporary: false
+                            timeout: false
+            schemes:
+                - http
     /swarms/{swarm}/seen:
         post:
             tags:
@@ -1166,6 +1222,28 @@ definitions:
                           seq: 521182886835644119
                         - anchor: 5-0
                           seq: 521182886835644119
+            dismissed_questions:
+                type: array
+                items:
+                    $ref: '#/definitions/QuestionPosition'
+                description: Retained questions this viewer dismissed, grouped by original message source.
+                example:
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
             viewer:
                 type: string
                 description: Handle of the person who requested these counts.
@@ -1205,10 +1283,28 @@ definitions:
                       seq: 521182886835644119
                     - anchor: 5-0
                       seq: 521182886835644119
+            dismissed_questions:
+                - position:
+                    anchor: 9-0
+                    generation: "1"
+                  source: '#review'
+                - position:
+                    anchor: 9-0
+                    generation: "1"
+                  source: '#review'
+                - position:
+                    anchor: 9-0
+                    generation: "1"
+                  source: '#review'
+                - position:
+                    anchor: 9-0
+                    generation: "1"
+                  source: '#review'
             viewer: you
         required:
             - viewer
             - conversations
+            - dismissed_questions
     DashboardMessage:
         title: DashboardMessage
         type: object
@@ -1802,6 +1898,26 @@ definitions:
         required:
             - target
             - message
+    QuestionPosition:
+        title: QuestionPosition
+        type: object
+        properties:
+            position:
+                $ref: '#/definitions/MessagePosition'
+            source:
+                type: string
+                description: Exact channel name or the addressed person's incoming inbox.
+                example: '#review'
+                pattern: ^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+        description: Original message whose question the dashboard can dismiss for its viewer.
+        example:
+            position:
+                anchor: 9-0
+                generation: "1"
+            source: '#review'
+        required:
+            - source
+            - position
     SeenConversation:
         title: SeenConversation
         type: object
@@ -2660,6 +2776,23 @@ definitions:
                           seq: 521182886835644119
                         - anchor: 5-0
                           seq: 521182886835644119
+                dismissed_questions:
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
                 viewer: you
             channels:
                 - departures:
@@ -3374,6 +3507,131 @@ definitions:
         required:
             - cols
             - rows
+    ViewDismissQuestionsInvalidPositionResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: true
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: true
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewDismissQuestionsInvalidViewerResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewDismissQuestionsRequestBody:
+        title: ViewDismissQuestionsRequestBody
+        type: object
+        properties:
+            questions:
+                type: array
+                items:
+                    $ref: '#/definitions/QuestionPosition'
+                description: Exact messages selected for dismissal in the viewer's channels and inbox.
+                example:
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
+                    - position:
+                        anchor: 9-0
+                        generation: "1"
+                      source: '#review'
+                minItems: 1
+        example:
+            questions:
+                - position:
+                    anchor: 9-0
+                    generation: "1"
+                  source: '#review'
+                - position:
+                    anchor: 9-0
+                    generation: "1"
+                  source: '#review'
+                - position:
+                    anchor: 9-0
+                    generation: "1"
+                  source: '#review'
+        required:
+            - questions
     ViewHerdrTeamsConflictResponseBody:
         title: 'Mediatype identifier: application/vnd.goa.error; view=default'
         type: object

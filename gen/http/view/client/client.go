@@ -50,6 +50,10 @@ type Client struct {
 	// Seen Doer is the HTTP client used to make requests to the seen endpoint.
 	SeenDoer goahttp.Doer
 
+	// DismissQuestions Doer is the HTTP client used to make requests to the
+	// dismiss_questions endpoint.
+	DismissQuestionsDoer goahttp.Doer
+
 	// ObserveTerminal Doer is the HTTP client used to make requests to the
 	// observe_terminal endpoint.
 	ObserveTerminalDoer goahttp.Doer
@@ -97,6 +101,7 @@ func NewClient(
 		RequestDepartureDoer:  doer,
 		WithdrawDepartureDoer: doer,
 		SeenDoer:              doer,
+		DismissQuestionsDoer:  doer,
 		ObserveTerminalDoer:   doer,
 		RestoreResponseBody:   restoreBody,
 		scheme:                scheme,
@@ -314,6 +319,30 @@ func (c *Client) Seen() goa.Endpoint {
 		resp, err := c.SeenDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("view", "seen", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// DismissQuestions returns an endpoint that makes HTTP requests to the view
+// service dismiss_questions server.
+func (c *Client) DismissQuestions() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeDismissQuestionsRequest(c.encoder)
+		decodeResponse = DecodeDismissQuestionsResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildDismissQuestionsRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.DismissQuestionsDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("view", "dismiss_questions", err)
 		}
 		return decodeResponse(resp)
 	}

@@ -24,11 +24,12 @@ type Client struct {
 	RequestDepartureEndpoint  goa.Endpoint
 	WithdrawDepartureEndpoint goa.Endpoint
 	SeenEndpoint              goa.Endpoint
+	DismissQuestionsEndpoint  goa.Endpoint
 	ObserveTerminalEndpoint   goa.Endpoint
 }
 
 // NewClient initializes a "view" service client given the endpoints.
-func NewClient(herdrTeams, openAgentChooser, prepareAgentJoin, swarms, view, postMessage, requestDeparture, withdrawDeparture, seen, observeTerminal goa.Endpoint) *Client {
+func NewClient(herdrTeams, openAgentChooser, prepareAgentJoin, swarms, view, postMessage, requestDeparture, withdrawDeparture, seen, dismissQuestions, observeTerminal goa.Endpoint) *Client {
 	return &Client{
 		HerdrTeamsEndpoint:        herdrTeams,
 		OpenAgentChooserEndpoint:  openAgentChooser,
@@ -39,6 +40,7 @@ func NewClient(herdrTeams, openAgentChooser, prepareAgentJoin, swarms, view, pos
 		RequestDepartureEndpoint:  requestDeparture,
 		WithdrawDepartureEndpoint: withdrawDeparture,
 		SeenEndpoint:              seen,
+		DismissQuestionsEndpoint:  dismissQuestions,
 		ObserveTerminalEndpoint:   observeTerminal,
 	}
 }
@@ -154,6 +156,17 @@ func (c *Client) WithdrawDeparture(ctx context.Context, p *WithdrawDeparturePayl
 //   - error: internal error
 func (c *Client) Seen(ctx context.Context, p *SeenPayload) (err error) {
 	_, err = c.SeenEndpoint(ctx, p)
+	return
+}
+
+// DismissQuestions calls the "dismiss_questions" endpoint of the "view"
+// service.
+// DismissQuestions may return the following errors:
+//   - "invalid_viewer" (type *goa.ServiceError): The viewer handle is reserved or belongs to an active agent or local service.
+//   - "invalid_position" (type *goa.ServiceError): A retained message must be addressed to this viewer in its original conversation.
+//   - error: internal error
+func (c *Client) DismissQuestions(ctx context.Context, p *DismissQuestionsPayload) (err error) {
+	_, err = c.DismissQuestionsEndpoint(ctx, p)
 	return
 }
 

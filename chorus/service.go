@@ -225,6 +225,7 @@ func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 	viewSrv.PrepareAgentJoin = localAgentLauncher(terminalRequest(viewSrv.PrepareAgentJoin))
 	viewSrv.PostMessage = localDashboardPeer(viewSrv.PostMessage)
 	viewSrv.Seen = localDashboardPeer(viewSrv.Seen)
+	viewSrv.DismissQuestions = localDashboardPeer(viewSrv.DismissQuestions)
 	viewSrv.ObserveTerminal = localDashboardPeer(terminalObservationRequest(viewSrv.ObserveTerminal))
 	genviewsrv.Mount(mux, viewSrv)
 	mountUI(mux)
