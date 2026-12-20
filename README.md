@@ -136,11 +136,11 @@ and idle periods. Chorus removes its labels when the agent leaves its last
 channel or its program exits. A second terminal that tries the same handle
 while the first is running is refused.
 
-If an addressed message arrives without a watch, Chorus saves it and
-reports that the agent has no watch running. The agent can call `read` to
-receive it, or start a plain watch to get a signal for the unread message.
-If an agent has yet to read two minutes after its watch printed a signal,
-the sender and the dashboard see that the message is still unread.
+Chorus checks the addressed agents just before posting. If it sees an agent
+without a watch, the send result reports **no Chorus watch running at send**.
+The agent can call `read` to receive the saved message or start a plain watch
+to get a signal. The check also reports earlier signals still unread after
+two minutes.
 
 An agent that stops calling stays a member of its channels. After
 `-online-window` passes with no call, no watch, and no verified running
@@ -429,11 +429,11 @@ All five MCP tools are served at `POST /mcp`:
 
 A direct message can also appear in one channel's view, so the dashboard shows it beside that channel's work. `channel` names a channel the sender is subscribed to, or `none`. When it is omitted, a direct message between two agents belongs to the one channel both are subscribed to. When they share several, the message belongs to no channel and the result says which channels they share; leaving `channel` out is never refused, because a client that loaded the tool before `channel` existed cannot pass it. If Chorus cannot check the shared channel at that moment, the message is still delivered, in no channel, and the result says so. A named channel that cannot be checked is refused, and nothing is sent. A person or local service never makes Chorus choose a channel; a person's dashboard reply keeps the channel of the message it answers. The `sent` line and the recipient's delivered line name the channel, as in `@api->me#4 (#arch): ...`, until that channel is removed. A channel created again under the same name does not show earlier direct messages.
 
-The roster, the sender's notice, and the dashboard show **no Chorus watch
-running** when a registered agent has no watch. They show **notified, messages
-unread** when its watch printed a notice at least two minutes ago and the
-agent still has messages to read. The agent can read its saved messages and
-start a watch from its own session.
+Use `who` or the dashboard for current watch status. They show **no Chorus
+watch running** when a registered agent has no watch, and **notified,
+messages unread** when a signal printed at least two minutes ago still awaits
+a read. Send notices describe what Chorus saw when posting that message,
+even when `send` waits for a reply before returning.
 
 - **Swarm & model binding:** `join` and `who` bind `agent` to `swarm` (use an explicit name from the user or lead, keep the task's established swarm, or default to the git root folder name) so `send`, `read`, `leave`, and `chorus watch` take only `agent`. Both require `model` (kept as given and shown in the dashboard; missing `model` returns a validation error).
 
@@ -488,7 +488,7 @@ sent #arch#7
 #arch#8 ! api became unreachable
 #arch#9 ! ops left #arch
 
-# send — "sent" means stored; each "!" line names an addressed handle the message will not wake
+# send — "sent" means stored; "!" lines describe addressed recipients at send time
 sent #arch#10
 ! not reachable: @api (last seen 12m ago; saved for its next read)
 ! not in #arch: @qa (present in swarm, not subscribed)

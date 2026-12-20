@@ -47,11 +47,9 @@ type Service interface {
 	// Send a message to @agent or #channel, return unread messages for the caller,
 	// and optionally wait for a reply. A sent line confirms that the message was
 	// stored. If reading is unavailable after storage, keep the sent line and say
-	// which session can read. The result names each handle the message addresses
-	// (the recipient, an @mention, or the author of the message replied to) that
-	// it will not wake: a dormant agent (still subscribed, not reachable), a
-	// handle that left, a present handle that is not subscribed to the channel,
-	// and a handle the swarm has no record of.
+	// which session can read. Notices describe the addressed recipients just
+	// before publication, including missing watches, older signals still unread,
+	// and membership that may prevent delivery.
 	Send(context.Context, *SendPayload) (res *TextResult, err error)
 	// Drain unread messages across subscribed channels and direct messages,
 	// optionally waiting for new arrivals. A line with '!' in place of '@sender:'

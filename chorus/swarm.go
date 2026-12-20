@@ -139,6 +139,8 @@ type (
 		// to wake: every @handle in its text and the author of the message it
 		// replies to. It is empty for a direct message.
 		addressed []string
+		// reachabilityNotices describe recipients immediately before an agent send.
+		reachabilityNotices []string
 	}
 
 	// handleState is what a swarm knows about one handle at one instant. send
@@ -799,22 +801,18 @@ func (s *swarmHandle) signalledNotReadingOn(
 	return !due.IsZero() && !now.Before(due)
 }
 
-// reachabilityLine reports an older unread signal or a missing CLI watch.
-// An active watch with no unread signal needs no notice in the send result.
+// reachabilityLine formats the send's observation of an older unread signal
+// or a missing CLI watch immediately before publication.
 func (s *swarmHandle) reachabilityLine(
-	ctx context.Context, snap map[string]string, st handleState, now time.Time,
-) (string, error) {
-	leases, err := s.watchLeases(ctx, []string{st.handle})
-	if err != nil {
-		return "", err
-	}
-	switch s.wakeProblem(snap, st.handle, now, leases[st.handle] > 0) {
+	snap map[string]string, handle string, now time.Time, watching bool,
+) string {
+	switch s.wakeProblem(snap, handle, now, watching) {
 	case signalledNotReading:
-		return formatSignalledNotReadingLine(st.handle), nil
+		return formatSignalledNotReadingLine(handle)
 	case noWakeRoute:
-		return formatUnreachableLine(st.handle), nil
+		return formatUnreachableLine(handle)
 	default:
-		return "", nil
+		return ""
 	}
 }
 
@@ -1977,9 +1975,9 @@ func (s *swarmHandle) purgeChannel(ctx context.Context, channel string, snap map
 // releases the semaphore, drains any unread messages waiting for sender across
 // all subscribed channels and direct messages, and—when no unread messages are
 // immediately present and waitSec > 0—waits up to waitSec seconds for a reply,
-// mention, or direct message. The result names every handle the message
-// addresses that will not be woken by it (see absentLines); the message is
-// stored either way.
+// mention, or direct message. The result includes recipient reachability
+// observed just before the message was posted. Publication proceeds even
+// when those status checks fail.
 func (s *swarmHandle) publish(
 	ctx context.Context,
 	sender string,
@@ -2089,10 +2087,7 @@ func (s *swarmHandle) publish(
 		waited, readErr = s.waitForUnread(waitCtx, sender, "", waitSec, defaultReadLimit, true, drain, owner, nil)
 		unread = waited.lines
 	}
-	absent, err := s.absentLines(ctx, s.clock(), sender, target, sent.addressed)
-	if err != nil {
-		absent = append(absent, watchStatusUnavailable(ctx, err))
-	}
+	absent := sent.reachabilityNotices
 	if reportNote != "" {
 		absent = append(absent, reportNote)
 	}
@@ -2179,6 +2174,15 @@ func (s *swarmHandle) appendUnderSemaphore(
 			mentions = append(mentions, author)
 		}
 	}
+	// Observe reachability before storing the message. Publishing the head
+	// can finish a waiting watch, even before the sender starts its reply wait.
+	var notices []string
+	if kind == "agent" {
+		notices, err = s.absentLines(ctx, s.clock(), event.Sender, target, mentions)
+		if err != nil {
+			notices = append(notices, watchStatusUnavailable(ctx, err))
+		}
+	}
 	payload, position, err := s.storeMessage(ctx, target, &event)
 	if err != nil {
 		return nil, err
@@ -2209,7 +2213,9 @@ func (s *swarmHandle) appendUnderSemaphore(
 	if err := s.commitMessage(ctx, target, seq, wake); err != nil {
 		return nil, err
 	}
-	return &publishedMessage{event: event, position: position, addressed: mentions}, nil
+	return &publishedMessage{
+		event: event, position: position, addressed: mentions, reachabilityNotices: notices,
+	}, nil
 }
 
 // storeMessage gives event the next sequence number of target and appends it
@@ -2328,8 +2334,8 @@ func (st handleState) dormant() bool {
 	return st.agent && !st.present && st.gone == goneExpired
 }
 
-// absentLines returns one send-result line for each handle a just-published
-// message addresses that the message will not wake, sorted by handle:
+// absentLines returns the send notices for addressed handles whose watches or
+// membership indicate a delivery concern before publication, sorted by handle:
 //
 //   - a dormant agent, which reads the message with its next call when it is
 //     subscribed to the target, or a handle that left the swarm, each with
@@ -2369,67 +2375,77 @@ func (s *swarmHandle) absentLines(
 			// Every handle keeps its inbox read position.
 			return []string{formatNotPresentLine(st.handle, now.Sub(st.lastSeen), true)}, nil
 		case st.agent:
-			line, err := s.reachabilityLine(ctx, s.state.Map(), st, now)
-			if line != "" || err != nil {
-				return []string{line}, err
+			leases, err := s.watchLeases(ctx, []string{st.handle})
+			if err != nil {
+				return nil, err
+			}
+			if line := s.reachabilityLine(s.state.Map(), st.handle, now, leases[st.handle] > 0); line != "" {
+				return []string{line}, nil
 			}
 		}
 		return nil, nil
 	}
 
 	senderLower := strings.ToLower(sender)
-	addressed = slices.DeleteFunc(slices.Clone(addressed), func(lower string) bool {
-		return lower == "all" || lower == senderLower
-	})
-	if len(addressed) == 0 {
+	named := make(map[string][]handleState, len(addressed))
+	for _, lower := range addressed {
+		if lower != "all" && lower != senderLower {
+			named[lower] = nil
+		}
+	}
+	if len(named) == 0 {
 		return nil, nil
 	}
-	slices.Sort(addressed)
 	var candidates []string
 	for _, k := range s.state.Keys() {
-		if handle, ok := strings.CutPrefix(k, prefixAgent); ok && slices.Contains(addressed, strings.ToLower(handle)) {
-			candidates = append(candidates, handle)
+		if handle, ok := strings.CutPrefix(k, prefixAgent); ok {
+			if _, addressed := named[strings.ToLower(handle)]; addressed {
+				candidates = append(candidates, handle)
+			}
 		}
 	}
 	bindings, err := s.bindings(ctx, candidates)
 	if err != nil {
 		return nil, err
 	}
-	named := make(map[string][]handleState, len(addressed))
 	for _, handle := range candidates {
 		if st, known := s.handleState(now, handle, bindings); known {
 			lower := strings.ToLower(handle)
 			named[lower] = append(named[lower], st)
 		}
 	}
-	snap := s.state.Map()
-	var lines []string
-	for _, lower := range addressed {
-		line, err := s.channelAbsentLine(ctx, now, snap, target, lower, named[lower])
+	lines := make([]string, 0, len(named))
+	watchSlots := make(map[string]int)
+	for _, lower := range slices.Sorted(maps.Keys(named)) {
+		line, watch := s.channelSendRecipient(now, target, lower, named[lower])
+		if watch != "" {
+			watchSlots[watch] = len(lines)
+		}
+		lines = append(lines, line)
+	}
+	if len(watchSlots) > 0 {
+		leases, err := s.watchLeases(ctx, slices.Collect(maps.Keys(watchSlots)))
 		if err != nil {
 			return nil, err
 		}
-		if line != "" {
-			lines = append(lines, line)
+		snap := s.state.Map()
+		for handle, slot := range watchSlots {
+			lines[slot] = s.reachabilityLine(snap, handle, now, leases[handle] > 0)
 		}
 	}
-	return lines, nil
+	return slices.DeleteFunc(lines, func(line string) bool { return line == "" }), nil
 }
 
-// channelAbsentLine returns the send-result line about one handle a message to
-// channel addresses, or "" when the message wakes it. named holds every
-// registered handle spelled like lower whatever the letter case. A present
-// subscribed agent gets a line if its earlier signal went unread or it has
-// no running CLI watch. A person or local service gets no line. Otherwise
-// the line describes the one closest to receiving the message: a dormant
-// agent subscribed to channel, which reads it with its next call, then a
-// present handle outside the channel, and failing that the absent handle
-// seen last.
-func (s *swarmHandle) channelAbsentLine(
-	ctx context.Context, now time.Time, snap map[string]string, channel, lower string, named []handleState,
-) (string, error) {
+// channelSendRecipient picks either a membership notice or the present
+// subscribed agent whose watch the send needs to check. named contains all
+// registered spellings of lower. A person or local service needs neither.
+// Otherwise prefer a dormant subscriber, then a present nonsubscriber, then
+// the most recently seen absent agent.
+func (s *swarmHandle) channelSendRecipient(
+	now time.Time, channel, lower string, named []handleState,
+) (notice, watch string) {
 	if len(named) == 0 {
-		return formatUnknownHandleLine(lower), nil
+		return formatUnknownHandleLine(lower), ""
 	}
 	// Sorting makes the choice among equals the same on every call.
 	slices.SortFunc(named, func(a, b handleState) int { return strings.Compare(a.handle, b.handle) })
@@ -2439,13 +2455,13 @@ func (s *swarmHandle) channelAbsentLine(
 	for i := range named {
 		st := &named[i]
 		if !st.agent {
-			return "", nil
+			return "", ""
 		}
 		subs, _ := s.state.GetValues(subMapKey(st.handle))
 		subscribed := slices.Contains(subs, channel)
 		switch {
 		case st.present && subscribed:
-			return s.reachabilityLine(ctx, snap, *st, now)
+			return "", st.handle
 		case st.dormant() && subscribed:
 			if waiting == nil {
 				waiting = st
@@ -2460,13 +2476,13 @@ func (s *swarmHandle) channelAbsentLine(
 	}
 	switch {
 	case waiting != nil:
-		return formatNotReachableLine(waiting.handle, now.Sub(waiting.lastSeen), true), nil
+		return formatNotReachableLine(waiting.handle, now.Sub(waiting.lastSeen), true), ""
 	case outside != nil:
-		return formatNotInChannelLine(outside.handle, channel), nil
+		return formatNotInChannelLine(outside.handle, channel), ""
 	case departed.dormant():
-		return formatNotReachableLine(departed.handle, now.Sub(departed.lastSeen), false), nil
+		return formatNotReachableLine(departed.handle, now.Sub(departed.lastSeen), false), ""
 	default:
-		return formatNotPresentLine(departed.handle, now.Sub(departed.lastSeen), saved), nil
+		return formatNotPresentLine(departed.handle, now.Sub(departed.lastSeen), saved), ""
 	}
 }
 
