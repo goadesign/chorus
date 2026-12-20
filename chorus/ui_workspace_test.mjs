@@ -479,6 +479,10 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     composerDock,
   );
   byId.get('btn-return-place').append(Object.assign(new FakeNode('span'), { className: 'return-place-arrow' }));
+  byId.get('btn-jump-latest').append(
+    Object.assign(new FakeNode('span'), { textContent: '↓' }),
+    Object.assign(new FakeNode('span'), { className: 'jump-latest-words', textContent: 'Latest' }),
+  );
   byId.get('filter-anchor').append(makeId('button', 'filter-button'), makeId('div', 'filter-menu', { hidden: true }));
   byId.get('more-anchor').append(makeId('button', 'more-button'), makeId('div', 'more-menu', { hidden: true }));
   if (agentLaunchFetch) {
@@ -4153,6 +4157,8 @@ test('auto-derives human handle without bottom-left footer, orders oldest-to-new
   assert.equal(h.window.ChorusUI.state.pinnedToBottom, false);
   assert.equal(jumpBtn.hidden, false);
   assert.equal(jumpBtn.getAttribute('aria-label'), 'Jump to the latest message');
+  assert.equal(jumpBtn.querySelector('.jump-latest-words')?.textContent, 'Latest', 'the pill shows its words, not only the arrow');
+  assert.equal(jumpBtn.querySelectorAll('span').length, 2, 'label updates never remove the button spans');
   assert.equal(jumpBtn.classList.contains('has-new'), false);
 
   // Incoming message #5 while scrolled away preserves reading position (does NOT auto-scroll) and fills the button for new messages.
@@ -6487,6 +6493,7 @@ test('All conversations renders a bounded chronological feed at 2000-turn scale 
     assert.equal(state.pinnedToBottom, false, 'scrolled-back reader stays unpinned on live arrival');
     assert.equal(state.hasNewBelow, true);
     assert.equal(h.byId.get('btn-jump-latest').getAttribute('aria-label'), 'Jump to new messages');
+    assert.equal(h.byId.get('btn-jump-latest').querySelector('.jump-latest-words')?.textContent, 'New messages', 'new arrivals change the pill words, not only its fill');
     assert.deepEqual(h.acknowledged, []);
   } finally {
     VMArray.prototype.sort = origSort;

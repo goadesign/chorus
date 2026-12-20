@@ -1988,7 +1988,7 @@ html, body {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable both-edges;
-  padding: 16px var(--stream-padding-inline) 20px;
+  padding: 16px var(--stream-padding-inline) 8px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1999,45 +1999,55 @@ html, body {
   mask-image: linear-gradient(to bottom, transparent 0, #000 var(--stream-fade-height));
 }
 
-/* The jump button lines up with the avatars of the rows above it, the one
-   column of a row that never holds message text. The lane copies the stream's
-   padding and scrollbar gutters and the column copies a message row's width
-   and padding, so the button keeps that place at every width. Both let
-   pointer events through to the messages around the button. */
+/* On wide screens the jump pill and any return-place button form one
+   centered group in a single row in their own slot between the stream
+   and the composer; compact widths keep the round arrow overlaying the
+   avatar column (see the max-width: 767px block). The slot always
+   reserves its height, so the stream's height — and with it every
+   scroll position — is identical whether the controls show or not, and
+   the controls never cover message words. Together with the stream's
+   short bottom padding the slot totals about one compact toolbar plus
+   margins, so the pinned state shows no tall blank band. The lane
+   copies the stream's padding and scrollbar gutters, so the group
+   stays centered in the reader's column. It lets pointer events
+   through around the controls. */
 .jump-latest-lane {
-  position: absolute;
-  inset-inline: 0;
-  inset-block-end: 0;
-  display: grid;
-  padding: 12px var(--stream-padding-inline);
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 8px;
+  min-block-size: 44px;
+  padding: 6px var(--stream-padding-inline);
   overflow: hidden;
   scrollbar-gutter: stable both-edges;
   pointer-events: none;
-  z-index: 10;
+  flex-shrink: 0;
 }
 
 .jump-latest-column {
-  grid-area: 1 / 1;
-  inline-size: min(100%, var(--reading-max-w));
-  margin-inline: auto;
-  padding-inline: var(--row-padding-inline);
+  flex: 0 1 auto;
+  min-inline-size: 0;
 }
 
 .jump-latest-btn:not([hidden]) {
-  display: grid;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
 }
 
 .jump-latest-btn {
   place-items: center;
-  inline-size: 32px;
-  block-size: 32px;
-  padding: 0;
-  border-radius: 50%;
+  inline-size: max-content;
+  max-inline-size: 100%;
+  min-block-size: 32px;
+  padding: 6px 14px;
+  border-radius: 999px;
   border: 1px solid var(--border-strong);
   background: var(--bg-popover);
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 16px;
+  font-size: 12.5px;
   font-weight: 600;
   box-shadow: var(--shadow-md);
   cursor: pointer;
@@ -2061,16 +2071,16 @@ html, body {
 /* "Back to where you were" returns to the place the reader left when a
    Catch me up request came to them, and "Show your request" reaches a
    request their filter or search hides; at most one shows. Each sits
-   centered above the composer, in the same grid row as the jump button.
+   centered in the lane row.
    A visible button gives that row height even when the others are hidden. */
 .return-place-btn:not([hidden]) {
   display: inline-flex;
 }
 
 .return-place-btn {
-  grid-area: 1 / 1;
-  justify-self: center;
-  align-self: end;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   inline-size: max-content;
   align-items: center;
   gap: 6px;
@@ -2091,6 +2101,7 @@ html, body {
 .return-place-btn:hover {
   background: var(--bg-hover);
 }
+
 
 /* Flat, Borderless Typographic Message Rows */
 .message-row {
@@ -4368,6 +4379,54 @@ input[type="search"]::-webkit-search-decoration {
     max-inline-size: 100%;
     overflow-wrap: anywhere;
     text-align: start;
+  }
+
+  /* Compact widths keep the round jump arrow at the avatar column, where
+     a centered pill covered a focused row's timestamp at phone width.
+     The words stay in the single button for wide screens (CSS hides them
+     here); the accessible name is unchanged at every width. The lane is
+     a grid again here, so the return button keeps its centered place
+     beside the avatar column exactly as before. */
+  .message-stream {
+    padding-block-end: 20px;
+  }
+
+  .jump-latest-lane {
+    display: grid;
+    justify-content: stretch;
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 0;
+    min-block-size: 0;
+    padding-block: 12px;
+    z-index: 10;
+  }
+
+  .jump-latest-column {
+    grid-area: 1 / 1;
+    inline-size: min(100%, var(--reading-max-w));
+    margin-inline: auto;
+    padding-inline: var(--row-padding-inline);
+  }
+
+  .return-place-btn {
+    grid-area: 1 / 1;
+    justify-self: center;
+    align-self: end;
+    min-inline-size: auto;
+    max-inline-size: none;
+  }
+
+  .jump-latest-btn {
+    inline-size: 32px;
+    block-size: 32px;
+    padding: 0;
+    border-radius: 50%;
+    font-size: 16px;
+  }
+
+  .jump-latest-words {
+    display: none;
   }
 
   /* Replying: the author and destination on one line, one 44px Cancel, and
