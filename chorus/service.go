@@ -441,6 +441,9 @@ func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genc
 	}
 	out, err := sw.readUnread(ctx, p.Agent, from, p.WaitSec, p.Limit, p.MentionsOnly, caller.watch, caller.commit)
 	if err != nil {
+		if errors.Is(err, errClaimUnverified) {
+			return nil, fmt.Errorf("nothing was read: %w. Retry read.", err)
+		}
 		return nil, err
 	}
 	return sw.withWatchHint(ctx, p.Agent, out, watchhint.KeepWatching), nil
