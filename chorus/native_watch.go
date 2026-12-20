@@ -3,6 +3,7 @@ package chorus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -34,6 +35,12 @@ func (w *watchService) ClaimWake(
 	var lease watchLease
 	defer func() {
 		finishSpan(span, err)
+		// A failed lookup cannot prove the caller lost ownership. Leave the
+		// message unoffered so the next request can verify it before granting.
+		if errors.Is(err, errClaimUnverified) && !watchInterruptedByShutdown(ctx, err) {
+			err = genwatch.MakeWatchOwnerUnavailable(err)
+			return
+		}
 		err = watchWaitError(ctx, &lease, err)
 	}()
 

@@ -136,6 +136,9 @@ var _ = Service("watch", func() {
 		})
 		Error("invalid_caller", ErrorResult, "The agent's registration, local thread or channel subscription does not match.")
 		Error("watch_in_use", ErrorResult, "Another blocking wait owns the agent's watch.")
+		Error("watch_owner_unavailable", ErrorResult, "Chorus could not check the registered terminal program. The command can wait again. No wake was offered.", func() {
+			Temporary()
+		})
 		Error("watch_lease_lost", ErrorResult, "The current wait ended. Its lease lapsed, or the server stopped before taking a lease or released this wait's lease. The command can wait for later work before receiving a grant. Any message already offered remains available through read.", func() {
 			Temporary()
 		})
@@ -145,6 +148,7 @@ var _ = Service("watch", func() {
 			Response(StatusOK)
 			Response("invalid_caller", StatusConflict)
 			Response("watch_in_use", StatusConflict)
+			Response("watch_owner_unavailable", StatusConflict)
 			Response("watch_lease_lost", StatusConflict)
 		})
 	})

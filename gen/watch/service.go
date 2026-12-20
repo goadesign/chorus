@@ -165,6 +165,11 @@ func MakeWatchLeaseLost(err error) *goa.ServiceError {
 	return goa.NewServiceError(err, "watch_lease_lost", false, true, false)
 }
 
+// MakeWatchOwnerUnavailable builds a goa.ServiceError from an error.
+func MakeWatchOwnerUnavailable(err error) *goa.ServiceError {
+	return goa.NewServiceError(err, "watch_owner_unavailable", false, true, false)
+}
+
 // jsonWatchConfirmationTransport stores JSON fields until they have been validated.
 type jsonWatchConfirmationTransport struct {
 	// Swarm that owns the delivery.

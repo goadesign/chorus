@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,13 +32,15 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 	quiet := reply{status: http.StatusOK}
 	grant := reply{status: http.StatusOK, granted: true}
 	for _, tc := range []struct {
-		name        string
-		terminal    string
-		replies     []reply
-		queueExit   string
-		boundedWait bool
-		wantQueue   bool
-		wantError   string
+		name            string
+		terminal        string
+		replies         []reply
+		queueExit       string
+		boundedWait     bool
+		repeatLast      bool
+		reconnectWindow time.Duration
+		wantQueue       bool
+		wantError       string
 	}{
 		{name: "granted", replies: []reply{quiet, grant}, queueExit: "0", wantQueue: true},
 		{
@@ -52,6 +55,24 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 				grant,
 			},
 			queueExit: "0", wantQueue: true,
+		},
+		{
+			name:      "retry temporarily unverified owner",
+			replies:   []reply{quiet, {status: http.StatusConflict, caller: "watch_owner_unavailable"}, grant},
+			queueExit: "0", wantQueue: true,
+		},
+		{
+			name:       "owner still unverified at watch deadline",
+			replies:    []reply{{status: http.StatusConflict, caller: "watch_owner_unavailable"}},
+			queueExit:  "0",
+			repeatLast: true,
+		},
+		{
+			name:            "owner still unverified at reconnect deadline",
+			replies:         []reply{{status: http.StatusConflict, caller: "watch_owner_unavailable"}},
+			queueExit:       "0",
+			repeatLast:      true,
+			reconnectWindow: 500 * time.Millisecond,
 		},
 		{
 			name: "daemon fault", replies: []reply{{status: http.StatusInternalServerError}},
@@ -108,22 +129,32 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 					assert.Equal(t, "#build", *payload.From)
 				}
 				attempt := claims.Add(1)
-				if !assert.LessOrEqual(t, int(attempt), len(tc.replies)) {
+				if !tc.repeatLast && !assert.LessOrEqual(t, int(attempt), len(tc.replies)) {
 					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}
 				if tc.boundedWait {
+					// The real watch decoder reads through EOF before waiting,
+					// so the HTTP server can observe a client disconnect.
+					_, err := io.Copy(io.Discard, r.Body)
+					if !assert.NoError(t, err) {
+						return
+					}
 					// Simulate a connected daemon that never returns a grant.
 					<-r.Context().Done()
 					return
 				}
-				next := tc.replies[attempt-1]
+				next := tc.replies[min(int(attempt), len(tc.replies))-1]
 				if next.drop {
 					// The server has handled the claim, but its reply is lost.
 					conn, _, err := w.(http.Hijacker).Hijack()
 					if assert.NoError(t, err) {
 						assert.NoError(t, conn.Close())
 					}
+					return
+				}
+				if next.status == http.StatusServiceUnavailable && next.caller == "" {
+					http.Error(w, "daemon restarting", next.status)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
@@ -139,7 +170,7 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 					_, err := fmt.Fprintf(
 						w,
 						`{"name":%q,"id":"fixture","message":"watch claim failed","temporary":%t,"timeout":false,"fault":false}`,
-						next.caller, next.caller == "watch_lease_lost",
+						next.caller, next.caller == "watch_lease_lost" || next.caller == "watch_owner_unavailable",
 					)
 					assert.NoError(t, err)
 				}
@@ -148,8 +179,14 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 
 			var output bytes.Buffer
 			wait := "3s"
-			if tc.boundedWait {
+			if tc.boundedWait || tc.repeatLast {
 				wait = "1s"
+			}
+			if tc.reconnectWindow > 0 {
+				previous := watchReconnectWindow
+				watchReconnectWindow = tc.reconnectWindow
+				t.Cleanup(func() { watchReconnectWindow = previous })
+				wait = "3s"
 			}
 			start := time.Now()
 			err := runWatch(
@@ -157,6 +194,18 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 				&output,
 			)
 			switch {
+			case tc.reconnectWindow > 0:
+				require.ErrorContains(t, err, "Use Chorus read")
+				assert.GreaterOrEqual(t, time.Since(start), tc.reconnectWindow)
+				assert.Less(t, time.Since(start), 2*time.Second)
+			case tc.repeatLast:
+				assert.GreaterOrEqual(t, time.Since(start), time.Second)
+				assert.Less(t, time.Since(start), 3*time.Second)
+				if err != nil {
+					assert.ErrorContains(t, err, "Use Chorus read")
+				} else {
+					assert.Contains(t, output.String(), "No notification queued")
+				}
 			case tc.boundedWait:
 				require.NoError(t, err)
 				assert.Contains(t, output.String(), "No notification queued")
@@ -167,7 +216,11 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 			default:
 				assert.ErrorContains(t, err, tc.wantError)
 			}
-			assert.Equal(t, int32(len(tc.replies)), claims.Load())
+			if tc.repeatLast {
+				assert.Greater(t, claims.Load(), int32(1))
+			} else {
+				assert.Equal(t, int32(len(tc.replies)), claims.Load())
+			}
 			content, err := os.ReadFile(queueLog)
 			if tc.wantQueue {
 				require.NoError(t, err)
