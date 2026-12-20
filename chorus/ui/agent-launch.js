@@ -47,12 +47,23 @@
     document.body.append(dialog);
   }
 
-  // Return people who cancel the team choice to the action that opened it:
-  // Add agent, or on a phone the More menu that offered it.
+  // Return people who cancel the team choice to the action that opened it,
+  // Add agent or on a phone the More menu that offered it. When the page no
+  // longer shows that control, because the window crossed the narrow
+  // breakpoint or the channel stopped offering Add agent, focus goes to the
+  // way in the page shows now, else to the channel's message box. The choice
+  // is made after the page finishes the update that closed it.
   function dismiss() {
     const selectingTeam = dialog.matches(":modal");
     dialog.close();
-    if (selectingTeam) current.invoker.focus();
+    if (!selectingTeam) return;
+    const { invoker } = current;
+    queueMicrotask(() => {
+      // Browsers name the visibility option either way; each ignores the other.
+      const shown = control => control.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true });
+      [invoker, button, document.getElementById("more-button"), document.getElementById("send-text")]
+        .find(shown)?.focus();
+    });
   }
 
   // render keeps pending choices from one channel out of another.
