@@ -79,8 +79,20 @@
 }
 
 .agent-launch-target {
+  display: grid;
+  gap: 0.15rem;
   overflow-wrap: anywhere;
+  padding-block: 0.5rem;
   text-align: start;
+}
+
+.agent-launch-target-name {
+  font-weight: 600;
+}
+
+.agent-launch-target-context {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
 }
 
 .agent-launch-actions {

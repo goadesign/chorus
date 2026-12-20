@@ -17,6 +17,14 @@
     dialog = document.createElement("dialog");
     dialog.className = "agent-launch-dialog";
     dialog.setAttribute("aria-labelledby", "agent-launch-title");
+    // Let the modal handle Escape before the page can dismiss a drawer beneath it.
+    dialog.addEventListener("keydown", event => {
+      if (dialog.matches(":modal")) event.stopPropagation();
+    });
+    dialog.addEventListener("cancel", event => {
+      event.preventDefault();
+      dismiss();
+    });
     title = document.createElement("h2");
     title.id = "agent-launch-title";
     body = document.createElement("div");
@@ -33,10 +41,17 @@
     close.type = "button";
     close.className = "agent-launch-button";
     close.textContent = "Close";
-    close.addEventListener("click", () => dialog.close());
+    close.addEventListener("click", dismiss);
     actions.append(retry, close);
     dialog.append(title, body, actions);
     document.body.append(dialog);
+  }
+
+  // Return people who cancel the team choice to the action that opened it.
+  function dismiss() {
+    const selectingTeam = dialog.matches(":modal");
+    dialog.close();
+    if (selectingTeam) button.focus();
   }
 
   // render keeps pending choices from one channel out of another.
@@ -89,12 +104,29 @@
         show(target, "Open a subscribed team in Herdr, then retry.", [], true);
         return;
       }
+      // Different tabs can share a title, space and checkout. In that case
+      // show the subscribed teammate whose terminal identifies each choice.
+      const labelCounts = new Map();
+      const teams = result.teams.map(team => {
+        const title = team.tab_name.trim();
+        const context = team.space ? `${team.space} · ${team.folder}` : team.folder;
+        const label = JSON.stringify([title, context]);
+        labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+        return { team, title, context, label };
+      });
       const choices = [];
-      for (const team of result.teams) {
+      for (const { team, title, context, label } of teams) {
         const item = document.createElement("button");
         item.type = "button";
         item.className = "agent-launch-button agent-launch-target";
-        item.textContent = team.space ? `${team.space} · ${team.folder}` : team.folder;
+        const name = document.createElement("span");
+        name.className = "agent-launch-target-name";
+        name.textContent = title || `Tab with @${team.member}`;
+        if (title && labelCounts.get(label) > 1) name.textContent = `${title} · @${team.member}`;
+        const detail = document.createElement("span");
+        detail.className = "agent-launch-target-context";
+        detail.textContent = context;
+        item.append(name, detail);
         item.addEventListener("click", async () => {
           if (button.disabled || target !== current) return;
           button.disabled = true;
@@ -109,7 +141,7 @@
         });
         choices.push(item);
       }
-      show(target, "Choose the Herdr team for this agent.", choices);
+      show(target, "Choose the Herdr tab for this agent.", choices);
     } catch (error) {
       if (target === current) show(target, error.message);
     } finally {
