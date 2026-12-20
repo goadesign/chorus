@@ -386,6 +386,11 @@ func (s *Service) Send(ctx context.Context, p *genchorus.SendPayload) (res *genc
 	ctx, span := startToolSpan(ctx, s.tracer, "send", "", p.Agent)
 	span.SetAttributes(attribute.String("chorus.to", p.To))
 	defer func() {
+		// A terminal check can refuse entry or stop publication before the
+		// append. After publication, unread failures accompany the sent line.
+		if errors.Is(err, errClaimUnverified) {
+			err = fmt.Errorf("message not sent: %w. Retry send.", err)
+		}
 		finishSpan(span, err)
 	}()
 
@@ -426,6 +431,9 @@ func (s *Service) Send(ctx context.Context, p *genchorus.SendPayload) (res *genc
 func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genchorus.TextResult, err error) {
 	ctx, span := startToolSpan(ctx, s.tracer, "read", "", p.Agent)
 	defer func() {
+		if errors.Is(err, errClaimUnverified) {
+			err = fmt.Errorf("nothing was read: %w. Retry read.", err)
+		}
 		finishSpan(span, err)
 	}()
 
@@ -441,9 +449,6 @@ func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genc
 	}
 	out, err := sw.readUnread(ctx, p.Agent, from, p.WaitSec, p.Limit, p.MentionsOnly, caller.watch, caller.commit)
 	if err != nil {
-		if errors.Is(err, errClaimUnverified) {
-			return nil, fmt.Errorf("nothing was read: %w. Retry read.", err)
-		}
 		return nil, err
 	}
 	return sw.withWatchHint(ctx, p.Agent, out, watchhint.KeepWatching), nil

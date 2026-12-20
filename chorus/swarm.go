@@ -2073,9 +2073,6 @@ func (s *swarmHandle) publish(
 		}
 		return nil
 	}); err != nil {
-		if errors.Is(err, errClaimUnverified) {
-			return "", fmt.Errorf("message not sent: %w. Retry send.", err)
-		}
 		return "", err
 	}
 
