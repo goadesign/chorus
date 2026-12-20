@@ -669,16 +669,18 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
       // awaiting compares Redis sent_at_ms to Redis sent_at_ms without skew.
       const serverSentAtMs = 10000 + posted.length * 100;
       // The server places every message in its stream's generation.
+      const swarm = decodeURIComponent(url.split('/')[2]);
+      const postView = viewsBySwarm?.[swarm] ?? currentView;
       const stream = body.to.startsWith('#')
-        ? currentView.channels.find((c) => c.name === body.to)
-        : currentView.inboxes.find((i) => i.recipient === body.to.slice(1));
+        ? postView.channels.find((c) => c.name === body.to)
+        : postView.inboxes.find((i) => i.recipient === body.to.slice(1));
       const msg = {
         seq, sender: body.sender, human: true, sent_at_ms: serverSentAtMs, text: body.text,
         reply_position: body.reply_position, reply_to: body.reply_to,
         position: { generation: stream?.generation ?? '1', anchor: `${seq}-0` },
       };
       if (body.to.startsWith('#')) {
-        const ch = currentView.channels.find((c) => c.name === body.to);
+        const ch = stream;
         if (ch) {
           // A post opens the channel's stream and becomes its newest message.
           ch.generation = msg.position.generation;
@@ -688,10 +690,10 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
         }
       } else if (body.to.startsWith('@')) {
         const recipient = body.to.slice(1);
-        let ib = currentView.inboxes.find((i) => i.recipient === recipient);
+        let ib = stream;
         if (!ib) {
           ib = { recipient, head_seq: 0, read_seq: 0, messages: [] };
-          currentView.inboxes.push(ib);
+          postView.inboxes.push(ib);
         }
         ib.head_seq = seq;
         ib.messages.push(msg);
@@ -854,10 +856,10 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
         resolve(unchangedView);
       }
     },
-    pushLiveView(nextView, nextEtag = `"v-${Date.now()}"`) {
+    pushLiveView(nextView, nextEtag = `"v-${Date.now()}"`, { deliver = true } = {}) {
       currentView = nextView;
       currentEtag = nextEtag;
-      deliverViewUpdate();
+      if (deliver) deliverViewUpdate();
     },
   };
 }
@@ -1240,6 +1242,104 @@ test('a Catch me up request posted under a fallback handle is this tab’s reque
   assert.equal(status(reloaded).textContent, 'Waiting for a reply');
 });
 
+test('a Catch me up post completed after a project switch belongs to its actual sender and channel', async () => {
+  const draftStorage = new Map();
+  const orders = ordersProject();
+  const inventory = { ...ordersProject(), swarm: 'inventory' };
+  const h = createWorkspaceHarness({ initialView: orders, swarms: ['orders', 'inventory'],
+    viewsBySwarm: { orders, inventory }, hash: '#swarm=orders&target=%23orders', draftStorage,
+    initialStorage: [['chorus_handle:orders', 'alice'], ['chorus_handle:inventory', 'bob']] });
+  await h.flush();
+  const trigger = h.byId.get('btn-catch-up');
+  const composer = h.byId.get('send-text');
+  const select = h.byId.get('swarm-select');
+  const switchTo = async (swarm) => {
+    select.value = swarm;
+    await select.dispatch('change');
+    await h.flush();
+  };
+  const release = h.holdPosts();
+  await trigger.dispatch('click');
+  await switchTo('inventory');
+  h.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#orders' });
+  composer.value = 'Inventory draft';
+  await composer.dispatch('input');
+  composer.focus();
+  release();
+  await h.flush();
+  assert.equal(h.posted.length, 1);
+  assert.equal(h.posted[0].sender, 'alice');
+  assert.equal(h.document.activeElement, composer);
+  assert.equal(composer.value, 'Inventory draft');
+  assert.equal(h.byId.get('catch-up-sent').textContent, 'Request posted in #orders.');
+  assert.equal(draftStorage.has('chorus_catch_up:orders:bob:#orders'), false);
+  await switchTo('orders');
+  assert.equal(h.byId.get('message-stream').querySelector('.request-status').textContent, 'Waiting for a reply');
+});
+
+test('a blocked or corrupt tab record leaves the stream usable', async () => {
+  const key = 'chorus_catch_up:orders:sam:#orders';
+  for (const blocked of [false, true]) {
+    const draftStorage = new Map([[key, 'invalid JSON']]);
+    if (blocked) {
+      draftStorage.get = (name) => {
+        if (name === key) throw new DOMException('Storage denied', 'SecurityError');
+        return Map.prototype.get.call(draftStorage, name);
+      };
+    }
+    const h = createWorkspaceHarness({ initialView: ordersProject(), swarms: ['orders'], handle: 'sam',
+      hash: '#swarm=orders&target=%23orders', draftStorage });
+    await h.flush();
+    assert.match(h.byId.get('message-stream').textContent, /Carrier API next/);
+    assert.equal(h.byId.get('catch-up-action').hidden, false);
+  }
+});
+
+test('failure to save a confirmed Catch me up post leaves the post and reveal successful', async () => {
+  const draftStorage = new Map();
+  draftStorage.set = (key, value) => {
+    if (key.startsWith('chorus_catch_up:')) throw new DOMException('Storage full', 'QuotaExceededError');
+    return Map.prototype.set.call(draftStorage, key, value);
+  };
+  const h = createWorkspaceHarness({ initialView: ordersProject(), swarms: ['orders'], handle: 'sam',
+    hash: '#swarm=orders&target=%23orders', draftStorage });
+  await h.flush();
+  await h.byId.get('btn-catch-up').dispatch('click');
+  await h.flush();
+  assert.equal(h.posted.length, 1);
+  assert.equal(h.byId.get('catch-up-panel').hidden, true, 'the accepted post does not open a retry menu');
+  assert.equal(h.document.activeElement.dataset.messageKey, '#orders:100');
+  assert.match(h.document.activeElement.textContent, /Catch me up in plain English/);
+});
+
+test('a Catch me up reveal waits for its generation and opens its own disclosure', async () => {
+  const key = 'chorus_catch_up:orders:sam:#orders';
+  const old = ordersProject({ messages: [{ seq: 100, sender: 'sam', human: true, text: 'Old request.' }] });
+  const draftStorage = new Map([[key, JSON.stringify({ generation: '4', seq: 100, recipient: 'nora', askedAtMs: Date.now() })]]);
+  const h = createWorkspaceHarness({ initialView: old, swarms: ['orders'], handle: 'sam',
+    hash: '#swarm=orders&target=%23orders', draftStorage });
+  await h.flush();
+  const stream = h.byId.get('message-stream');
+  await stream.querySelector('.request-line').click();
+  assert.equal(stream.querySelector('.request-line').getAttribute('aria-expanded'), 'true');
+  const trigger = h.byId.get('btn-catch-up');
+  await trigger.dispatch('click');
+  const again = h.byId.get('catch-up-options').querySelectorAll('button')[1];
+  const releaseView = h.holdViews();
+  h.pushLiveView(ordersProject({ generation: '5' }), '"new-generation"', { deliver: false });
+  await again.click();
+  await h.flush();
+  assert.equal(JSON.parse(draftStorage.get(key) ?? 'null')?.generation, '5', 'the pre-post view cannot delete a confirmed request');
+  assert.equal(h.window.ChorusUI.state.selectedMessage, null, 'the old row cannot be revealed');
+  assert.equal(stream.querySelector('.request-line'), null, 'the new request does not decorate the old message');
+  releaseView();
+  await h.flush();
+  const request = stream.querySelector('.is-catch-up-request');
+  assert.equal(request, h.document.activeElement);
+  assert.equal(request.dataset.messageKey, '#orders:100');
+  assert.equal(request.querySelector('.request-line').getAttribute('aria-expanded'), 'false');
+});
+
 test('each channel keeps one current Catch me up request through a change of lead, an older view, a reload and a new stream', async () => {
   const session = new Map();
   const askedAt = Date.UTC(2026, 11, 19, 12, 0, 0);
@@ -1422,6 +1522,52 @@ test('a Catch me up request comes to a reader who stayed put, with a way back, a
   assert.equal(h.document.activeElement.dataset.messageKey, '#orders:103');
 });
 
+test('Back restores the filtered, grouped reading place even when both places fit', async () => {
+  const view = ordersProject();
+  const support = { ...view.channels[0], name: '#support', messages: [], head_seq: 0, pin: null };
+  view.channels.push(support);
+  const h = createWorkspaceHarness({ initialView: view, swarms: ['orders'], handle: 'sam',
+    hash: '#swarm=orders&target=all' });
+  await h.flush();
+  const { state } = h.window.ChorusUI;
+  assert.equal(state.selectedTarget.kind, 'conversations');
+  const search = h.byId.get('search-input');
+  search.value = 'Carrier';
+  await search.dispatch('input');
+  await h.byId.get('filter-menu').querySelector('[data-overview="grouped"]').click();
+  h.window.ChorusUI.actions.selectMember('nora');
+  h.answerUnchanged();
+  await h.flush();
+  const trigger = h.byId.get('btn-catch-up');
+  trigger.focus();
+  await trigger.dispatch('click');
+  await h.byId.get('catch-up-options').querySelectorAll('button')[0].click();
+  await h.flush();
+  const show = h.byId.get('btn-show-request');
+  assert.equal(show.hidden, false);
+  assert.equal(state.pinnedToBottom, true);
+  await show.click();
+  assert.equal(state.pinnedToBottom, true);
+  assert.equal(state.searchQuery, '');
+  assert.equal(state.memberFilter, '');
+  assert.equal(state.overviewGrouped, false);
+  const back = h.byId.get('btn-return-place');
+  assert.equal(back.hidden, false, 'changing the reading view always offers a way back');
+  const stream = h.byId.get('message-stream');
+  const disclosure = stream.querySelector('.request-line');
+  disclosure.focus();
+  await stream.dispatch('keydown', { key: ' ', target: disclosure });
+  await disclosure.click();
+  assert.equal(back.hidden, false, 'Space on the disclosure does not count as a scroll');
+  await back.click();
+  assert.equal(search.value, 'Carrier');
+  assert.equal(state.searchQuery, 'Carrier');
+  assert.equal(state.memberFilter, 'nora');
+  assert.equal(state.overviewGrouped, true);
+  assert.equal(state.selectedMessage, null);
+  assert.equal(h.document.activeElement, trigger);
+});
+
 test('a direct reply sent from the dashboard quotes its original by exact position, and the quote’s jump offers a way back', async () => {
   const view = ordersProject();
   const dm = (seq, sender, text, at, more = {}) => ({ seq, sender, sent_at_ms: at, text,
@@ -1485,6 +1631,13 @@ test('a direct reply sent from the dashboard quotes its original by exact positi
   assert.equal(state.selectedMessage, null);
   assert.equal(state.pinnedToBottom, true, 'back at the newest messages, which keep arriving');
   assert.equal(h.document.activeElement.dataset.focusKey, 'parent:@nora:2', 'focus returns to the quote');
+
+  Object.assign(stream, { scrollHeight: 400, scrollTop: 0 });
+  await quote('@nora:2').querySelector('.parent-quote-jump').click();
+  assert.equal(state.pinnedToBottom, true, 'both messages now fit in the window');
+  assert.equal(back.hidden, false, 'the highlighted original still offers a way back to the quote');
+  await back.click();
+  assert.equal(h.document.activeElement.dataset.focusKey, 'parent:@nora:2');
 
   // A reply rebuilds when its original leaves the retained stream.
   const trimmed = structuredClone(view);

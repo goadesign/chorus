@@ -3410,7 +3410,7 @@
         state.activeSwarm || "",
         key,
         request ? [request.answered, request.recipient, request.read, request.advisory, request.terminal,
-          expandedRequests.has(`${state.activeSwarm || ""}:${key}`)].join(":") : "",
+          message.position.generation, expandedRequests.has(requestExpansionKey(state.activeSwarm, entry))].join(":") : "",
         sourceInfo ? sourceInfo.label : "",
         isPeerOnlyTeamDM ? "peerDM" : "own",
         message.sender,
@@ -3789,13 +3789,13 @@
     if (request) {
       article.classList.add("is-catch-up-request");
       article.tabIndex = -1;
-      article.dataset.focusKey = `request:${key}`;
-      const expandKey = `${state.activeSwarm || ""}:${key}`;
+      const expandKey = requestExpansionKey(state.activeSwarm, entry);
+      article.dataset.focusKey = `request:${expandKey}`;
       const line = element("button", "request-line",
         element("span", "request-line-chevron", "▸"),
         "Asked ", element("b", "", `@${request.recipient}`), " to catch you up");
       line.type = "button";
-      line.dataset.focusKey = `request-line:${key}`;
+      line.dataset.focusKey = `request-line:${expandKey}`;
       line.setAttribute("aria-expanded", String(expandedRequests.has(expandKey)));
       bodyEl.hidden = !expandedRequests.has(expandKey);
       line.addEventListener("click", () => {
@@ -5694,6 +5694,12 @@
   const NEW_FOR_YOU_KEY = "new-for-you";
 
   function coordinate(entry) { return `${entry.target}:${entry.message.seq}`; }
+
+  // requestExpansionKey keeps disclosure and focus attached to one posted
+  // request when a recreated channel reuses a message number.
+  function requestExpansionKey(swarm, entry) {
+    return JSON.stringify([swarm, entry.target, entry.message.position.generation, entry.message.seq]);
+  }
   // senderColorClass returns the theme-adapted color class for handle.
   function senderColorClass(handle, state, isHuman = false) {
     return window.ChorusUI?.agentColorClass ? window.ChorusUI.agentColorClass(handle, isHuman ? "human" : "") : "";

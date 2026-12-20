@@ -2008,6 +2008,7 @@ html, body {
   position: absolute;
   inset-inline: 0;
   inset-block-end: 0;
+  display: grid;
   padding: 12px var(--stream-padding-inline);
   overflow: hidden;
   scrollbar-gutter: stable both-edges;
@@ -2016,6 +2017,7 @@ html, body {
 }
 
 .jump-latest-column {
+  grid-area: 1 / 1;
   inline-size: min(100%, var(--reading-max-w));
   margin-inline: auto;
   padding-inline: var(--row-padding-inline);
@@ -2059,18 +2061,17 @@ html, body {
 /* "Back to where you were" returns to the place the reader left when a
    Catch me up request came to them, and "Show your request" reaches a
    request their filter or search hides; at most one shows. Each sits
-   centered above the composer, clear of the jump button in the avatar
-   column. */
+   centered above the composer, in the same grid row as the jump button.
+   A visible button gives that row height even when the others are hidden. */
 .return-place-btn:not([hidden]) {
   display: inline-flex;
 }
 
 .return-place-btn {
-  position: absolute;
-  inset-block-end: 12px;
-  inset-inline: 0;
+  grid-area: 1 / 1;
+  justify-self: center;
+  align-self: end;
   inline-size: max-content;
-  margin-inline: auto;
   align-items: center;
   gap: 6px;
   min-block-size: 32px;

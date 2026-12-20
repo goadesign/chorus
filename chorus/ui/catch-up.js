@@ -46,23 +46,50 @@
     return `chorus_catch_up:${swarm}:${viewer}:${channel}`;
   }
 
-  // currentRequest returns the channel's current request in this tab:
-  // {generation, seq, recipient, askedAtMs}, saved from the post's result,
-  // with askedAtMs read from this browser's clock. Only
-  // evidence in the view clears it: another stream generation, or a stream
-  // that trimmed every message up to the request. A view fetched before the
-  // post, with no generation yet or a head_seq below the request, changes
-  // nothing.
-  function currentRequest(view, swarm, viewer, channel) {
-    const key = requestKey(swarm, viewer, channel.name);
-    const request = JSON.parse(sessionStorage.getItem(key) || "null");
-    if (!request || channel.generation === undefined) return request;
-    const oldest = channel.messages[0]?.seq ?? channel.head_seq + 1;
-    if (channel.generation !== request.generation || oldest > request.seq) {
-      sessionStorage.removeItem(key);
+  // readRequest loads {generation, seq, recipient, askedAtMs} saved from a
+  // confirmed post, or null when tab storage cannot supply it.
+  function readRequest(key) {
+    try {
+      return JSON.parse(sessionStorage.getItem(key));
+    } catch {
       return null;
     }
-    return request;
+  }
+
+  // saveRequest changes only what the tab remembers. Storage can be full or
+  // denied even after Chorus has accepted the post.
+  function saveRequest(key, request) {
+    try {
+      if (request) sessionStorage.setItem(key, JSON.stringify(request));
+      else sessionStorage.removeItem(key);
+    } catch {
+      // The confirmed post is still in the channel.
+    }
+  }
+
+  // requestEnded tests whether the channel replaced the request's stream or
+  // trimmed the request. A stream that has never opened proves neither.
+  function requestEnded(channel, request) {
+    if (channel.generation === undefined) return false;
+    const oldest = channel.messages[0]?.seq ?? channel.head_seq + 1;
+    return channel.generation !== request.generation || oldest > request.seq;
+  }
+
+  // settleRequests uses a newly fetched view. The view still on screen when
+  // a post completes can belong to an earlier stream with the same name.
+  function settleRequests(view, viewer) {
+    if (!viewer) return;
+    for (const channel of view.channels) {
+      const key = requestKey(view.swarm, viewer, channel.name);
+      const request = readRequest(key);
+      if (request && requestEnded(channel, request)) saveRequest(key, null);
+    }
+  }
+
+  // currentRequest describes only the request in the stream this view shows.
+  function currentRequest(swarm, viewer, channel) {
+    const request = readRequest(requestKey(swarm, viewer, channel.name));
+    return request && channel.generation !== undefined && !requestEnded(channel, request) ? request : null;
   }
 
   // requestStatus reads where a request stands from published facts alone.
@@ -109,7 +136,7 @@
     const requests = new Map();
     if (!view || view.swarm !== swarm || !viewer) return requests;
     for (const channel of view.channels) {
-      const request = currentRequest(view, swarm, viewer, channel);
+      const request = currentRequest(swarm, viewer, channel);
       const status = request && requestStatus(view, channel, request);
       if (status) requests.set(`${channel.name}:${request.seq}`, status);
     }
@@ -145,9 +172,9 @@
     // waitingIn returns the channel's current request in this tab, with its
     // status, while it waits for its answer, and null otherwise.
     function waitingIn({ view, swarm, viewer }, channel) {
-      const request = viewer ? currentRequest(view, swarm, viewer, channel) : null;
+      const request = viewer ? currentRequest(swarm, viewer, channel) : null;
       const status = request && requestStatus(view, channel, request);
-      return status && !status.answered ? { ...status, seq: request.seq } : null;
+      return status && !status.answered ? { ...status, seq: request.seq, generation: request.generation } : null;
     }
 
     // plan says what one click does: ask the only channel's lead, choose a
@@ -244,7 +271,7 @@
           el("p", { className: "catch-up-waiting" }, `Waiting for @${waiting.recipient}’s reply${since}`),
           el("button", { type: "button", className: "nav-item catch-up-menu-item", onClick: () => {
             close(false);
-            onShowRequest(current.swarm, channel.name, waiting.seq);
+            onShowRequest(current.swarm, { target: channel.name, seq: waiting.seq, generation: waiting.generation });
           } }, "Show my request"),
           el("button", { type: "button", className: "nav-item catch-up-menu-item", onClick: () =>
             ask(channel.name, again.handle, again.suggested) }, again.label),
@@ -345,18 +372,9 @@
       for (const button of options.querySelectorAll("button")) button.disabled = true;
       feedback.textContent = "Posting your request…";
       sent.textContent = "";
+      let posted;
       try {
-        const posted = await publish(shown.swarm, name, `@${handle} ${prompt}`);
-        sessionStorage.setItem(requestKey(shown.swarm, context().viewer, name),
-          JSON.stringify({ generation: posted.generation, seq: posted.seq, recipient: handle, askedAtMs: Date.now() }));
-        // Focus on a menu item the panel now hides returns to the button; a
-        // reader who moved elsewhere keeps their focus.
-        if (selection === shown) close(action.contains(document.activeElement));
-        onPosted(shown.swarm, name, {
-          seq: posted.seq,
-          place,
-          announce: () => { sent.textContent = `Request posted in ${name}.`; },
-        });
+        posted = await publish(shown.swarm, name, `@${handle} ${prompt}`);
       } catch (error) {
         if (selection !== shown) {
           onFailed(shown.swarm, name, handle);
@@ -366,10 +384,17 @@
           selection.menu = false;
           open(error.message);
         }
-      } finally {
         sending = false;
         update();
+        return;
       }
+      const { sender, target, seq, generation } = posted;
+      saveRequest(requestKey(shown.swarm, sender, target), { generation, seq, recipient: handle, askedAtMs: Date.now() });
+      // Focus on a menu item the panel now hides returns to the button; a
+      // reader who moved elsewhere keeps their focus.
+      if (selection === shown) close(action.contains(document.activeElement));
+      sending = false;
+      onPosted(shown.swarm, { target, seq, generation }, place, () => { sent.textContent = `Request posted in ${name}.`; });
     }
 
     trigger.addEventListener("click", () => {
@@ -398,5 +423,5 @@
     return { update };
   }
 
-  window.ChorusCatchUp = { mount, requestsIn };
+  window.ChorusCatchUp = { mount, requestsIn, settleRequests };
 })();

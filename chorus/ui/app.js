@@ -47,16 +47,16 @@
   // catchUp is the independent channel action that leaves composer drafts alone.
   let catchUp;
   // requestReveal is a Catch me up request the server accepted, waiting for
-  // the view that shows it: {swarm, target, seq, place, announce}. It comes to
+  // the view that shows it: {swarm, position, place, announce}. It comes to
   // the reader only if they stayed where place records them; null otherwise.
   let requestReveal = null;
   // returnPlace is where the reader was before a jump brought a message to
   // them (a Catch me up request, or the original a reply quotes), while
-  // "Back to where you were" offers it: a place from noteReadingPlace.
+  // "Back to where you were" offers it: {place, shownSig}.
   let returnPlace = null;
   // hiddenRequest is an accepted request the current filter, search or
   // window of older messages does not draw, while "Show your request"
-  // offers it: {target, seq, place}.
+  // offers it: {position, targetSig}.
   let hiddenRequest = null;
   // scrollInputs counts the reader's own scrolling of the stream (wheel,
   // touch, scroll keys, scrollbar), so a scroll that new messages or a reveal
@@ -1897,10 +1897,18 @@
   function noteReadingPlace(returnFocus) {
     const streamEl = document.getElementById("message-stream");
     return {
+      target: state.selectedTarget,
       targetSig: targetSigFor(state.activeSwarm, state.selectedTarget),
       atBottom: state.pinnedToBottom,
       snapshot: window.ChorusStream.captureScrollSnapshot(streamEl, streamEl),
       selection: state.selectedMessage,
+      filters: {
+        conversationFilter: state.conversationFilter,
+        overviewGrouped: state.overviewGrouped,
+        memberFilter: state.memberFilter,
+        searchOpen: state.searchOpen,
+        searchQuery: state.searchQuery,
+      },
       scrollInputs,
       returnFocus,
     };
@@ -1919,6 +1927,7 @@
     const active = document.activeElement;
     return targetSigFor(state.activeSwarm, state.selectedTarget) !== place.targetSig ||
       scrollInputs !== place.scrollInputs ||
+      Object.entries(place.filters).some(([name, value]) => state[name] !== value) ||
       Boolean(active && active !== document.body && !document.getElementById("catch-up-action").contains(active));
   }
 
@@ -1928,46 +1937,60 @@
       .find((row) => row.dataset.messageKey === key) || null;
   }
 
+  // requestIsInView distinguishes a confirmed post from an earlier message
+  // with the same number in a channel that has since been recreated.
+  function requestIsInView({ target, seq, generation }) {
+    return findViewMessage(state.view, target, seq)?.position?.generation === generation;
+  }
+
   // settleRequestReveal brings an accepted Catch me up request to the reader
   // once the view shows it. A reader who moved on since asking keeps their
   // focus and position, and the live region announces the request instead.
   // So does a reader whose filter, search or window of older messages does
   // not draw it; "Show your request" then reaches it.
-  function settleRequestReveal() {
+  function settleRequestReveal(freshView) {
     const pending = requestReveal;
     if (!pending) return;
-    if (pending.swarm !== state.activeSwarm || readerMovedOn(pending.place)) {
+    const { swarm, position, place, announce } = pending;
+    const inView = swarm === state.activeSwarm && requestIsInView(position);
+    if (swarm !== state.activeSwarm || readerMovedOn(place) || (freshView && !inView)) {
       requestReveal = null;
-      pending.announce();
+      announce();
       return;
     }
-    if (streamRow(`${pending.target}:${pending.seq}`)) {
-      requestReveal = null;
-      bringToMessage(pending.target, pending.seq, pending.place, true);
-      return;
-    }
-    if (!findViewMessage(state.view, pending.target, pending.seq)) return;
+    if (!inView) return;
     requestReveal = null;
-    pending.announce();
+    const { target, seq } = position;
+    if (streamRow(`${target}:${seq}`)) {
+      bringToMessage(target, seq, place, { focusRow: true, justPosted: true });
+      return;
+    }
+    announce();
     hideReturnPlace();
-    hiddenRequest = { target: pending.target, seq: pending.seq, place: pending.place };
+    hiddenRequest = { position, targetSig: place.targetSig };
     document.getElementById("btn-show-request").hidden = false;
   }
 
   // bringToMessage reveals and selects a message, clearing a filter or
   // search that hides it as any jump to a message does, and moves focus to
-  // its row when focusRow is set. Unless the jump left the reader at the
-  // newest messages they were already at, "Back to where you were" returns
-  // to place; its arrow points the way.
-  function bringToMessage(target, seq, place, focusRow) {
+  // its row when focusRow is set. Back restores the earlier reading view,
+  // even if both places fit on screen. A new post following the latest
+  // messages can land in place without adding a way back.
+  function bringToMessage(target, seq, place, { focusRow = false, justPosted = false } = {}) {
     hideShownRequest();
     hideReturnPlace();
     const streamEl = document.getElementById("message-stream");
     actions.jumpToMessage(target, seq);
-    if (focusRow) streamRow(`${target}:${seq}`)?.focus({ preventScroll: true });
-    if (targetSigFor(state.activeSwarm, state.selectedTarget) !== place.targetSig ||
-        (place.atBottom && state.pinnedToBottom)) return;
-    returnPlace = place;
+    if (focusRow) {
+      const row = streamRow(`${target}:${seq}`);
+      if (row) {
+        row.tabIndex = -1;
+        row.focus({ preventScroll: true });
+      }
+    }
+    if (!isSameTarget(state.selectedTarget, place.target) ||
+        (justPosted && place.atBottom && state.pinnedToBottom)) return;
+    returnPlace = { place, shownSig: targetSigFor(state.activeSwarm, state.selectedTarget) };
     const back = document.getElementById("btn-return-place");
     back.querySelector(".return-place-arrow").textContent = place.snapshot.scrollTop > streamEl.scrollTop ? "↓" : "↑";
     back.hidden = false;
@@ -1982,8 +2005,8 @@
 
   // showHiddenRequest reveals the request "Show your request" offers.
   function showHiddenRequest() {
-    const { target, seq, place } = hiddenRequest;
-    bringToMessage(target, seq, place, true);
+    const { position } = hiddenRequest;
+    if (requestIsInView(position)) bringToMessage(position.target, position.seq, catchUpPlace(), { focusRow: true });
   }
 
   // hideReturnPlace withdraws "Back to where you were".
@@ -1998,13 +2021,17 @@
   // selection comes back first, so the rows they were reading are drawn
   // again.
   function returnToPlace() {
-    const place = returnPlace;
+    const { place } = returnPlace;
     hideReturnPlace();
+    Object.assign(state, place.filters);
     state.selectedMessage = place.selection;
     state.pinnedToBottom = place.atBottom;
+    document.getElementById("search-input").value = state.searchQuery;
+    writeHashState();
     renderAll();
     const streamEl = document.getElementById("message-stream");
     window.ChorusStream.restoreScrollSnapshot(streamEl, streamEl, place.snapshot);
+    state.pinnedToBottom = place.atBottom;
     updateJumpLatestButton({ fromScroll: false });
     place.returnFocus()?.focus({ preventScroll: true });
   }
@@ -2486,7 +2513,7 @@
     jumpToQuoted(target, seq, focusKey) {
       bringToMessage(target, seq, noteReadingPlace(() =>
         [...document.getElementById("message-stream").querySelectorAll("[data-focus-key]")]
-          .find((node) => node.dataset.focusKey === focusKey)), false);
+          .find((node) => node.dataset.focusKey === focusKey)));
     },
 
     // openConversation opens targetObj with its saved draft and acknowledges unseen messages.
@@ -3836,9 +3863,10 @@
     scheduleMapFollow();
     scheduleSeen();
     const shownSig = targetSigFor(state.activeSwarm, state.selectedTarget);
-    if (returnPlace && shownSig !== returnPlace.targetSig) hideReturnPlace();
-    if (hiddenRequest && shownSig !== hiddenRequest.place.targetSig) hideShownRequest();
-    settleRequestReveal();
+    if (returnPlace && shownSig !== returnPlace.shownSig) hideReturnPlace();
+    if (hiddenRequest && (shownSig !== hiddenRequest.targetSig ||
+        !requestIsInView(hiddenRequest.position))) hideShownRequest();
+    settleRequestReveal(opts.freshView);
   }
 
   // scheduleMapFollow asks the timeline, on the next frame, to mark the
@@ -4042,7 +4070,8 @@
         state.connectionState = "live";
         state.retryCountdownSec = 0;
         retryDelaySec = 1;
-        renderAll({ forceBottom: firstLoadForSwarm });
+        window.ChorusCatchUp?.settleRequests(viewData, currentUserHandle());
+        renderAll({ forceBottom: firstLoadForSwarm, freshView: true });
       } catch {
         if (abortCtrl.signal.aborted) return;
         state.connectionState = "error";
@@ -4742,6 +4771,7 @@
     streamEl?.addEventListener("wheel", readerScrolled, { passive: true });
     streamEl?.addEventListener("touchmove", readerScrolled, { passive: true });
     streamEl?.addEventListener("keydown", (e) => {
+      if (e.key === " " && e.target.closest("button, summary")) return;
       if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) readerScrolled();
     });
     streamEl?.addEventListener("pointerdown", (e) => {
@@ -4976,14 +5006,16 @@
       // and comes to the reader once the view shows it (settleRequestReveal,
       // which every render runs, including this one for a view that already
       // holds it).
-      onPosted: (swarm, channel, { seq, place, announce }) => {
+      onPosted: (swarm, position, place, announce) => {
         hideShownRequest();
-        requestReveal = { swarm, target: channel, seq, place, announce };
+        requestReveal = { swarm, position, place, announce };
         if (state.activeSwarm === swarm) void startSwarmLoop(swarm);
         renderAll();
       },
-      onShowRequest: (swarm, channel, seq) => {
-        if (state.activeSwarm === swarm) bringToMessage(channel, seq, catchUpPlace(), true);
+      onShowRequest: (swarm, position) => {
+        if (state.activeSwarm === swarm && requestIsInView(position)) {
+          bringToMessage(position.target, position.seq, catchUpPlace(), { focusRow: true });
+        }
       },
       onOpenLatest: (swarm, channel) => {
         if (state.activeSwarm !== swarm) return;
