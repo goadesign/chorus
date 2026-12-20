@@ -29,6 +29,8 @@ type watchProcessHeaderKey struct{}
 type terminalClaim struct {
 	// assigned identifies the launcher's exact process when one was assigned.
 	assigned *hcdriver.AssignedTerminal
+	// owner is the process lifetime proved by a registration claim.
+	owner string
 	// unavailable leaves a blocking watch eligible to verify its owner later.
 	unavailable bool
 	// labeled reports that Herdr verified the request's terminal as the
@@ -115,7 +117,10 @@ func requestTerminal(ctx context.Context) string {
 func (s *Service) bindTerminal(
 	ctx context.Context, swarm, handle string,
 ) (terminalClaim, error) {
-	return s.claimTerminal(ctx, swarm, handle, s.terminalBindings.Claim)
+	return s.claimTerminal(ctx, func(ctx context.Context, address string) (terminalClaim, error) {
+		claim, err := s.terminalBindings.ClaimRegistration(ctx, address, swarm, handle)
+		return terminalClaim{assigned: claim.Assigned, labeled: claim.Labeled, owner: claim.Owner}, err
+	})
 }
 
 // bindCallingTerminal is bindTerminal for any other call, which is refused
@@ -124,25 +129,30 @@ func (s *Service) bindTerminal(
 func (s *Service) bindCallingTerminal(
 	ctx context.Context, swarm, handle string,
 ) (terminalClaim, error) {
-	return s.claimTerminal(ctx, swarm, handle, s.terminalBindings.ClaimCall)
+	return s.claimTerminal(ctx, func(ctx context.Context, address string) (terminalClaim, error) {
+		assigned, labeled, err := s.terminalBindings.ClaimCall(ctx, address, swarm, handle)
+		return terminalClaim{assigned: assigned, labeled: labeled}, err
+	})
 }
 
-// claimTerminal runs claim, Bindings.Claim or Bindings.ClaimCall, for the
-// request's terminal and turns its refusals into caller errors.
+// claimTerminal runs the Herdr claim for the request's terminal and turns its
+// refusals into caller errors. Ordinary callers can continue when Herdr is unavailable.
 func (s *Service) claimTerminal(
-	ctx context.Context, swarm, handle string,
-	claim func(ctx context.Context, address, swarm, handle string) (*hcdriver.AssignedTerminal, bool, error),
+	ctx context.Context, claim func(ctx context.Context, address string) (terminalClaim, error),
 ) (terminalClaim, error) {
 	address := requestTerminal(ctx)
 	if s.terminalBindings == nil || address == "" {
 		return terminalClaim{}, nil
 	}
 	ctx, span := s.tracer.Start(ctx, "chorus.hc.bind")
-	owner, labeled, err := claim(ctx, address, swarm, handle)
+	proof, err := claim(ctx, address)
 	if refusal := finishTerminalClaim(span, err); refusal != nil {
 		return terminalClaim{}, refusal
 	}
-	return terminalClaim{assigned: owner, unavailable: err != nil, labeled: labeled && err == nil}, nil
+	if err != nil {
+		return terminalClaim{unavailable: true}, nil
+	}
+	return proof, nil
 }
 
 // checkTerminalLeave protects the live terminal's subscription from another

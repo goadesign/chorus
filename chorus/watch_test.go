@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/goadesign/chorus/chorus"
+	"github.com/goadesign/chorus/chorus/hcdriver"
 	genwatchclient "github.com/goadesign/chorus/gen/http/watch/client"
 	genwatch "github.com/goadesign/chorus/gen/watch"
 	"github.com/stretchr/testify/assert"
@@ -18,6 +20,79 @@ import (
 	goahttp "goa.design/goa/v3/http"
 	goa "goa.design/goa/v3/pkg"
 )
+
+// TestAssignedTerminalCanReplaceAPIDOnlyWatch verifies that a plain watch
+// captures its own process start even when the saved binding has only a PID.
+func TestAssignedTerminalCanReplaceAPIDOnlyWatch(t *testing.T) {
+	const swarm, handle, address = "assigned-pid-only-watch", "api", "t1"
+	term := testAgentTerminal(address, 11)
+	term.Labels = map[string]string{
+		"chorus.swarm": swarm, "chorus.handle": handle, hcdriver.AssignedIdentityLabel: "true",
+	}
+	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{address: term}}
+	var processStart atomic.Int32
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string {
+		switch processStart.Load() {
+		case 1:
+			return "original start"
+		case 2:
+			return "replacement start"
+		default:
+			return ""
+		}
+	})
+	cluster := newTestCluster(t, 2, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+	server := cluster.replicas[0].httpServer
+	operator := cluster.newAgent(0, swarm, handle)
+	peer := cluster.newAgent(1, swarm, "lead")
+	transport := server.Client().Transport
+	server.Client().Transport = claimedTerminalTransport{RoundTripper: transport, address: address}
+	join := map[string]any{"channels": []string{"#work"}}
+	peer.call("join", join)
+	operator.call("join", join)
+	processStart.Store(1)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	collect := nativeWatchClient(t, server).Collect()
+	payload := &genwatch.CollectPayload{Agent: handle, WaitSec: 5, Limit: 1, MentionsOnly: true}
+	oldRead := make(chan error, 1)
+	go func() {
+		_, err := collect(ctx, payload)
+		oldRead <- err
+	}()
+	watchKey := "chorus:" + swarm + ":watch:" + handle
+	require.Eventually(t, func() bool {
+		return cluster.rdb.HGet(ctx, watchKey, "owner").Val() != ""
+	}, time.Second, 10*time.Millisecond)
+
+	// Herdr still reports the original terminal and PID, now with a new lifetime.
+	processStart.Store(2)
+	type watchResult struct {
+		raw any
+		err error
+	}
+	newRead := make(chan watchResult, 1)
+	go func() {
+		raw, err := collect(ctx, payload)
+		newRead <- watchResult{raw, err}
+	}()
+	select {
+	case err := <-oldRead:
+		require.ErrorContains(t, err, "the assigned watch terminal ended")
+	case result := <-newRead:
+		t.Fatalf("the replacement's plain watch returned before the earlier watch retired: %v", result.err)
+	case <-ctx.Done():
+		t.Fatal("the earlier watch did not retire")
+	}
+	peer.send("@"+handle, "Reply for the replacement", 0)
+	result := <-newRead
+	require.NoError(t, result.err)
+	delivery, ok := result.raw.(*genwatch.CollectResult).Outcome.AsDelivery()
+	require.True(t, ok)
+	assert.Contains(t, delivery.Text, "@api: 1 new. Call read.")
+	assert.Contains(t, operator.call("read", nil), "Reply for the replacement")
+}
 
 // TestFreshWatchSignalsUnreadAddressedAgain distinguishes a new command from
 // another collection in the same command, even when the original

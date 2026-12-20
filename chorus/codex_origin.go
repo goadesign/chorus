@@ -160,12 +160,9 @@ func (s *Service) prepareRegistrationOrigin(
 	return false, s.checkRegistrationOrigin(ctx, sw, handle, origin)
 }
 
-// rememberOriginTerminal keeps the thread's initial terminal so native wake
-// cannot later treat a missing managed claim as a manual launch. An ordinary
-// registration still succeeds if Herdr cannot verify the program yet.
-func (s *Service) rememberOriginTerminal(
-	ctx context.Context, sw *swarmHandle, handle string, origin *registrationOrigin, claim terminalClaim,
-) {
+// rememberOriginTerminal saves the initial terminal and the proof from its
+// registration claim. A missing owner still permits ordinary participation.
+func rememberOriginTerminal(ctx context.Context, origin *registrationOrigin, owner string) {
 	address := requestTerminal(ctx)
 	if origin == nil || origin.ThreadID == "" || origin.ThreadID != requestCodexThread(ctx) ||
 		origin.NativeWake || origin.Owner != "" || address == "" ||
@@ -173,12 +170,7 @@ func (s *Service) rememberOriginTerminal(
 		return
 	}
 	origin.Terminal = address
-	if claim.labeled {
-		owner, matched, err := s.ownerIdentity(ctx, address, sw.name, handle)
-		if err == nil && matched {
-			origin.Owner = owner
-		}
-	}
+	origin.Owner = owner
 }
 
 // checkRegistrationOrigin verifies the thread and, for a managed native
@@ -251,9 +243,17 @@ func (s *Service) enableNativeOrigin(ctx context.Context, sw *swarmHandle, handl
 		if err != nil {
 			return "", err
 		}
-		claimCtx := s.nativeTerminalContext(ctx, record.Origin)
 		origin := *record.Origin
-		address := requestTerminal(claimCtx)
+		address := requestTerminal(ctx)
+		if origin.Terminal != "" && origin.Owner == "" && (address == "" || address == origin.Terminal) {
+			return "", fmt.Errorf("%w: Chorus could not verify the registered process for %q. "+
+				"Join again from the same Codex conversation on the original Herdr terminal, "+
+				"then call read and rearm one native watch. "+
+				"If verification is still unavailable, keep this turn active on one plain watch",
+				errInvalidCallerState, handle)
+		}
+		claimCtx := s.nativeTerminalContext(ctx, record.Origin)
+		address = requestTerminal(claimCtx)
 		if origin.Terminal != "" && origin.Terminal != address {
 			process, _ := ctx.Value(watchProcessContextKey{}).(string)
 			if address == "" && process == "" {

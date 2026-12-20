@@ -129,11 +129,8 @@ func (v *viewService) PrepareAgentJoin(ctx context.Context, p *genview.PrepareAg
 	if claim.assigned == nil {
 		return genview.MakeUnavailable(errors.New("Chorus could not verify the new assigned Herdr terminal."))
 	}
-	process, matched, err := v.svc.ownerIdentity(ctx, address, p.Swarm, p.Agent)
-	if err != nil {
-		return genview.MakeUnavailable(err)
-	}
-	if !matched || process == "" {
+	process := claim.owner
+	if process == "" {
 		return genview.MakeUnavailable(errors.New("Chorus could not verify the new process lifetime."))
 	}
 	channel := ChannelLifetime{Name: "#" + p.Channel, Generation: p.Generation}

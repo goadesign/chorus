@@ -25,6 +25,16 @@ type (
 		start    string
 	}
 
+	// RegistrationClaim carries the process evidence from a single Herdr claim.
+	RegistrationClaim struct {
+		// Assigned is the launcher's program, if it assigned the terminal identity.
+		Assigned *AssignedTerminal
+		// Labeled reports that the terminal holds the requested labels.
+		Labeled bool
+		// Owner is the verified bound PID and process start, if available.
+		Owner string
+	}
+
 	// claimDecision is what a claim found for the calling terminal before it
 	// writes anything.
 	claimDecision struct {
@@ -33,6 +43,8 @@ type (
 		// labeled reports that the terminal owns the requested labels once
 		// labels, if any, are written.
 		labeled bool
+		// owner is the verified process lifetime once the labels are in effect.
+		owner string
 		// labels are written to the terminal before the claim holds. Empty when
 		// the terminal already holds every label the claim needs.
 		labels map[string]string
@@ -136,7 +148,16 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 // terminal's running program carries the same handle in another swarm, that
 // earlier registration is over and the labels move to swarm.
 func (b *Bindings) Claim(ctx context.Context, address, swarm, handle string) (*AssignedTerminal, bool, error) {
-	return b.claim(ctx, address, swarm, handle, true)
+	claim, err := b.claim(ctx, address, swarm, handle, true)
+	return claim.assigned, claim.labeled, err
+}
+
+// ClaimRegistration binds the terminal for Join or Who and returns the owner
+// verified in that claim. Ordinary registration remains possible when the
+// claimant has labels but Herdr cannot establish a process lifetime yet.
+func (b *Bindings) ClaimRegistration(ctx context.Context, address, swarm, handle string) (RegistrationClaim, error) {
+	claim, err := b.claim(ctx, address, swarm, handle, true)
+	return RegistrationClaim{Assigned: claim.assigned, Labeled: claim.labeled, Owner: claim.owner}, err
 }
 
 // ClaimCall is Claim for any other call, which never moves a terminal to
@@ -145,7 +166,8 @@ func (b *Bindings) Claim(ctx context.Context, address, swarm, handle string) (*A
 // so a session whose handle was given to another swarm is refused instead of
 // being answered there.
 func (b *Bindings) ClaimCall(ctx context.Context, address, swarm, handle string) (*AssignedTerminal, bool, error) {
-	return b.claim(ctx, address, swarm, handle, false)
+	claim, err := b.claim(ctx, address, swarm, handle, false)
+	return claim.assigned, claim.labeled, err
 }
 
 // claim implements Claim and ClaimCall; move says whether the terminal's
@@ -155,34 +177,34 @@ func (b *Bindings) ClaimCall(ctx context.Context, address, swarm, handle string)
 // and it decides again from fresh reads under that guard before writing.
 func (b *Bindings) claim(
 	ctx context.Context, address, swarm, handle string, move bool,
-) (*AssignedTerminal, bool, error) {
+) (claimDecision, error) {
 	if strings.Contains(address, "/") {
-		return nil, false, nil
+		return claimDecision{}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, b.changeTimeout)
 	defer cancel()
 	release, err := b.beginCheck(ctx)
 	if err != nil {
-		return nil, false, err
+		return claimDecision{}, err
 	}
 	decision, err := b.decideClaim(ctx, address, swarm, handle, move)
 	release()
 	if err != nil || len(decision.labels) == 0 {
-		return decision.assigned, decision.labeled, err
+		return decision, err
 	}
 	release, err = b.beginChange(ctx)
 	if err != nil {
-		return nil, false, err
+		return claimDecision{}, err
 	}
 	defer release()
 	decision, err = b.decideClaim(ctx, address, swarm, handle, move)
 	if err != nil || len(decision.labels) == 0 {
-		return decision.assigned, decision.labeled, err
+		return decision, err
 	}
 	if err := b.hc.SetLabels(ctx, address, decision.labels); err != nil {
-		return nil, false, err
+		return claimDecision{}, err
 	}
-	return decision.assigned, decision.labeled, nil
+	return decision, nil
 }
 
 // decideClaim reads the calling terminal and Herdr's running terminals and
@@ -196,18 +218,7 @@ func (b *Bindings) decideClaim(
 		return claimDecision{}, err
 	}
 	if found && term.Labels[AssignedIdentityLabel] == "true" {
-		labels, err := b.decideAssigned(ctx, term, swarm, handle)
-		if err != nil {
-			return claimDecision{}, err
-		}
-		return claimDecision{
-			assigned: &AssignedTerminal{
-				bindings: b, address: address, swarm: swarm, handle: handle,
-				pid: *term.PID, start: b.processIdentity(*term.PID),
-			},
-			labeled: true,
-			labels:  labels,
-		}, nil
+		return b.decideAssigned(ctx, term, swarm, handle, move)
 	}
 	terminals, err := b.hc.Terminals(ctx, false)
 	if err != nil {
@@ -219,8 +230,7 @@ func (b *Bindings) decideClaim(
 	if !found {
 		return claimDecision{}, nil
 	}
-	labeled, labels, err := b.decideUnassigned(term, terminals, swarm, handle, move)
-	return claimDecision{labeled: labeled, labels: labels}, err
+	return b.decideUnassigned(term, terminals, swarm, handle, move)
 }
 
 // decideUnassigned reports whether the ordinary terminal owns the requested
@@ -229,64 +239,67 @@ func (b *Bindings) decideClaim(
 // may move to swarm from another swarm.
 func (b *Bindings) decideUnassigned(
 	term Terminal, terminals []Terminal, swarm, handle string, move bool,
-) (bool, map[string]string, error) {
+) (claimDecision, error) {
 	address := term.Address
-	if labelsMatch(term, swarm, handle) && b.running(term) {
+	live, owner := b.runningProcess(term)
+	if labelsMatch(term, swarm, handle) && live {
 		// A matching request can establish the missing identity of a PID-only
 		// binding. A child in the foreground cannot attest to its parent.
 		if pid := boundPID(term); pid > 0 && boundProcessIdentity(term) == "" &&
 			term.Foreground != nil && term.Foreground.PID == pid {
 			if identity := b.processLabel(pid); identity != "" {
-				return true, map[string]string{processIdentityLabel: identity}, nil
+				return claimDecision{labeled: true, owner: identity,
+					labels: map[string]string{processIdentityLabel: identity}}, nil
 			}
 		}
-		return true, nil, nil
+		return claimDecision{labeled: true, owner: owner}, nil
 	}
 	bound := term.Labels[boundLabel]
 	if strings.HasSuffix(bound, assignedIdentitySuffix) {
 		bound = ""
 	}
-	ownerAlive := bound != "" && b.running(term)
+	ownerAlive := bound != "" && live
 	if !ownerAlive && !b.canBind(term) {
-		return false, nil, nil
+		return claimDecision{}, nil
 	}
 	_, peer := b.liveBinding(terminals, address, swarm, handle)
 	if peer != "" {
-		return false, nil, handleBoundError(swarm, handle, peer)
+		return claimDecision{}, handleBoundError(swarm, handle, peer)
 	}
 	if !move {
 		if err := b.swarmChanged(term, swarm, handle); err != nil {
-			return false, nil, err
+			return claimDecision{}, err
 		}
 	}
 	if bound == "" && term.Labels[handleLabel] != "" {
-		return false, nil, nil
+		return claimDecision{}, nil
 	}
 	previousSwarm := term.Labels[swarmLabel]
 	keepSwarm := strings.HasSuffix(bound, borrowedSwarmSuffix) || bound == "" && previousSwarm != ""
 	if keepSwarm && previousSwarm != swarm {
-		return false, nil, nil
+		return claimDecision{}, nil
 	}
 	if ownerAlive {
 		// A join registered the handle in a new swarm after it left or was
 		// forgotten in the earlier one. Keep the original process ID as the
 		// owner.
 		if term.Labels[handleLabel] == handle {
-			return true, map[string]string{swarmLabel: swarm}, nil
+			return claimDecision{labeled: true, owner: owner, labels: map[string]string{swarmLabel: swarm}}, nil
 		}
-		return false, nil, nil
+		return claimDecision{}, nil
 	}
+	owner = b.processLabel(term.Foreground.PID)
 	labels := map[string]string{
 		handleLabel:          handle,
 		boundLabel:           strconv.Itoa(term.Foreground.PID),
-		processIdentityLabel: b.processLabel(term.Foreground.PID),
+		processIdentityLabel: owner,
 	}
 	if keepSwarm {
 		labels[boundLabel] += borrowedSwarmSuffix
 	} else {
 		labels[swarmLabel] = swarm
 	}
-	return true, labels, nil
+	return claimDecision{labeled: true, owner: owner, labels: labels}, nil
 }
 
 // Ended checks whether the claimed terminal still runs the same assigned
@@ -367,21 +380,41 @@ func (b *Bindings) assignedRunning(term Terminal) bool {
 	return term.PID != nil && roleRunning(term, b.shell) && b.processAlive(*term.PID)
 }
 
-// decideAssigned returns the labels that give the first live claimant the
-// same process proof used for ordinary terminal bindings while leaving the
-// launcher labels intact. It returns no labels when the claimant holds them.
+// decideAssigned verifies the launcher's process and writes its binding labels.
+// An explicit registration can also complete an existing PID-only binding.
 func (b *Bindings) decideAssigned(
-	ctx context.Context, term Terminal, swarm, handle string,
-) (map[string]string, error) {
+	ctx context.Context, term Terminal, swarm, handle string, registering bool,
+) (claimDecision, error) {
 	if err := b.checkAssignedClaim(ctx, term, swarm, handle); err != nil {
-		return nil, err
+		return claimDecision{}, err
 	}
 	pid := *term.PID
 	bound := strconv.Itoa(pid) + assignedIdentitySuffix
-	if term.Labels[boundLabel] == bound && b.running(term) {
-		return nil, nil
+	live, owner := b.runningProcess(term)
+	var labels map[string]string
+	if term.Labels[boundLabel] != bound || !live {
+		owner = b.processLabel(pid)
+		labels = map[string]string{boundLabel: bound, processIdentityLabel: owner}
+	} else if registering && owner == "" && boundProcessIdentity(term) == "" {
+		owner = b.processLabel(pid)
+		if owner != "" {
+			labels = map[string]string{processIdentityLabel: owner}
+		}
 	}
-	return map[string]string{boundLabel: bound, processIdentityLabel: b.processLabel(pid)}, nil
+	_, start, _ := strings.Cut(owner, ":")
+	if start == "" {
+		// The current watch can track the live process even when this claim
+		// cannot supply a verified owner for the saved registration.
+		start = b.processIdentity(pid)
+	}
+	return claimDecision{
+		assigned: &AssignedTerminal{
+			bindings: b, address: term.Address, swarm: swarm, handle: handle, pid: pid, start: start,
+		},
+		labeled: true,
+		owner:   owner,
+		labels:  labels,
+	}, nil
 }
 
 // CheckLeave allows a live terminal to leave for its own participant, even
@@ -519,24 +552,34 @@ func (b *Bindings) prune(ctx context.Context, observed Terminal) error {
 // running checks both the terminal and the process that Chorus bound. An
 // editor or another child can take the foreground while that process lives.
 func (b *Bindings) running(term Terminal) bool {
+	live, _ := b.runningProcess(term)
+	return live
+}
+
+// runningProcess also returns the stored owner when the live process matches
+// its bound PID and start. A PID-only liveness check supplies no owner proof.
+func (b *Bindings) runningProcess(term Terminal) (bool, string) {
 	if strings.Contains(term.Address, "/") || term.PID == nil || !roleRunning(term, b.shell) {
-		return false
+		return false, ""
 	}
 	bound := term.Labels[boundLabel]
 	if bound == "" {
-		return true
+		return true, ""
 	}
 	pid := boundPID(term)
 	if pid <= 0 {
-		return false
+		return false, ""
 	}
 	if identity := boundProcessIdentity(term); identity != "" {
 		if current := b.processIdentity(pid); current != "" {
-			return current == identity
+			if current != identity {
+				return false, ""
+			}
+			return true, term.Labels[processIdentityLabel]
 		}
 	}
 	// An unavailable identity cannot prove recovery or invalidate a live PID.
-	return b.processAlive(pid)
+	return b.processAlive(pid), ""
 }
 
 // canPrune identifies Chorus-owned labels eligible for the existing cleanup

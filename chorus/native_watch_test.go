@@ -2,6 +2,7 @@
 package chorus_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +21,12 @@ import (
 	goahttp "goa.design/goa/v3/http"
 	goa "goa.design/goa/v3/pkg"
 )
+
+// terminalProofAfterClaim makes Herdr unavailable immediately after it saves
+// the original terminal binding, before any second lookup in the same Join.
+type terminalProofAfterClaim struct {
+	*terminalInventory
+}
 
 // TestNativeWakeOfferDoesNotRead proves that one cue can lead to an ordinary
 // read across a burst, and that a second replica cannot re-offer the same work.
@@ -292,6 +299,170 @@ func TestNativeWakeRechecksCallerAncestry(t *testing.T) {
 	assert.True(t, result.(*genwatch.ClaimWakeResult).Granted)
 	httpClient.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t1"}
 	assert.Contains(t, codexCall(t, agent, codexRoot, "read", nil, false), "Unread after the caller changed parents.")
+}
+
+// TestNativeWakeAfterHerdrRecovers checks what the same conversation can do
+// when the first Join had no process proof and Herdr later verifies its owner.
+func TestNativeWakeAfterHerdrRecovers(t *testing.T) {
+	t.Run("no proof at join", func(t *testing.T) {
+		verifyNativeWakeAfterHerdrRecovers(t, false, false)
+	})
+	t.Run("same-session join", func(t *testing.T) {
+		verifyNativeWakeAfterHerdrRecovers(t, true, false)
+	})
+	t.Run("replacement at the original address", func(t *testing.T) {
+		verifyNativeWakeAfterHerdrRecovers(t, false, true)
+	})
+}
+
+// TestNativeWakeRetainsProofFromJoin checks that a successful Herdr claim
+// suffices even when a second terminal lookup would fail during that Join.
+func TestNativeWakeRetainsProofFromJoin(t *testing.T) {
+	t.Run("new binding", func(t *testing.T) { verifyWakeRetainsProofFromJoin(t, false) })
+	t.Run("PID-only binding", func(t *testing.T) { verifyWakeRetainsProofFromJoin(t, true) })
+}
+
+// verifyWakeRetainsProofFromJoin makes Herdr unavailable after the claim writes
+// either a new binding or the missing process start for an existing PID.
+func verifyWakeRetainsProofFromJoin(t *testing.T, bound bool) {
+	t.Helper()
+	const swarm, worker, terminal = "native-wake-join-proof", "worker", "t1"
+	const pid = 11
+	start := strings.Repeat("1", 64)
+	owner := strconv.Itoa(pid) + ":" + start
+	caller := "22:" + strings.Repeat("2", 64)
+	term := testAgentTerminal(terminal, pid)
+	term.Labels = map[string]string{
+		"chorus.swarm": swarm, "chorus.handle": worker, hcdriver.AssignedIdentityLabel: "true",
+	}
+	if bound {
+		term.Labels["chorus.bound"] = strconv.Itoa(pid) + ":assigned"
+	}
+	inventory := &terminalProofAfterClaim{&terminalInventory{
+		records: map[string]hcdriver.Terminal{terminal: term},
+	}}
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string {
+		return start
+	})
+	cluster := newTestCluster(t, 2, []chorus.Option{
+		chorus.WithTerminalBindings(bindings),
+		chorus.WithWatchProcessMatcher(func(process, bound string) bool {
+			return process == caller && bound == owner
+		}),
+	})
+	lead := cluster.newAgent(0, swarm, "lead")
+	agent := cluster.newAgent(1, swarm, worker)
+	join := map[string]any{"channels": []string{"#work"}}
+	lead.call("join", join)
+	server := cluster.replicas[1].httpServer
+	httpClient := server.Client()
+	transport := httpClient.Transport
+	httpClient.Transport = claimedTerminalTransport{RoundTripper: transport, address: terminal}
+	require.Contains(t, codexCall(t, agent, codexRoot, "join", join, false), "joined #work")
+
+	inventory.mu.Lock()
+	lookupUnavailable := inventory.unavailable
+	inventory.unavailable = false
+	inventory.mu.Unlock()
+	require.True(t, lookupUnavailable, "the claim must have written the process labels")
+	httpClient.Transport = transport
+	lead.send("@"+worker, "Work after the turn ends.", 0)
+	result, err := nativeWatchClient(t, server).ClaimWake()(t.Context(), &genwatch.ClaimWakePayload{
+		Agent: worker, ThreadID: codexRoot, ProcessLifetime: &caller, WaitSec: 1,
+	})
+	require.NoError(t, err)
+	require.True(t, result.(*genwatch.ClaimWakeResult).Granted)
+}
+
+// verifyNativeWakeAfterHerdrRecovers drives the real wake route after normal
+// work, with an optional verified Join or replacement at the original address.
+func verifyNativeWakeAfterHerdrRecovers(t *testing.T, rejoin, replaced bool) {
+	t.Helper()
+	const swarm, worker, channel = "native-wake-herdr-recovery", "worker", "#work"
+	const terminal, pid = "t1", 11
+	start := strings.Repeat("1", 64)
+	owner := strconv.Itoa(pid) + ":" + start
+	caller := "22:" + strings.Repeat("2", 64)
+	term := testAgentTerminal(terminal, pid)
+	term.Labels = map[string]string{
+		"chorus.swarm": swarm, "chorus.handle": worker, hcdriver.AssignedIdentityLabel: "true",
+	}
+	inventory := &terminalInventory{
+		records:     map[string]hcdriver.Terminal{terminal: term},
+		unavailable: true,
+	}
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string {
+		return start
+	})
+	cluster := newTestCluster(t, 2, []chorus.Option{
+		chorus.WithTerminalBindings(bindings),
+		chorus.WithWatchProcessMatcher(func(process, bound string) bool {
+			return process == caller && bound == owner
+		}),
+	})
+	lead := cluster.newAgent(0, swarm, "lead")
+	agent := cluster.newAgent(1, swarm, worker)
+	join := map[string]any{"channels": []string{channel}}
+	lead.call("join", join)
+	server := cluster.replicas[1].httpServer
+	httpClient := server.Client()
+	transport := httpClient.Transport
+	httpClient.Transport = claimedTerminalTransport{RoundTripper: transport, address: terminal}
+	require.Contains(t, codexCall(t, agent, codexRoot, "join", join, false), "joined #work")
+
+	// Normal work can bind a program after the initial failure.
+	inventory.mu.Lock()
+	if replaced {
+		replacementPID := pid + 1
+		term.PID = &replacementPID
+		term.Foreground.PID = replacementPID
+		inventory.records[terminal] = term
+		owner = strconv.Itoa(replacementPID) + ":" + start
+	}
+	inventory.unavailable = false
+	inventory.mu.Unlock()
+	lead.send("@"+worker, "Work after Herdr recovers.", 0)
+	require.Contains(t, codexCall(t, agent, codexRoot, "read", nil, false), "Work after Herdr recovers.")
+	actualOwner, matched, err := bindings.OwnerIdentity(t.Context(), terminal, swarm, worker)
+	require.NoError(t, err)
+	require.True(t, matched)
+	require.Equal(t, owner, actualOwner)
+	if rejoin {
+		require.Contains(t, codexCall(t, agent, codexRoot, "join", join, false), "joined #work")
+	}
+
+	// The background command has process proof and no terminal address header.
+	httpClient.Transport = transport
+	lead.send("@"+worker, "Work after the turn ends.", 0)
+	client := nativeWatchClient(t, server)
+	payload := &genwatch.ClaimWakePayload{
+		Agent: worker, ThreadID: codexRoot, ProcessLifetime: &caller, WaitSec: 1,
+	}
+	result, err := client.ClaimWake()(t.Context(), payload)
+	if !rejoin {
+		require.ErrorContains(t, err,
+			"Join again from the same Codex conversation on the original Herdr terminal")
+		assert.Contains(t, err.Error(), "keep this turn active on one plain watch")
+		assert.NotContains(t, err.Error(), "tty omitted or set to false")
+		httpClient.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t2"}
+		_, err = client.ClaimWake()(t.Context(), payload)
+		require.ErrorContains(t, err, "tty omitted or set to false")
+		assert.NotContains(t, err.Error(), "Join again")
+		return
+	}
+	require.NoError(t, err)
+	require.True(t, result.(*genwatch.ClaimWakeResult).Granted)
+}
+
+// SetLabels leaves the test with a saved binding but no follow-up Herdr read.
+func (f *terminalProofAfterClaim) SetLabels(ctx context.Context, address string, labels map[string]string) error {
+	if err := f.terminalInventory.SetLabels(ctx, address, labels); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.unavailable = true
+	f.mu.Unlock()
+	return nil
 }
 
 // nativeWatchClient uses the watch endpoint on a replica of the test service.
