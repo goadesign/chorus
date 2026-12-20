@@ -1973,9 +1973,11 @@ func DecodeObserveTerminalResponse(decoder func(*http.Response) goahttp.Decoder,
 // *view.HerdrTeam from a value of type *HerdrTeamResponseBody.
 func unmarshalHerdrTeamResponseBodyToViewHerdrTeam(v *HerdrTeamResponseBody) *view.HerdrTeam {
 	res := &view.HerdrTeam{
-		ID:     *v.ID,
-		Space:  *v.Space,
-		Folder: *v.Folder,
+		ID:      *v.ID,
+		Space:   *v.Space,
+		Folder:  *v.Folder,
+		TabName: *v.TabName,
+		Member:  *v.Member,
 	}
 
 	return res

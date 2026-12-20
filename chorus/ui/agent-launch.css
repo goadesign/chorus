@@ -51,6 +51,12 @@
   padding: 1rem;
 }
 
+.agent-launch-dialog:modal {
+  max-block-size: calc(100dvh - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .agent-launch-dialog::backdrop {
   background: rgb(15 23 42 / 45%);
 }
@@ -79,8 +85,21 @@
 }
 
 .agent-launch-target {
+  display: grid;
+  gap: 0.15rem;
   overflow-wrap: anywhere;
+  padding-block: 0.5rem;
   text-align: start;
+}
+
+.agent-launch-target-name {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.agent-launch-target-context {
+  color: var(--text-secondary);
+  font-size: 0.9375rem;
 }
 
 .agent-launch-actions {

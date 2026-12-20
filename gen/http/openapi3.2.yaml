@@ -526,10 +526,14 @@ paths:
                                 teams:
                                     - folder: Numquam facere ducimus laboriosam.
                                       id: Iure assumenda fuga.
+                                      member: Nesciunt sequi repudiandae.
                                       space: Eos rerum expedita nulla distinctio officiis.
+                                      tab_name: Molestias quam amet laboriosam laudantium.
                                     - folder: Numquam facere ducimus laboriosam.
                                       id: Iure assumenda fuga.
+                                      member: Nesciunt sequi repudiandae.
                                       space: Eos rerum expedita nulla distinctio officiis.
+                                      tab_name: Molestias quam amet laboriosam laudantium.
                 "404":
                     description: 'not_found: The channel is no longer available.'
                     content:
@@ -3495,19 +3499,31 @@ components:
                     type: string
                     description: Identifier of this verified Herdr team and checkout.
                     example: Iure assumenda fuga.
+                member:
+                    type: string
+                    description: Subscribed Chorus agent whose terminal the new pane opens beside.
+                    example: Nesciunt sequi repudiandae.
                 space:
                     type: string
                     description: Name of the team's Herdr space.
                     example: Eos rerum expedita nulla distinctio officiis.
+                tab_name:
+                    type: string
+                    description: Title shown on the destination tab in Herdr, or an empty string for an untitled tab.
+                    example: Molestias quam amet laboriosam laudantium.
             description: A local Herdr team with a verified terminal subscribed to the selected channel.
             example:
                 folder: Numquam facere ducimus laboriosam.
                 id: Iure assumenda fuga.
+                member: Nesciunt sequi repudiandae.
                 space: Eos rerum expedita nulla distinctio officiis.
+                tab_name: Molestias quam amet laboriosam laudantium.
             required:
                 - id
                 - space
                 - folder
+                - tab_name
+                - member
         HerdrTeamsResponseBody:
             type: object
             properties:
@@ -3524,19 +3540,27 @@ components:
                     example:
                         - folder: Numquam facere ducimus laboriosam.
                           id: Iure assumenda fuga.
+                          member: Nesciunt sequi repudiandae.
                           space: Eos rerum expedita nulla distinctio officiis.
+                          tab_name: Molestias quam amet laboriosam laudantium.
                         - folder: Numquam facere ducimus laboriosam.
                           id: Iure assumenda fuga.
+                          member: Nesciunt sequi repudiandae.
                           space: Eos rerum expedita nulla distinctio officiis.
+                          tab_name: Molestias quam amet laboriosam laudantium.
             example:
                 generation: "185"
                 teams:
                     - folder: Numquam facere ducimus laboriosam.
                       id: Iure assumenda fuga.
+                      member: Nesciunt sequi repudiandae.
                       space: Eos rerum expedita nulla distinctio officiis.
+                      tab_name: Molestias quam amet laboriosam laudantium.
                     - folder: Numquam facere ducimus laboriosam.
                       id: Iure assumenda fuga.
+                      member: Nesciunt sequi repudiandae.
                       space: Eos rerum expedita nulla distinctio officiis.
+                      tab_name: Molestias quam amet laboriosam laudantium.
             required:
                 - teams
                 - generation

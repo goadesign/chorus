@@ -391,6 +391,11 @@ type HerdrTeam struct {
 	Space string
 	// Local checkout the new agent will use.
 	Folder string
+	// Title shown on the destination tab in Herdr, or an empty string for an
+	// untitled tab.
+	TabName string
+	// Subscribed Chorus agent whose terminal the new pane opens beside.
+	Member string
 }
 
 // HerdrTeamsPayload is the payload type of the view service herdr_teams method.
@@ -1687,6 +1692,11 @@ type jsonHerdrTeamTransport struct {
 	Space *string `json:"space"`
 	// Local checkout the new agent will use.
 	Folder *string `json:"folder"`
+	// Title shown on the destination tab in Herdr, or an empty string for an
+	// untitled tab.
+	TabName *string `json:"tab_name"`
+	// Subscribed Chorus agent whose terminal the new pane opens beside.
+	Member *string `json:"member"`
 }
 
 // validatejsonHerdrTeamTransport checks decoded JSON before it becomes a service value.
@@ -1702,6 +1712,12 @@ func validatejsonHerdrTeamTransport(value *jsonHerdrTeamTransport) (err error) {
 	}
 	if value.Folder == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("folder", "body"))
+	}
+	if value.TabName == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("tab_name", "body"))
+	}
+	if value.Member == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("member", "body"))
 	}
 	return err
 }
@@ -4806,9 +4822,11 @@ func EncodeHerdrTeam(in *HerdrTeam) ([]byte, error) {
 	var body *jsonHerdrTeamTransport
 	{
 		body = &jsonHerdrTeamTransport{
-			ID:     &in.ID,
-			Space:  &in.Space,
-			Folder: &in.Folder,
+			ID:      &in.ID,
+			Space:   &in.Space,
+			Folder:  &in.Folder,
+			TabName: &in.TabName,
+			Member:  &in.Member,
 		}
 	}
 	if err := validatejsonHerdrTeamTransport(body); err != nil {
@@ -4836,9 +4854,11 @@ func ValidateHerdrTeamValue(in *HerdrTeam) error {
 	var body *jsonHerdrTeamTransport
 	{
 		body = &jsonHerdrTeamTransport{
-			ID:     &in.ID,
-			Space:  &in.Space,
-			Folder: &in.Folder,
+			ID:      &in.ID,
+			Space:   &in.Space,
+			Folder:  &in.Folder,
+			TabName: &in.TabName,
+			Member:  &in.Member,
 		}
 	}
 	if err := validatejsonHerdrTeamTransport(body); err != nil {
@@ -4873,9 +4893,11 @@ func DecodeHerdrTeam(data []byte) (out *HerdrTeam, err error) {
 	}
 	{
 		out = &HerdrTeam{
-			ID:     *body.ID,
-			Space:  *body.Space,
-			Folder: *body.Folder,
+			ID:      *body.ID,
+			Space:   *body.Space,
+			Folder:  *body.Folder,
+			TabName: *body.TabName,
+			Member:  *body.Member,
 		}
 	}
 	return out, nil
@@ -8849,6 +8871,13 @@ func validateHerdrTeamJSONValue(path string, value any, description string) erro
 			); err != nil {
 				return err
 			}
+		case "member":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Subscribed Chorus agent whose terminal the new pane opens beside.",
+			); err != nil {
+				return err
+			}
 		case "space":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
@@ -8856,11 +8885,20 @@ func validateHerdrTeamJSONValue(path string, value any, description string) erro
 			); err != nil {
 				return err
 			}
+		case "tab_name":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Title shown on the destination tab in Herdr, or an empty string for an untitled tab.",
+			); err != nil {
+				return err
+			}
 		default:
 			return unknownJSONFieldError(path, key, []string{
 				"folder",
 				"id",
+				"member",
 				"space",
+				"tab_name",
 			})
 		}
 	}
@@ -10410,6 +10448,12 @@ func checkHerdrTeamHerdrTeamValue(in *HerdrTeam, active map[any]bool) (string, e
 		}
 		if !utf8.ValidString(string(in.Folder)) {
 			return generatedJSONChildPath("", "folder", false), fmt.Errorf("invalid UTF-8")
+		}
+		if !utf8.ValidString(string(in.TabName)) {
+			return generatedJSONChildPath("", "tab_name", false), fmt.Errorf("invalid UTF-8")
+		}
+		if !utf8.ValidString(string(in.Member)) {
+			return generatedJSONChildPath("", "member", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
 	return "", nil

@@ -824,6 +824,11 @@ type HerdrTeamResponseBody struct {
 	Space string `form:"space" json:"space" xml:"space"`
 	// Local checkout the new agent will use.
 	Folder string `form:"folder" json:"folder" xml:"folder"`
+	// Title shown on the destination tab in Herdr, or an empty string for an
+	// untitled tab.
+	TabName string `form:"tab_name" json:"tab_name" xml:"tab_name"`
+	// Subscribed Chorus agent whose terminal the new pane opens beside.
+	Member string `form:"member" json:"member" xml:"member"`
 }
 
 // OpenChannelResponseBody is used to define fields on response body types.

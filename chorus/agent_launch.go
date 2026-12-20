@@ -30,6 +30,8 @@ type (
 		Name string
 		// Tab identifies the existing team tab in Space.
 		Tab string
+		// TabName is the title shown in Herdr. An untitled tab has an empty title.
+		TabName string
 		// Folder is the team's checkout from its terminal labels.
 		Folder string
 		// Terminal is the subscribed member's verified terminal.
@@ -69,6 +71,7 @@ func (v *viewService) HerdrTeams(
 	for _, team := range teams {
 		result.Teams = append(result.Teams, &genview.HerdrTeam{
 			ID: team.ID(), Space: team.Name, Folder: team.Folder,
+			TabName: team.TabName, Member: team.Member,
 		})
 	}
 	return result, nil

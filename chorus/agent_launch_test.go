@@ -13,7 +13,7 @@ import (
 
 	"github.com/goadesign/chorus/chorus"
 	"github.com/goadesign/chorus/chorus/hcdriver"
-	genview "github.com/goadesign/chorus/gen/view"
+	genviewsrv "github.com/goadesign/chorus/gen/http/view/server"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,7 +29,7 @@ func (d *launchDesktop) Teams(_ context.Context, terms []hcdriver.Terminal) ([]c
 	teams := make([]chorus.HerdrTeam, 0, len(terms))
 	for _, term := range terms {
 		teams = append(teams, chorus.HerdrTeam{
-			Space: "local", Name: "Payments", Tab: "team-tab", Folder: "/work/payments",
+			Space: "local", Name: "Payments", Tab: "team-tab", TabName: "Review", Folder: "/work/payments",
 			Terminal: term.Address, Member: term.Labels["chorus.handle"],
 			Process: term.Labels["chorus.process-start"],
 		})
@@ -65,13 +65,13 @@ func TestAgentChooserRequiresTheCurrentLocalChannel(t *testing.T) {
 	peer := c.newAgent(1, swarm, "reviewer")
 	peer.call("join", map[string]any{"channels": []string{"#reports", "#spec"}})
 
-	getTeams := func(channel string) genview.HerdrTeamsResult {
+	getTeams := func(channel string) genviewsrv.HerdrTeamsResponseBody {
 		t.Helper()
 		resp, err := client.Get(server.URL + "/swarms/payments/channels/" + channel + "/herdr-teams")
 		require.NoError(t, err)
 		defer func() { assert.NoError(t, resp.Body.Close()) }()
 		require.Equal(t, http.StatusOK, resp.StatusCode)
-		var result genview.HerdrTeamsResult
+		var result genviewsrv.HerdrTeamsResponseBody
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
 		return result
 	}
@@ -94,6 +94,8 @@ func TestAgentChooserRequiresTheCurrentLocalChannel(t *testing.T) {
 	reports := getTeams("reports")
 	require.Len(t, reports.Teams, 1)
 	require.NotEmpty(t, reports.Generation, "a channel without posts has a lifetime")
+	assert.Equal(t, "Review", reports.Teams[0].TabName)
+	assert.Equal(t, "builder", reports.Teams[0].Member)
 	id := reports.Teams[0].ID
 	spec := getTeams("spec")
 	assert.Empty(t, spec.Teams)
@@ -163,7 +165,7 @@ func TestLaunchedAgentJoinsTheConfirmedChannel(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { assert.NoError(t, resp.Body.Close()) }()
 		require.Equal(t, http.StatusOK, resp.StatusCode)
-		var result genview.HerdrTeamsResult
+		var result genviewsrv.HerdrTeamsResponseBody
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
 		require.NotEmpty(t, result.Generation)
 		return result.Generation

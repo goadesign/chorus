@@ -1377,9 +1377,11 @@ func EncodeObserveTerminalError(encoder func(context.Context, http.ResponseWrite
 // *HerdrTeamResponseBody from a value of type *view.HerdrTeam.
 func marshalViewHerdrTeamToHerdrTeamResponseBody(v *view.HerdrTeam) *HerdrTeamResponseBody {
 	res := &HerdrTeamResponseBody{
-		ID:     v.ID,
-		Space:  v.Space,
-		Folder: v.Folder,
+		ID:      v.ID,
+		Space:   v.Space,
+		Folder:  v.Folder,
+		TabName: v.TabName,
+		Member:  v.Member,
 	}
 
 	return res
