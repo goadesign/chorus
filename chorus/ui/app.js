@@ -809,28 +809,37 @@
   }
 
   // reconcileComposeDestination clears any multi-conversation recipient whose
-  // channel disappeared or whose DM pair does not include the current viewer.
+  // channel disappeared or stopped taking posts, or whose DM pair does not
+  // include the current viewer. It returns the name of a channel it let go
+  // because the channel stopped taking posts, so the composer can say where
+  // the unsent text stayed: in that channel's own draft, never moved to
+  // another recipient.
   function reconcileComposeDestination() {
     const dest = state.composeDestination;
-    if (!dest || !state.view) return;
+    if (!dest || !state.view) return "";
     if (state.selectedTarget?.kind !== "conversations" || state.overviewGrouped) {
       state.composeDestination = null;
-      return;
+      return "";
     }
     if (dest.kind === "channel") {
       const channels = navigationChannels();
       const valid = channels.some((c) => c.name === dest.name)
         || (channels.length === 0 && dest.name === workspaceChannel());
       if (!valid) state.composeDestination = null;
-      return;
+      if (valid && !channelTakesPosts(dest.name)) {
+        state.composeDestination = null;
+        return dest.name;
+      }
+      return "";
     }
     if (dest.kind === "dm") {
       const me = currentUserHandle();
       const peer = me ? dmPeer(dest, me) : "";
       if (!peer) state.composeDestination = null;
-      return;
+      return "";
     }
     state.composeDestination = null;
+    return "";
   }
 
   // sendtoCandidates returns the channels and writable 1-on-1 DM recipients
@@ -1180,19 +1189,22 @@
       present: new Set((state.view?.agents || []).map((agent) => agent.handle)),
       draft: () => Boolean(channel && document.getElementById("send-text").value.trim()),
       questions: channel ? questionsForTarget(attention.questions, selected).length : 0,
-      accept: (name, lifecycle) => acceptChannelPhase(swarm, name, lifecycle),
+      accept: (name, lifecycle, from) => acceptChannelPhase(swarm, name, lifecycle, from),
     });
   }
 
   // acceptChannelPhase records lifecycle, the phase Chorus saved for the
   // channel name in swarm after the person's decision, and restarts the view
   // poll the way an accepted send does: the restart discards view fetches
-  // that began before the decision. After a refusal, lifecycle is null and
-  // the view only reloads.
-  function acceptChannelPhase(swarm, name, lifecycle) {
+  // that began before the decision. It records the phase only while the view
+  // still shows from, the phase the decision was made against; a view that
+  // moved meanwhile may be newer than the reply, and the restarted poll
+  // brings the current phase. After a refusal, lifecycle is null and the view
+  // only reloads.
+  function acceptChannelPhase(swarm, name, lifecycle, from) {
     if (state.activeSwarm !== swarm) return;
     const channel = lifecycle && (state.view?.channels || []).find((ch) => ch.name === name);
-    if (channel) {
+    if (channel && JSON.stringify(channel.lifecycle) === JSON.stringify(from)) {
       channel.lifecycle = lifecycle;
       renderAll();
     }
@@ -1314,14 +1326,14 @@
       state.replyTo = null;
     }
     const waiting = here.filter((entry) => !entry.deferred);
-    // An answer is a post, so a channel that stopped taking posts docks no
-    // question, and lets go of one docked into its empty box.
-    const takesAnswers = state.selectedTarget?.kind !== "channel" || channelTakesPosts(state.selectedTarget.name);
-    if (!takesAnswers && empty && state.replyTo?.question) state.replyTo = null;
-    if (takesAnswers && !state.replyTo && empty && waiting.length > 0) {
+    if (!state.replyTo && empty && waiting.length > 0) {
       state.replyTo = questionReply(waiting[0]);
     }
-    const dockedKey = state.replyTo?.question ? state.replyTo.key : "";
+    // An answer is a post. Where the box's destination stopped taking posts,
+    // its question stays with the box for a cancel to restore, but the dock
+    // hides it (renderComposerContextBar) and the question list shows it, where
+    // the person can still dismiss it.
+    const dockedKey = state.replyTo?.question && channelTakesPosts(composerTarget()) ? state.replyTo.key : "";
     renderQuestionLinks(pending.filter((entry) => questionKey(entry) !== dockedKey));
     return Boolean(dockedKey) && waiting.some((entry) => questionKey(entry) !== dockedKey);
   }
@@ -1728,7 +1740,9 @@
 
     (document.getElementById("composer-card") || document.getElementById("composer-form"))
       ?.classList.toggle("has-more-questions", moreQuestions);
-    const reply = state.replyTo;
+    // A destination that stopped taking posts keeps the reply with its kept
+    // text, for a cancel to restore, but shows no way to answer or dismiss.
+    const reply = channelTakesPosts(composerTarget()) ? state.replyTo : null;
     const question = reply?.question ? reply : null;
     const message = reply ? findReplyMessage(reply) : null;
     const text = message
@@ -3877,7 +3891,11 @@
     const handle = effectivePersonHandle();
     const attention = computeAttention(state.view, handle);
     reconcileSelectedTarget(state.view, state.pairedDMs);
-    reconcileComposeDestination();
+    // A Send to channel that stopped taking posts is let go. Focus follows to
+    // Send to only from the composer the person was using.
+    const closedDestination = reconcileComposeDestination();
+    const inComposer = Boolean(closedDestination) &&
+      Boolean(document.getElementById("composer-card")?.contains(document.activeElement));
     catchUp?.update();
     const kind = document.getElementById("conversation-kind");
     const selected = state.selectedTarget;
@@ -3895,6 +3913,12 @@
       kind.textContent = selected.kind === "channel" ? "Channel" : dmPeer(selected, handle) ? "Direct message" : "Team DM";
     }
     syncComposerDraft();
+    if (closedDestination) {
+      // The draft switch above cleared the box's feedback; this line lasts
+      // until the person picks a destination or opens another conversation.
+      setComposerFeedback(`${closedDestination} stopped taking posts. Your unsent message is kept there.`);
+      if (inComposer) document.getElementById("btn-sendto-trigger")?.focus({ preventScroll: true });
+    }
     reconcileAwaiting();
     updateUnseenAndTitle(handle);
     renderMemberFilter();
