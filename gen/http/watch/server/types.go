@@ -605,13 +605,14 @@ func NewConfirmPayload(body *ConfirmRequestBody) *watch.ConfirmPayload {
 }
 
 // NewClaimWakePayload builds a watch service claim_wake endpoint payload.
-func NewClaimWakePayload(body *ClaimWakeRequestBody) *watch.ClaimWakePayload {
+func NewClaimWakePayload(body *ClaimWakeRequestBody, processLifetime *string) *watch.ClaimWakePayload {
 	v := &watch.ClaimWakePayload{
 		Agent:    *body.Agent,
 		ThreadID: *body.ThreadID,
 		From:     body.From,
 		WaitSec:  *body.WaitSec,
 	}
+	v.ProcessLifetime = processLifetime
 
 	return v
 }

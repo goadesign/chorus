@@ -53,6 +53,8 @@ type (
 		tracer trace.Tracer
 		// terminalBindings is present only when the running daemon owns Herdr labels.
 		terminalBindings *hcdriver.Bindings
+		// watchProcessMatches verifies the local watch's ancestry for a bound owner.
+		watchProcessMatches func(caller, owner string) bool
 		// terminalObservation opens a dedicated connection for each browser pane.
 		terminalObservation func(context.Context) (io.ReadWriteCloser, error)
 		// agentLauncher opens an explicit local chooser for a verified channel team.

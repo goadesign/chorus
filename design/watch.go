@@ -125,6 +125,9 @@ var _ = Service("watch", func() {
 				Minimum(1)
 				Maximum(600)
 			})
+			Attribute("process_lifetime", String, "Lifetime of the local watch process. A trusted loopback caller can supply it when it cannot send a terminal address, so Chorus can check that the watch descends from the registered terminal program.", func() {
+				Pattern(`^[1-9][0-9]{0,9}:[0-9a-f]{64}$`)
+			})
 			Required("agent", "thread_id", "wait_sec")
 		})
 		Result(func() {
@@ -138,6 +141,7 @@ var _ = Service("watch", func() {
 		})
 		HTTP(func() {
 			POST("/watch/wake/claim")
+			Header("process_lifetime:Chorus-Watch-Process")
 			Response(StatusOK)
 			Response("invalid_caller", StatusConflict)
 			Response("watch_in_use", StatusConflict)

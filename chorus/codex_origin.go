@@ -243,15 +243,16 @@ func (s *Service) enableNativeOrigin(ctx context.Context, sw *swarmHandle, handl
 		if err != nil {
 			return "", err
 		}
+		claimCtx := s.nativeTerminalContext(ctx, record.Origin)
 		if record.Origin.NativeWake {
-			if err := s.checkNativeTerminal(ctx, sw, handle, record.Origin); err != nil {
+			if err := s.checkNativeTerminal(claimCtx, sw, handle, record.Origin); err != nil {
 				return "", err
 			}
 			return record.RegistrationID, nil
 		}
 		origin := *record.Origin
 		origin.NativeWake = true
-		address := requestTerminal(ctx)
+		address := requestTerminal(claimCtx)
 		if origin.Terminal != "" && origin.Terminal != address {
 			return "", originRefused(handle)
 		}
@@ -259,10 +260,10 @@ func (s *Service) enableNativeOrigin(ctx context.Context, sw *swarmHandle, handl
 			if s.terminalBindings == nil {
 				return "", originRefused(handle)
 			}
-			if _, err := s.bindCallingTerminal(ctx, sw.name, handle); err != nil {
+			if _, err := s.bindCallingTerminal(claimCtx, sw.name, handle); err != nil {
 				return "", err
 			}
-			owner, err := s.managedOriginOwner(ctx, sw, handle, address)
+			owner, err := s.managedOriginOwner(claimCtx, sw, handle, address)
 			if err != nil {
 				return "", err
 			}
@@ -293,10 +294,23 @@ func (s *Service) verifyNativeOrigin(ctx context.Context, sw *swarmHandle, handl
 	if !record.Origin.NativeWake {
 		return "", originRefused(handle)
 	}
-	if err := s.checkNativeTerminal(ctx, sw, handle, record.Origin); err != nil {
+	if err := s.checkNativeTerminal(s.nativeTerminalContext(ctx, record.Origin), sw, handle, record.Origin); err != nil {
 		return "", err
 	}
 	return record.RegistrationID, nil
+}
+
+// nativeTerminalContext supplies the saved terminal for this one check only
+// when the local caller still descends from the saved program. The ordinary
+// binding checks must still verify the terminal's current owner. Each grant
+// checks again because a watcher can outlive a process or change parents.
+func (s *Service) nativeTerminalContext(ctx context.Context, origin *registrationOrigin) context.Context {
+	caller, _ := ctx.Value(watchProcessContextKey{}).(string)
+	if caller == "" || origin.Terminal == "" || origin.Owner == "" || s.watchProcessMatches == nil ||
+		!s.watchProcessMatches(caller, origin.Owner) {
+		return ctx
+	}
+	return context.WithValue(ctx, terminalContextKey{}, origin.Terminal)
 }
 
 // nativeOriginRecord selects the exact local registration eligible to opt in

@@ -304,6 +304,12 @@ cue after the original message has already been read. The cue belongs to the
 conversation that armed the watch and can appear when you reopen it.
 If a notification is followed by an empty `read`, follow the watch reminder.
 
+On macOS and Linux, a native watch inside a Herdr terminal can still arm when
+Codex's shell policy omits the terminal address. Chorus checks that the watch
+is a live descendant of the registered terminal program before it arms and
+again before offering a cue. Keep using the same Codex home for the session
+and `codex queue` if you use a custom home.
+
 The idle watcher waits up to 24 hours by default. Use `-wait` for a shorter
 handoff. Before a grant, the watcher can reconnect after a brief server
 restart or lost connection and start a new wait if its lease expired. If

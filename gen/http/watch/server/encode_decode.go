@@ -232,7 +232,21 @@ func DecodeClaimWakeRequest(mux goahttp.Muxer, decoder func(*http.Request) goaht
 		if err != nil {
 			return payload, err
 		}
-		payload = NewClaimWakePayload(&body)
+
+		var (
+			processLifetime *string
+		)
+		processLifetimeRaw := r.Header.Get("Chorus-Watch-Process")
+		if processLifetimeRaw != "" {
+			processLifetime = &processLifetimeRaw
+		}
+		if processLifetime != nil {
+			err = goa.MergeErrors(err, goa.ValidatePattern("process_lifetime", *processLifetime, "^[1-9][0-9]{0,9}:[0-9a-f]{64}$"))
+		}
+		if err != nil {
+			return payload, err
+		}
+		payload = NewClaimWakePayload(&body, processLifetime)
 
 		return payload, nil
 	}

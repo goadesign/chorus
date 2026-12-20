@@ -12,6 +12,18 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 )
 
+// watchProcessContextKey stores the local ClaimWake caller's lifetime claim.
+type watchProcessContextKey struct{}
+
+// WithWatchProcessMatcher lets a trusted loopback watch that lacks a terminal
+// header prove that its local process descends from the registered program.
+// Without a matcher, managed watches still need their explicit header.
+func WithWatchProcessMatcher(match func(caller, owner string) bool) Option {
+	return func(s *Service) {
+		s.watchProcessMatches = match
+	}
+}
+
 // ClaimWake waits for directed unread work and reserves one offer before it
 // allows the local watcher to queue a cue. Chorus never consumes a message or
 // claims the cue was accepted by Codex.
@@ -28,6 +40,9 @@ func (w *watchService) ClaimWake(
 	from := ""
 	if p.From != nil {
 		from = *p.From
+	}
+	if p.ProcessLifetime != nil && ctx.Value(watchProcessHeaderKey{}) == true {
+		ctx = context.WithValue(ctx, watchProcessContextKey{}, *p.ProcessLifetime)
 	}
 	sw, registrationID, err := w.wakeRegistration(ctx, p.Agent, from, p.ThreadID)
 	if err != nil {

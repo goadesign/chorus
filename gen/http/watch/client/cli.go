@@ -104,7 +104,7 @@ func BuildConfirmPayload(watchConfirmBody *string) (*watch.ConfirmPayload, error
 
 // BuildClaimWakePayload builds the payload for the watch claim_wake endpoint
 // from CLI flags.
-func BuildClaimWakePayload(watchClaimWakeBody *string) (*watch.ClaimWakePayload, error) {
+func BuildClaimWakePayload(watchClaimWakeBody *string, watchClaimWakeProcessLifetime *string) (*watch.ClaimWakePayload, error) {
 	var err error
 	var body ClaimWakeRequestBody
 	{
@@ -130,12 +130,23 @@ func BuildClaimWakePayload(watchClaimWakeBody *string) (*watch.ClaimWakePayload,
 			return nil, err
 		}
 	}
+	var processLifetime *string
+	{
+		if watchClaimWakeProcessLifetime != nil {
+			processLifetime = watchClaimWakeProcessLifetime
+			err = goa.MergeErrors(err, goa.ValidatePattern("process_lifetime", *watchClaimWakeProcessLifetime, "^[1-9][0-9]{0,9}:[0-9a-f]{64}$"))
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	v := &watch.ClaimWakePayload{
 		Agent:    body.Agent,
 		ThreadID: body.ThreadID,
 		From:     body.From,
 		WaitSec:  body.WaitSec,
 	}
+	v.ProcessLifetime = processLifetime
 
 	return v, nil
 }

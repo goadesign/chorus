@@ -740,6 +740,12 @@ paths:
             description: A local Codex watch waits for a direct message, mention or reply to the agent bound to its thread. If a message is still unread and has not been announced, Chorus records one offer before granting one attempt to queue a fixed notice. Only a returned grant allows queueing. If the grant reply is lost, a later wait can claim new work while the offered message remains unread.
             operationId: watch#claim_wake
             parameters:
+                - name: Chorus-Watch-Process
+                  in: header
+                  description: Lifetime of the local watch process. A trusted loopback caller can supply it when it cannot send a terminal address, so Chorus can check that the watch descends from the registered terminal program.
+                  required: false
+                  type: string
+                  pattern: ^[1-9][0-9]{0,9}:[0-9a-f]{64}$
                 - name: claim_wake_request_body
                   in: body
                   required: true
