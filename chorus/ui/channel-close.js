@@ -11,8 +11,8 @@
   // agents a closing channel waits for so one can be removed ("agents").
   let dialog;
   let mode = "";
-  // session counts each showing of the dialog, so a reply to a request sent
-  // from an earlier showing leaves the current one alone (decide).
+  // session counts each showing of the dialog, so a saved close ends only the
+  // confirmation that asked for it (decide).
   let session = 0;
   let title;
   let body;
@@ -28,12 +28,12 @@
   // it: { handle, registration, request }. A later session of the agent or
   // a later close request is a different decision, never this one.
   let removing = null;
-  // explained is the session of a sent Remove that the agents list already
-  // called outdated (renderAgents), so its late refusal says nothing.
-  let explained = -1;
-  // busy holds one request at a time. Controls stay focusable while it runs,
-  // marked aria-disabled, because a disabled button would drop focus.
-  let busy = false;
+  // sent is the decision whose request runs, one at a time: { kind, swarm,
+  // channel } with, for a cancel, the close request, and for a Remove, the
+  // close request, agent handle and registration (applies). Controls stay
+  // focusable while it runs, marked aria-disabled, because a disabled button
+  // would drop focus.
+  let sent = null;
   // notice replaces the message box in a channel that stopped taking posts.
   let notice;
   let status;
@@ -41,12 +41,10 @@
   let showAgents;
   let cancelClosing;
   let outcomeLine;
-  // outcome is what became of a request the channel outran, kept until
-  // another channel opens. It names the project and channel it belongs to:
-  // { swarm, channel, phase, text } for a refusal shown while the channel
-  // still shows phase (phaseKey), or { swarm, channel, request, cancelled }
-  // for a cancel of the close request named request that arrived after the
-  // close moved on.
+  // outcome is what became of a decision after its dialog closed, kept until
+  // another channel opens: { decision, text } for a refusal, shown while the
+  // decision applies, or { decision, overtaken: true } for a cancel that
+  // arrived after the close moved on.
   let outcome = null;
 
   // render shows the phase of ctx.channel, the channel being read, or nothing
@@ -174,25 +172,63 @@
     }
   }
 
-  // outcomeText says what became of a request the channel being read
-  // outran, when it belongs to this project and channel. A refusal shows only
-  // while the channel still shows the phase it was about. A cancel that lost
-  // to the last agent leaving names the archive, one overtaken by a new close
-  // request says so, and one that another person's cancel already settled
-  // needs no word.
+  // outcomeText says what became of a decision about the channel being read
+  // after its dialog closed. A refusal shows while the decision applies. A
+  // cancel that lost to the last agent leaving names the archive, one
+  // overtaken by a new close request says so, and one that another person's
+  // cancel already settled needs no word.
   function outcomeText(channel) {
-    if (!channel || outcome?.swarm !== context.swarm || outcome.channel !== channel.name) return "";
-    if (!outcome.cancelled) return phaseKey(channel.lifecycle) === outcome.phase ? outcome.text : "";
+    const decision = outcome?.decision;
+    if (!channel || !decision) return "";
+    if (!outcome.overtaken) return applies(decision) ? outcome.text : "";
+    if (decision.swarm !== context.swarm || decision.channel !== channel.name) return "";
     switch (channel.lifecycle.kind) {
       case "archived":
         return `${channel.name} was archived before your cancel reached Chorus.`;
       case "closing":
-        return channel.lifecycle.value.request_id === outcome.request
+        return channel.lifecycle.value.request_id === decision.request
           ? `${channel.name} changed before your cancel reached Chorus. It is still closing.`
           : `${channel.name} was closed again before your cancel reached Chorus.`;
       default:
         return "";
     }
+  }
+
+  // applies reports whether the channel being read still shows what decision
+  // was made against, so a reply's words still describe it: the same project
+  // and channel, open for a close, the same close request for a cancel, and
+  // for a Remove also the agent in the same session or gone (removalChange).
+  // The open dialog and the notice both show a refusal or a failure to reach
+  // Chorus only while it applies; once the view moved on, it shows the newer
+  // state.
+  function applies(decision) {
+    const channel = context.channel;
+    if (decision.swarm !== context.swarm || decision.channel !== channel?.name) return false;
+    const phase = channel.lifecycle;
+    switch (decision.kind) {
+      case "close":
+        return phase.kind === "open";
+      case "cancel":
+        return phase.kind === "closing" && phase.value.request_id === decision.request;
+      default:
+        return phase.kind === "closing" && !removalChange(channel, decision);
+    }
+  }
+
+  // removalChange says what changed in the closing channel since the person
+  // chose Remove for the agent a removal names, or "" while the list shows it
+  // as it was: the same close request, with the agent in the same session or
+  // gone.
+  function removalChange(channel, { handle, registration, request }) {
+    const { request_id: current, remaining } = channel.lifecycle.value;
+    if (current !== request) {
+      return `${channel.name} was closed again since you chose Remove. Check the list, then choose Remove again.`;
+    }
+    const member = remaining.find(entry => entry.handle === handle);
+    if (member && member.registration_id !== registration) {
+      return `@${handle} started a new session since you chose Remove. Choose Remove again to remove it.`;
+    }
+    return "";
   }
 
   // renderDialog draws the open dialog from the current view: the
@@ -203,7 +239,7 @@
   function renderDialog() {
     const channel = context.channel;
     if ((mode === "confirm" && !offered()) || (mode === "agents" && channel?.lifecycle.kind !== "closing")) {
-      if (!busy) dismiss();
+      if (!sent) dismiss();
       return;
     }
     const focused = [...focusTargets].find(([, control]) => control === document.activeElement)?.[0];
@@ -247,31 +283,22 @@
   }
 
   // renderAgents lists the agents a closing channel waits for, each with
-  // Remove, and the warning before one is removed. A warning holds only for
-  // the request and registration it showed: when either changes, its row
-  // goes back to Remove… and a line says why the choice must be made again.
-  // That line also answers a Remove sent before the change, so its late
-  // refusal says nothing (decide).
+  // Remove…, the warning once the person chose it, or Removing… once the
+  // removal is sent. A warning or a sent removal holds only for the request
+  // and registration it showed: when either changes, a line says why the
+  // choice must be made again (removalChange), and a refusal of the sent one
+  // adds nothing (applies).
   function renderAgents(channel) {
-    const { request_id: request, remaining } = channel.lifecycle.value;
+    const { remaining } = channel.lifecycle.value;
     title.textContent = `Agents leaving ${channel.name}`;
     confirm.hidden = true;
     dismissButton.textContent = "Done";
-    const outdated = (reason) => {
-      errorLine.textContent = reason;
-      removing = null;
-      explained = session++;
-    };
     if (removing) {
-      const member = remaining.find(entry => entry.handle === removing.handle);
-      if (!member) {
-        removing = null;
-      } else if (removing.request !== request) {
-        outdated(`${channel.name} was closed again since you chose Remove. Check the list, then choose Remove again.`);
-      } else if (removing.registration !== member.registration_id) {
-        outdated(`@${member.handle} started a new session since you chose Remove. Choose Remove again to remove it.`);
-      }
+      const change = removalChange(channel, removing);
+      if (change) errorLine.textContent = change;
+      if (change || !remaining.some(member => member.handle === removing.handle)) removing = null;
     }
+    if (sent?.kind === "remove") errorLine.textContent = removalChange(channel, sent);
     const list = document.createElement("ul");
     list.className = "channel-close-members";
     list.append(...remaining.map(member => memberRow(channel, member, remaining.length === 1)));
@@ -279,9 +306,10 @@
       paragraph(`Waiting for ${count(remaining.length, "agent")}. Each leaves when its work is done or handed off.`), list);
   }
 
-  // memberRow shows one agent the channel waits for, with Remove, or with the
-  // warning and choice once the person chose Remove. last says whether it is
-  // the only one left.
+  // memberRow shows one agent the channel waits for, with Remove…, with the
+  // warning and choice once the person chose Remove…, or as Removing… once
+  // the removal is sent. There is no undo, so a sent removal offers no Keep.
+  // last says whether it is the only one left.
   function memberRow(channel, member, last) {
     const row = document.createElement("li");
     row.className = "channel-close-member";
@@ -295,14 +323,26 @@
       away.textContent = "Unreachable";
       row.append(away);
     }
+    if (sent?.kind === "remove" && sent.handle === member.handle && !removalChange(channel, sent)) {
+      // Focus rests here while Chorus answers, then on the row's Remove….
+      const pending = document.createElement("span");
+      pending.className = "channel-close-member-state";
+      pending.tabIndex = -1;
+      pending.textContent = "Removing…";
+      focusTargets.set(`remove:${member.handle}`, pending);
+      row.append(pending);
+      return row;
+    }
     if (removing?.handle !== member.handle) {
       const ask = button("btn-tonal btn-sm", "Remove…", () => {
+        if (sent) return;
         removing = { handle: member.handle, registration: member.registration_id, request: channel.lifecycle.value.request_id };
         errorLine.textContent = "";
         renderDialog();
         focusTargets.get(`keep:${member.handle}`)?.focus();
       });
       ask.setAttribute("aria-label", `Remove @${member.handle} from ${channel.name}`);
+      setBusy(ask);
       focusTargets.set(`remove:${member.handle}`, ask);
       row.append(ask);
       return row;
@@ -316,7 +356,6 @@
       renderDialog();
       focusTargets.get(`remove:${member.handle}`)?.focus();
     });
-    setBusy(yes);
     focusTargets.set(`confirm-remove:${member.handle}`, yes);
     focusTargets.set(`keep:${member.handle}`, keep);
     const choices = document.createElement("div");
@@ -366,7 +405,7 @@
   // confirmation.
   async function closeChannel() {
     const channel = context.channel;
-    await decide(channel, "close", { revision: channel.lifecycle.value.revision }, {
+    await decide({ kind: "close" }, "close", { revision: channel.lifecycle.value.revision }, {
       channel_changed: `${channel.name} changed while this was open. Check and confirm again.`,
       protected_channel: `${channel.name} stays open because it is the project's own channel.`,
     });
@@ -378,43 +417,47 @@
   async function cancel() {
     const { swarm, channel } = context;
     const request = channel.lifecycle.value.request_id;
-    if (await decide(channel, `close/${encodeURIComponent(request)}/cancel`, null, {}) === "channel_changed") {
-      outcome = { swarm, channel: channel.name, request, cancelled: true };
+    const target = { kind: "cancel", request };
+    if (await decide(target, `close/${encodeURIComponent(request)}/cancel`, null, {}) === "channel_changed") {
+      outcome = { decision: { ...target, swarm, channel: channel.name }, overtaken: true };
     }
   }
 
-  // remove asks Chorus to remove the agent the person confirmed, with the
-  // registration and close request the warning showed, so Chorus refuses it
-  // if either changed. When the agent left on its own meanwhile, the
-  // refreshed list shows it gone beside the message.
+  // remove sends the removal the person confirmed, which then shows as
+  // Removing… in its row: the agent's handle, with the registration and close
+  // request the warning showed, so Chorus refuses it if either changed. When
+  // the agent left on its own meanwhile, the refreshed list shows it gone
+  // beside the message.
   async function remove({ handle, registration, request }) {
     const channel = context.channel;
-    await decide(channel, `close/${encodeURIComponent(request)}/remove`,
+    removing = null;
+    await decide({ kind: "remove", handle, registration, request }, `close/${encodeURIComponent(request)}/remove`,
       { handle, registration_id: registration }, {
         channel_changed: `@${handle} or ${channel.name} changed before Chorus received this. Check the list again.`,
       });
   }
 
-  // decide sends one of the person's decisions about channel and records the
-  // phase Chorus saved, the lifecycle member of its reply; a saved close also
-  // ends the confirmation that asked for it. For a refusal it reloads the
-  // view, shows the reason in the dialog that asked or below the channel's
-  // notice, and returns the refusal's name. refusals gives the words for
-  // refusals the person can act on; others show Chorus's own message. It
-  // returns null otherwise: saved, no answer from Chorus, or another decision
-  // still running. A reply that arrives after the person closed that dialog,
-  // or opened another, changes only its own channel.
-  async function decide(channel, action, payload, refusals) {
-    if (busy) return null;
-    const { swarm, viewer, accept } = context;
+  // decide sends target, one of the person's decisions about the channel
+  // being read ({ kind } and what it names, see sent), and records the phase
+  // Chorus saved, the lifecycle member of its reply; a saved close also ends
+  // the confirmation that asked for it. For a refusal it reloads the view,
+  // shows the reason while the decision applies, in the open dialog or else
+  // below the channel's notice, and returns the refusal's name. refusals
+  // gives the words for refusals the person can act on; others show Chorus's
+  // own message. It returns null otherwise: saved, no answer from Chorus, or
+  // another decision still running. Only a saved close looks at which
+  // showing of the dialog asked (session), to end that confirmation alone.
+  async function decide(target, action, payload, refusals) {
+    if (sent) return null;
+    const { swarm, viewer, accept, channel } = context;
     const asked = session;
     const from = channel.lifecycle;
+    const decision = { ...target, swarm, channel: channel.name };
     const show = (reason) => {
-      if (asked === explained) return;
-      if (dialog.open && session === asked) errorLine.textContent = reason;
-      else outcome = { swarm, channel: channel.name, phase: phaseKey(from), text: reason };
+      if (dialog.open && applies(decision)) errorLine.textContent = reason;
+      else outcome = { decision, text: reason };
     };
-    busy = true;
+    sent = decision;
     outcome = null;
     errorLine.textContent = "";
     refresh();
@@ -450,7 +493,7 @@
       accept(channel.name, null, from);
       return name;
     } finally {
-      busy = false;
+      sent = null;
       refresh();
     }
   }
@@ -464,21 +507,8 @@
   // setBusy marks control unavailable while a request runs, keeping it
   // focusable; its click handler waits for the request (decide).
   function setBusy(control) {
-    if (busy) control.setAttribute("aria-disabled", "true");
+    if (sent) control.setAttribute("aria-disabled", "true");
     else control.removeAttribute("aria-disabled");
-  }
-
-  // phaseKey names the exact phase a decision was made against: an open
-  // channel's revision, a close request, or the archive.
-  function phaseKey(lifecycle) {
-    switch (lifecycle.kind) {
-      case "open":
-        return `open:${lifecycle.value.revision}`;
-      case "closing":
-        return `closing:${lifecycle.value.request_id}`;
-      default:
-        return "archived";
-    }
   }
 
   // usable reports whether the page shows control and the person can use it.

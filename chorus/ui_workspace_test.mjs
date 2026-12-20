@@ -2774,15 +2774,47 @@ test('a close reply that arrives late changes only its own channel, never a newe
     'the newer view stands until the next one');
   releaseViews();
   await h.flush();
+  const outcome = () => nodeText(notice.querySelector('.channel-phase-outcome'));
+
+  // A cancel the close outran says nothing under another closing channel.
+  await button(dialog(), 'Done').click();
+  await h.flush();
+  await button(notice, 'Cancel closing').click();
+  await h.flush();
+  const returnsClosing = closing(['web']);
+  returnsClosing.value.request_id = '3c9e1f2a-4b5d-4e6f-8a7b-9c0d1e2f3a4b';
+  h.pushLiveView(project(closing(['api']), returnsClosing), '"returns-closing"');
+  await h.flush();
+  await actions.selectTarget({ kind: 'channel', name: '#returns' });
+  await h.flush();
+  held.shift()(refusalReply('channel_changed'));
+  await h.flush();
+  h.pushLiveView(project(closing(['api']), returnsClosing), '"returns-closing-again"');
+  await h.flush();
+  assert.equal(outcome(), '');
+
+  // A close refused after the person dismissed it says nothing once another
+  // tab has closed the channel: the notice already shows it closing.
+  h.pushLiveView(project(closing(['api'])), '"returns-open"');
+  await h.flush();
+  await chooseClose();
+  await button(dialog(), 'Close channel').click();
+  await h.flush();
+  await escape();
+  h.pushLiveView(project(closing(['api']), returnsClosing), '"returns-closed-elsewhere"');
+  await h.flush();
+  held.shift()(refusalReply('channel_changed'));
+  await h.flush();
+  assert.match(nodeText(notice.querySelector('.channel-phase-status')), /^Closing/);
+  assert.equal(outcome(), '');
 });
 
 test('a late close reply stays with its own project, even beside a channel of the same name', async () => {
-  // open starts Dana in billing's #refunds, with payments' #refunds closing
-  // under a request of its own.
-  const open = async (refunds) => {
+  // open starts Dana in billing's #refunds, with payments' #refunds open or,
+  // when theirs is given, in that phase.
+  const open = async (refunds, theirs) => {
     const billing = refundsProject({ refunds });
-    const payments = { ...refundsProject({ refunds: closing(['api', 'web']) }), swarm: 'payments' };
-    payments.channels[1].lifecycle.value.request_id = '5e7d3c1b-9a2f-4b8e-a6d0-2c4f1e9b7a35';
+    const payments = { ...refundsProject({ refunds: theirs }), swarm: 'payments' };
     const held = [];
     const h = createWorkspaceHarness({
       swarms: ['billing', 'payments'], viewsBySwarm: { billing, payments }, initialView: billing,
@@ -2810,30 +2842,38 @@ test('a late close reply stays with its own project, even beside a channel of th
         await h.flush();
         await h.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#refunds' });
         await h.flush();
-        assert.equal(nodeText(notice.querySelector('.channel-phase-status')), 'Closing · Waiting for 2 agents to leave.');
+      },
+      chooseClose: async () => {
+        await h.byId.get('more-button').click();
+        await h.byId.get('more-menu').children.find((item) => item.textContent === 'Close channel…').click();
+        await h.flush();
       },
     };
   };
 
-  // Dana confirms Close for billing's #refunds and opens payments' #refunds
-  // before Chorus refuses it: the refusal says nothing there.
+  // Dana confirms Close for billing's #refunds, then opens payments' #refunds
+  // and its confirmation before Chorus refuses hers: the refusal says nothing
+  // there.
   const closed = await open();
-  await closed.h.byId.get('more-button').click();
-  await closed.h.byId.get('more-menu').children.find((item) => item.textContent === 'Close channel…').click();
-  await closed.h.flush();
+  await closed.chooseClose();
   await closed.dialog().querySelectorAll('button').find((b) => b.textContent === 'Close channel').click();
   await closed.h.flush();
   await closed.openPayments();
+  await closed.chooseClose();
   closed.held.shift()(refusalReply('channel_changed'));
   await closed.h.flush();
-  assert.equal(await closed.outcome(), '');
-  assert.equal(closed.dialog().open, false);
+  assert.equal(closed.dialog().open, true);
+  assert.equal(nodeText(closed.dialog().querySelector('.channel-close-error')), '');
 
-  // The same holds for her cancel of billing's close.
-  const cancelled = await open(closing(['api', 'web']));
+  // The same holds for her cancel of billing's close, beside payments'
+  // #refunds closing under a request of its own.
+  const theirs = closing(['api', 'web']);
+  theirs.value.request_id = '5e7d3c1b-9a2f-4b8e-a6d0-2c4f1e9b7a35';
+  const cancelled = await open(closing(['api', 'web']), theirs);
   await cancelled.notice.querySelectorAll('button').find((b) => b.textContent === 'Cancel closing').click();
   await cancelled.h.flush();
   await cancelled.openPayments();
+  assert.equal(nodeText(cancelled.notice.querySelector('.channel-phase-status')), 'Closing · Waiting for 2 agents to leave.');
   cancelled.held.shift()(refusalReply('channel_changed'));
   await cancelled.h.flush();
   assert.equal(await cancelled.outcome(), '');
@@ -2853,6 +2893,7 @@ test('a Remove warning or a late cancel answers only the close request and agent
   const third = '2b8f0c61-7e3d-4a9b-a5c2-6d1e0f9a8b7c';
   const fourth = 'c4a1e9d7-3b2f-4e8a-9c6d-5f0b1a2e3d4c';
   const fifth = '7f3b2a10-6c8d-4e9f-b1a2-0d3e4c5b6a79';
+  const sixth = 'e1d2c3b4-a5f6-4789-8a9b-0c1d2e3f4a5b';
   const decisions = [];
   const held = [];
   const h = createWorkspaceHarness({
@@ -2916,15 +2957,19 @@ test('a Remove warning or a late cancel answers only the close request and agent
   await h.flush();
   assert.equal(outcome(), '', 'the refusal was about the second request');
 
-  // With the list open, she confirms Remove under the third request, and the
-  // list shows a fourth before Chorus refuses it. The line about the fourth
-  // stays; the refusal was about the third.
+  // With the list open, she confirms Remove under the third request. The
+  // removal is sent and cannot be undone, so its row says Removing… with no
+  // Keep, and holds focus. The list shows a fourth request before Chorus
+  // refuses it: the line about the fourth stays.
   await button(notice, 'Show agents').click();
   await h.flush();
   await removeApi().click();
   await h.flush();
   await button(dialog(), 'Remove').click();
   await h.flush();
+  const pending = () => dialog().querySelectorAll('.channel-close-member-state').find((el) => el.textContent === 'Removing…');
+  assert.equal(button(dialog(), 'Keep'), undefined, 'a sent removal has no undo');
+  assert.equal(h.document.activeElement, pending());
   h.pushLiveView(refundsProject({ refunds: renewed(fourth, 'reg-api-2') }), '"fourth"');
   await h.flush();
   const closedAgain = '#refunds was closed again since you chose Remove. Check the list, then choose Remove again.';
@@ -2934,12 +2979,18 @@ test('a Remove warning or a late cancel answers only the close request and agent
   assert.equal(error(), closedAgain, 'the refusal was about the third request');
 
   // The same holds when @api starts a new session under the fourth request
-  // before Chorus refuses her Remove of the earlier one.
+  // before Chorus refuses her Remove of the earlier one. While it is sent,
+  // the list waits for it: @web's Remove… opens no warning.
   await removeApi().click();
   await h.flush();
   await button(dialog(), 'Remove').click();
   await h.flush();
   assert.deepEqual(decisions.at(-1).body, { handle: 'api', registration_id: 'reg-api-2' });
+  const removeWeb = () => dialog().querySelectorAll('button').find((b) => b.attributes['aria-label'] === 'Remove @web from #refunds');
+  assert.equal(removeWeb().attributes['aria-disabled'], 'true');
+  await removeWeb().click();
+  await h.flush();
+  assert.equal(button(dialog(), 'Keep'), undefined, 'the sent removal stays the one decision');
   h.pushLiveView(refundsProject({ refunds: renewed(fourth, 'reg-api-3') }), '"api-renewed-again"');
   await h.flush();
   const newSession = '@api started a new session since you chose Remove. Choose Remove again to remove it.';
@@ -2949,15 +3000,23 @@ test('a Remove warning or a late cancel answers only the close request and agent
   assert.equal(error(), newSession, 'the refusal was about the earlier session');
   assert.equal(outcome(), '', 'nor does the notice repeat it');
 
-  // Her next Remove in the same list is refused as it stands, and says so.
+  // Her next Remove in the same list is refused as it stands, and says so,
+  // with focus back on the row's Remove…. A change to @web alone leaves it
+  // standing.
   await removeApi().click();
   await h.flush();
   await button(dialog(), 'Remove').click();
   await h.flush();
   assert.deepEqual(decisions.at(-1).body, { handle: 'api', registration_id: 'reg-api-3' });
+  const webRenewed = renewed(fourth, 'reg-api-3');
+  webRenewed.value.remaining[1].registration_id = 'reg-web-2';
+  h.pushLiveView(refundsProject({ refunds: webRenewed }), '"web-renewed"');
+  await h.flush();
+  assert.equal(error(), '');
   held.shift()(refusalReply('channel_changed'));
   await h.flush();
   assert.equal(error(), '@api or #refunds changed before Chorus received this. Check the list again.');
+  assert.equal(h.document.activeElement, removeApi());
   await button(dialog(), 'Done').click();
   await h.flush();
   assert.equal(outcome(), '');
@@ -2972,6 +3031,17 @@ test('a Remove warning or a late cancel answers only the close request and agent
   held.shift()(refusalReply('channel_changed'));
   await h.flush();
   assert.equal(outcome(), '#refunds was closed again before your cancel reached Chorus.');
+
+  // A refusal for Chorus's own reason shows while the close it was about
+  // stands, and goes quiet once a new request replaces it.
+  await button(notice, 'Cancel closing').click();
+  await h.flush();
+  held.shift()(refusalReply('invalid_viewer', 400));
+  await h.flush();
+  assert.equal(outcome(), 'invalid_viewer from Chorus');
+  h.pushLiveView(refundsProject({ refunds: renewed(sixth) }), '"sixth"');
+  await h.flush();
+  assert.equal(outcome(), '');
 });
 
 test('Close counts a dormant agent by its registration, not by what its handle once posted as', async () => {
