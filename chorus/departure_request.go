@@ -565,8 +565,7 @@ func (s *swarmHandle) publishDepartureLine(
 	if err := s.state.Sync(ctx); err != nil {
 		return fmt.Errorf("sync swarm before publishing to %s: %w", channel, err)
 	}
-	close, err := s.channelClose(channel)
-	if err != nil || close.ArchivedAt != 0 {
+	if allowed, err := s.canTellChannel(ctx, channel); err != nil || !allowed {
 		return err
 	}
 	return s.storeDepartureLine(ctx, channel, event, wake)

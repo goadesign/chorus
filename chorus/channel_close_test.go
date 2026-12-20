@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"goa.design/pulse/streaming"
 )
 
 type closePhase struct {
@@ -234,6 +235,97 @@ func TestInterruptedCloseWakesTheWatcher(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, notes, "a recovered removal publishes the recorded note once")
+}
+
+// TestCancelWithExpiredStreamCommitsBeforeReopening stops the
+// cancellation after channel history is gone and before its decision is saved.
+func TestCancelWithExpiredStreamCommitsBeforeReopening(t *testing.T) {
+	c := newTestCluster(t, 2, nil)
+	const swarm = "reports"
+	base, peer := c.replicas[0].httpServer.URL, c.replicas[1].httpServer.URL
+	writer := c.newAgent(0, swarm, "writer")
+	writer.call("join", map[string]any{"channels": []string{"#daily"}})
+	before := readCloseChannel(t, base, swarm, "#daily")
+	path := "/swarms/reports/channels/daily/close"
+	closing := closeChannelAction(t, base, path, "sara", map[string]string{
+		"revision": before.Lifecycle.Value.Revision,
+	}, http.StatusOK)
+
+	stream, err := streaming.NewStream("chorus:reports:chan:daily", c.rdb)
+	require.NoError(t, err)
+	require.NoError(t, stream.Destroy(t.Context()))
+	cancel := path + "/" + closing.Value.RequestID + "/cancel"
+	failNextRedisCommand(c, "channel-close:#daily")
+	closeChannelAction(t, base, cancel, "sara", nil, http.StatusInternalServerError)
+
+	observed := readCloseChannel(t, peer, swarm, "#daily")
+	assert.Equal(t, closing, observed.Lifecycle, "the failed cancellation kept the original decision")
+	assert.Empty(t, observed.Generation, "a failed cancellation did not establish new history")
+	opened := closeChannelAction(t, peer, cancel, "sara", nil, http.StatusOK)
+	assert.Equal(t, "open", opened.Kind)
+	assert.True(t, opened.Value.CanClose)
+	assert.NotEqual(t, before.Lifecycle.Value.Revision, opened.Value.Revision)
+	assert.Equal(t, opened, readCloseChannel(t, base, swarm, "#daily").Lifecycle)
+	writer.call("send", map[string]any{"to": "#daily", "text": "Continue after cancellation"})
+}
+
+// TestClosingWithAnEarlierInterruptedDeparture settles an already
+// removed member's individual request before archiving the extra channel.
+func TestClosingWithAnEarlierInterruptedDeparture(t *testing.T) {
+	c := newTestCluster(t, 2, nil)
+	const swarm = "reports"
+	base := c.replicas[0].httpServer.URL
+	writer := c.newAgent(0, swarm, "writer")
+	writer.call("join", map[string]any{"channels": []string{"#daily", "#weekly"}})
+	open := readCloseChannel(t, base, swarm, "#daily")
+	_, _ = requestDeparture(t, base, swarm, "sara", "#daily", "writer",
+		agentRegistration(t, base, swarm, "writer"), open.Generation, http.StatusCreated)
+	failNextRedisCommand(c, "head:#daily")
+	writer.callExpectingError("leave", map[string]any{"channels": []string{"#daily"}})
+
+	closing := closeChannelAction(t, base, "/swarms/reports/channels/daily/close", "sara", map[string]string{
+		"revision": open.Lifecycle.Value.Revision,
+	}, http.StatusOK)
+	require.Equal(t, "closing", closing.Kind, "archive waits for the earlier departure's publication")
+	assert.Empty(t, closing.Value.Remaining)
+	c.replicas[0].svc.CheckDepartures(t.Context())
+
+	archived := readCloseChannel(t, c.replicas[1].httpServer.URL, swarm, "#daily")
+	assert.Equal(t, "archived", archived.Lifecycle.Kind)
+	assert.Empty(t, archived.Departures, "the earlier departure completed")
+	writer.call("send", map[string]any{"to": "#weekly", "text": "The weekly report continues."})
+}
+
+// TestExpiredClosingChannelStaysExpiredWhenARequestEnds proves that
+// a departure about a forgotten subscription cannot establish new history.
+func TestExpiredClosingChannelStaysExpiredWhenARequestEnds(t *testing.T) {
+	c := newTestCluster(t, 2, nil)
+	const swarm = "reports"
+	base := c.replicas[0].httpServer.URL
+	writer := c.newAgent(0, swarm, "writer")
+	editor := c.newAgent(1, swarm, "editor")
+	writer.call("join", map[string]any{"channels": []string{"#daily"}})
+	editor.call("join", map[string]any{"channels": []string{"#daily"}})
+	open := readCloseChannel(t, base, swarm, "#daily")
+	_, _ = requestDeparture(t, base, swarm, "sara", "#daily", "writer",
+		agentRegistration(t, base, swarm, "writer"), open.Generation, http.StatusCreated)
+	closeChannelAction(t, base, "/swarms/reports/channels/daily/close", "sara", map[string]string{
+		"revision": open.Lifecycle.Value.Revision,
+	}, http.StatusOK)
+
+	stream, err := streaming.NewStream("chorus:reports:chan:daily", c.rdb)
+	require.NoError(t, err)
+	require.NoError(t, stream.Destroy(t.Context()))
+	c.advanceClock(25 * time.Hour)
+	editor.call("who", map[string]any{})
+	// The first pass records dormancy. The next forgets the old registration.
+	c.replicas[1].svc.CheckDepartures(t.Context())
+	closing := readCloseChannel(t, c.replicas[1].httpServer.URL, swarm, "#daily")
+	assert.Empty(t, closing.Generation, "ending the request creates no new stream")
+	assert.Equal(t, "closing", closing.Lifecycle.Kind)
+	require.Len(t, closing.Lifecycle.Value.Remaining, 1)
+	assert.Equal(t, "editor", closing.Lifecycle.Value.Remaining[0].Handle)
+	assert.Empty(t, closing.Departures)
 }
 
 func closeChannelAction(t *testing.T, base, path, viewer string, body map[string]string, status int) closePhase {

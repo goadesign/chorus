@@ -1324,16 +1324,6 @@ func (s *swarmHandle) announceDeparture(ctx context.Context, handle, channel, go
 	if err := s.state.Sync(ctx); err != nil {
 		return fmt.Errorf("sync swarm state before announcing in %s: %w", channel, err)
 	}
-	close, err := s.channelClose(channel)
-	if err != nil || close.ArchivedAt != 0 {
-		return err
-	}
-	if close.closing() {
-		generation, err := s.currentChannelGeneration(ctx, channel)
-		if err != nil || generation != close.Generation {
-			return err
-		}
-	}
 	// A call resumes a dormant agent without this lease, so the agent may
 	// have resumed while this waited for the channel. Only a dormancy that
 	// still stands is announced.
@@ -1373,6 +1363,9 @@ func (s *swarmHandle) appendDeparture(
 ) error {
 	if _, exists := s.state.Get(channelMapKey(channel)); !exists {
 		return nil
+	}
+	if allowed, err := s.canTellChannel(ctx, channel); err != nil || !allowed {
+		return err
 	}
 	events, _, err := s.snapshotTarget(ctx, channel)
 	if err != nil {
@@ -1819,7 +1812,23 @@ func (s *swarmHandle) finishLeave(
 		return s.finishClosingLeave(ctx, agent, channel, rec)
 	}
 	close, err := s.channelClose(channel)
-	if err != nil || close.readOnly() {
+	if err != nil {
+		return err
+	}
+	if close.readOnly() {
+		if pending && !rec.ChannelDone {
+			if err := s.appendDeparture(ctx, agent, channel, goneLeft, rec.LeftUnix, rec.RequestID); err != nil {
+				return err
+			}
+			if err := s.endCompletedDeparture(ctx, agent, channel, rec.RequestID); err != nil {
+				return err
+			}
+			rec.ChannelDone = true
+			if err := s.setLeaveRecord(ctx, agent, channel, rec); err != nil {
+				return err
+			}
+		}
+		_, err := s.settleChannelClose(ctx, channel, close)
 		return err
 	}
 	snap := s.state.Map()

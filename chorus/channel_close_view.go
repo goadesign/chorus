@@ -104,7 +104,9 @@ func (v *viewService) changeChannelClose(
 		return nil, err
 	}
 	if generation == "" && !rec.readOnly() {
-		generation, err = sw.currentChannelGeneration(ctx, channel)
+		// A cancellation is already saved. Give the re-opened channel a
+		// new lifetime before returning its confirmation revision.
+		generation, err = sw.openChannelGeneration(ctx, channel)
 		if err != nil {
 			return nil, err
 		}

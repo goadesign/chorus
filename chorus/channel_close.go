@@ -203,14 +203,9 @@ func (s *swarmHandle) cancelChannelClose(
 	if err != nil {
 		return channelClose{}, err
 	}
-	if current == "" {
-		// The old history has expired. Cancellation lets a returning
-		// member use the channel again, under a new stream identity.
-		if _, err := s.openChannelGeneration(ctx, channel); err != nil {
-			return channelClose{}, err
-		}
-		rec.NoticeDone = true
-	}
+	// If the old history expired, no notice belongs in the new lifetime.
+	// Save the decision before the dashboard or a returning member opens it.
+	rec.NoticeDone = current == ""
 	if err := s.storeChannelClose(ctx, channel, rec); err != nil {
 		return channelClose{}, err
 	}
@@ -259,8 +254,9 @@ func (s *swarmHandle) settleChannelClose(
 		if !strings.HasPrefix(key, prefixLeaving) || !strings.HasSuffix(key, ":"+channel) {
 			continue
 		}
-		if pending := parseLeaveRecord(raw); pending.Close != nil &&
-			pending.Close.Generation == rec.Generation && !pending.Close.ChannelDone {
+		pending := parseLeaveRecord(raw)
+		if pending.LeftUnix != 0 && !pending.ChannelRemoved && !pending.ChannelDone &&
+			(pending.Close == nil || pending.Close.Generation == rec.Generation) {
 			return rec, nil
 		}
 	}
@@ -385,4 +381,18 @@ func (s *swarmHandle) requireOpenChannel(ctx context.Context, target string) err
 		_, err = s.settleChannelClose(ctx, target, rec)
 	}
 	return err
+}
+
+// canTellChannel permits internal departures to append to a closing
+// channel only while the messages still belong to its original stream.
+func (s *swarmHandle) canTellChannel(ctx context.Context, name string) (bool, error) {
+	close, err := s.channelClose(name)
+	if err != nil || close.ArchivedAt != 0 {
+		return false, err
+	}
+	if !close.closing() {
+		return true, nil
+	}
+	generation, err := s.currentChannelGeneration(ctx, name)
+	return generation == close.Generation, err
 }

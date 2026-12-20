@@ -191,6 +191,8 @@ type (
 		RequestID string `json:"request_id,omitempty"`
 		// Close records the decision and pending effects for a closing subscription.
 		Close *channelCloseLeave `json:"close,omitempty"`
+		// ChannelDone records that a leave already delivered its channel effects.
+		ChannelDone bool `json:"channel_done,omitempty"`
 	}
 
 	// storedMessage is one retained message of a channel or inbox stream

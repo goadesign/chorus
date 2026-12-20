@@ -18,8 +18,6 @@ type channelCloseLeave struct {
 	Note string `json:"note,omitempty"`
 	// RemovedBy is set only when a person removed the subscription.
 	RemovedBy string `json:"removed_by,omitempty"`
-	// ChannelDone means the channel already received everything this leave owes.
-	ChannelDone bool `json:"channel_done,omitempty"`
 }
 
 // leaveClosingChannel verifies the active request and exact registration under
@@ -125,7 +123,7 @@ func (s *swarmHandle) finishClosingLeave(
 	if err != nil {
 		return err
 	}
-	if !leave.Close.ChannelDone && leave.Close.Generation == close.Generation {
+	if !leave.ChannelDone && leave.Close.Generation == close.Generation {
 		// Publish the close before any final notes, even if the caller found
 		// an interrupted close after the notice had not yet been delivered.
 		if _, err := s.settleChannelClose(ctx, channel, close); err != nil {
@@ -143,7 +141,7 @@ func (s *swarmHandle) finishClosingLeave(
 		if err := s.endCompletedDeparture(ctx, agent, channel, leave.RequestID); err != nil {
 			return err
 		}
-		leave.Close.ChannelDone = true
+		leave.ChannelDone = true
 		leave.Close.Note = ""
 		if err := s.setLeaveRecord(ctx, agent, channel, leave); err != nil {
 			return err
