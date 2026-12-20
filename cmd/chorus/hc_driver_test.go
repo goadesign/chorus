@@ -124,13 +124,14 @@ func TestHCObservation(t *testing.T) {
 }
 
 // TestHCCancellationClosesInheritedOutput runs a real child process because
-// an inherited pipe stays open even after the direct child is killed. The
-// call must return while that child still holds the output open.
+// an inherited pipe can hold a partial reply open after the direct child is
+// killed. The call must explain where it stopped while the pipe still exists.
 func TestHCCancellationClosesInheritedOutput(t *testing.T) {
 	root := t.TempDir()
 	program, pidFile := filepath.Join(root, "hc"), filepath.Join(root, "child-pid")
 	const script = `#!/bin/sh
 IFS= read -r request || exit 1
+printf '%s' '{"jsonrpc":"2.0","id":1'
 /bin/sleep 60 &
 printf '%s\n' "$!" > "$CHORUS_TEST_HC_CHILD_PID"
 wait
@@ -165,6 +166,7 @@ wait
 	select {
 	case <-done:
 		assert.ErrorIs(t, callErr, context.Canceled)
+		assert.ErrorContains(t, callErr, "read hc terminal.get reply")
 		assert.NoError(t, syscall.Kill(pid, 0), "the child holding the output must outlive the call")
 	case <-time.After(hcTestWait):
 		t.Fatal("cancellation waited for the inherited pipe's holder")
@@ -199,6 +201,7 @@ exec /bin/sleep 60
 	select {
 	case <-done:
 		assert.ErrorIs(t, writeErr, context.Canceled)
+		assert.ErrorContains(t, writeErr, "write hc terminal.list")
 	case <-time.After(hcTestWait):
 		t.Fatal("the cancelled write did not return")
 	}

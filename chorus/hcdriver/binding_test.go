@@ -301,6 +301,62 @@ func TestTerminalBindingDeadlines(t *testing.T) {
 	}
 }
 
+// TestOwnerIdentityReportsDeadlineStage identifies which work the deadline
+// interrupted and verifies that a healthy retry still proves the same owner.
+func TestOwnerIdentityReportsDeadlineStage(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		message       string
+		expiredParent bool
+		holdWriter    bool
+		reads         int32
+	}{
+		{name: "expired parent", message: "request ended before checking terminal ownership", expiredParent: true},
+		{name: "label guard", message: "wait for the terminal label guard", holdWriter: true},
+		{name: "Herdr lookup", message: "read the terminal from Herdr", reads: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			term := runningBindingTerminal("t1", 11, "agent")
+			term.Labels = map[string]string{
+				swarmLabel: "work", handleLabel: "api", boundLabel: "11", processIdentityLabel: "11:start",
+			}
+			labels := maps.Clone(term.Labels)
+			terminals := bindingTerminals{"t1": term}
+			stall := stalledBindingReads{bindingTerminals: terminals, reads: new(atomic.Int32)}
+			bind := NewBindings(stall, "zsh", func(int) bool { return true }, func(int) string { return "start" })
+			bind.changeTimeout = 10 * time.Millisecond
+
+			attempt := func() (string, bool, error) {
+				ctx := t.Context()
+				if tc.expiredParent {
+					expired, cancel := context.WithDeadline(ctx, time.Time{})
+					defer cancel()
+					ctx = expired
+				}
+				if tc.holdWriter {
+					release, err := bind.beginChange(ctx)
+					require.NoError(t, err)
+					defer release()
+				}
+				return bind.OwnerIdentity(ctx, "t1", "work", "api")
+			}
+			owner, matched, err := attempt()
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.ErrorContains(t, err, tc.message)
+			assert.Empty(t, owner)
+			assert.False(t, matched)
+			assert.Equal(t, tc.reads, stall.reads.Load())
+			assert.Equal(t, labels, terminals["t1"].Labels)
+
+			bind.hc = terminals
+			owner, matched, err = bind.OwnerIdentity(t.Context(), "t1", "work", "api")
+			require.NoError(t, err)
+			assert.True(t, matched)
+			assert.Equal(t, "11:start", owner)
+		})
+	}
+}
+
 // TestTerminalChecksRunTogether verifies that a check of one terminal, or the
 // claim of a terminal that already holds its labels, does not wait for Herdr
 // to answer a check of another terminal.
@@ -311,6 +367,10 @@ func TestTerminalChecksRunTogether(t *testing.T) {
 	}{
 		{"verify_presence", func(b *Bindings, term Terminal) (bool, error) {
 			return b.VerifyPresence(t.Context(), "work", "db", term)
+		}},
+		{"owner_identity", func(b *Bindings, term Terminal) (bool, error) {
+			owner, matched, err := b.OwnerIdentity(t.Context(), term.Address, "work", "db")
+			return matched && owner == "22:start", err
 		}},
 		{"claim_call", func(b *Bindings, term Terminal) (bool, error) {
 			_, labeled, err := b.ClaimCall(t.Context(), term.Address, "work", "db")
