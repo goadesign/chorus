@@ -288,6 +288,10 @@ func EncodeClaimWakeRequest(encoder func(*http.Request) goahttp.Encoder) func(*h
 		if !ok {
 			return goahttp.ErrInvalidType("watch", "claim_wake", "*watch.ClaimWakePayload", v)
 		}
+		if p.ProcessLifetime != nil {
+			head := *p.ProcessLifetime
+			req.Header.Set("Chorus-Watch-Process", head)
+		}
 		body := NewClaimWakeRequestBody(p)
 		if err := encoder(req).Encode(&body); err != nil {
 			return goahttp.ErrEncodingError("watch", "claim_wake", err)

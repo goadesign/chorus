@@ -128,8 +128,9 @@ func ParseEndpoint(
 		watchConfirmFlags    = flag.NewFlagSet("confirm", flag.ExitOnError)
 		watchConfirmBodyFlag = new(cliStringFlag)
 
-		watchClaimWakeFlags    = flag.NewFlagSet("claim-wake", flag.ExitOnError)
-		watchClaimWakeBodyFlag = new(cliStringFlag)
+		watchClaimWakeFlags               = flag.NewFlagSet("claim-wake", flag.ExitOnError)
+		watchClaimWakeBodyFlag            = new(cliStringFlag)
+		watchClaimWakeProcessLifetimeFlag = new(cliStringFlag)
 	)
 	viewHerdrTeamsFlags.Var(viewHerdrTeamsSwarmFlag, "swarm", "Swarm containing the channel.")
 	viewHerdrTeamsFlags.Var(viewHerdrTeamsChannelFlag, "channel", "Existing channel name without its leading number sign.")
@@ -162,6 +163,7 @@ func ParseEndpoint(
 	watchCollectFlags.Var(watchCollectBodyFlag, "body", "")
 	watchConfirmFlags.Var(watchConfirmBodyFlag, "body", "")
 	watchClaimWakeFlags.Var(watchClaimWakeBodyFlag, "body", "")
+	watchClaimWakeFlags.Var(watchClaimWakeProcessLifetimeFlag, "process-lifetime", "")
 
 	viewFlags.Usage = viewUsage
 	viewHerdrTeamsFlags.Usage = viewHerdrTeamsUsage
@@ -332,7 +334,7 @@ func ParseEndpoint(
 				data, err = watchc.BuildConfirmPayload(watchConfirmBodyFlag.value)
 			case "claim-wake":
 				endpoint = c.ClaimWake()
-				data, err = watchc.BuildClaimWakePayload(watchClaimWakeBodyFlag.value)
+				data, err = watchc.BuildClaimWakePayload(watchClaimWakeBodyFlag.value, watchClaimWakeProcessLifetimeFlag.value)
 			}
 		}
 	}
@@ -649,6 +651,7 @@ func watchClaimWakeUsage() {
 	// Header with flags
 	fmt.Fprintf(os.Stderr, "%s [flags] watch claim-wake", os.Args[0])
 	fmt.Fprint(os.Stderr, " -body JSON")
+	fmt.Fprint(os.Stderr, " -process-lifetime STRING")
 	fmt.Fprintln(os.Stderr)
 
 	// Description
@@ -657,8 +660,9 @@ func watchClaimWakeUsage() {
 
 	// Flags list
 	fmt.Fprintln(os.Stderr, `    -body JSON: `)
+	fmt.Fprintln(os.Stderr, `    -process-lifetime STRING: `)
 
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")
-	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "watch claim-wake --body '{\n      \"agent\": \"nJuvVw3\",\n      \"from\": \"#M\",\n      \"thread_id\": \"0509cdef-b57d-fda1-ab33-4c2650ca1722\",\n      \"wait_sec\": 582\n   }'")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "watch claim-wake --body '{\n      \"agent\": \"nJuvVw3\",\n      \"from\": \"#M\",\n      \"thread_id\": \"0509cdef-b57d-fda1-ab33-4c2650ca1722\",\n      \"wait_sec\": 582\n   }' --process-lifetime \"59:f1800a003bb8aa4c8377a64be7d08739bfe94a1b8da29c6afe55f7402192d599\"")
 }

@@ -211,6 +211,7 @@ func runServe(args []string, releases releaseSource, exe string) (*restartTarget
 		chorus.WithStreamMaxLen(cfg.streamMaxLen),
 		chorus.WithOnlineWindow(cfg.onlineWindow),
 		chorus.WithTerminalBindings(bindings),
+		chorus.WithWatchProcessMatcher(watchProcessDescendsFromOwner),
 	}
 	if bindings != nil && chorus.IsLoopbackHost(cfg.addr) {
 		serviceOptions = append(serviceOptions, chorus.WithTerminalObservation(hc.observeConnection))

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,7 +33,10 @@ func TestNativeWakeOfferDoesNotRead(t *testing.T) {
 	codexCall(t, agent, codexRoot, "join", join, false)
 	first := nativeWatchClient(t, c.replicas[0].httpServer)
 	second := nativeWatchClient(t, c.replicas[1].httpServer)
-	payload := &genwatch.ClaimWakePayload{Agent: worker, ThreadID: codexRoot, WaitSec: 1}
+	payload := &genwatch.ClaimWakePayload{
+		Agent: worker, ThreadID: codexRoot, WaitSec: 1,
+		ProcessLifetime: new("22:" + strings.Repeat("2", 64)),
+	}
 
 	lead.send(channel, "Passive project news.", 0)
 	result, err := first.ClaimWake()(t.Context(), payload)
@@ -155,6 +159,7 @@ func TestNativeWakeRequiresLocalPeer(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "http://localhost"+genwatchclient.ClaimWakeWatchPath(), strings.NewReader(body))
 	req.RemoteAddr = "192.0.2.1:9876"
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Chorus-Watch-Process", "22:"+strings.Repeat("2", 64))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, req)
 	assert.Equal(t, http.StatusForbidden, response.Code)
@@ -193,6 +198,95 @@ func TestNativeWakeVerifiesThreadBeforeBinding(t *testing.T) {
 	require.True(t, result.(*genwatch.ClaimWakeResult).Granted)
 	bound := c.newAgent(1, swarm, worker)
 	assert.Contains(t, codexCall(t, bound, codexRoot, "read", nil, false), "For the registered thread.")
+}
+
+// TestNativeWakeRechecksCallerAncestry proves that a managed watch may use its
+// process lifetime in place of an absent header but cannot ignore a supplied
+// header or claim work after losing its relationship to the owner.
+func TestNativeWakeRechecksCallerAncestry(t *testing.T) {
+	const swarm, worker = "native-wake-process", "worker"
+	const refusal = "resume the owning Codex conversation or join with a different Chorus handle"
+	owner := "11:" + strings.Repeat("1", 64)
+	caller := "22:" + strings.Repeat("2", 64)
+	otherCaller := "33:" + strings.Repeat("3", 64)
+	term := testAgentTerminal("t1", 11)
+	term.Labels = map[string]string{
+		"chorus.swarm": swarm, "chorus.handle": worker, hcdriver.AssignedIdentityLabel: "true",
+	}
+	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{"t1": term}}
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string {
+		return strings.Repeat("1", 64)
+	})
+	var owns atomic.Bool
+	owns.Store(true)
+	c := newTestCluster(t, 1, []chorus.Option{
+		chorus.WithTerminalBindings(bindings),
+		chorus.WithWatchProcessMatcher(func(process, terminal string) bool {
+			return owns.Load() && process == caller && terminal == owner
+		}),
+	})
+	server := c.replicas[0].httpServer
+	httpClient := server.Client()
+	transport := httpClient.Transport
+	lead := c.newAgent(0, swarm, "lead")
+	agent := c.newAgent(0, swarm, worker)
+	join := map[string]any{"channels": []string{"#work"}}
+	lead.call("join", join)
+	httpClient.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t1"}
+	require.Contains(t, codexCall(t, agent, codexRoot, "join", join, false), "joined #work")
+	client := nativeWatchClient(t, server)
+	payload := &genwatch.ClaimWakePayload{
+		Agent: worker, ThreadID: codexRoot, ProcessLifetime: &caller, WaitSec: 5,
+	}
+	for _, explicit := range []string{"t2", ""} {
+		httpClient.Transport = claimedTerminalTransport{RoundTripper: transport, address: explicit}
+		_, err := client.ClaimWake()(t.Context(), payload)
+		require.ErrorContains(t, err, refusal)
+	}
+
+	body := `{"agent":"worker","thread_id":"` + codexRoot + `","wait_sec":1}`
+	req := httptest.NewRequest(http.MethodPost, "http://localhost"+genwatchclient.ClaimWakeWatchPath(), strings.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:9876"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Add("Chorus-Watch-Process", caller)
+	req.Header.Add("Chorus-Watch-Process", otherCaller)
+	response := httptest.NewRecorder()
+	chorus.NewHTTPHandler(c.replicas[0].svc).ServeHTTP(response, req)
+	require.Equal(t, http.StatusConflict, response.Code)
+	require.Contains(t, response.Body.String(), refusal)
+
+	httpClient.Transport = transport
+	payload.ProcessLifetime = &otherCaller
+	_, err := client.ClaimWake()(t.Context(), payload)
+	require.ErrorContains(t, err, refusal)
+	payload.ProcessLifetime = &caller
+
+	// Change process ancestry after registration but before submitting work.
+	claimDone := make(chan error, 1)
+	go func() {
+		_, err := client.ClaimWake()(t.Context(), payload)
+		claimDone <- err
+	}()
+	watchKey := "chorus:" + swarm + ":watch:" + worker
+	require.Eventually(t, func() bool {
+		return c.rdb.HGet(t.Context(), watchKey, "owner").Val() != ""
+	}, 3*time.Second, 10*time.Millisecond)
+	owns.Store(false)
+	lead.send("@"+worker, "Unread after the caller changed parents.", 0)
+	select {
+	case err := <-claimDone:
+		require.ErrorContains(t, err, refusal)
+	case <-time.After(6 * time.Second):
+		t.Fatal("watch did not refuse the changed caller")
+	}
+
+	// The failed grant must not reserve the saved message.
+	owns.Store(true)
+	result, err := client.ClaimWake()(t.Context(), payload)
+	require.NoError(t, err)
+	assert.True(t, result.(*genwatch.ClaimWakeResult).Granted)
+	httpClient.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t1"}
+	assert.Contains(t, codexCall(t, agent, codexRoot, "read", nil, false), "Unread after the caller changed parents.")
 }
 
 // nativeWatchClient uses the watch endpoint on a replica of the test service.

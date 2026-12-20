@@ -69,6 +69,10 @@ type ClaimWakePayload struct {
 	From *string
 	// Seconds to wait for an offer to claim.
 	WaitSec int
+	// Lifetime of the local watch process. A trusted loopback caller can supply it
+	// when it cannot send a terminal address, so Chorus can check that the watch
+	// descends from the registered terminal program.
+	ProcessLifetime *string
 }
 
 // ClaimWakeResult is the result type of the watch service claim_wake method.

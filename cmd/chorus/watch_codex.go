@@ -64,6 +64,11 @@ func runCodexWatch(
 	)
 	claim := client.ClaimWake()
 	payload := &genwatch.ClaimWakePayload{Agent: agent, ThreadID: thread}
+	if os.Getenv(terminalIDEnv) == "" {
+		if lifetime := processLifetime(os.Getpid()); lifetime != "" {
+			payload.ProcessLifetime = &lifetime
+		}
+	}
 	if from != "" {
 		payload.From = &from
 	}

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/goadesign/chorus/chorus"
 	genwatchclient "github.com/goadesign/chorus/gen/http/watch/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,6 +32,7 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 	grant := reply{status: http.StatusOK, granted: true}
 	for _, tc := range []struct {
 		name        string
+		terminal    string
 		replies     []reply
 		queueExit   string
 		boundedWait bool
@@ -57,6 +59,7 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 		},
 		{
 			name:      "thread or registration refused",
+			terminal:  "t1",
 			replies:   []reply{{status: http.StatusConflict, caller: "invalid_caller"}},
 			queueExit: "0", wantError: "watch claim failed",
 		},
@@ -80,11 +83,18 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 			t.Setenv("QUEUE_TEST_LOG", queueLog)
 			const thread = "18b6e467-893b-4e5b-ae6a-bfd2798e5153"
 			t.Setenv("CODEX_THREAD_ID", thread)
+			t.Setenv(terminalIDEnv, tc.terminal)
+			lifetime := ""
+			if tc.terminal == "" {
+				lifetime = processLifetime(os.Getpid())
+			}
 
 			var claims atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, genwatchclient.ClaimWakeWatchPath(), r.URL.Path)
 				assert.Equal(t, http.MethodPost, r.Method)
+				assert.Equal(t, tc.terminal, r.Header.Get(chorus.TerminalHeader))
+				assert.Equal(t, lifetime, r.Header.Get("Chorus-Watch-Process"))
 				var payload genwatchclient.ClaimWakeRequestBody
 				if err := json.NewDecoder(r.Body).Decode(&payload); !assert.NoError(t, err) {
 					w.WriteHeader(http.StatusBadRequest)

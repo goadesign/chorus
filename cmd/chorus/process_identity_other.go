@@ -4,7 +4,12 @@
 // identity reader. Those systems can still refresh a live registration.
 package main
 
-// processIdentity returns no evidence on this platform.
-func processIdentity(int) string {
+// readLocalProcess returns no evidence on this platform.
+func readLocalProcess(int) (localProcess, bool) {
+	return localProcess{}, false
+}
+
+// processBootID returns no evidence on this platform.
+func processBootID() string {
 	return ""
 }
