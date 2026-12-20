@@ -167,9 +167,42 @@ wait
 	case <-done:
 		assert.ErrorIs(t, callErr, context.Canceled)
 		assert.ErrorContains(t, callErr, "read hc terminal.get reply")
+		assert.NotContains(t, callErr.Error(), "reply wait")
 		assert.NoError(t, syscall.Kill(pid, 0), "the child holding the output must outlive the call")
 	case <-time.After(hcTestWait):
 		t.Fatal("cancellation waited for the inherited pipe's holder")
+	}
+}
+
+// TestHCTerminalDeadlineReportsReplyWait verifies the diagnostic after the
+// helper has read the request and the caller is waiting for a reply.
+func TestHCTerminalDeadlineReportsReplyWait(t *testing.T) {
+	root := t.TempDir()
+	program, ready := filepath.Join(root, "hc"), filepath.Join(root, "request-read")
+	const script = `#!/bin/sh
+IFS= read -r request || exit 1
+printf '%s\n' ready > "$CHORUS_TEST_HC_READY"
+exec /bin/sleep 60
+`
+	t.Setenv("CHORUS_TEST_HC_READY", ready)
+	require.NoError(t, os.WriteFile(program, []byte(script), 0o755))
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	var callErr error
+	done := make(chan struct{})
+	go func() {
+		_, _, callErr = (hcConnect{binary: program}).Terminal(ctx, "t1")
+		close(done)
+	}()
+	awaitHelperMarker(t, ready, done, func() error { return callErr })
+	cancel(context.DeadlineExceeded)
+	select {
+	case <-done:
+		require.ErrorIs(t, callErr, context.DeadlineExceeded)
+		assert.ErrorContains(t, callErr, "read hc terminal.get reply: context deadline exceeded")
+		assert.Regexp(t, `helper setup [0-9]+ms, request write [0-9]+ms, reply wait [0-9]+ms`, callErr.Error())
+	case <-time.After(hcTestWait):
+		t.Fatal("the terminal lookup did not return after the deadline")
 	}
 }
 

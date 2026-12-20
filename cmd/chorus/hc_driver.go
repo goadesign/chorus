@@ -283,6 +283,11 @@ func applyHCEvent(
 func (hc hcConnect) exchange(
 	ctx context.Context, method string, params any, receive func(hcPacket, *json.Decoder) error,
 ) error {
+	// Only a terminal lookup includes phase times in its deadline error.
+	var setupStarted, helperStarted, requestWritten time.Time
+	if method == "terminal.get" {
+		setupStarted = time.Now()
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	cmd := exec.CommandContext(ctx, hc.binary, "connect")
@@ -296,7 +301,11 @@ func (hc hcConnect) exchange(
 		return fmt.Errorf("open hc output: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start hc connect: %w", err)
+		return terminalLookupDeadline(fmt.Errorf("start hc connect: %w", err),
+			setupStarted, helperStarted, requestWritten)
+	}
+	if !setupStarted.IsZero() {
+		helperStarted = time.Now()
 	}
 	// Stop and reap the helper even when it continues waiting after a reply.
 	defer cmd.Wait()
@@ -317,7 +326,11 @@ func (hc hcConnect) exchange(
 		if ctx.Err() != nil {
 			err = context.Cause(ctx)
 		}
-		return fmt.Errorf("write hc %s: %w", method, err)
+		return terminalLookupDeadline(fmt.Errorf("write hc %s: %w", method, err),
+			setupStarted, helperStarted, requestWritten)
+	}
+	if !setupStarted.IsZero() {
+		requestWritten = time.Now()
 	}
 	decoder := json.NewDecoder(stdout)
 	var reply hcPacket
@@ -325,7 +338,8 @@ func (hc hcConnect) exchange(
 		if ctx.Err() != nil {
 			err = context.Cause(ctx)
 		}
-		return fmt.Errorf("read hc %s reply: %w", method, err)
+		return terminalLookupDeadline(fmt.Errorf("read hc %s reply: %w", method, err),
+			setupStarted, helperStarted, requestWritten)
 	}
 	if handshake != nil {
 		handshake.Stop()
@@ -340,4 +354,23 @@ func (hc hcConnect) exchange(
 		return errors.New("hc response has no result")
 	}
 	return receive(reply, decoder)
+}
+
+// terminalLookupDeadline adds timings up to the point the timed lookup
+// stopped, before the helper is reaped. An unset time marks a stage that
+// did not complete. Reply wait includes helper scheduling and transport.
+func terminalLookupDeadline(err error, setupStarted, helperStarted, requestWritten time.Time) error {
+	if setupStarted.IsZero() || !errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if helperStarted.IsZero() {
+		return fmt.Errorf("%w (helper setup %dms)", err, time.Since(setupStarted).Milliseconds())
+	}
+	setup := helperStarted.Sub(setupStarted).Milliseconds()
+	if requestWritten.IsZero() {
+		return fmt.Errorf("%w (helper setup %dms, request write %dms)",
+			err, setup, time.Since(helperStarted).Milliseconds())
+	}
+	return fmt.Errorf("%w (helper setup %dms, request write %dms, reply wait %dms)",
+		err, setup, requestWritten.Sub(helperStarted).Milliseconds(), time.Since(requestWritten).Milliseconds())
 }
