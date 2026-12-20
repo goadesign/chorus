@@ -12,6 +12,7 @@ const streamSource = await readFile(new URL('./ui/stream.js', import.meta.url), 
 const catchUpSource = await readFile(new URL('./ui/catch-up.js', import.meta.url), 'utf8');
 const appSource = await readFile(new URL('./ui/app.js', import.meta.url), 'utf8');
 const agentLaunchSource = await readFile(new URL('./ui/agent-launch.js', import.meta.url), 'utf8');
+const channelCloseSource = await readFile(new URL('./ui/channel-close.js', import.meta.url), 'utf8');
 const workspaceHTML = await readFile(new URL('./ui/index.html', import.meta.url), 'utf8');
 
 // classSet simulates DOMTokenList for classList checks.
@@ -123,7 +124,7 @@ function unseenCounter(source, oldest, count, peer) {
 
 // createWorkspaceHarness boots marked.umd.js, stream.js, and app.js inside an
 // isolated vm context with deterministic fetch/long-poll control.
-function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], viewsBySwarm = null, handle = '', hash = '', conflictSender = '', reducedMotion = false, initialStorage = [], draftStorage = new Map(), now = null, paintFrames = false, agentLaunchFetch, departureFetch, dismissQuestionsFetch } = {}) {
+function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], viewsBySwarm = null, handle = '', hash = '', conflictSender = '', reducedMotion = false, initialStorage = [], draftStorage = new Map(), now = null, paintFrames = false, agentLaunchFetch, departureFetch, dismissQuestionsFetch, channelCloseFetch } = {}) {
   let currentView = initialView;
   let currentEtag = '"v1"';
   const posted = [];
@@ -486,7 +487,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     makeId('div', 'member-filter', { hidden: true }),
     makeId('button', 'btn-toggle-map', { hidden: true }),
     makeId('button', 'btn-toggle-plan', { hidden: true }),
-    makeId('div', 'more-anchor', { hidden: true, className: 'more-anchor mobile-only' }),
+    makeId('div', 'more-anchor', { hidden: true, className: 'more-anchor' }),
     makeId('section', 'discussion-map', { hidden: true }),
     makeId('div', 'message-stream'),
     makeId('button', 'btn-jump-latest', { hidden: true }),
@@ -519,7 +520,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     makeId('button', 'btn-sendto-clear', { hidden: true }),
     sendtoPopover,
   );
-  composerCard.append(composerSendto, composerForm);
+  composerCard.append(composerSendto, makeId('div', 'channel-phase-notice', { hidden: true }), composerForm);
   composerForm.append(
     makeId('div', 'composer-context-bar', { hidden: true }),
     makeId('span', 'question-dock-status'),
@@ -631,6 +632,12 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     const sourceView = (requestedSwarm && viewsBySwarm?.[requestedSwarm]) || currentView;
     const view = structuredClone(sourceView);
     if (view.attention?.viewer !== headers?.["Chorus-Viewer"]) delete view.attention;
+    // Chorus gives every channel its phase. A fixture written before channels
+    // could close leaves it out: such a channel is open, and closes unless it
+    // has the project's own name.
+    for (const channel of view.channels || []) {
+      channel.lifecycle ??= { kind: 'open', value: { revision: 'r1', can_close: channel.name !== `#${view.swarm}` } };
+    }
     const etag = currentEtag;
     return {
       ok: true,
@@ -653,6 +660,9 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     }
     if (departureFetch && /\/departures(?:\/|$)/.test(url)) {
       return departureFetch(url, opts);
+    }
+    if (channelCloseFetch && /\/channels\/[^/]+\/close(?:\/|$)/.test(url)) {
+      return channelCloseFetch(url, opts);
     }
     if (dismissQuestionsFetch && url.endsWith('/questions/dismiss')) {
       return dismissQuestionsFetch(url, opts);
@@ -815,6 +825,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
   vm.runInNewContext(streamSource, context);
   vm.runInNewContext(catchUpSource, context);
   if (agentLaunchFetch) vm.runInNewContext(agentLaunchSource, context);
+  vm.runInNewContext(channelCloseSource, context);
   vm.runInNewContext(appSource, context);
 
   const flush = async () => {
@@ -2005,21 +2016,23 @@ test('on a phone, More adds an agent to the channel being read, where the drawer
     messages: [{ seq: 1, sender: 'builder', text: 'Ready.', sent_at_ms: 1000 }],
   });
   const plan = { seq: 1, sender: 'builder', sent_at_ms: 1000, text: 'Goal: weekly reports' };
+  // #notes is the project's own channel, which never closes; #reports is an
+  // extra channel, whose More also offers Close channel.
   // A direct message gives the one-channel project a home that stands in for the channel.
   const inbox = {
     recipient: 'dana', head_seq: 2, read_seq: 2,
     messages: [{ seq: 2, sender: 'builder', text: 'Draft is up.', sent_at_ms: 2000 }],
   };
   const view = {
-    swarm: 'work', agents: [], inboxes: [inbox], agent_launch_available: true,
+    swarm: 'notes', agents: [], inboxes: [inbox], agent_launch_available: true,
     channels: [channel('#reports', plan), channel('#notes')],
   };
   const opened = [];
   const reads = [];
   const h = createWorkspaceHarness({
     handle: 'dana',
-    hash: '#swarm=work&target=%23reports',
-    swarms: ['work'],
+    hash: '#swarm=notes&target=%23reports',
+    swarms: ['notes'],
     initialView: view,
     agentLaunchFetch: async (url, opts) => {
       if (opts.method === 'POST') {
@@ -2049,12 +2062,14 @@ test('on a phone, More adds an agent to the channel being read, where the drawer
     await more.click();
   };
   // chooseAdd reaches Add agent from the keyboard: Down Arrow opens More on
-  // its first item, End moves to its last, and Enter activates it.
+  // its first item, End moves to its last, Up Arrow past Close channel in an
+  // extra channel, and Enter activates it.
   const chooseAdd = async () => {
     if (!menu.hidden) await more.click();
     more.focus();
     await more.dispatch('keydown', { key: 'ArrowDown' });
     await menu.dispatch('keydown', { key: 'End' });
+    if (h.document.activeElement.textContent === 'Close channel…') await menu.dispatch('keydown', { key: 'ArrowUp' });
     assert.equal(h.document.activeElement.textContent, 'Add agent');
     await h.document.activeElement.click();
     await h.flush();
@@ -2077,8 +2092,8 @@ test('on a phone, More adds an agent to the channel being read, where the drawer
   // In a channel the back arrow replaces the menu button, so More holds the action.
   assert.equal(h.byId.get('stage-header').classList.contains('has-back'), true);
   await openMore();
-  assert.deepEqual(items(), ['Plan', 'Add agent']);
-  const item = menu.children.at(-1);
+  assert.deepEqual(items(), ['Plan', 'Add agent', 'Close channel…']);
+  const item = menu.children.find((child) => child.textContent === 'Add agent');
   assert.equal(item.getAttribute('role'), 'menuitem');
   assert.equal(item.getAttribute('aria-checked'), null, 'an action is not a checked choice');
   assert.equal(item.classList.contains('menu-group-start'), true, 'a rule sets the action apart from the panes');
@@ -2086,7 +2101,7 @@ test('on a phone, More adds an agent to the channel being read, where the drawer
   // Escape cancels the modal choice and returns focus to More, where it started.
   await chooseAdd();
   assert.equal(menu.hidden, true);
-  assert.deepEqual(reads, ['/swarms/work/channels/reports/herdr-teams']);
+  assert.deepEqual(reads, ['/swarms/notes/channels/reports/herdr-teams']);
   assert.equal(dialog().matches(':modal'), true);
   assert.match(nodeText(dialog()), /Add agent to #reports/);
   focusFirstChoice();
@@ -2140,9 +2155,9 @@ test('on a phone, More adds an agent to the channel being read, where the drawer
   h.pushLiveView(view);
   await h.flush();
   await chooseAdd();
-  assert.equal(reads.at(-1), '/swarms/work/channels/notes/herdr-teams');
+  assert.equal(reads.at(-1), '/swarms/notes/channels/notes/herdr-teams');
   await dialog().querySelectorAll('.agent-launch-target')[1].click();
-  assert.deepEqual(opened, [['/swarms/work/channels/notes/agent-chooser', { team: 'two', generation: '3' }]]);
+  assert.deepEqual(opened, [['/swarms/notes/channels/notes/agent-chooser', { team: 'two', generation: '3' }]]);
 
   // With two channels, All conversations offers it in neither place.
   await actions.selectTarget({ kind: 'conversations' });
@@ -2160,13 +2175,398 @@ test('on a phone, More adds an agent to the channel being read, where the drawer
   await actions.selectTarget({ kind: 'channel', name: '#reports' });
   await h.flush();
   await openMore();
-  assert.equal(items().at(-1), 'Add agent');
+  assert.deepEqual(items().slice(-2), ['Add agent', 'Close channel…']);
   assert.deepEqual(h.posted, []);
+});
+
+// refundsProject is project billing: its own channel #billing, which never
+// closes, and an extra channel #refunds read by the person, dana, and the
+// agents in readers. refunds sets #refunds' phase; agents lists who is
+// present now.
+function refundsProject({ refunds, readers = ['api', 'web'], agents = readers, messages = [] } = {}) {
+  const say = { seq: 1, sender: 'api', model: 'test', sent_at_ms: 1000, text: 'Refund rules are drafted.' };
+  return {
+    swarm: 'billing',
+    agent_launch_available: true,
+    agents: [
+      { handle: 'dana', model: 'human', channels: [], last_seen_unix: 100 },
+      ...agents.map((handle) => ({
+        handle, model: 'test', channels: ['#billing', '#refunds'], last_seen_unix: 100,
+        watching_on_this_server: true, registration_id: `reg-${handle}`,
+      })),
+    ],
+    inboxes: [],
+    channels: [
+      { name: '#billing', head_seq: 1, positions: [], messages: [{ ...say, text: 'Invoices are out.' }] },
+      {
+        name: '#refunds', head_seq: 1 + messages.length, generation: '7', ...(refunds ? { lifecycle: refunds } : {}),
+        positions: [{ handle: 'dana', read_seq: 1, behind: 0 }, ...readers.map((handle) => ({ handle, read_seq: 1, behind: 0 }))],
+        messages: [say, ...messages],
+      },
+    ],
+  };
+}
+
+// closing is #refunds' phase while it waits for the agents in remaining.
+function closing(remaining) {
+  return {
+    kind: 'closing',
+    value: {
+      request_id: '6f1c9a52-0b4e-4c1e-9d0e-3c2a1b0f9e11', requested_by: 'dana', requested_at_ms: 5000,
+      remaining: remaining.map((handle) => ({ handle, registration_id: `reg-${handle}` })),
+    },
+  };
+}
+
+// archived is #refunds' phase once it is read-only.
+const archived = { kind: 'archived', value: { archived_at_ms: Date.UTC(2026, 11, 20, 17, 52) } };
+
+// lifecycleReply answers a close decision with the phase Chorus saved.
+function lifecycleReply(lifecycle) {
+  return { ok: true, status: 200, json: async () => lifecycle };
+}
+
+// refusalReply answers a close decision with a refusal Chorus names.
+function refusalReply(name, status = 409) {
+  return { ok: false, status, json: async () => ({ name, message: `${name} from Chorus` }) };
+}
+
+test('Close channel is offered for an extra channel only, names what it locks, and keeps the draft to copy', async () => {
+  const decisions = [];
+  const asked = { seq: 2, sender: 'web', model: 'test', sent_at_ms: 2000, text: '@dana Should refunds over $500 need a second approval?' };
+  // Chorus saves the close, so every later view shows #refunds closing.
+  let answer = () => {
+    h.pushLiveView(refundsProject({ refunds: closing(['api', 'web']), messages: [asked] }), '"closed"', { deliver: false });
+    return lifecycleReply(closing(['api', 'web']));
+  };
+  const answerWith = (next) => { answer = next; };
+  const h = createWorkspaceHarness({
+    handle: 'dana', swarms: ['billing'], hash: '#swarm=billing&target=%23billing',
+    initialView: refundsProject({ messages: [asked] }),
+    agentLaunchFetch: async () => ({ ok: true, status: 200, json: async () => ({ generation: '1', teams: [] }) }),
+    channelCloseFetch: async (url, opts) => {
+      decisions.push({ url, body: opts.body ? JSON.parse(opts.body) : null, viewer: opts.headers['Chorus-Viewer'] });
+      return answer();
+    },
+  });
+  h.window.innerWidth = 1440;
+  await h.window.dispatch('resize');
+  await h.flush();
+  const actions = h.window.ChorusUI.actions;
+  const more = h.byId.get('more-button');
+  const menu = h.byId.get('more-menu');
+  const textarea = h.byId.get('send-text');
+  const notice = h.byId.get('channel-phase-notice');
+  const dialog = () => h.document.body.querySelector('.channel-close-dialog');
+  const button = (root, label) => root.querySelectorAll('button').find((b) => b.textContent === label);
+  const chooseClose = async () => {
+    if (!menu.hidden) await more.click();
+    await more.click();
+    assert.deepEqual(menu.children.map((item) => item.textContent), ['Close channel…'], 'a wide header lists only the channel action');
+    await menu.children[0].click();
+    await h.flush();
+  };
+
+  // The project's own channel never closes, so a wide header shows no More.
+  assert.equal(h.window.ChorusUI.state.selectedTarget.name, '#billing');
+  assert.equal(h.byId.get('more-anchor').hidden, true);
+
+  // An extra channel offers it, and the dialog leads with its one consequence.
+  await actions.selectTarget({ kind: 'channel', name: '#refunds' });
+  await h.flush();
+  assert.equal(h.byId.get('more-anchor').hidden, false);
+  textarea.value = 'Approved for orders under $500.';
+  await textarea.dispatch('input');
+  await chooseClose();
+  assert.equal(dialog().matches(':modal'), true);
+  assert.equal(dialog().querySelector('h2').textContent, 'Stop posting in #refunds and ask 2 agents to finish and leave?');
+  assert.equal(h.document.activeElement, button(dialog(), 'Cancel'), 'focus starts on the choice that changes nothing');
+  const said = nodeText(dialog().querySelector('.channel-close-content'));
+  assert.match(said, /You can cancel until the last agent leaves\. Then the channel becomes read-only\./);
+  assert.match(said, /usual history limits/);
+  assert.match(said, /Your unsent message stays in the box to copy/);
+  assert.match(said, /The question waiting for you in #refunds can no longer be answered there\./);
+
+  // Cancel changes nothing and returns to More.
+  await button(dialog(), 'Cancel').click();
+  await h.flush();
+  assert.equal(dialog().open, false);
+  assert.equal(h.document.activeElement, more);
+  assert.deepEqual(decisions, []);
+
+  // Another tab closes it while the dialog is open: the dialog closes, and
+  // focus moves beside the notice, not to More, which went away.
+  await chooseClose();
+  h.pushLiveView(refundsProject({ refunds: closing(['api', 'web']), messages: [asked] }), '"closed-elsewhere"');
+  await h.flush();
+  assert.equal(dialog().open, false);
+  assert.equal(h.document.activeElement, button(notice, 'Show agents'));
+  h.pushLiveView(refundsProject({ messages: [asked] }), '"reopened"');
+  await h.flush();
+
+  // Close channel sends the revision the dialog showed, as the person.
+  await chooseClose();
+  await button(dialog(), 'Close channel').click();
+  await h.flush();
+  assert.deepEqual(decisions, [{ url: '/swarms/billing/channels/refunds/close', body: { revision: 'r1' }, viewer: 'dana' }]);
+  assert.equal(dialog().open, false);
+  assert.equal(notice.hidden, false);
+  assert.equal(nodeText(notice.querySelector('.channel-phase-status')), 'Closing · Waiting for 2 agents to leave.');
+  assert.match(nodeText(notice), /agents who already left stay out/);
+  assert.equal(h.document.activeElement, button(notice, 'Show agents'), 'focus rests beside the status, not on Cancel closing');
+  assert.equal(h.byId.get('more-anchor').hidden, true, 'a closing channel offers no Close');
+  assert.equal(h.byId.get('add-channel-agent').hidden, true, 'a closing channel takes no new agent');
+
+  // The draft stays, read-only, and the box cannot send it.
+  assert.equal(h.byId.get('composer-row').hidden, false);
+  assert.equal(textarea.readOnly, true);
+  assert.equal(textarea.value, 'Approved for orders under $500.');
+  assert.equal(h.byId.get('btn-send').disabled, true);
+  assert.deepEqual(h.posted, []);
+
+  // Cancel closing keeps #refunds open: the notice goes, and focus moves to
+  // the box, where the kept draft can be sent again.
+  const reopen = () => {
+    h.pushLiveView(refundsProject({ messages: [asked] }), '"cancelled"', { deliver: false });
+    return lifecycleReply({ kind: 'open', value: { revision: 'r2', can_close: true } });
+  };
+  decisions.length = 0;
+  const cancelClosing = button(notice, 'Cancel closing');
+  cancelClosing.focus();
+  answerWith(reopen);
+  await cancelClosing.click();
+  await h.flush();
+  assert.deepEqual(decisions, [{ url: '/swarms/billing/channels/refunds/close/6f1c9a52-0b4e-4c1e-9d0e-3c2a1b0f9e11/cancel', body: null, viewer: 'dana' }]);
+  assert.equal(notice.hidden, true);
+  assert.equal(textarea.readOnly, false);
+  assert.equal(h.document.activeElement, textarea);
+  assert.equal(h.byId.get('btn-send').disabled, false);
+});
+
+test('a closing channel waits for its agents, removes one after a warning, and a late cancel says the channel archived first', async () => {
+  const asked = [{ seq: 2, sender: 'api', model: 'test', sent_at_ms: 2000, text: '@dana Should refunds over $500 need a second approval?' }];
+  const decisions = [];
+  const answers = [];
+  const h = createWorkspaceHarness({
+    handle: 'dana', swarms: ['billing'], hash: '#swarm=billing&target=%23refunds',
+    // @web is subscribed but unreachable: it is not among the present agents.
+    initialView: refundsProject({ refunds: closing(['api', 'web']), agents: ['api'], messages: asked }),
+    channelCloseFetch: async (url, opts) => {
+      decisions.push({ url, body: opts.body ? JSON.parse(opts.body) : null });
+      return answers.shift()();
+    },
+  });
+  await h.flush();
+  const notice = h.byId.get('channel-phase-notice');
+  const dialog = () => h.document.body.querySelector('.channel-close-dialog');
+  const button = (root, label) => root.querySelectorAll('button').find((b) => b.textContent === label);
+  const request = '/swarms/billing/channels/refunds/close/6f1c9a52-0b4e-4c1e-9d0e-3c2a1b0f9e11';
+  const rows = () => dialog().querySelectorAll('.channel-close-member').map((row) => nodeText(row));
+
+  // Cancel closing brings back the empty box, which takes focus and the
+  // question waiting there.
+  answers.push(() => {
+    h.pushLiveView(refundsProject({ agents: ['api'], messages: asked }), '"cancelled"', { deliver: false });
+    return lifecycleReply({ kind: 'open', value: { revision: 'r2', can_close: true } });
+  });
+  button(notice, 'Cancel closing').focus();
+  await button(notice, 'Cancel closing').click();
+  await h.flush();
+  assert.deepEqual(decisions, [{ url: `${request}/cancel`, body: null }]);
+  assert.equal(h.byId.get('composer-row').hidden, false);
+  assert.equal(h.document.activeElement, h.byId.get('send-text'));
+  assert.equal(h.byId.get('composer-context-bar').hidden, false, 'the question docks once answers are taken');
+  decisions.length = 0;
+
+  // Another tab closes it again: the empty box steps aside and lets go of
+  // the question.
+  h.pushLiveView(refundsProject({ refunds: closing(['api', 'web']), agents: ['api'], messages: asked }), '"closed-again"');
+  await h.flush();
+
+  // The notice gives the count; the list on demand names each agent.
+  assert.equal(h.byId.get('composer-row').hidden, true, 'an empty box steps aside');
+  assert.equal(h.byId.get('composer-context-bar').hidden, true, 'no question docks where answers are refused');
+  assert.equal(nodeText(notice.querySelector('.channel-phase-status')), 'Closing · Waiting for 2 agents to leave.');
+  await button(notice, 'Show agents').click();
+  await h.flush();
+  assert.equal(dialog().matches(':modal'), true);
+  assert.deepEqual(rows(), ['@apiRemove…', '@webUnreachableRemove…']);
+
+  // Remove warns first; Keep goes back without a request.
+  await dialog().querySelectorAll('button').find((b) => b.attributes['aria-label'] === 'Remove @web from #refunds').click();
+  await h.flush();
+  const warning = nodeText(dialog().querySelector('.channel-close-member-confirm'));
+  assert.match(warning, /Work it has not finished or handed off stays unfinished\./);
+  assert.match(warning, /Its other channels stay as they are, and its terminal keeps running\./);
+  assert.doesNotMatch(warning, /last agent/);
+  assert.equal(h.document.activeElement, button(dialog(), 'Keep'));
+  await button(dialog(), 'Keep').click();
+  await h.flush();
+  assert.equal(dialog().querySelector('.channel-close-member-confirm'), null);
+  assert.deepEqual(decisions, []);
+
+  // Remove sends the registration Chorus listed, and the list follows.
+  answers.push(() => {
+    h.pushLiveView(refundsProject({ refunds: closing(['api']), readers: ['api'], agents: ['api'] }), '"removed"', { deliver: false });
+    return lifecycleReply(closing(['api']));
+  });
+  await dialog().querySelectorAll('button').find((b) => b.attributes['aria-label'] === 'Remove @web from #refunds').click();
+  await h.flush();
+  await button(dialog(), 'Remove').click();
+  await h.flush();
+  assert.deepEqual(decisions, [{ url: `${request}/remove`, body: { handle: 'web', registration_id: 'reg-web' } }]);
+  assert.deepEqual(rows(), ['@apiRemove…']);
+  assert.equal(nodeText(notice.querySelector('.channel-phase-status')), 'Closing · Waiting for 1 agent to leave.');
+  await dialog().querySelectorAll('button').find((b) => b.attributes['aria-label'] === 'Remove @api from #refunds').click();
+  await h.flush();
+  assert.match(nodeText(dialog().querySelector('.channel-close-member-confirm')), /It is the last agent, so #refunds becomes read-only\./);
+  await button(dialog(), 'Done').click();
+  await h.flush();
+  assert.equal(h.document.activeElement, button(notice, 'Show agents'));
+
+  // The last agent leaves before the cancel arrives: Chorus archived the
+  // channel and refuses the cancel, and the reloaded view says why it stayed
+  // closed.
+  answers.push(() => {
+    h.pushLiveView(refundsProject({ refunds: archived, readers: [], agents: ['api'] }), '"archived"', { deliver: false });
+    return refusalReply('channel_changed');
+  });
+  await button(notice, 'Cancel closing').click();
+  await h.flush();
+  assert.equal(decisions.at(-1).url, `${request}/cancel`);
+  assert.match(nodeText(notice.querySelector('.channel-phase-status')), /^Archived .* · #refunds is read-only\.$/);
+  assert.equal(nodeText(notice.querySelector('.channel-phase-outcome')), '#refunds was archived before your cancel reached Chorus.');
+  assert.equal(button(notice, 'Cancel closing').hidden, true);
+  assert.equal(h.document.activeElement, h.byId.get('active-title'), 'focus leaves the control that went away');
+});
+
+test('closing an empty channel archives it at once, and a refused close keeps the dialog with the current state', async () => {
+  // On a phone More also holds the channel's plan, so it stays after the
+  // channel closes; #refunds carries one here.
+  const planned = (view) => {
+    view.channels[1].pin = view.channels[1].messages[0];
+    return view;
+  };
+  const answers = [() => refusalReply('channel_changed'), () => {
+    h.pushLiveView(planned(refundsProject({ refunds: archived, readers: [], agents: ['api'] })), '"archived"', { deliver: false });
+    return lifecycleReply(archived);
+  }];
+  const h = createWorkspaceHarness({
+    handle: 'dana', swarms: ['billing'], hash: '#swarm=billing&target=%23refunds',
+    initialView: planned(refundsProject({ readers: [], agents: [] })),
+    channelCloseFetch: async () => answers.shift()(),
+  });
+  h.window.innerWidth = 390;
+  await h.window.dispatch('resize');
+  await h.flush();
+  const more = h.byId.get('more-button');
+  const notice = h.byId.get('channel-phase-notice');
+  const dialog = () => h.document.body.querySelector('.channel-close-dialog');
+  const button = (label) => dialog().querySelectorAll('button').find((b) => b.textContent === label);
+  await more.click();
+  await h.byId.get('more-menu').children.find((item) => item.textContent === 'Close channel…').click();
+  await h.flush();
+  assert.equal(dialog().querySelector('h2').textContent, 'Archive #refunds now?');
+  assert.match(nodeText(dialog()), /It has no agents, so it becomes read-only at once\./);
+
+  // An agent joined meanwhile: the dialog stays, says so, and redraws from
+  // the reloaded view.
+  const viewsBefore = h.viewRequests.length;
+  await button('Archive channel').click();
+  await h.flush();
+  assert.equal(dialog().open, true);
+  assert.equal(nodeText(dialog().querySelector('.channel-close-error')), '#refunds changed while this was open. Check and confirm again.');
+  assert.ok(h.viewRequests.length > viewsBefore, 'the refusal reloads the view');
+  h.pushLiveView(planned(refundsProject({ readers: ['api'], agents: ['api'] })));
+  await h.flush();
+  assert.equal(dialog().querySelector('h2').textContent, 'Stop posting in #refunds and ask 1 agent to finish and leave?');
+
+  // Chorus archives it: the notice replaces the box, and focus goes to the
+  // channel's title rather than back into More.
+  await button('Close channel').click();
+  await h.flush();
+  assert.equal(dialog().open, false);
+  assert.match(nodeText(notice.querySelector('.channel-phase-status')), /^Archived .* · #refunds is read-only\.$/);
+  assert.equal(h.byId.get('composer-row').hidden, true);
+  assert.equal(h.byId.get('more-anchor').hidden, false, 'More still holds the plan');
+  assert.equal(h.document.activeElement, h.byId.get('active-title'));
+});
+
+test('a channel another tab closes keeps the reader in place, the unsent text, and no way to post until it reopens', async () => {
+  const h = createWorkspaceHarness({
+    handle: 'dana', swarms: ['billing'], hash: '#swarm=billing&target=%23refunds', initialView: refundsProject(),
+  });
+  await h.flush();
+  const textarea = h.byId.get('send-text');
+  const stream = h.byId.get('message-stream');
+  textarea.value = 'Hold refunds until Monday.';
+  await textarea.dispatch('input');
+  const row = stream.querySelector('.message-row');
+  Object.assign(stream, { scrollHeight: 2000, clientHeight: 400, scrollTop: 1600 });
+  await stream.dispatch('scroll');
+  stream.scrollTop = 40;
+  await stream.dispatch('scroll');
+  assert.equal(h.window.ChorusUI.state.pinnedToBottom, false);
+
+  h.pushLiveView(refundsProject({ refunds: closing(['api', 'web']) }));
+  await h.flush();
+  assert.equal(stream.querySelector('.message-row'), row, 'the stream keeps its rows');
+  assert.equal(stream.scrollTop, 40, 'and the reading position');
+  assert.equal(textarea.readOnly, true);
+  assert.equal(textarea.value, 'Hold refunds until Monday.');
+  assert.equal(h.byId.get('btn-send').disabled, true);
+  await h.byId.get('composer-form').dispatch('submit');
+  await h.flush();
+  assert.deepEqual(h.posted, [], 'Enter cannot send to a closing channel');
+
+  // Once Chorus reopens it, the same text can be sent.
+  h.pushLiveView(refundsProject());
+  await h.flush();
+  assert.equal(textarea.readOnly, false);
+  assert.equal(h.byId.get('channel-phase-notice').hidden, true);
+  assert.equal(h.byId.get('btn-send').disabled, false);
+});
+
+test('a closing channel with many agents keeps a count, lists each one, and leaves Send to and Ask to leave to open channels', async () => {
+  const readers = Array.from({ length: 18 }, (_, index) => `agent-${String(index + 1).padStart(2, '0')}`);
+  const view = refundsProject({ refunds: closing(readers), readers });
+  view.channels[0].generation = '3';
+  const h = createWorkspaceHarness({ handle: 'dana', swarms: ['billing'], hash: '#swarm=billing&target=%23refunds', initialView: view });
+  await h.flush();
+  const notice = h.byId.get('channel-phase-notice');
+  const button = (root, label) => root.querySelectorAll('button').find((b) => b.textContent === label);
+  const dialog = () => h.document.body.querySelector('.channel-close-dialog');
+
+  // The notice states the count once; the list on demand holds all 18.
+  assert.equal(nodeText(notice.querySelector('.channel-phase-status')), 'Closing · Waiting for 18 agents to leave.');
+  assert.equal(nodeText(notice).match(/18/g).length, 1, 'the count appears once');
+  await button(notice, 'Show agents').click();
+  await h.flush();
+  const rows = dialog().querySelectorAll('.channel-close-member');
+  assert.equal(rows.length, 18);
+  assert.equal(nodeText(rows.at(-1)), '@agent-18Remove…');
+  await button(dialog(), 'Done').click();
+  await h.flush();
+
+  // An agent's card offers leaving only the channel that still takes requests.
+  await h.byId.get('team-list').querySelector('[data-focus-key="team:agent-01"]').click();
+  await h.byId.get('member-filter').querySelector('.member-filter-details').click();
+  const card = h.byId.get('agent-details');
+  assert.ok(card.querySelector('[data-focus-key="leave:agent-01:#billing"]'));
+  assert.equal(card.querySelector('[data-focus-key="leave:agent-01:#refunds"]'), null);
+
+  // From All conversations, Send to lists #billing but not the closing #refunds.
+  await h.byId.get('nav-conversations').click();
+  await h.flush();
+  await h.byId.get('btn-sendto-trigger').click();
+  const list = h.byId.get('sendto-list');
+  assert.ok(list.querySelector('[data-sendto-target="#billing"]'));
+  assert.equal(list.querySelector('[data-sendto-target="#refunds"]'), null);
 });
 
 test('connection status announces transitions once and keeps retry ticks outside the live region', async () => {
   const initialView = {
-    channels: [{ name: '#ops', messages: [{ seq: 1, sender: 'api', text: 'Sync started.', sent_at_ms: 1000 }] }],
+    channels: [{ name: '#ops', positions: [], messages: [{ seq: 1, sender: 'api', text: 'Sync started.', sent_at_ms: 1000 }] }],
     agents: [],
     inboxes: [],
   };

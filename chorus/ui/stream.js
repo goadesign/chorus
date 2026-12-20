@@ -4468,7 +4468,9 @@
     const channels = agent.channels || [];
     for (const name of channels) {
       const channel = (state.view.channels || []).find((ch) => ch.name === name);
-      if (!channel) continue;
+      // Chorus takes no request to leave a closing or archived channel; its
+      // notice in the channel covers every agent there.
+      if (!channel || channel.lifecycle.kind !== "open") continue;
       const generation = channel.generation;
       if (!generation) {
         const note = element("p", "agent-leave-status",
