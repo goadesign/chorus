@@ -31,11 +31,14 @@
     return addressableAgents(view, channel).find(agent => agent.handle === channel.pin?.lead) ?? null;
   }
 
-  // UNWATCHED_AFTER_MS is how long a request waits unread before the
-  // recipient's missing Chorus watch is worth saying. An agent's one-shot
-  // watch exits as it delivers the request, so every recipient has no watch
-  // for a moment; the server gives "notified, not read" the same grace.
-  const UNWATCHED_AFTER_MS = 2 * 60 * 1000;
+  // UNREAD_AFTER_MS is how long a request waits unread before the status
+  // says so. An agent's one-shot watch exits as it delivers the request, so
+  // every recipient has no watch for a moment, and an agent told to read
+  // first finishes its current step; the server allows the same two minutes
+  // before it calls an agent "notified, not read". The tab times the wait on
+  // its own clock, from when it posted the request, because the server's
+  // clock can differ from the browser's.
+  const UNREAD_AFTER_MS = 2 * 60 * 1000;
 
   // requestKey names this tab's record of one channel's current request.
   // Other tabs, browsers and devices see the plain channel stream.
@@ -44,7 +47,8 @@
   }
 
   // currentRequest returns the channel's current request in this tab:
-  // {generation, seq, recipient}, saved from the post's result. Only
+  // {generation, seq, recipient, askedAtMs}, saved from the post's result,
+  // with askedAtMs read from this browser's clock. Only
   // evidence in the view clears it: another stream generation, or a stream
   // that trimmed every message up to the request. A view fetched before the
   // post, with no generation yet or a head_seq below the request, changes
@@ -64,11 +68,14 @@
   // requestStatus reads where a request stands from published facts alone.
   // Only the recipient's reply threaded to the request, in its stream
   // generation, answers it; another agent's reply or an unthreaded answer
-  // leaves it waiting. advisory names why the recipient may not see it:
-  // "left" (gone from the channel), "no_watch" (dormant, or without a Chorus
-  // watch while the request has waited unread for two minutes) or
-  // "not_reading" (notified two minutes ago and still unread). Each view,
-  // and each poll that ends unchanged, recomputes it against the clock.
+  // leaves it waiting. advisory names why the recipient may not see it,
+  // from facts about this request and where its recipient is now: "left"
+  // (gone from the channel), "no_watch" (dormant, or not watching Chorus
+  // while the request has waited unread for two minutes) or "unread"
+  // (watching, and two minutes on still not read). The server's
+  // "notified, not read" stays out: it covers any message the agent left
+  // unread, on any channel or in its inbox, not this request. Each view, and
+  // each poll that ends unchanged, recomputes the advisory against the clock.
   function requestStatus(view, channel, request) {
     const { seq, generation, recipient } = request;
     const answered = channel.messages.some(message => message.reply_to === seq &&
@@ -79,16 +86,15 @@
     const departed = view.departed.find(member => member.handle === recipient);
     const read = (position?.read_seq ?? 0) >= seq;
     const sentAtMs = channel.messages.find(message => message.seq === seq)?.sent_at_ms ?? 0;
-    const unwatched = agent?.wake_problem === "no_wake_route" && !read &&
-      Date.now() - sentAtMs >= UNWATCHED_AFTER_MS;
+    const overdue = !read && Date.now() - request.askedAtMs >= UNREAD_AFTER_MS;
     return {
       answered: false,
       recipient,
       read,
       sentAtMs,
       advisory: !position || departed?.gone === "left" ? "left"
-        : departed || unwatched ? "no_watch"
-          : agent?.wake_problem === "signalled_not_reading" ? "not_reading" : "",
+        : departed || (overdue && !agent?.watching_on_this_server) ? "no_watch"
+          : overdue ? "unread" : "",
       terminal: Boolean(agent?.terminal_available),
     };
   }
@@ -339,7 +345,7 @@
       try {
         const posted = await publish(shown.swarm, name, `@${handle} ${prompt}`);
         sessionStorage.setItem(requestKey(shown.swarm, context().viewer, name),
-          JSON.stringify({ generation: posted.generation, seq: posted.seq, recipient: handle }));
+          JSON.stringify({ generation: posted.generation, seq: posted.seq, recipient: handle, askedAtMs: Date.now() }));
         // Focus on a menu item the panel now hides returns to the button; a
         // reader who moved elsewhere keeps their focus.
         if (selection === shown) close(action.contains(document.activeElement));

@@ -3846,13 +3846,13 @@
 
   // renderRequestStatus says where a Catch me up request stands, on one quiet
   // line: waiting or read, with a note when the recipient may not see it.
-  // Its only action opens the recipient's terminal, for a recipient who is
-  // not reading or has no watch.
+  // Its only action opens the recipient's terminal, for a recipient who has
+  // left the request unread for two minutes.
   function renderRequestStatus(request, actions) {
     const who = `@${request.recipient}`;
-    const warning = request.advisory === "left" || request.advisory === "not_reading";
+    const warning = request.advisory === "left" || request.advisory === "unread";
     const label = request.advisory === "left" ? `${who} left this channel.`
-      : request.advisory === "not_reading" ? `${who} was notified and hasn’t read it yet.`
+      : request.advisory === "unread" ? `${who} hasn’t read it yet.`
         : `${request.read ? "Read · waiting for a reply" : "Waiting for a reply"}${
           request.advisory === "no_watch" ? ` · ${who} isn’t watching Chorus right now` : ""}`;
     const status = element("div", `request-status${warning ? " is-warning" : ""}${request.read ? " is-read" : ""}`);
@@ -3864,7 +3864,7 @@
       status.append(dots);
     }
     status.append(element("span", "request-status-label", label));
-    if (request.terminal && (request.advisory === "no_watch" || request.advisory === "not_reading")) {
+    if (request.terminal && (request.advisory === "no_watch" || request.advisory === "unread")) {
       const open = actionButton(`Open ${who}’s terminal`, `request-terminal:${request.recipient}`,
         () => actions.openTerminal(request.recipient), "stream-action request-terminal");
       status.append(open);

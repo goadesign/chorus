@@ -1093,8 +1093,10 @@ function ordersProject({ messages = [], positions = {}, agents = {}, pin = 'nora
 
 test('a Catch me up request says where it stands from the view until its recipient replies in its thread', async () => {
   const session = new Map();
+  const askedAt = Date.UTC(2026, 11, 19, 12, 0, 0);
+  let now = askedAt;
   const h = createWorkspaceHarness({ initialView: ordersProject(), swarms: ['orders'], handle: 'sam',
-    hash: '#swarm=orders&target=%23orders', draftStorage: session });
+    hash: '#swarm=orders&target=%23orders', draftStorage: session, now: () => now });
   await h.flush();
   const opened = [];
   h.window.ChorusTerminal = { mount(root, swarm, handle) { opened.push(handle); return () => {}; } };
@@ -1107,7 +1109,8 @@ test('a Catch me up request says where it stands from the view until its recipie
   await h.flush();
   assert.equal(h.posted.length, 1);
   assert.deepEqual(JSON.parse(session.get('chorus_catch_up:orders:sam:#orders')),
-    { generation: '4', seq: 100, recipient: 'nora' }, 'the post’s own result names the request');
+    { generation: '4', seq: 100, recipient: 'nora', askedAtMs: askedAt },
+    'the post’s own result names the request, timed on this tab’s clock');
   assert.equal(row(100).querySelector('.request-line').getAttribute('aria-expanded'), 'false');
   assert.equal(status().textContent, 'Waiting for a reply');
   assert.equal(h.document.activeElement, row(100), 'the request comes to a reader who stayed put');
@@ -1142,13 +1145,18 @@ test('a Catch me up request says where it stands from the view until its recipie
     { seq: 102, sender: 'nora', text: 'Carrier API is half done.' }] });
   assert.equal(status().textContent, 'Read · waiting for a reply');
 
-  // A recipient who may not see it is named, with a way to their terminal.
-  await live({ agents: { nora: { wake_problem: 'signalled_not_reading' } } });
-  assert.equal(status().textContent, '@nora was notified and hasn’t read it yet.Open @nora’s terminal');
+  // A notice nora left unread elsewhere says nothing about this request.
+  await live({ positions: { nora: 100 }, agents: { nora: { wake_problem: 'signalled_not_reading' } } });
+  assert.equal(status().textContent, 'Read · waiting for a reply');
+
+  // Still unread two minutes on, the recipient is named, with a way to their terminal.
+  now += 120_000;
+  await live();
+  assert.equal(status().textContent, '@nora hasn’t read it yet.Open @nora’s terminal');
   assert.ok(status().classList.contains('is-warning'));
   await status().querySelector('button').click();
   assert.deepEqual(opened, ['nora']);
-  await live({ agents: { nora: { wake_problem: 'no_wake_route', terminal_available: false } } });
+  await live({ agents: { nora: { watching_on_this_server: false, wake_problem: 'no_wake_route', terminal_available: false } } });
   assert.equal(status().textContent, 'Waiting for a reply · @nora isn’t watching Chorus right now',
     'no terminal action without a terminal');
   await live({ positions: { nora: null }, departed: [{ handle: 'nora', gone: 'left', last_seen_unix: 100 }] });
@@ -1160,24 +1168,30 @@ test('a Catch me up request says where it stands from the view until its recipie
   assert.equal(trigger.getAttribute('aria-label'), 'Catch me up: ask @nora, the lead of #orders, for a plain summary');
 });
 
-test('a recipient whose watch just delivered a Catch me up request is not called unwatched until the request waits two minutes unread', async () => {
+test('a Catch me up request reads as waiting until it has gone unread for two minutes, whatever its recipient left unread elsewhere', async () => {
   let now = Date.UTC(2026, 11, 19, 12, 0, 0);
   const session = new Map();
+  const stalledElsewhere = { nora: { wake_problem: 'signalled_not_reading' } };
   const unwatched = { nora: { watching_on_this_server: false, wake_problem: 'no_wake_route' } };
-  const h = createWorkspaceHarness({ initialView: ordersProject({ agents: unwatched }), swarms: ['orders'], handle: 'sam',
-    hash: '#swarm=orders&target=%23orders', draftStorage: session, now: () => now });
+  const h = createWorkspaceHarness({ initialView: ordersProject({ agents: stalledElsewhere }), swarms: ['orders'],
+    handle: 'sam', hash: '#swarm=orders&target=%23orders', draftStorage: session, now: () => now });
   await h.flush();
   await h.byId.get('btn-catch-up').dispatch('click');
   await h.flush();
   const stream = h.byId.get('message-stream');
   const status = () => stream.querySelectorAll('[data-message-key]')
     .find((item) => item.dataset.messageKey === '#orders:100').querySelector('.request-status');
-  // The one-shot watch exited as it delivered the request.
-  const asked = { seq: 100, sender: 'sam', human: true, text: h.posted[0].text, sent_at_ms: now - 30_000 };
+  // The server's clock runs far behind this browser's; the wait is timed from the post.
+  const asked = { seq: 100, sender: 'sam', human: true, text: h.posted[0].text, sent_at_ms: 10100 };
+  now += 30_000;
   const live = (more = {}) => {
     h.pushLiveView(ordersProject({ agents: unwatched, ...more, messages: [asked] }));
     return h.flush();
   };
+  // A notice nora has not acted on, from another channel or a direct message.
+  await live({ agents: stalledElsewhere });
+  assert.equal(status().textContent, 'Waiting for a reply');
+  // The one-shot watch exited as it delivered the request.
   await live();
   assert.equal(status().textContent, 'Waiting for a reply');
 
@@ -1192,9 +1206,36 @@ test('a recipient whose watch just delivered a Catch me up request is not called
   assert.equal(status().textContent, 'Read · waiting for a reply');
 });
 
+test('a Catch me up request posted under a fallback handle is this tab’s request, before and after a reload', async () => {
+  const session = new Map();
+  const options = { swarms: ['orders'], hash: '#swarm=orders&target=%23orders', draftStorage: session,
+    now: () => Date.UTC(2026, 11, 19, 12, 0, 0) };
+  // Another tab holds sam, so the request goes out under the next free handle.
+  const h = createWorkspaceHarness({ ...options, handle: 'sam', conflictSender: 'sam', initialView: ordersProject() });
+  await h.flush();
+  await h.byId.get('btn-catch-up').dispatch('click');
+  await h.flush();
+  const sender = h.posted[0].sender;
+  assert.notEqual(sender, 'sam');
+  assert.equal(h.storage.get('chorus_handle:orders'), sender, 'the page keeps the handle it posted as');
+  const asked = { seq: 100, sender, human: true, text: h.posted[0].text, sent_at_ms: 10100 };
+  const status = (harness) => harness.byId.get('message-stream').querySelectorAll('[data-message-key]')
+    .find((item) => item.dataset.messageKey === '#orders:100').querySelector('.request-status');
+  h.pushLiveView(ordersProject({ messages: [asked] }));
+  await h.flush();
+  assert.equal(status(h).textContent, 'Waiting for a reply');
+
+  const reloaded = createWorkspaceHarness({ ...options, initialStorage: [['chorus_handle:orders', sender]],
+    initialView: ordersProject({ messages: [asked] }) });
+  await reloaded.flush();
+  assert.equal(status(reloaded).textContent, 'Waiting for a reply');
+});
+
 test('each channel keeps one current Catch me up request through a change of lead, an older view, a reload and a new stream', async () => {
   const session = new Map();
-  const options = { swarms: ['orders'], handle: 'sam', hash: '#swarm=orders&target=%23orders', draftStorage: session };
+  const askedAt = Date.UTC(2026, 11, 19, 12, 0, 0);
+  const options = { swarms: ['orders'], handle: 'sam', hash: '#swarm=orders&target=%23orders', draftStorage: session,
+    now: () => askedAt };
   const h = createWorkspaceHarness({ ...options, initialView: ordersProject() });
   await h.flush();
   const trigger = h.byId.get('btn-catch-up');
@@ -1215,7 +1256,7 @@ test('each channel keeps one current Catch me up request through a change of lea
   await menu.querySelectorAll('button')[1].click();
   await h.flush();
   assert.equal(h.posted[1].text.split(' ')[0], '@kai');
-  assert.deepEqual(entry(), { generation: '4', seq: 101, recipient: 'kai' });
+  assert.deepEqual(entry(), { generation: '4', seq: 101, recipient: 'kai', askedAtMs: askedAt });
   assert.deepEqual(h.byId.get('message-stream').querySelectorAll('.is-catch-up-request').map((row) => row.dataset.messageKey),
     ['#orders:101'], 'only the current request reads as one');
 
@@ -1225,7 +1266,7 @@ test('each channel keeps one current Catch me up request through a change of lea
   await h.flush();
   h.pushLiveView({ ...before, channels: [{ ...before.channels[0], generation: undefined, head_seq: 0, messages: [] }] });
   await h.flush();
-  assert.deepEqual(entry(), { generation: '4', seq: 101, recipient: 'kai' });
+  assert.deepEqual(entry(), { generation: '4', seq: 101, recipient: 'kai', askedAtMs: askedAt });
 
   // A reload in the same tab finds the request again; another channel keeps its own.
   const reloaded = ordersProject({ pin: 'kai', messages: [asked, { seq: 101, sender: 'sam', human: true, text: h.posted[1].text }] });
@@ -1250,8 +1291,8 @@ test('each channel keeps one current Catch me up request through a change of lea
   again.window.ChorusUI.actions.selectTarget({ kind: 'channel', name: '#billing' });
   await againTrigger.dispatch('click');
   await again.flush();
-  assert.deepEqual(entry('#billing'), { generation: '2', seq: 100, recipient: 'ivy' });
-  assert.deepEqual(entry(), { generation: '4', seq: 101, recipient: 'kai' });
+  assert.deepEqual(entry('#billing'), { generation: '2', seq: 100, recipient: 'ivy', askedAtMs: askedAt });
+  assert.deepEqual(entry(), { generation: '4', seq: 101, recipient: 'kai', askedAtMs: askedAt });
 
   // A new stream for #orders, or #billing trimming every message up to its
   // request, ends that request.
