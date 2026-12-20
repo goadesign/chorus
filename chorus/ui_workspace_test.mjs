@@ -143,7 +143,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
       this.hidden = false;
       this.inert = false;
       this.open = false;
-      this.disabled = false;
+      this._disabled = false;
       this.readOnly = false;
       this.checked = false;
       this.value = '';
@@ -186,6 +186,11 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     set className(v) {
       this._className = String(v || '');
       this.classList = classSet(this._className);
+    }
+    get disabled() { return this._disabled; }
+    set disabled(value) {
+      this._disabled = Boolean(value);
+      if (this._disabled && document.activeElement === this) document.body.focus();
     }
     get isConnected() {
       let cur = this;
@@ -387,6 +392,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
       }
     }
     focus() {
+      if (this.disabled) return;
       const prev = document.activeElement;
       if (prev === this) return;
       document.activeElement = this;
@@ -984,7 +990,7 @@ test('Catch me up sends only an explicit channel request and keeps drafts throug
   const release = page.holdPosts();
   const request = trigger.dispatch('click');
   assert.equal(panel.hidden, true, 'no choice and no confirmation before the post');
-  assert.equal(trigger.disabled, true);
+  assert.equal(trigger.getAttribute('aria-disabled'), 'true');
   // The second click starts while the first post is held, so a missing guard
   // posts twice instead of waiting behind the held request.
   const repeat = trigger.dispatch('click');
@@ -1125,6 +1131,55 @@ function ordersProject({ messages = [], positions = {}, agents = {}, pin = 'nora
     inboxes: [],
   };
 }
+
+test('Catch me up keeps focus during a post and Escape dismisses its result', async (t) => {
+  for (const { name, lead, failed } of [
+    { name: 'direct lead, accepted', lead: 'nora', failed: false },
+    { name: 'menu choice, accepted', lead: null, failed: false },
+    { name: 'menu choice, failed', lead: null, failed: true },
+  ]) {
+    await t.test(name, async () => {
+      const h = createWorkspaceHarness({ initialView: ordersProject({ pin: lead }), swarms: ['orders'],
+        handle: 'sam', hash: '#swarm=orders&target=%23orders' });
+      await h.flush();
+      const action = h.byId.get('catch-up-action');
+      const trigger = h.byId.get('btn-catch-up');
+      const panel = h.byId.get('catch-up-panel');
+      const options = h.byId.get('catch-up-options');
+      const status = h.byId.get('catch-up-sent');
+      trigger.focus();
+      let submit = trigger;
+      if (!lead) {
+        await trigger.click();
+        submit = options.querySelector('button');
+        assert.equal(h.document.activeElement, submit);
+      }
+      const release = h.holdPosts();
+      const pending = submit.click();
+      assert.equal(h.document.activeElement, trigger, 'a pending post keeps focus on the action');
+      if (!lead) assert.match(h.byId.get('catch-up-feedback').textContent, /Posting your request/);
+      const escape = await action.dispatch('keydown', { key: 'Escape', target: h.document.activeElement });
+      assert.equal(escape.defaultPrevented, true);
+      assert.equal(panel.hidden, true, 'Escape closes the menu while the post continues');
+      assert.equal(h.document.activeElement, trigger);
+      assert.match(status.textContent, /Posting your request/, 'progress stays available after dismissal');
+      const repeat = trigger.click();
+      release(failed ? new TypeError('Failed to fetch') : undefined);
+      await Promise.all([pending, repeat]);
+      await h.flush();
+      assert.equal(h.posted.length, failed ? 0 : 1, 'dismissal and repeat activation do not send another post');
+      assert.equal(panel.hidden, true, 'a late result keeps the menu closed');
+      assert.equal(h.document.activeElement, trigger, 'a late result leaves focus where the reader left it');
+      assert.equal(h.window.ChorusUI.state.selectedMessage, null, 'dismissal never follows the result');
+      if (failed) {
+        assert.equal(status.textContent, '');
+        assert.match(h.byId.get('send-failures').textContent, /Couldn’t confirm your request to @nora in #orders/);
+      } else {
+        assert.equal(status.textContent, 'Request posted in #orders.');
+      }
+    });
+  }
+});
 
 test('a Catch me up request says where it stands from the view until its recipient replies in its thread', async () => {
   const session = new Map();
