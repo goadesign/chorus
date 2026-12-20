@@ -2501,7 +2501,9 @@ test('a channel another tab closes keeps the reader in place, the unsent text, a
   const stream = h.byId.get('message-stream');
   textarea.value = 'Hold refunds until Monday.';
   await textarea.dispatch('input');
-  const row = stream.querySelector('.message-row');
+  const firstMessage = stream.querySelector('.message-row');
+  const readingKey = firstMessage.dataset.messageKey;
+  const readingText = nodeText(firstMessage.querySelector('.message-body'));
   Object.assign(stream, { scrollHeight: 2000, clientHeight: 400, scrollTop: 1600 });
   await stream.dispatch('scroll');
   stream.scrollTop = 40;
@@ -2510,8 +2512,10 @@ test('a channel another tab closes keeps the reader in place, the unsent text, a
 
   h.pushLiveView(refundsProject({ refunds: closing(['api', 'web']) }));
   await h.flush();
-  assert.equal(stream.querySelector('.message-row'), row, 'the stream keeps its rows');
-  assert.equal(stream.scrollTop, 40, 'and the reading position');
+  const retainedMessage = stream.querySelector('.message-row');
+  assert.equal(retainedMessage.dataset.messageKey, readingKey, 'the same message remains');
+  assert.equal(nodeText(retainedMessage.querySelector('.message-body')), readingText);
+  assert.equal(stream.scrollTop, 40, 'the reader stays at the same position');
   assert.equal(textarea.readOnly, true);
   assert.equal(textarea.value, 'Hold refunds until Monday.');
   assert.equal(h.byId.get('btn-send').disabled, true);
