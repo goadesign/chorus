@@ -2351,7 +2351,7 @@
     if (!seenReferences.size) return;
 
     const viewport = seenViewport(stream);
-    const overlayRects = ["question-list", "agent-details", "mention-suggestions", "btn-jump-latest"]
+    const overlayRects = ["question-list", "agent-details", "mention-suggestions"]
       .map((id) => document.getElementById(id))
       .filter((node) => node && !node.hidden)
       .map((node) => node.getBoundingClientRect())
@@ -5186,7 +5186,7 @@
     // These floating controls can cover a row without resizing the scroller.
     if (typeof MutationObserver === "function") {
       const covers = new MutationObserver(scheduleSeen);
-      for (const id of ["question-list", "agent-details", "mention-suggestions", "sendto-popover", "btn-jump-latest", "stage-column"]) {
+      for (const id of ["question-list", "agent-details", "mention-suggestions", "sendto-popover", "stage-column"]) {
         const node = document.getElementById(id);
         if (node) covers.observe(node, { attributes: true, attributeFilter: ["hidden", "inert", "style"] });
       }

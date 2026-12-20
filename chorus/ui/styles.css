@@ -2009,13 +2009,14 @@ html, body {
   mask-image: linear-gradient(to bottom, transparent 0, #000 var(--stream-fade-height));
 }
 
-/* On wide screens the jump pill and any return-place button form one
-   centered group in a single row in their own slot between the stream
-   and the composer; compact widths keep the round arrow overlaying the
-   avatar column (see the max-width: 767px block). The slot always
-   reserves its height, so the stream's height — and with it every
-   scroll position — is identical whether the controls show or not, and
-   the controls never cover message words. Together with the stream's
+/* The jump control and any return-place button sit in their own slot
+   between the stream and the composer: on wide screens one centered
+   group in a single row, on compact widths the round arrow at the avatar
+   column with the return button centered (see the max-width: 767px
+   block). The slot always reserves its height, so the stream's height —
+   and with it every scroll position — is identical whether the controls
+   show or not, and the controls never cover message words, the newest
+   message included, at any width. Together with the stream's
    short bottom padding the slot totals about one compact toolbar plus
    margins, so the pinned state shows no tall blank band. The lane
    copies the stream's padding and scrollbar gutters, so the group
@@ -4403,25 +4404,15 @@ input[type="search"]::-webkit-search-decoration {
     text-align: start;
   }
 
-  /* Compact widths keep the round jump arrow at the avatar column, where
-     a centered pill covered a focused row's timestamp at phone width.
-     The words stay in the single button for wide screens (CSS hides them
-     here); the accessible name is unchanged at every width. The lane is
-     a grid again here, so the return button keeps its centered place
-     beside the avatar column exactly as before. */
-  .message-stream {
-    padding-block-end: 20px;
-  }
-
+  /* Compact widths show the jump control as a round arrow at the avatar
+     column, in the same reserved slot as wide screens. The words stay in
+     the single button for wide screens (CSS hides them here); the
+     accessible name is unchanged at every width. The lane is a grid here,
+     so the arrow lines up with the avatars and the return button stays
+     centered beside it. */
   .jump-latest-lane {
     display: grid;
     justify-content: stretch;
-    position: absolute;
-    inset-inline: 0;
-    inset-block-end: 0;
-    min-block-size: 0;
-    padding-block: 12px;
-    z-index: 10;
   }
 
   .jump-latest-column {
