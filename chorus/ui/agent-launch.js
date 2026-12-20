@@ -48,22 +48,45 @@
   }
 
   // Return people who cancel the team choice to the action that opened it,
-  // Add agent or on a phone the More menu that offered it. When the page no
-  // longer shows that control, because the window crossed the narrow
-  // breakpoint or the channel stopped offering Add agent, focus goes to the
-  // way in the page shows now, else to the channel's message box. The choice
-  // is made after the page finishes the update that closed it.
+  // Add agent or on a phone the More menu that offered it. When that control
+  // is hidden or disabled, because the window crossed the narrow breakpoint,
+  // the channel stopped offering Add agent, or Add agent waits for a chosen
+  // tab to open, focus goes to the next one the person can use: Add agent,
+  // More, then the channel's message box. Focus moves after the page finishes
+  // the update that closed the choice, without scrolling the page. A
+  // dismissed attempt still reports a failure (fail) but no confirmation.
   function dismiss() {
     const selectingTeam = dialog.matches(":modal");
     dialog.close();
+    current.attempt = null;
     if (!selectingTeam) return;
     const { invoker } = current;
     queueMicrotask(() => {
       // Browsers name the visibility option either way; each ignores the other.
-      const shown = control => control.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true });
+      const usable = control => control && !control.disabled &&
+        control.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true });
       [invoker, button, document.getElementById("more-button"), document.getElementById("send-text")]
-        .find(shown)?.focus();
+        .find(usable)?.focus({ preventScroll: true });
     });
+  }
+
+  // live reports whether attempt still owns the dialog: its channel is still
+  // the one being read, and the person has neither dismissed it nor started
+  // another attempt.
+  function live(target, attempt) {
+    return target === current && target.attempt === attempt;
+  }
+
+  // fail shows an attempt's failure while its channel is still being read,
+  // even after the person dismissed the attempt, so nobody waits in Herdr for
+  // a chooser that is not coming. A dismissed attempt's notice leaves focus
+  // where the person moved it.
+  function fail(target, attempt, message, canRetry = false) {
+    if (target !== current) return;
+    const dismissed = target.attempt !== attempt;
+    const focused = document.activeElement;
+    show(target, message, [], canRetry);
+    if (dismissed) focused?.focus({ preventScroll: true });
   }
 
   // render keeps pending choices from one channel out of another.
@@ -102,20 +125,22 @@
   async function choose(target, invoker) {
     if (!target?.route || button.disabled) return;
     if (invoker) target.invoker = invoker;
+    const attempt = {};
+    target.attempt = attempt;
     button.disabled = true;
     retry.disabled = true;
     try {
       const result = await readTeams(target).catch(() => {
-        if (target === current) show(target, "Could not check local Herdr teams. Open Herdr, then retry.", [], true);
+        fail(target, attempt, "Could not check local Herdr teams. Open Herdr, then retry.", true);
         return null;
       });
-      if (!result || target !== current) return;
+      if (!result || !live(target, attempt)) return;
       if (result.teams.length === 1) {
-        await openChooser(target, result.teams[0].id, result.generation);
+        await openChooser(target, attempt, result.teams[0].id, result.generation);
         return;
       }
       if (!result.teams.length) {
-        show(target, "Open a subscribed team in Herdr, then retry.", [], true);
+        fail(target, attempt, "Open a subscribed team in Herdr, then retry.", true);
         return;
       }
       const choices = [];
@@ -132,13 +157,13 @@
         detail.textContent = [ `Next to @${team.member}`, team.space, team.folder ].filter(Boolean).join(" · ");
         item.append(name, detail);
         item.addEventListener("click", async () => {
-          if (button.disabled || target !== current) return;
+          if (button.disabled || !live(target, attempt)) return;
           button.disabled = true;
           body.querySelectorAll("button").forEach(control => { control.disabled = true; });
           try {
-            await openChooser(target, team.id, result.generation);
+            await openChooser(target, attempt, team.id, result.generation);
           } catch (error) {
-            if (target === current) show(target, error.message);
+            fail(target, attempt, error.message);
           } finally {
             if (target === current) button.disabled = false;
           }
@@ -147,18 +172,20 @@
       }
       show(target, "Choose the Herdr tab for this agent.", choices);
     } catch (error) {
-      if (target === current) show(target, error.message);
+      fail(target, attempt, error.message);
     } finally {
       if (target === current) {
         button.disabled = false;
         retry.disabled = false;
-        if (!retry.hidden) retry.focus();
+        if (live(target, attempt) && !retry.hidden) retry.focus();
       }
     }
   }
 
-  // The chooser opens in Herdr. Only a separate native confirmation starts an agent.
-  async function openChooser(target, team, generation) {
+  // The chooser opens in Herdr. Only a separate native confirmation starts an
+  // agent, so the request is never cancelled; once the person dismissed the
+  // attempt, the chooser opening in Herdr is its only confirmation.
+  async function openChooser(target, attempt, team, generation) {
     const response = await fetch(`${target.route}/agent-chooser`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -170,7 +197,7 @@
     if (!response.ok) {
       throw new Error("Chorus could not confirm that the chooser opened. Check Herdr before trying again.");
     }
-    if (target === current) show(target, "Continue in Herdr to start the agent. It will appear in Chorus after it joins the channel.");
+    if (live(target, attempt)) show(target, "Continue in Herdr to start the agent. It will appear in Chorus after it joins the channel.");
   }
 
   // Dismissing this dialog has no effect on chat or the native chooser.

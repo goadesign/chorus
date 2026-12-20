@@ -1793,6 +1793,86 @@ test('Add agent opens a chooser for the channel being read and never posts to ch
   assert.deepEqual(h.posted, []);
 });
 
+test('a team choice dismissed while Herdr opens the tab keeps focus usable, stays quiet on success and reports failure', async () => {
+  const channel = name => ({
+    name, head_seq: 1, positions: [],
+    messages: [{ seq: 1, sender: 'builder', text: 'Ready.', sent_at_ms: 1000 }],
+  });
+  const held = [];
+  const h = createWorkspaceHarness({
+    hash: '#swarm=work&target=%23reports',
+    swarms: ['work'],
+    handle: 'dana',
+    initialView: {
+      swarm: 'work', agents: [], inboxes: [], agent_launch_available: true,
+      channels: [channel('#reports'), channel('#notes')],
+    },
+    // Herdr answers the chooser request only when the test releases it.
+    agentLaunchFetch: (url, opts) => opts.method === 'POST'
+      ? new Promise(resolve => held.push(resolve))
+      : Promise.resolve({ ok: true, status: 200, json: async () => ({
+        generation: '7',
+        teams: [
+          { id: 'one', space: 'Work', folder: '/example/reports', tab_name: 'Writing', member: 'builder' },
+          { id: 'two', space: 'Work', folder: '/example/reports', tab_name: 'Review', member: 'reviewer' },
+        ],
+      }) }),
+  });
+  await h.flush();
+  const button = h.byId.get('add-channel-agent');
+  const message = h.byId.get('send-text');
+  const dialog = () => h.document.body.querySelector('.agent-launch-dialog');
+  // pick chooses the first tab from the sidebar Add agent and returns the
+  // click, which settles only after Herdr answers.
+  const pick = async () => {
+    button.focus();
+    await button.click();
+    await h.flush();
+    assert.equal(dialog().open, true);
+    const picked = dialog().querySelectorAll('.agent-launch-target')[0].click();
+    await h.flush();
+    assert.equal(button.disabled, true, 'Add agent waits for Herdr');
+    return { picked };
+  };
+
+  // Escape before Herdr confirms: Add agent is disabled, so focus goes to
+  // the message box, and the confirmation that follows opens nothing.
+  let { picked } = await pick();
+  await dialog().dispatch('cancel');
+  await h.flush();
+  assert.equal(dialog().open, false);
+  assert.equal(h.document.activeElement, message, 'focus skips the disabled Add agent');
+  held.shift()({ ok: true, status: 204 });
+  await picked;
+  await h.flush();
+  assert.equal(dialog().open, false, 'a late confirmation does not reopen the dialog');
+  assert.equal(button.disabled, false);
+  assert.equal(h.document.activeElement, message);
+
+  // Close before Herdr fails: the failure is still reported, as a notice
+  // that leaves focus in the message box. A browser moves focus into a
+  // dialog it shows, so the fake dialog does too.
+  ({ picked } = await pick());
+  await dialog().querySelectorAll('button').find(control => nodeText(control) === 'Close').click();
+  await h.flush();
+  assert.equal(h.document.activeElement, message);
+  const notice = dialog();
+  const show = notice.show.bind(notice);
+  notice.show = () => {
+    show();
+    notice.querySelectorAll('button').find(control => !control.hidden)?.focus();
+  };
+  held.shift()({ ok: false, status: 502 });
+  await picked;
+  await h.flush();
+  assert.equal(notice.open, true, 'the failure stays visible after the choice was dismissed');
+  assert.equal(notice.classList.contains('agent-launch-notice'), true);
+  assert.match(nodeText(notice), /could not confirm that the chooser opened/);
+  assert.equal(button.disabled, false);
+  assert.equal(h.document.activeElement, message, 'the late notice leaves focus where the person moved it');
+  assert.deepEqual(h.posted, []);
+});
+
 test('on a phone, More adds an agent to the channel being read, where the drawer is out of reach', async () => {
   const channel = (name, pin) => ({
     name, head_seq: 1, positions: [], pin,
