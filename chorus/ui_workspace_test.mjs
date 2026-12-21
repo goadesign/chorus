@@ -2371,19 +2371,45 @@ test('on a phone, More adds an agent to the channel being read, where the drawer
   await dialog().querySelectorAll('.agent-launch-target')[1].click();
   assert.deepEqual(opened, [['/swarms/notes/channels/notes/agent-start-options', { team: 'two', generation: '3' }]]);
 
-  // With two channels, All conversations offers it in neither place.
+  // With two channels, All conversations offers it in neither place: there
+  // is no single launch target.
   await actions.selectTarget({ kind: 'conversations' });
   await h.flush();
   assert.equal(addAgent.hidden, true);
   await openMore();
   assert.equal(items().includes('Add agent'), false);
 
-  // With one channel, All conversations offers it in the drawer, not in More.
+  // With one channel, All conversations folds it into the home: the sidebar
+  // and More offer the same action for that channel, filtered or not.
   h.pushLiveView({ ...view, channels: [channel('#reports', plan)] });
   await h.flush();
   assert.equal(addAgent.hidden, false);
+  await chooseAdd();
+  assert.equal(reads.at(-1), '/swarms/notes/channels/reports/herdr-teams');
+  assert.match(nodeText(dialog()), /Add agent to #reports/);
+  focusFirstChoice();
+  await escape();
+  assert.equal(dialog().open, false);
+  assert.equal(h.document.activeElement, more, 'cancelling returns to More');
+  // While a member filter narrows the folded home, More still offers it: the
+  // hidden drawer opener must not strand the one valid launch target.
+  await actions.selectMember('builder');
+  await h.flush();
+  assert.equal(addAgent.hidden, false);
   await openMore();
-  assert.equal(items().includes('Add agent'), false, 'one entry per view');
+  assert.equal(items().includes('Add agent'), true);
+  await actions.selectMember('builder');
+  await h.flush();
+
+  // A closing folded channel takes no new agent in either place.
+  h.pushLiveView({ ...view, channels: [{ ...channel('#reports', plan), lifecycle: closing(['builder']) }] });
+  await h.flush();
+  assert.equal(addAgent.hidden, true);
+  await openMore();
+  assert.equal(items().includes('Add agent'), false);
+  h.pushLiveView({ ...view, channels: [channel('#reports', plan)] });
+  await h.flush();
+  assert.equal(addAgent.hidden, false);
   await actions.selectTarget({ kind: 'channel', name: '#reports' });
   await h.flush();
   await openMore();

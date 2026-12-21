@@ -3036,17 +3036,20 @@
     ];
   }
 
-  // moreAddsAgent says whether the phone's More menu offers Add agent. It does
-  // in a channel, where the back arrow replaces the menu button and so the
-  // drawer's Add agent is out of reach. On All conversations the drawer has it.
+  // moreAddsAgent says whether the phone's More menu offers Add agent. It
+  // mirrors the sidebar action: render hides that button unless one launch
+  // target is valid, so More offers Add agent exactly when the sidebar does —
+  // in a channel, and on All conversations when one channel folds into it.
+  // When no single target is valid (several channels, or the channel
+  // closing) the sidebar button is hidden and More omits the action too.
   function moreAddsAgent() {
-    return state.selectedTarget?.kind === "channel" && !document.getElementById("add-channel-agent").hidden;
+    return !document.getElementById("add-channel-agent").hidden;
   }
 
   // moreChoices lists what the header's More menu offers. On a phone it holds
   // the header controls the narrow header folds away: on All conversations
   // its filters and grouping, then Timeline and Plan when the open view has
-  // them, then Add agent in a channel. At every width it ends with Close
+  // them, then Add agent when one launch target is valid. At every width it ends with Close
   // channel in a channel that can close, the channel's own action.
   function moreChoices() {
     const phone = isPhone();
