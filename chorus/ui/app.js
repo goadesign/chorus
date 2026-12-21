@@ -1985,10 +1985,9 @@
     state.composeDestination = null;
   }
 
-  // resetAllConversations returns to the unfiltered chronological stream across
-  // every channel and direct message in the active workspace.
-  function resetAllConversations() {
-    const fromMobileNav = state.mobileNavOpen;
+  // resetAllConversations returns to the unfiltered feed. A message from the
+  // sidebar badge opens in place and keeps an existing draft visible.
+  function resetAllConversations(message) {
     state.conversationFilter = "all";
     state.overviewGrouped = false;
     state.memberFilter = "";
@@ -1998,12 +1997,27 @@
       const searchInput = document.getElementById("search-input");
       if (searchInput) searchInput.value = "";
     }
-    clearComposeDestination();
+    if (message) closeSendToPopover(false);
+    else clearComposeDestination();
     openTarget({ kind: "conversations" });
-    renderAll({ forceBottom: true });
+    if (message) actions.jumpToMessage(message.target, message.seq);
+    else renderAll({ forceBottom: true });
     const list = document.getElementById("conversation-list");
     if (list) list.scrollTop = 0;
-    if (fromMobileNav) focusConversation();
+    focusConversation();
+  }
+
+  // foldedChannelMessage reads the current position behind the home badge.
+  // The unseen count takes precedence over an unanswered question.
+  function foldedChannelMessage() {
+    const channel = foldedChannel();
+    if (!channel) return null;
+    const target = channel.name;
+    const viewer = effectivePersonHandle();
+    const unseen = viewerAttention(viewer)?.conversations.find(({ position }) => position.source === target);
+    if (unseen) return { target, seq: unseen.oldest_seq };
+    const question = computeAttention(state.view, viewer).questions.find((entry) => entry.target === target && !entry.deferred);
+    return question ? { target, seq: question.message.seq } : null;
   }
 
   // openTarget makes targetObj the open conversation without drawing it. It
@@ -4740,12 +4754,8 @@
 
   // initEvents wires DOM, keyboard, resize, visibility, and hashchange listeners.
   function initEvents() {
-    for (const id of ["open-conversations", "nav-conversations"]) {
-      document.getElementById(id).addEventListener("click", () => {
-        resetAllConversations();
-        focusConversation();
-      });
-    }
+    document.getElementById("open-conversations").addEventListener("click", () => resetAllConversations());
+    document.getElementById("nav-conversations").addEventListener("click", () => resetAllConversations(foldedChannelMessage()));
     // The Filter menu's items stay; renderConversations marks the ones in
     // effect. The More menu is filled each time it opens.
     document.getElementById("filter-menu").replaceChildren(

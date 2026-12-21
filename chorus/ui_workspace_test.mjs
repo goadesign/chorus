@@ -4225,6 +4225,145 @@ test('one channel folds into All conversations: its alerts, Add agent and route 
   assert.equal(addAgent.hidden, true, 'a direct message names no channel among two');
 });
 
+test('the home badge reveals each unseen channel message as the person reads it', async () => {
+  const channel = '#orders';
+  const addressed = new Map([
+    [20, '@sam the export finished.'],
+    [40, '@sam the integration is green.'],
+    [58, '@sam could you choose the export format?'],
+    [61, '@sam a longer report. ' + 'Details about the export. '.repeat(160)],
+    [62, '@sam the next export finished.'],
+  ]);
+  const message = (source, seq, text, sender = 'ivy', sentAt = seq * 1000) => ({
+    seq, sender, text, sent_at_ms: sentAt, position: { generation: `generation-${source}`, anchor: `${seq * 1000}-0` },
+  });
+  const counter = (sequences) => ({
+    ...unseenCounter(channel, sequences[0], sequences.length),
+    unseen: sequences.map((seq) => ({ seq, anchor: `${seq * 1000}-0` })),
+  });
+  const dm = unseenCounter('@sam', 1, 1, 'ivy');
+  const view = {
+    swarm: 'passkey-rollout',
+    attention: { viewer: 'sam', conversations: [counter([20, 40, 58]), dm] },
+    agents: [{ handle: 'ivy', channels: [channel] }],
+    channels: [{
+      name: channel, head_seq: 60, positions: [],
+      messages: Array.from({ length: 60 }, (_, index) => {
+        const seq = index + 1;
+        return message(channel, seq, addressed.get(seq) ?? `Team update ${seq}`);
+      }),
+    }],
+    inboxes: [{ recipient: 'sam', head_seq: 1, messages: [
+      message('@sam', 1, 'The separate conversation about shipping.', 'ivy', 39_500),
+    ] }],
+  };
+  const h = createWorkspaceHarness({ initialView: view, handle: 'sam', paintFrames: true, reducedMotion: true });
+  await h.flush();
+  const { state, actions } = h.window.ChorusUI;
+  const home = h.byId.get('nav-conversations');
+  const stream = h.byId.get('message-stream');
+  const pill = () => home.querySelector('.attention-pill')?.textContent;
+  const keyFor = (seq) => `${channel}:${seq}`;
+  const activate = async (seq) => {
+    await home.click();
+    assert.equal(state.selectedTarget.kind, 'conversations');
+    assert.equal(state.selectedMessage?.target, channel);
+    assert.equal(state.selectedMessage?.seq, seq);
+    assert.deepEqual(h.scrolledIntoView.at(-1), { key: keyFor(seq), behavior: 'auto' });
+    assert.equal(h.document.activeElement, h.byId.get('active-title'));
+  };
+  const bounds = (top, height) => ({ top, bottom: top + height, height, left: 0, right: 380, width: 380 });
+  Object.assign(stream, { clientWidth: 380, clientHeight: 112, clientTop: 0, clientLeft: 0 });
+  stream.getBoundingClientRect = () => bounds(20, 112);
+  const showRow = async (seq) => {
+    const rows = [...stream.children];
+    const index = rows.findIndex((row) => row.dataset.messageKey === keyFor(seq));
+    assert.notEqual(index, -1);
+    rows.forEach((row, i) => {
+      row.getBoundingClientRect = () => bounds(50 + (i - index) * 300, 40);
+    });
+    h.document.hasFocus = () => true;
+    await stream.dispatch('scroll');
+    await h.flush();
+    h.document.hasFocus = () => false;
+  };
+  const observed = () => h.acknowledged.flatMap(({ conversations }) =>
+    conversations.flatMap(({ source, messages }) => messages.map(({ seq }) => [source, seq])));
+
+  assert.equal(pill(), '3');
+  await h.byId.get('filter-menu').querySelector('[data-filter="mine"]').click();
+  await h.byId.get('btn-sendto-trigger').click();
+  await h.byId.get('sendto-list').querySelector('[data-sendto-target="@ivy"]').click();
+  const textarea = h.byId.get('send-text');
+  textarea.value = 'An unfinished direct reply.';
+  await textarea.dispatch('input');
+  assert.equal(stream.querySelector(`[data-message-key="${keyFor(20)}"]`), null);
+  home.focus();
+  await activate(20);
+  assert.equal(state.conversationFilter, 'all');
+  assert.equal(textarea.value, 'An unfinished direct reply.');
+  assert.equal(h.byId.get('send-target').value, '@ivy');
+  assert.deepEqual(observed(), [], 'jumping while the dashboard lacks focus acknowledges nothing');
+  await showRow(20);
+  assert.equal(pill(), '2');
+
+  h.window.innerWidth = 390;
+  await h.window.dispatch('resize');
+  await h.byId.get('btn-open-sidebar').click();
+  assert.equal(state.mobileNavOpen, true);
+  await activate(40);
+  assert.equal(state.mobileNavOpen, false);
+  assert.deepEqual(observed(), [[channel, 20]]);
+  await showRow(40);
+  assert.equal(pill(), '1');
+  await activate(58);
+  await showRow(58);
+  assert.deepEqual(observed(), [[channel, 20], [channel, 40], [channel, 58]]);
+  assert.equal(pill(), undefined, 'the unread DM still has its own badge');
+  assert.equal(home.querySelector('.question-pill')?.textContent, '?');
+  await activate(58);
+  assert.equal(textarea.value, 'An unfinished direct reply.', 'opening the question keeps the other draft');
+  assert.equal(h.byId.get('send-target').value, '@ivy');
+  assert.deepEqual(h.posted, []);
+
+  await actions.selectTarget({ kind: 'channel', name: channel });
+  h.scrolledIntoView.length = 0;
+  await h.byId.get('open-conversations').click();
+  assert.equal(state.selectedTarget.kind, 'conversations');
+  assert.deepEqual(h.scrolledIntoView, [], 'header Back opens the normal feed');
+
+  const newChannel = {
+    ...view.channels[0], head_seq: 62,
+    messages: [...view.channels[0].messages, ...[61, 62].map((seq) => message(channel, seq, addressed.get(seq)))],
+  };
+  const showCount = async (seq) => {
+    h.pushLiveView({ ...view, channels: [newChannel], attention: { viewer: 'sam', conversations: [counter([seq]), dm] } });
+    await h.flush();
+    assert.equal(pill(), '1');
+  };
+  await showCount(61);
+  await activate(61);
+  const oversized = stream.querySelector(`[data-message-key="${keyFor(61)}"]`);
+  assert.ok(oversized.querySelector('.message-body.is-clamped'));
+  await showRow(61);
+  assert.equal(pill(), '1', 'the visible preview leaves the full message unseen');
+  assert.deepEqual(observed(), [[channel, 20], [channel, 40], [channel, 58]]);
+  await showCount(62);
+  await activate(62);
+
+  h.pushLiveView({
+    ...view, channels: [newChannel],
+    attention: { viewer: 'sam', conversations: [dm], dismissed_questions: [
+      { source: channel, position: newChannel.messages[57].position },
+    ] },
+  });
+  await h.flush();
+  assert.equal(home.querySelector('.attention-pill, .question-pill'), null);
+  h.scrolledIntoView.length = 0;
+  await home.click();
+  assert.deepEqual(h.scrolledIntoView, [], 'an unbadged activation uses the ordinary home reset');
+});
+
 test('a one-channel home offers its channel\'s Plan, and a phone header folds Filter, Timeline and Plan into More, with a back arrow in a conversation', async () => {
   const at = (source, seq, sender, sent_at_ms, text) => ({
     seq, sender, sent_at_ms, text, position: { generation: `generation-${source}`, anchor: `${1000 * seq}-0` },
