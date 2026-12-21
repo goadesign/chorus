@@ -821,8 +821,8 @@ func viewChannel(
 // addressed to handle (messageAddresses) and was sent by someone else: the
 // mention the dashboard marks. msgs are a channel's published, retained
 // messages, oldest first. So a mention that is stored but not published yet,
-// or no longer retained, marks nobody, and a departure line, which wakes some
-// members without mentioning them, is not a mention either.
+// or no longer retained, marks nobody, and neither does a departure line,
+// which wakes some members without addressing them.
 func mentionedAfter(msgs []storedMessage, channel, handle string, read int) bool {
 	for _, msg := range slices.Backward(msgs) {
 		if msg.Seq <= read {

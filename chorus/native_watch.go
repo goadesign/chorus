@@ -195,15 +195,15 @@ func (s *swarmHandle) wakePosition(
 	if head <= after || !reader.mayWakeAfter(after) {
 		return nil, nil
 	}
-	events, _, err := s.snapshotTarget(ctx, target)
+	retained, err := s.readMessages(ctx, snap, target)
 	if err != nil {
 		return nil, err
 	}
-	through := reader.latestWake(ctx, events, after, head)
+	through := reader.latestWake(retained, after, head)
 	if through == 0 {
 		return nil, nil
 	}
 	return &cursorUpdate{
-		target: target, after: after, through: through, generation: events[0].StreamGeneration(),
+		target: target, after: after, through: through, generation: retained[0].generation,
 	}, nil
 }

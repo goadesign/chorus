@@ -2,7 +2,8 @@
 // messages addressed to it: a published, retained message addressed to it, or
 // a departure line that woke it. The mentions-only read, the text watch, the
 // native wake and the dashboard's mention mark must agree on that, whatever
-// the wake records Chorus keeps for the channel say on their own.
+// the wake records Chorus keeps for the channel say on their own, and a
+// publication cut short must not lose a wake.
 package chorus_test
 
 import (
@@ -102,6 +103,62 @@ func TestADepartureWakesItsAudienceOnEveryPath(t *testing.T) {
 	read, _, _ := strings.Cut(codexCall(t, worker, codexRoot, "read", map[string]any{"mentions_only": true}, false),
 		"\n! watch:")
 	assert.Equal(t, "#arch#2 ! api became unreachable", read)
+}
+
+// TestAMentionWhoseWakeRecordFailedWakesOnceAPostPublishesIt covers a send
+// whose first wake record write failed: the message is stored, but with none
+// of its wake records and unpublished. The next post, which mentions nobody,
+// publishes it with its own head write. Both members it mentions are woken:
+// the text watch signals obs, the native wake offers it to lead, a Codex
+// agent, and the mentions-only read returns it.
+func TestAMentionWhoseWakeRecordFailedWakesOnceAPostPublishesIt(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	const swarm, channel = "failed-wake-record", "#auth"
+	arch := c.newAgent(0, swarm, "arch")
+	obs := c.newAgent(0, swarm, "obs")
+	lead := c.newAgent(0, swarm, "lead")
+	join := map[string]any{"channels": []string{channel}}
+	arch.call("join", join)
+	obs.call("join", join)
+	codexCall(t, lead, codexRoot, "join", join, false)
+	failNextRedisCommand(c, "mention:obs:"+channel)
+	arch.callExpectingError("send", map[string]any{"to": channel, "text": "@obs @lead please look"})
+	arch.send(channel, "status: green", 0)
+
+	watch := nativeWatchClient(t, c.replicas[0].httpServer)
+	assert.Equal(t, "#auth: 2 new, 1 mentions you. Call read.", collectAddressed(t, watch, "obs", false))
+	result, err := watch.ClaimWake()(t.Context(), &genwatch.ClaimWakePayload{
+		Agent: "lead", ThreadID: codexRoot, WaitSec: 1,
+		ProcessLifetime: new("22:" + strings.Repeat("2", 64)),
+	})
+	require.NoError(t, err)
+	assert.True(t, result.(*genwatch.ClaimWakeResult).Granted, "the published mention wakes lead")
+	assert.Equal(t, "#auth#1 @arch: @obs @lead please look\n#auth#2 @arch: status: green",
+		obs.call("read", map[string]any{"mentions_only": true}))
+}
+
+// TestAReplyAnOlderServerStoredStillWakesItsParentsAuthor covers a reply that
+// a server older than messageEvent.ReplyToSender stored, so it names its
+// parent's author only through the parent, which the channel still retains.
+// A newer mention of that author is stored but not published, so the
+// author's wake record no longer names the reply. The mentions-only read must
+// still find the reply, as the dashboard does.
+func TestAReplyAnOlderServerStoredStillWakesItsParentsAuthor(t *testing.T) {
+	c := newTestCluster(t, 1, nil)
+	storeAsAnOlderServer(c)
+	const swarm, channel = "older-reply-wake", "#arch"
+	api := c.newAgent(0, swarm, "api")
+	db := c.newAgent(0, swarm, "db")
+	join := map[string]any{"channels": []string{channel}}
+	api.call("join", join)
+	db.call("join", join)
+	api.send(channel, "which port does staging use?", 0)
+	db.call("read", map[string]any{})
+	db.send(channel, "8443", 1)
+	failNextRedisCommand(c, "head:"+channel)
+	db.callExpectingError("send", map[string]any{"to": channel, "text": "@api one more thing"})
+
+	assert.Equal(t, "#arch#2↩#1 @db: 8443", api.call("read", map[string]any{"mentions_only": true}))
 }
 
 // collectAddressed runs one mentions-only text watch collection for handle and

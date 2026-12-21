@@ -738,7 +738,8 @@ type Position struct {
 	// or joined.
 	Behind int
 	// True when a published message after read_seq that the channel still retains
-	// @-mentions the member, mentions @all, or replies to the member.
+	// @-mentions the member, mentions @all, replies to the member, or is the
+	// notice that someone started or cancelled closing the channel.
 	Mentioned bool
 }
 
@@ -2675,7 +2676,8 @@ type jsonPositionTransport struct {
 	// or joined.
 	Behind *channelIntTransport `json:"behind"`
 	// True when a published message after read_seq that the channel still retains
-	// @-mentions the member, mentions @all, or replies to the member.
+	// @-mentions the member, mentions @all, replies to the member, or is the
+	// notice that someone started or cancelled closing the channel.
 	Mentioned *bool `json:"mentioned"`
 }
 
@@ -11946,7 +11948,7 @@ func validateChannelJSONValue8(path string, value any, description string) error
 		case "mentioned":
 			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "True when a published message after read_seq that the channel still retains @-mentions the member, mentions @all, or replies to the member.",
+				typed[key], "True when a published message after read_seq that the channel still retains @-mentions the member, mentions @all, replies to the member, or is the notice that someone started or cancelled closing the channel.",
 			); err != nil {
 				return err
 			}

@@ -1400,7 +1400,8 @@ type PositionResponseBody struct {
 	// or joined.
 	Behind int `form:"behind" json:"behind" xml:"behind"`
 	// True when a published message after read_seq that the channel still retains
-	// @-mentions the member, mentions @all, or replies to the member.
+	// @-mentions the member, mentions @all, replies to the member, or is the
+	// notice that someone started or cancelled closing the channel.
 	Mentioned bool `form:"mentioned" json:"mentioned" xml:"mentioned"`
 }
 

@@ -282,18 +282,9 @@ func acquireLease(ctx context.Context, rdb *redis.Client, name string) (context.
 	return lease.Context(), release, nil
 }
 
-// addressed reports whether a message a participant sent to a channel is
-// addressed to handle. mentions are the lowercase handles the message's text
-// mentions, and replyToSender is who sent the message it replies to. A
-// message addresses the handles it mentions, everyone when it mentions "all",
-// and the sender of the message it replies to. Handles are compared without
-// regard to letter case.
-func addressed(mentions []string, replyToSender, handle string) bool {
-	return strings.EqualFold(replyToSender, handle) || mentionsHandle(mentions, handle)
-}
-
-// mentionsHandle matches a typed mention against a handle, including @all.
-// The text parser supplies mentions in lowercase.
+// mentionsHandle reports whether mentions, lowercase handles as the text
+// parser and messageEvent.addressees supply them, include handle or "all".
+// Handles are compared without regard to letter case.
 func mentionsHandle(mentions []string, handle string) bool {
 	return slices.Contains(mentions, strings.ToLower(handle)) || slices.Contains(mentions, "all")
 }
@@ -304,11 +295,11 @@ func mentionsHandle(mentions []string, handle string) bool {
 // sequence number, and readers the read position of each handle to count for.
 // A message counts for a reader when it was sent after the reader's position
 // and is published (no later than head), another participant wrote it, and it
-// mentions the reader or "all" or replies to a message the reader sent. A read
-// of the channel returns every such message to the reader, so the count never
-// includes one the reader cannot obtain. A line Chorus wrote about a member
-// expiring or leaving addresses nobody: it names the member without "@" and
-// replies to nothing. A message trimmed from the channel is not counted.
+// addresses the reader (messageEvent.addressees). A read of the channel
+// returns every such message to the reader, so the count never includes one
+// the reader cannot obtain. A line Chorus wrote about a member expiring or
+// leaving addresses nobody: it names the member without "@" and replies to
+// nothing. A message trimmed from the channel is not counted.
 func addUnreadMentions(
 	backlogs map[string]mentionBacklog, msgs []storedMessage, head int, readers map[string]int,
 ) {
@@ -318,16 +309,16 @@ func addUnreadMentions(
 		}
 		// The text is searched for mentions once, and only for a message at
 		// least one reader has not read.
-		var mentions []string
+		var addressees []string
 		searched := false
 		for handle, read := range readers {
 			if msg.Seq <= read || msg.sentBy(handle) {
 				continue
 			}
 			if !searched {
-				mentions, searched = extractMentionedHandles(msg.Text), true
+				addressees, searched = msg.addressees(), true
 			}
-			if msg.ChannelClose == nil && !addressed(mentions, msg.ReplyToSender, handle) {
+			if !mentionsHandle(addressees, handle) {
 				continue
 			}
 			backlog := backlogs[handle]
@@ -1420,7 +1411,7 @@ func (s *swarmHandle) appendDeparture(
 			continue
 		case msg.Sender == handle:
 			since = true
-		case addressed(extractMentionedHandles(msg.Text), msg.ReplyToSender, handle):
+		case mentionsHandle(msg.addressees(), handle):
 			since = true
 			if sender := strings.ToLower(msg.Sender); msg.Seq > read && !slices.Contains(wake, sender) {
 				wake = append(wake, sender)
@@ -2234,16 +2225,13 @@ func (s *swarmHandle) appendUnderSemaphore(
 		// watchers as any channel message: the handles it mentions and the
 		// author of the message it replies to. Replacing the board does not by
 		// itself cost every member a model turn.
-		mentions = extractMentionedHandles(event.Text)
 		if parent == nil && event.ReplyTo > 0 {
 			event.ReplyToSender, err = s.findMessageSender(ctx, target, event.ReplyTo)
 			if err != nil {
 				return nil, err
 			}
 		}
-		if author := strings.ToLower(event.ReplyToSender); author != "" && !slices.Contains(mentions, author) {
-			mentions = append(mentions, author)
-		}
+		mentions = event.addressees()
 	}
 	// Observe reachability before storing the message. Publishing the head
 	// can finish a waiting watch, even before the sender starts its reply wait.
@@ -2278,11 +2266,10 @@ func (s *swarmHandle) appendUnderSemaphore(
 		}
 	}
 
-	// A sender is not woken by its own mention, except through "@all".
-	senderLower := strings.ToLower(event.Sender)
-	wake := slices.DeleteFunc(slices.Clone(mentions), func(h string) bool {
-		return h == senderLower && h != "all"
-	})
+	var wake []string
+	if channel {
+		wake = event.wakes()
+	}
 	pinned := pin && channel
 	if err := s.commitMessage(ctx, target, seq, wake); err != nil {
 		if pinned {
@@ -2354,8 +2341,17 @@ func (s *swarmHandle) storeMessageOnStream(
 // handle in wake (lowercase handles, or "all"), which is what wakes a reader
 // that only listens for messages addressed to it, and then makes seq the
 // target's head, which wakes every blocked reader to look. It waits until this
-// server sees the new head. The caller holds target's lease.
+// server sees the new head. The caller holds target's lease and has synced the
+// swarm state.
+//
+// Moving the head also publishes every message stored before seq whose own
+// publication was cut short, so their wake records are raised first (see
+// coverUnpublished). A record set here is never lowered by that: it names seq,
+// the newest stored message.
 func (s *swarmHandle) commitMessage(ctx context.Context, target string, seq int, wake []string) error {
+	if err := s.coverUnpublished(ctx, target, seq); err != nil {
+		return err
+	}
 	for _, h := range wake {
 		if _, err := s.state.Set(ctx, mentionMapKey(h, target), strconv.Itoa(seq)); err != nil {
 			return fmt.Errorf("record mention of %q in %s: %w", h, target, err)
@@ -2372,16 +2368,16 @@ func (s *swarmHandle) commitMessage(ctx context.Context, target string, seq int,
 // a wake record or a head that already names seq or a later message is left as
 // it is. So a message published in the meantime is never hidden, a wake record
 // set by a later mention is never replaced by an older one, and a handle whose
-// wake record was lost is woken unless it has read past seq already. The
-// caller holds target's lease and has synced the swarm state.
+// wake record was lost is woken unless it has read past seq already. Messages
+// stored before seq that this publishes too are covered as in commitMessage.
+// The caller holds target's lease and has synced the swarm state.
 func (s *swarmHandle) republishMessage(ctx context.Context, target string, seq int, wake []string) error {
+	if err := s.coverUnpublished(ctx, target, seq); err != nil {
+		return err
+	}
 	for _, h := range wake {
-		key := mentionMapKey(h, target)
-		if raw, _ := s.state.Get(key); parseSeq(raw) >= seq {
-			continue
-		}
-		if _, err := s.state.Set(ctx, key, strconv.Itoa(seq)); err != nil {
-			return fmt.Errorf("record mention of %q in %s: %w", h, target, err)
+		if err := s.raiseWakeRecord(ctx, target, h, seq); err != nil {
+			return err
 		}
 	}
 	if raw, _ := s.state.Get(headMapKey(target)); parseSeq(raw) >= seq {
@@ -2389,6 +2385,61 @@ func (s *swarmHandle) republishMessage(ctx context.Context, target string, seq i
 	}
 	if _, err := s.state.SetAndWait(ctx, headMapKey(target), strconv.Itoa(seq)); err != nil {
 		return fmt.Errorf("commit head sequence for %s: %w", target, err)
+	}
+	return nil
+}
+
+// coverUnpublished raises, before the head of channel target moves to seq,
+// the wake records of the messages that move publishes besides seq: those
+// numbered after the current head and before seq. A send, departure line or
+// notice stored there was cut short before its head write, and maybe before
+// some of its wake records were written. Each handle such a message wakes
+// (messageEvent.wakes) gets its record raised to the number of the latest of
+// them that wakes it, unless the record is that high already. So when a head
+// passes a message, every reader it wakes has a wake record at least as high,
+// and a record never moves back. The retained stream is read only when there
+// is such a message: a publication right after the head reads nothing. A
+// message no longer retained is never read, so it wakes nobody. An inbox has
+// no wake records. The caller holds target's lease and has synced the swarm
+// state.
+func (s *swarmHandle) coverUnpublished(ctx context.Context, target string, seq int) error {
+	raw, _ := s.state.Get(headMapKey(target))
+	head := parseSeq(raw)
+	if !strings.HasPrefix(target, "#") || seq <= head+1 {
+		return nil
+	}
+	events, _, err := s.snapshotTarget(ctx, target)
+	if err != nil {
+		return err
+	}
+	// latest is, for each handle, the number of the latest message it wakes.
+	latest := map[string]int{}
+	for _, event := range events {
+		msg, ok := decodeStoredEntry(ctx, event, target)
+		if !ok || msg.Seq <= head || msg.Seq >= seq {
+			continue
+		}
+		for _, h := range msg.wakes() {
+			latest[h] = max(latest[h], msg.Seq)
+		}
+	}
+	for _, h := range slices.Sorted(maps.Keys(latest)) {
+		if err := s.raiseWakeRecord(ctx, target, h, latest[h]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// raiseWakeRecord records seq as the latest message of channel target that
+// wakes handle h, unless the record already names seq or a later message.
+func (s *swarmHandle) raiseWakeRecord(ctx context.Context, target, h string, seq int) error {
+	key := mentionMapKey(h, target)
+	if raw, _ := s.state.Get(key); parseSeq(raw) >= seq {
+		return nil
+	}
+	if _, err := s.state.Set(ctx, key, strconv.Itoa(seq)); err != nil {
+		return fmt.Errorf("record mention of %q in %s: %w", h, target, err)
 	}
 	return nil
 }
@@ -2988,14 +3039,14 @@ func (s *swarmHandle) collectUnread(
 			continue
 		}
 
-		events, _, err := s.snapshotTarget(ctx, target)
+		retained, err := s.readMessages(ctx, snap, target)
 		if err != nil {
 			return unreadBatch{}, err
 		}
-		if filtered && reader.latestWake(ctx, events, curSeq, headSeq) == 0 {
+		if filtered && reader.latestWake(retained, curSeq, headSeq) == 0 {
 			continue
 		}
-		msgs, newSeq, more := deltaMessages(ctx, reader, curSeq, headSeq, 0, limit, events)
+		msgs, newSeq, more := deltaMessages(reader, curSeq, headSeq, 0, limit, retained)
 		for _, msg := range msgs {
 			batch.lines = append(batch.lines, formatMessageLine(target, agent, channels.name(ctx, msg.Channel), msg))
 			instruction, err := s.departureInstruction(ctx, snap, agent, target, msg)
@@ -3012,7 +3063,7 @@ func (s *swarmHandle) collectUnread(
 				target:     target,
 				after:      curSeq,
 				through:    newSeq,
-				generation: events[0].StreamGeneration(),
+				generation: retained[0].generation,
 				lineEnd:    len(batch.lines),
 			})
 		}
@@ -3054,7 +3105,7 @@ func (s *swarmHandle) collectAnnounced(
 		// stream is read for it only when a fresh command or a reader of
 		// messages addressed to it needs it and a wake record allows one.
 		latest := headSeq
-		var events []streaming.SnapshotEvent
+		var retained []storedMessage
 		loaded := false
 		if channel {
 			latest = 0
@@ -3064,11 +3115,11 @@ func (s *swarmHandle) collectAnnounced(
 			}
 			if (fresh || mentionsOnly) && reader.mayWakeAfter(position) {
 				var err error
-				if events, _, err = s.snapshotTarget(ctx, target); err != nil {
+				if retained, err = s.readMessages(ctx, snap, target); err != nil {
 					return unreadBatch{}, err
 				}
 				loaded = true
-				latest = reader.latestWake(ctx, events, position, headSeq)
+				latest = reader.latestWake(retained, position, headSeq)
 			}
 		}
 		if fresh && latest > read {
@@ -3086,11 +3137,11 @@ func (s *swarmHandle) collectAnnounced(
 		}
 		if !loaded {
 			var err error
-			if events, _, err = s.snapshotTarget(ctx, target); err != nil {
+			if retained, err = s.readMessages(ctx, snap, target); err != nil {
 				return unreadBatch{}, err
 			}
 		}
-		msgs, lastSeq, _ := deltaMessages(ctx, reader, after, headSeq, addressedThrough, limit, events)
+		msgs, lastSeq, _ := deltaMessages(reader, after, headSeq, addressedThrough, limit, retained)
 		if len(msgs) == 0 {
 			continue
 		}
@@ -3099,7 +3150,7 @@ func (s *swarmHandle) collectAnnounced(
 			target:     target,
 			after:      after,
 			through:    lastSeq,
-			generation: events[0].StreamGeneration(),
+			generation: retained[0].generation,
 			lineEnd:    len(batch.lines),
 		})
 	}
@@ -3138,6 +3189,23 @@ func (s *swarmHandle) snapshotTarget(ctx context.Context, target string) ([]stre
 		return nil, "", fmt.Errorf("snapshot stream %s: %w", target, err)
 	}
 	return events, stream.Generation(), nil
+}
+
+// readMessages returns the retained messages of target, oldest first, as its
+// readers receive them: the read, the text watch and the native wake. They are
+// decoded by channelMessages, as the dashboard and who decode them, so a reply
+// an older server stored is addressed alike on every path. An inbox has no
+// pin, and every message there addresses its recipient anyway. snap is the
+// swarm state the caller read the head from.
+func (s *swarmHandle) readMessages(
+	ctx context.Context, snap map[string]string, target string,
+) ([]storedMessage, error) {
+	events, _, err := s.snapshotTarget(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	msgs, _, err := channelMessages(ctx, events, target, snap[pinMapKey(target)])
+	return msgs, err
 }
 
 // openChannelGeneration establishes a generation for an existing channel
