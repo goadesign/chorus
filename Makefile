@@ -60,8 +60,9 @@ test:
 test-ui:
 	@node --test chorus/ui_*_test.mjs
 
+# Release preflight opts into the real-hc test only when hc is on PATH and CHORUS_TEST_REAL_HC is unset.
 test-release:
-	@go test -count=1 -race ./...
+	@CHORUS_TEST_REAL_HC=$${CHORUS_TEST_REAL_HC-$$(command -v hc >/dev/null 2>&1 && echo 1)} go test -count=1 -race ./...
 	@$(MAKE) --no-print-directory test-ui
 
 release-preflight: gen diagram lint test-release
