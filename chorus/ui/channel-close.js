@@ -326,28 +326,21 @@
   function memberRow(channel, member, last, removingHandle) {
     const row = document.createElement("li");
     row.className = "channel-close-member";
+    const heading = document.createElement("span");
+    heading.className = "channel-close-member-heading";
     const name = document.createElement("span");
     name.className = "channel-close-member-name";
     name.textContent = `@${member.handle}`;
-    row.append(name);
+    heading.append(name);
+    row.append(heading);
     if (!context.present.has(member.handle)) {
       const away = document.createElement("span");
       away.className = "channel-close-member-state";
       away.textContent = "Unreachable";
-      row.append(away);
-    }
-    if (member.handle === removingHandle) {
-      // Focus rests here while Chorus answers, then on the row's Remove….
-      const removingNow = document.createElement("span");
-      removingNow.className = "channel-close-member-state";
-      removingNow.tabIndex = -1;
-      removingNow.textContent = "Removing…";
-      focusTargets.set(`remove:${member.handle}`, removingNow);
-      row.append(removingNow);
-      return row;
+      heading.append(away);
     }
     if (chosen?.handle !== member.handle) {
-      const ask = button("btn-tonal btn-sm", "Remove…", () => {
+      const ask = button("btn-tonal btn-sm", "", () => {
         if (sent) return;
         chosen = {
           kind: "remove", swarm: context.swarm, channel: channel.name,
@@ -357,7 +350,22 @@
         renderDialog();
         focusTargets.get(`keep:${member.handle}`)?.focus();
       });
-      ask.setAttribute("aria-label", `Remove @${member.handle} from ${channel.name}`);
+      const removingNow = member.handle === removingHandle;
+      // Both labels share one grid cell, the unused one hidden, so the button
+      // keeps the wider label's width in either state and the row never
+      // changes shape while Chorus answers. Its handler above already refuses
+      // clicks while a decision runs, and setBusy marks it unavailable.
+      const labels = document.createElement("span");
+      labels.className = "channel-close-member-button-labels";
+      for (const [text, shown] of [["Remove…", !removingNow], ["Removing…", removingNow]]) {
+        const label = document.createElement("span");
+        label.textContent = text;
+        if (!shown) label.style.visibility = "hidden";
+        labels.append(label);
+      }
+      ask.append(labels);
+      ask.setAttribute("aria-label",
+        `${removingNow ? "Removing" : "Remove"} @${member.handle} from ${channel.name}`);
       setBusy(ask);
       focusTargets.set(`remove:${member.handle}`, ask);
       row.append(ask);

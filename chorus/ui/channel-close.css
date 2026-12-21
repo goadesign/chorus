@@ -141,6 +141,9 @@
   max-block-size: min(22rem, 50dvh);
   overflow-y: auto;
   padding: 0;
+  /* Room for a focused row button's outline (2px ring at a 2px offset) at
+     the list's right edge, where the scroll area would clip it. */
+  padding-inline-end: 4px;
 }
 
 .channel-close-member {
@@ -152,13 +155,36 @@
   padding-block: 0.4rem;
 }
 
+/* The Remove… button carries both of its labels in one grid cell, the
+   unused one hidden, so it keeps the wider label's width in either state. */
+.channel-close-member-button-labels {
+  display: grid;
+}
+
+.channel-close-member-button-labels > * {
+  grid-area: 1 / 1;
+}
+
+/* The handle and its Unreachable line form one group that takes the line's
+   remaining space and wraps inside it, so the row's button stays on the
+   first line at every handle length and the status stays with the name. */
+.channel-close-member-heading {
+  align-items: center;
+  display: flex;
+  flex: 1 1 0;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
 .channel-close-member-name {
   font-weight: 600;
+  min-inline-size: 0;
   overflow-wrap: anywhere;
 }
 
 .channel-close-member-state {
   color: var(--text-secondary);
+  flex-shrink: 0;
   font-size: 0.8125rem;
 }
 
