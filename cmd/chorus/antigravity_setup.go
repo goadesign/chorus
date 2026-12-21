@@ -115,15 +115,20 @@ func inspectAntigravityConnection(home, root, origin, executable string) (antigr
 	if len(fields) == 2 {
 		var relay antigravityRelay
 		if err := json.Unmarshal(entry, &relay); err == nil &&
-			filepath.IsAbs(relay.Command) && (relay.Command == executable || filepath.Base(relay.Command) == "chorus") &&
-			len(relay.Args) == 4 &&
+			filepath.IsAbs(relay.Command) && len(relay.Args) == 4 &&
 			relay.Args[0] == "stdio" && relay.Args[1] == "-addr" && relay.Args[3] == "-require-server" {
 			existing := "http://" + relay.Args[2]
 			if _, err := antigravityRelayAddress(existing); err != nil {
 				return config, antigravityConflict, nil
 			}
-			if relay.Command == executable && sameAntigravityOrigin(existing, origin) {
+			matchingExecutable := sameAntigravityExecutable(relay.Command, executable)
+			if matchingExecutable && sameAntigravityOrigin(existing, origin) {
 				return config, antigravityReady, nil
+			}
+			// An explicit setup can replace another Chorus installation's
+			// relay entry. A filename alone cannot make that relay ready.
+			if !matchingExecutable && filepath.Base(relay.Command) != "chorus" {
+				return config, antigravityConflict, nil
 			}
 			undo := []string{"agy mcp add --type stdio chorus --", antigravityShellArg(relay.Command)}
 			for _, arg := range relay.Args {
@@ -133,6 +138,20 @@ func inspectAntigravityConnection(home, root, origin, executable string) (antigr
 		}
 	}
 	return config, antigravityConflict, nil
+}
+
+// sameAntigravityExecutable accepts another path to the same installed binary,
+// including a symlink, without accepting an unrelated executable by name.
+func sameAntigravityExecutable(command, executable string) bool {
+	if command == executable {
+		return true
+	}
+	first, err := os.Stat(command)
+	if err != nil || !first.Mode().IsRegular() {
+		return false
+	}
+	second, err := os.Stat(executable)
+	return err == nil && os.SameFile(first, second)
 }
 
 // managedAntigravityURL identifies the plain loopback URL ordinary setup owns.
@@ -152,7 +171,7 @@ func managedAntigravityURL(entry any) string {
 	return ""
 }
 
-// antigravityShellArg prints an inert shell word for the undo instruction.
+// antigravityShellArg quotes a command argument for the local setup instructions.
 func antigravityShellArg(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }

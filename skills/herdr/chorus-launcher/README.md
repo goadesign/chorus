@@ -61,11 +61,11 @@ If the Codex command already includes a permission-bypass flag, remove that flag
 from the Herdr entry and choose permissions in Chorus.
 For other clients, start a terminal in Herdr and join using the Chorus skill.
 
-To add Antigravity from the dashboard, run `chorus setup -antigravity` from
-the selected checkout, then reopen **Add agent**. If the dashboard uses a
-different address from the managed Chorus server, pass its address with
-`-addr`. Use the same Chorus installation that runs the dashboard. This
-changes only the Antigravity Chorus entry. Ordinary setup can move its plain
+To add Antigravity from the dashboard, run the setup command shown in
+**Add agent** from the selected checkout, then reopen the picker. The command
+names the dashboard's Chorus executable and address so a second installation
+on your shell's PATH does not write the connection. It changes only the
+Antigravity Chorus entry. Ordinary setup can move its plain
 loopback URL when the address changes and preserves a configured relay. Run
 `chorus setup -antigravity` again to move the relay deliberately. The command
 prints how to undo the change. If Antigravity already has a custom Chorus

@@ -1812,23 +1812,23 @@ function launchHarness(agentLaunchFetch, draftStorage = new Map()) {
 }
 
 test('Add agent explains Antigravity setup for the selected dashboard', async () => {
-  let reason = 'connection_required';
+  const setup = "'/opt/Chorus Team'\\''s/bin/chorus' setup -antigravity -addr '127.0.0.1:9550'";
+  let problem = { kind: 'setup', value: { command: setup } };
   const h = launchHarness(async (url) => {
     if (url.endsWith('/herdr-teams')) return launcherReply({ generation: '7', teams: [launchFixtureTeam] });
     assert.ok(url.endsWith('/agent-start-options'));
     return launcherReply({
       attempt: 'attempt-setup', handle: 'peer-setup', clients: [launchFixtureClient],
-      unavailable: [{ client: 'antigravity', name: 'Antigravity', reason }],
+      unavailable: [{ client: 'antigravity', name: 'Antigravity', problem }],
     });
   });
-  Object.assign(h.window.location, { hostname: '127.0.0.1', port: '9550' });
   await h.flush();
   await h.byId.get('add-channel-agent').click();
   await h.flush();
   const dialog = h.document.body.querySelector('.agent-launch-dialog');
-  assert.match(nodeText(dialog), /chorus setup -antigravity -addr 127\.0\.0\.1:9550/);
+  assert.ok(nodeText(dialog).includes(setup));
   await dialog.querySelector('.agent-launch-actions button').click();
-  reason = 'workspace_configuration_conflict';
+  problem = { kind: 'issue', value: 'workspace_configuration_conflict' };
   await h.byId.get('add-channel-agent').click();
   await h.flush();
   assert.match(nodeText(dialog), /competing Chorus entry.+in this checkout/);

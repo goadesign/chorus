@@ -73,6 +73,15 @@ var PermissionBypass = Type("PermissionBypass", func() {
 	Required("available", "effect")
 })
 
+// ClientSetupStep tells the local user how to connect a client to this daemon.
+var ClientSetupStep = Type("ClientSetupStep", func() {
+	Description("The command the local user runs to connect a client to this Chorus daemon before reopening Add agent.")
+	Attribute("command", String, "Command with the running Chorus daemon's executable and address.", func() {
+		MinLength(1)
+	})
+	Required("command")
+})
+
 // UnavailableClient is an installed client that needs setup before it can start.
 var UnavailableClient = Type("UnavailableClient", func() {
 	Description("An installed client that cannot start in this checkout until the person changes its setup.")
@@ -82,10 +91,16 @@ var UnavailableClient = Type("UnavailableClient", func() {
 	Attribute("name", String, "Name Herdr shows for this client.", func() {
 		MinLength(1)
 	})
-	Attribute("reason", String, "What setup is missing. connection_required: configure the client's Chorus connection to this server. configuration_conflict: Antigravity's global Chorus connection cannot be used. workspace_configuration_conflict: this checkout has a competing Antigravity Chorus entry or unreadable configuration. program_unsupported: point the client's run entry in Herdr's programs.json at a program Add agent can run. programs_invalid: Herdr's programs.json cannot be read.", func() {
-		Enum("connection_required", "configuration_conflict", "workspace_configuration_conflict", "program_unsupported", "programs_invalid")
+	OneOf("problem", "What the local user must resolve before starting this client.", func() {
+		TypeName("ClientLaunchProblem")
+		Meta("oneof:type:field", "kind")
+		Meta("oneof:value:field", "value")
+		Attribute("issue", String, "What setup is missing. connection_required: configure the client's Chorus connection to this server. configuration_conflict: Antigravity's global Chorus connection cannot be used. workspace_configuration_conflict: this checkout has a competing Antigravity Chorus entry or unreadable configuration. program_unsupported: point the client's run entry in Herdr's programs.json at a program Add agent can run. programs_invalid: Herdr's programs.json cannot be read.", func() {
+			Enum("connection_required", "configuration_conflict", "workspace_configuration_conflict", "program_unsupported", "programs_invalid")
+		})
+		Attribute("setup", ClientSetupStep, "Run the command to connect this client to the daemon serving this dashboard.")
 	})
-	Required("client", "name", "reason")
+	Required("client", "name", "problem")
 })
 
 // AgentStartOptions is what the person can choose for one new agent.
@@ -95,7 +110,7 @@ var AgentStartOptions = Type("AgentStartOptions", func() {
 	Attribute("handle", String, "Chorus handle the new agent receives: peer- followed by the attempt.", func() {
 		Pattern(`^peer-[a-z2-7]{26}$`)
 	})
-	Attribute("clients", ArrayOf(AgentClient), "Installed clients that can start now, at most one per client family, in the order codex, claude, cursor. A client that is not installed is left out.")
+	Attribute("clients", ArrayOf(AgentClient), "Installed clients that can start now, at most one per client family, in the order codex, claude, cursor, antigravity. A client that is not installed is left out.")
 	Attribute("unavailable", ArrayOf(UnavailableClient), "Installed clients that need setup first.")
 	Required("attempt", "handle", "clients", "unavailable")
 })

@@ -314,19 +314,18 @@
   }
 
   function unavailableText(entry) {
-    if (entry.reason === "configuration_conflict") {
+    if (entry.problem.kind === "setup") {
+      return entry.name + ": run " + entry.problem.value.command + ", then reopen Add agent.";
+    }
+    const reason = entry.problem.value;
+    if (reason === "configuration_conflict") {
       return "Antigravity: check its global Chorus connection in Antigravity’s MCP settings, then reopen Add agent.";
     }
-    if (entry.reason === "workspace_configuration_conflict") {
+    if (reason === "workspace_configuration_conflict") {
       return "Antigravity: check the competing Chorus entry or unreadable MCP configuration in this checkout, then reopen Add agent.";
     }
-    if (entry.client === "antigravity" && entry.reason === "connection_required") {
-      const address = window.location.hostname + ":" + (window.location.port || "80");
-      return "Antigravity: run chorus setup -antigravity -addr " + address +
-        " using the Chorus installation that runs this dashboard. Then reopen Add agent.";
-    }
-    if (entry.reason === "connection_required") return entry.name + ": run chorus setup --global, then reopen Add agent.";
-    if (entry.reason === "programs_invalid") return entry.name + ": fix the Herdr programs.json file, then check again.";
+    if (reason === "connection_required") return entry.name + ": run chorus setup --global, then reopen Add agent.";
+    if (reason === "programs_invalid") return entry.name + ": fix the Herdr programs.json file, then check again.";
     return entry.name + ": check its configured run command in Herdr, then check again.";
   }
 

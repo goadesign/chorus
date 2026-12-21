@@ -156,7 +156,8 @@ type AgentStartOptionsResponseBody struct {
 	// Chorus handle the new agent receives: peer- followed by the attempt.
 	Handle string `form:"handle" json:"handle" xml:"handle"`
 	// Installed clients that can start now, at most one per client family, in the
-	// order codex, claude, cursor. A client that is not installed is left out.
+	// order codex, claude, cursor, antigravity. A client that is not installed is
+	// left out.
 	Clients []*AgentClientResponseBody `form:"clients" json:"clients" xml:"clients"`
 	// Installed clients that need setup first.
 	Unavailable []*UnavailableClientResponseBody `form:"unavailable" json:"unavailable" xml:"unavailable"`
@@ -1203,14 +1204,14 @@ type UnavailableClientResponseBody struct {
 	Client string `form:"client" json:"client" xml:"client"`
 	// Name Herdr shows for this client.
 	Name string `form:"name" json:"name" xml:"name"`
-	// What setup is missing. connection_required: configure the client's Chorus
-	// connection to this server. configuration_conflict: Antigravity's global
-	// Chorus connection cannot be used. workspace_configuration_conflict: this
-	// checkout has a competing Antigravity Chorus entry or unreadable
-	// configuration. program_unsupported: point the client's run entry in Herdr's
-	// programs.json at a program Add agent can run. programs_invalid: Herdr's
-	// programs.json cannot be read.
-	Reason string `form:"reason" json:"reason" xml:"reason"`
+	// What the local user must resolve before starting this client.
+	Problem ClientLaunchProblemResponseBody `form:"problem" json:"problem" xml:"problem"`
+}
+
+// ClientSetupStepResponseBody is used to define fields on response body types.
+type ClientSetupStepResponseBody struct {
+	// Command with the running Chorus daemon's executable and address.
+	Command string `form:"command" json:"command" xml:"command"`
 }
 
 // LaunchedTerminalResponseBody is used to define fields on response body types.
@@ -2026,6 +2027,161 @@ func (u *ChannelPhaseResponseBody) UnmarshalJSON(data []byte) error {
 			string(ChannelPhaseResponseBodyKindOpen),
 			string(ChannelPhaseResponseBodyKindClosing),
 			string(ChannelPhaseResponseBodyKindArchived),
+		})
+	}
+	return nil
+}
+
+// ClientLaunchProblemResponseBody holds exactly one of its branch values.
+type ClientLaunchProblemResponseBody struct {
+	kind  ClientLaunchProblemResponseBodyKind
+	issue string
+	setup *ClientSetupStepResponseBody
+}
+
+// ClientLaunchProblemResponseBodyKind records which ClientLaunchProblemResponseBody branch is selected.
+type ClientLaunchProblemResponseBodyKind string
+
+const (
+	// ClientLaunchProblemResponseBodyKindIssue identifies the issue branch.
+	ClientLaunchProblemResponseBodyKindIssue ClientLaunchProblemResponseBodyKind = "issue"
+	// ClientLaunchProblemResponseBodyKindSetup identifies the setup branch.
+	ClientLaunchProblemResponseBodyKindSetup ClientLaunchProblemResponseBodyKind = "setup"
+)
+
+// Kind returns the selected branch.
+func (u ClientLaunchProblemResponseBody) Kind() ClientLaunchProblemResponseBodyKind {
+	return u.kind
+}
+
+// NewClientLaunchProblemResponseBodyIssue constructs ClientLaunchProblemResponseBody with the issue branch set.
+func NewClientLaunchProblemResponseBodyIssue(v string) ClientLaunchProblemResponseBody {
+	return ClientLaunchProblemResponseBody{
+		kind:  ClientLaunchProblemResponseBodyKindIssue,
+		issue: v,
+	}
+}
+
+// AsIssue returns the value when the issue branch is selected.
+func (u ClientLaunchProblemResponseBody) AsIssue() (_ string, ok bool) {
+	if u.kind != ClientLaunchProblemResponseBodyKindIssue {
+		return
+	}
+	return u.issue, true
+}
+
+// SetIssue selects the issue branch and stores v.
+func (u *ClientLaunchProblemResponseBody) SetIssue(v string) {
+	*u = ClientLaunchProblemResponseBody{
+		kind:  ClientLaunchProblemResponseBodyKindIssue,
+		issue: v,
+	}
+}
+
+// NewClientLaunchProblemResponseBodySetup constructs ClientLaunchProblemResponseBody with the setup branch set.
+func NewClientLaunchProblemResponseBodySetup(v *ClientSetupStepResponseBody) ClientLaunchProblemResponseBody {
+	return ClientLaunchProblemResponseBody{
+		kind:  ClientLaunchProblemResponseBodyKindSetup,
+		setup: v,
+	}
+}
+
+// AsSetup returns the value when the setup branch is selected.
+func (u ClientLaunchProblemResponseBody) AsSetup() (_ *ClientSetupStepResponseBody, ok bool) {
+	if u.kind != ClientLaunchProblemResponseBodyKindSetup {
+		return
+	}
+	return u.setup, true
+}
+
+// SetSetup selects the setup branch and stores v.
+func (u *ClientLaunchProblemResponseBody) SetSetup(v *ClientSetupStepResponseBody) {
+	*u = ClientLaunchProblemResponseBody{
+		kind:  ClientLaunchProblemResponseBodyKindSetup,
+		setup: v,
+	}
+}
+
+// Validate ensures exactly one valid branch is selected.
+func (u ClientLaunchProblemResponseBody) Validate() error {
+	_, err := u.Value()
+	return err
+}
+
+// Value returns the selected branch value, or the same selection error as Validate.
+// Go templates can read this method directly; an invalid selection stops execution.
+func (u ClientLaunchProblemResponseBody) Value() (any, error) {
+	switch u.kind {
+	case "":
+		return nil, goa.InvalidEnumValueError("kind", "", []any{
+			string(ClientLaunchProblemResponseBodyKindIssue),
+			string(ClientLaunchProblemResponseBodyKindSetup),
+		})
+	case ClientLaunchProblemResponseBodyKindIssue:
+		return u.issue, nil
+	case ClientLaunchProblemResponseBodyKindSetup:
+		if u.setup == nil {
+			return nil, goa.MissingFieldError("value", "ClientLaunchProblemResponseBody")
+		}
+		return u.setup, nil
+	default:
+		return nil, goa.InvalidEnumValueError("kind", u.kind, []any{
+			string(ClientLaunchProblemResponseBodyKindIssue),
+			string(ClientLaunchProblemResponseBodyKindSetup),
+		})
+	}
+}
+
+// MarshalJSON marshals the union into the canonical {type,value} JSON shape.
+func (u ClientLaunchProblemResponseBody) MarshalJSON() ([]byte, error) {
+	value, err := u.Value()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{
+		Type:  string(u.kind),
+		Value: value,
+	})
+}
+
+// UnmarshalJSON unmarshals the union from the canonical {type,value} JSON shape.
+func (u *ClientLaunchProblemResponseBody) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "ClientLaunchProblemResponseBody")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(ClientLaunchProblemResponseBodyKindIssue):
+		var v string
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetIssue(v)
+	case string(ClientLaunchProblemResponseBodyKindSetup):
+		var v *ClientSetupStepResponseBody
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetSetup(v)
+	default:
+		if raw.Type == "" {
+			return goa.MissingFieldError("kind", "ClientLaunchProblemResponseBody")
+		}
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{
+			string(ClientLaunchProblemResponseBodyKindIssue),
+			string(ClientLaunchProblemResponseBodyKindSetup),
 		})
 	}
 	return nil

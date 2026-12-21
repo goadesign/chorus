@@ -165,13 +165,18 @@ def dashboard_options(request, app, core, app_home, execute):
         return refused("team_changed")
     except (OSError, RuntimeError, TimeoutError, subprocess.SubprocessError):
         return refused("herdr_unavailable")
+
+    def issue(key, name, reason):
+        """Report what the launcher found so the daemon can show the next step."""
+        return {"client": key, "name": name, "problem": {"kind": "issue", "value": reason}}
+
     clients = []
     unavailable = []
     try:
         programs = load_programs(app_home)
     except SetupRequired:
         unavailable = [
-            {"client": key, "name": name, "reason": "programs_invalid"}
+            issue(key, name, "programs_invalid")
             for key, (name, _) in PEER_PROGRAM_DEFAULTS.items()
         ]
         return {"options": {"clients": clients, "unavailable": unavailable}}
@@ -180,16 +185,16 @@ def dashboard_options(request, app, core, app_home, execute):
         try:
             program = peer_program(programs, key)
         except SetupRequired:
-            return None, {"client": key, "name": name, "reason": "program_unsupported"}
+            return None, issue(key, name, "program_unsupported")
         try:
             agent, option = resolve_peer_program(program, Path(target["root"]), execute)
             offer, _, _ = dashboard_offer(agent, option, target, execute, request["antigravity_connection"])
         except ProgramNotInstalled:
             return None, None
         except SetupRequired:
-            return None, {"client": key, "name": program["name"], "reason": "program_unsupported"}
+            return None, issue(key, program["name"], "program_unsupported")
         except ClientUnavailable as error:
-            return None, {"client": key, "name": program["name"], "reason": str(error)}
+            return None, issue(key, program["name"], str(error))
         return offer, None
 
     with ThreadPoolExecutor(max_workers=len(PEER_PROGRAM_DEFAULTS)) as probes:

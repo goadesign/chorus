@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -120,4 +121,24 @@ func TestAntigravitySetupRefusesConflicts(t *testing.T) {
 	saved, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, other, string(saved))
+}
+
+// TestAntigravitySetupRecognizesTheSameExecutableThroughASymlink accepts a
+// different path only when it leads to the same installed executable.
+func TestAntigravitySetupRecognizesTheSameExecutableThroughASymlink(t *testing.T) {
+	home := t.TempDir()
+	root := t.TempDir()
+	installed := filepath.Join(root, "chorus")
+	alias := filepath.Join(root, "alias")
+	require.NoError(t, os.WriteFile(installed, nil, 0o700))
+	require.NoError(t, os.Symlink(installed, alias))
+	const origin = "http://127.0.0.1:9440"
+	require.NoError(t, setupAntigravityRelay(home, root, origin, alias, io.Discard))
+	_, state, _ := inspectAntigravityConnection(home, root, origin, installed)
+	assert.Equal(t, antigravityReady, state)
+
+	other := filepath.Join(t.TempDir(), "chorus")
+	require.NoError(t, os.WriteFile(other, nil, 0o700))
+	_, state, _ = inspectAntigravityConnection(home, root, origin, other)
+	assert.Equal(t, antigravityConflict, state)
 }

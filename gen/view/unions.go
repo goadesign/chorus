@@ -412,6 +412,161 @@ func (u *ChannelPhase) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ClientLaunchProblem holds exactly one of its branch values.
+type ClientLaunchProblem struct {
+	kind  ClientLaunchProblemKind
+	issue ClientLaunchProblemBranchIssue
+	setup *ClientSetupStep
+}
+
+// ClientLaunchProblemKind records which ClientLaunchProblem branch is selected.
+type ClientLaunchProblemKind string
+
+const (
+	// ClientLaunchProblemKindIssue identifies the issue branch.
+	ClientLaunchProblemKindIssue ClientLaunchProblemKind = "issue"
+	// ClientLaunchProblemKindSetup identifies the setup branch.
+	ClientLaunchProblemKindSetup ClientLaunchProblemKind = "setup"
+)
+
+// Kind returns the selected branch.
+func (u ClientLaunchProblem) Kind() ClientLaunchProblemKind {
+	return u.kind
+}
+
+// NewClientLaunchProblemIssue constructs ClientLaunchProblem with the issue branch set.
+func NewClientLaunchProblemIssue(v ClientLaunchProblemBranchIssue) ClientLaunchProblem {
+	return ClientLaunchProblem{
+		kind:  ClientLaunchProblemKindIssue,
+		issue: v,
+	}
+}
+
+// AsIssue returns the value when the issue branch is selected.
+func (u ClientLaunchProblem) AsIssue() (_ ClientLaunchProblemBranchIssue, ok bool) {
+	if u.kind != ClientLaunchProblemKindIssue {
+		return
+	}
+	return u.issue, true
+}
+
+// SetIssue selects the issue branch and stores v.
+func (u *ClientLaunchProblem) SetIssue(v ClientLaunchProblemBranchIssue) {
+	*u = ClientLaunchProblem{
+		kind:  ClientLaunchProblemKindIssue,
+		issue: v,
+	}
+}
+
+// NewClientLaunchProblemSetup constructs ClientLaunchProblem with the setup branch set.
+func NewClientLaunchProblemSetup(v *ClientSetupStep) ClientLaunchProblem {
+	return ClientLaunchProblem{
+		kind:  ClientLaunchProblemKindSetup,
+		setup: v,
+	}
+}
+
+// AsSetup returns the value when the setup branch is selected.
+func (u ClientLaunchProblem) AsSetup() (_ *ClientSetupStep, ok bool) {
+	if u.kind != ClientLaunchProblemKindSetup {
+		return
+	}
+	return u.setup, true
+}
+
+// SetSetup selects the setup branch and stores v.
+func (u *ClientLaunchProblem) SetSetup(v *ClientSetupStep) {
+	*u = ClientLaunchProblem{
+		kind:  ClientLaunchProblemKindSetup,
+		setup: v,
+	}
+}
+
+// Validate ensures exactly one valid branch is selected.
+func (u ClientLaunchProblem) Validate() error {
+	_, err := u.Value()
+	return err
+}
+
+// Value returns the selected branch value, or the same selection error as Validate.
+// Go templates can read this method directly; an invalid selection stops execution.
+func (u ClientLaunchProblem) Value() (any, error) {
+	switch u.kind {
+	case "":
+		return nil, goa.InvalidEnumValueError("kind", "", []any{
+			string(ClientLaunchProblemKindIssue),
+			string(ClientLaunchProblemKindSetup),
+		})
+	case ClientLaunchProblemKindIssue:
+		return u.issue, nil
+	case ClientLaunchProblemKindSetup:
+		if u.setup == nil {
+			return nil, goa.MissingFieldError("value", "ClientLaunchProblem")
+		}
+		return u.setup, nil
+	default:
+		return nil, goa.InvalidEnumValueError("kind", u.kind, []any{
+			string(ClientLaunchProblemKindIssue),
+			string(ClientLaunchProblemKindSetup),
+		})
+	}
+}
+
+// MarshalJSON marshals the union into the canonical {type,value} JSON shape.
+func (u ClientLaunchProblem) MarshalJSON() ([]byte, error) {
+	value, err := u.Value()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{
+		Type:  string(u.kind),
+		Value: value,
+	})
+}
+
+// UnmarshalJSON unmarshals the union from the canonical {type,value} JSON shape.
+func (u *ClientLaunchProblem) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "ClientLaunchProblem")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(ClientLaunchProblemKindIssue):
+		var v ClientLaunchProblemBranchIssue
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetIssue(v)
+	case string(ClientLaunchProblemKindSetup):
+		var v *ClientSetupStep
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetSetup(v)
+	default:
+		if raw.Type == "" {
+			return goa.MissingFieldError("kind", "ClientLaunchProblem")
+		}
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{
+			string(ClientLaunchProblemKindIssue),
+			string(ClientLaunchProblemKindSetup),
+		})
+	}
+	return nil
+}
+
 // EffortChoice holds exactly one of its branch values.
 type EffortChoice struct {
 	kind          EffortChoiceKind

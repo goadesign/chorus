@@ -73,7 +73,9 @@ func TestHerdrLauncherReadsDashboardReplies(t *testing.T) {
 		require.NoError(t, err)
 		writeExecutable(t, filepath.Join(appHome, launcherFolder, path.Base(name)), bundled)
 	}
-	launcher := &herdrAgentLauncher{command: "herdr-app", appHome: appHome, origin: "http://127.0.0.1:9440"}
+	launcher := &herdrAgentLauncher{
+		command: "herdr-app", appHome: appHome, origin: "http://127.0.0.1:9440", relay: "/opt/Chorus Team's/bin/chorus",
+	}
 	target := chorus.AgentStartTarget{
 		Team: chorus.HerdrTeam{
 			Space: "local", Tab: "review", Folder: "/example/reports", Terminal: "t1", Member: "builder",
@@ -98,13 +100,21 @@ func TestHerdrLauncherReadsDashboardReplies(t *testing.T) {
 		`"may_ask_approval":false}`
 
 	// Options: the launcher's list passes the dashboard client's checks.
-	reply(`{"options":{"clients":[`+client+`],"unavailable":[{"client":"cursor","name":"Cursor","reason":"connection_required"}]}}`, 0)
+	reply(`{"options":{"clients":[`+client+`],"unavailable":[`+
+		`{"client":"cursor","name":"Cursor","problem":{"kind":"issue","value":"connection_required"}},`+
+		`{"client":"antigravity","name":"Antigravity","problem":{"kind":"issue","value":"connection_required"}}]}}`, 0)
 	offer, err := launcher.Options(t.Context(), target)
 	require.NoError(t, err)
 	require.Len(t, offer.Clients, 1)
 	assert.Equal(t, "gpt-6.1-sol", offer.Clients[0].Models[0].ID)
-	require.Len(t, offer.Unavailable, 1)
-	assert.Equal(t, "connection_required", offer.Unavailable[0].Reason)
+	require.Len(t, offer.Unavailable, 2)
+	issue, ok := offer.Unavailable[0].Problem.AsIssue()
+	require.True(t, ok)
+	assert.Equal(t, "connection_required", string(issue))
+	setup, ok := offer.Unavailable[1].Problem.AsSetup()
+	require.True(t, ok)
+	assert.Equal(t, `'/opt/Chorus Team'\''s/bin/chorus' setup -antigravity -addr '127.0.0.1:9440'`,
+		setup.Command)
 	var sent struct {
 		Target herdrStartTarget `json:"target"`
 	}

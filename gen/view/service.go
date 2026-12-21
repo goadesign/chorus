@@ -239,7 +239,8 @@ type AgentStartOptions struct {
 	// Chorus handle the new agent receives: peer- followed by the attempt.
 	Handle string
 	// Installed clients that can start now, at most one per client family, in the
-	// order codex, claude, cursor. A client that is not installed is left out.
+	// order codex, claude, cursor, antigravity. A client that is not installed is
+	// left out.
 	Clients []*AgentClient
 	// Installed clients that need setup first.
 	Unavailable []*UnavailableClient
@@ -361,6 +362,15 @@ type ChannelLifecycle struct {
 type ClientDefault struct {
 }
 
+// What setup is missing. connection_required: configure the client's Chorus
+// connection to this server. configuration_conflict: Antigravity's global
+// Chorus connection cannot be used. workspace_configuration_conflict: this
+// checkout has a competing Antigravity Chorus entry or unreadable
+// configuration. program_unsupported: point the client's run entry in Herdr's
+// programs.json at a program Add agent can run. programs_invalid: Herdr's
+// programs.json cannot be read.
+type ClientLaunchProblemBranchIssue string
+
 // A model a client listed, with the effort levels it accepts.
 type ClientModel struct {
 	// Exact model ID the client launches with, such as gpt-6.1-sol or a Cursor
@@ -371,6 +381,13 @@ type ClientModel struct {
 	// Effort levels offered with this model, in the client's order. Empty when
 	// only the client's default effort applies.
 	Efforts []string
+}
+
+// The command the local user runs to connect a client to this Chorus daemon
+// before reopening Add agent.
+type ClientSetupStep struct {
+	// Command with the running Chorus daemon's executable and address.
+	Command string
 }
 
 // CloseChannelPayload is the payload type of the view service close_channel
@@ -941,14 +958,8 @@ type UnavailableClient struct {
 	Client string
 	// Name Herdr shows for this client.
 	Name string
-	// What setup is missing. connection_required: configure the client's Chorus
-	// connection to this server. configuration_conflict: Antigravity's global
-	// Chorus connection cannot be used. workspace_configuration_conflict: this
-	// checkout has a competing Antigravity Chorus entry or unreadable
-	// configuration. program_unsupported: point the client's run entry in Herdr's
-	// programs.json at a program Add agent can run. programs_invalid: Herdr's
-	// programs.json cannot be read.
-	Reason string
+	// What the local user must resolve before starting this client.
+	Problem ClientLaunchProblem
 }
 
 // A start that may have opened a terminal, which Chorus cannot prove yet.
@@ -1363,7 +1374,8 @@ type jsonAgentStartOptionsTransport struct {
 	// Chorus handle the new agent receives: peer- followed by the attempt.
 	Handle *string `json:"handle"`
 	// Installed clients that can start now, at most one per client family, in the
-	// order codex, claude, cursor. A client that is not installed is left out.
+	// order codex, claude, cursor, antigravity. A client that is not installed is
+	// left out.
 	Clients []*jsonAgentClientTransport `json:"clients"`
 	// Installed clients that need setup first.
 	Unavailable []*jsonUnavailableClientTransport `json:"unavailable"`
@@ -1792,6 +1804,17 @@ func validatejsonClientDefaultTransport(value *jsonClientDefaultTransport) (err 
 	return err
 }
 
+// jsonClientLaunchProblemBranchIssueTransport stores JSON fields until they have been validated.
+type jsonClientLaunchProblemBranchIssueTransport string
+
+// validatejsonClientLaunchProblemBranchIssueTransport checks decoded JSON before it becomes a service value.
+func validatejsonClientLaunchProblemBranchIssueTransport(value jsonClientLaunchProblemBranchIssueTransport) (err error) {
+	if !(string(value) == "connection_required" || string(value) == "configuration_conflict" || string(value) == "workspace_configuration_conflict" || string(value) == "program_unsupported" || string(value) == "programs_invalid") {
+		err = goa.MergeErrors(err, goa.InvalidEnumValueError("body", string(value), []any{"connection_required", "configuration_conflict", "workspace_configuration_conflict", "program_unsupported", "programs_invalid"}))
+	}
+	return err
+}
+
 // jsonClientModelTransport stores JSON fields until they have been validated.
 type jsonClientModelTransport struct {
 	// Exact model ID the client launches with, such as gpt-6.1-sol or a Cursor
@@ -1831,6 +1854,28 @@ func validatejsonClientModelTransport(value *jsonClientModelTransport) (err erro
 	}
 	for _, e := range value.Efforts {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
+	}
+	return err
+}
+
+// jsonClientSetupStepTransport stores JSON fields until they have been validated.
+type jsonClientSetupStepTransport struct {
+	// Command with the running Chorus daemon's executable and address.
+	Command *string `json:"command"`
+}
+
+// validatejsonClientSetupStepTransport checks decoded JSON before it becomes a service value.
+func validatejsonClientSetupStepTransport(value *jsonClientSetupStepTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Command == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("command", "body"))
+	}
+	if value.Command != nil {
+		if utf8.RuneCountInString(*value.Command) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.command", *value.Command, utf8.RuneCountInString(*value.Command), 1, true))
+		}
 	}
 	return err
 }
@@ -2972,14 +3017,8 @@ type jsonUnavailableClientTransport struct {
 	Client *string `json:"client"`
 	// Name Herdr shows for this client.
 	Name *string `json:"name"`
-	// What setup is missing. connection_required: configure the client's Chorus
-	// connection to this server. configuration_conflict: Antigravity's global
-	// Chorus connection cannot be used. workspace_configuration_conflict: this
-	// checkout has a competing Antigravity Chorus entry or unreadable
-	// configuration. program_unsupported: point the client's run entry in Herdr's
-	// programs.json at a program Add agent can run. programs_invalid: Herdr's
-	// programs.json cannot be read.
-	Reason *string `json:"reason"`
+	// What the local user must resolve before starting this client.
+	Problem *jsonClientLaunchProblemTransport `json:"problem"`
 }
 
 // validatejsonUnavailableClientTransport checks decoded JSON before it becomes a service value.
@@ -2993,8 +3032,8 @@ func validatejsonUnavailableClientTransport(value *jsonUnavailableClientTranspor
 	if value.Name == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("name", "body"))
 	}
-	if value.Reason == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("reason", "body"))
+	if value.Problem == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("problem", "body"))
 	}
 	if value.Client != nil {
 		if !(*value.Client == "codex" || *value.Client == "claude" || *value.Client == "cursor" || *value.Client == "antigravity") {
@@ -3006,10 +3045,27 @@ func validatejsonUnavailableClientTransport(value *jsonUnavailableClientTranspor
 			err = goa.MergeErrors(err, goa.InvalidLengthError("body.name", *value.Name, utf8.RuneCountInString(*value.Name), 1, true))
 		}
 	}
-	if value.Reason != nil {
-		if !(*value.Reason == "connection_required" || *value.Reason == "configuration_conflict" || *value.Reason == "workspace_configuration_conflict" || *value.Reason == "program_unsupported" || *value.Reason == "programs_invalid") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *value.Reason, []any{"connection_required", "configuration_conflict", "workspace_configuration_conflict", "program_unsupported", "programs_invalid"}))
+	if value.Problem != nil {
+
+		if err2 := value.Problem.Validate(); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		} else {
+			switch string(value.Problem.Kind()) {
+			case "issue":
+				actual, _ := value.Problem.AsIssue()
+				if !(string(actual) == "connection_required" || string(actual) == "configuration_conflict" || string(actual) == "workspace_configuration_conflict" || string(actual) == "program_unsupported" || string(actual) == "programs_invalid") {
+					err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.problem.value", string(actual), []any{"connection_required", "configuration_conflict", "workspace_configuration_conflict", "program_unsupported", "programs_invalid"}))
+				}
+			case "setup":
+				actual, _ := value.Problem.AsSetup()
+				if actual != nil {
+					if err2 := validatejsonClientSetupStepTransport(actual); err2 != nil {
+						err = goa.MergeErrors(err, err2)
+					}
+				}
+			}
 		}
+
 	}
 	return err
 }
@@ -3245,14 +3301,42 @@ func validateAgentStartOptionsOriginal(value *AgentStartOptions) (err error) {
 
 // validateUnavailableClientOriginal checks the original typed value before JSON conversion.
 func validateUnavailableClientOriginal(value *UnavailableClient) (err error) {
+	if value.Problem.Kind() == "" {
+		err = goa.MergeErrors(err, goa.MissingFieldError("problem", "value"))
+	}
 	if !(value.Client == "codex" || value.Client == "claude" || value.Client == "cursor" || value.Client == "antigravity") {
 		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.client", value.Client, []any{"codex", "claude", "cursor", "antigravity"}))
 	}
 	if utf8.RuneCountInString(value.Name) < 1 {
 		err = goa.MergeErrors(err, goa.InvalidLengthError("value.name", value.Name, utf8.RuneCountInString(value.Name), 1, true))
 	}
-	if !(value.Reason == "connection_required" || value.Reason == "configuration_conflict" || value.Reason == "workspace_configuration_conflict" || value.Reason == "program_unsupported" || value.Reason == "programs_invalid") {
-		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.reason", value.Reason, []any{"connection_required", "configuration_conflict", "workspace_configuration_conflict", "program_unsupported", "programs_invalid"}))
+
+	if err2 := value.Problem.Validate(); err2 != nil {
+		err = goa.MergeErrors(err, err2)
+	} else {
+		switch string(value.Problem.Kind()) {
+		case "issue":
+			actual, _ := value.Problem.AsIssue()
+			if !(string(actual) == "connection_required" || string(actual) == "configuration_conflict" || string(actual) == "workspace_configuration_conflict" || string(actual) == "program_unsupported" || string(actual) == "programs_invalid") {
+				err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.problem.value", string(actual), []any{"connection_required", "configuration_conflict", "workspace_configuration_conflict", "program_unsupported", "programs_invalid"}))
+			}
+		case "setup":
+			actual, _ := value.Problem.AsSetup()
+			if actual != nil {
+				if err2 := validateClientSetupStepOriginal(actual); err2 != nil {
+					err = goa.MergeErrors(err, err2)
+				}
+			}
+		}
+	}
+
+	return err
+}
+
+// validateClientSetupStepOriginal checks the original typed value before JSON conversion.
+func validateClientSetupStepOriginal(value *ClientSetupStep) (err error) {
+	if utf8.RuneCountInString(value.Command) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.command", value.Command, utf8.RuneCountInString(value.Command), 1, true))
 	}
 	return err
 }
@@ -4101,6 +4185,152 @@ func (u *jsonChannelPhaseTransport) UnmarshalJSON(data []byte) error {
 		u.Archived = value
 	default:
 		return goa.InvalidEnumValueError("kind", raw.Type, []any{string(jsonChannelPhaseTransportKindOpen), string(jsonChannelPhaseTransportKindClosing), string(jsonChannelPhaseTransportKindArchived)})
+	}
+	return u.Validate()
+}
+
+// jsonClientLaunchProblemTransport stores exactly one selected Goa OneOf branch.
+type jsonClientLaunchProblemTransport struct {
+	kind  jsonClientLaunchProblemTransportKind
+	Issue jsonClientLaunchProblemBranchIssueTransport
+	Setup *jsonClientSetupStepTransport
+}
+
+// jsonClientLaunchProblemTransportKind identifies the selected branch of jsonClientLaunchProblemTransport.
+type jsonClientLaunchProblemTransportKind string
+
+const (
+	jsonClientLaunchProblemTransportKindIssue jsonClientLaunchProblemTransportKind = "issue"
+	jsonClientLaunchProblemTransportKindSetup jsonClientLaunchProblemTransportKind = "setup"
+)
+
+// Kind returns the selected branch.
+func (u jsonClientLaunchProblemTransport) Kind() jsonClientLaunchProblemTransportKind {
+	return u.kind
+}
+
+// newjsonClientLaunchProblemTransportIssue creates jsonClientLaunchProblemTransport with its issue branch selected.
+func newjsonClientLaunchProblemTransportIssue(value jsonClientLaunchProblemBranchIssueTransport) jsonClientLaunchProblemTransport {
+	return jsonClientLaunchProblemTransport{kind: jsonClientLaunchProblemTransportKindIssue, Issue: value}
+}
+
+// AsIssue returns the issue branch when it is selected.
+func (u jsonClientLaunchProblemTransport) AsIssue() (_ jsonClientLaunchProblemBranchIssueTransport, ok bool) {
+	if u.kind != jsonClientLaunchProblemTransportKindIssue {
+		return
+	}
+	return u.Issue, true
+}
+
+// SetIssue selects the issue branch.
+func (u *jsonClientLaunchProblemTransport) SetIssue(value jsonClientLaunchProblemBranchIssueTransport) {
+	u.kind = jsonClientLaunchProblemTransportKindIssue
+	u.Issue = value
+}
+
+// newjsonClientLaunchProblemTransportSetup creates jsonClientLaunchProblemTransport with its setup branch selected.
+func newjsonClientLaunchProblemTransportSetup(value *jsonClientSetupStepTransport) jsonClientLaunchProblemTransport {
+	return jsonClientLaunchProblemTransport{kind: jsonClientLaunchProblemTransportKindSetup, Setup: value}
+}
+
+// AsSetup returns the setup branch when it is selected.
+func (u jsonClientLaunchProblemTransport) AsSetup() (_ *jsonClientSetupStepTransport, ok bool) {
+	if u.kind != jsonClientLaunchProblemTransportKindSetup {
+		return
+	}
+	return u.Setup, true
+}
+
+// SetSetup selects the setup branch.
+func (u *jsonClientLaunchProblemTransport) SetSetup(value *jsonClientSetupStepTransport) {
+	u.kind = jsonClientLaunchProblemTransportKindSetup
+	u.Setup = value
+}
+
+// Validate checks that one complete branch is selected.
+func (u jsonClientLaunchProblemTransport) Validate() error {
+	switch u.kind {
+	case jsonClientLaunchProblemTransportKindIssue:
+		return nil
+	case jsonClientLaunchProblemTransportKindSetup:
+		if u.Setup == nil {
+			return goa.MissingFieldError("value", "jsonClientLaunchProblemTransport")
+		}
+		return nil
+	case "":
+		return goa.MissingFieldError("kind", "jsonClientLaunchProblemTransport")
+	default:
+		return goa.InvalidEnumValueError("kind", u.kind, []any{string(jsonClientLaunchProblemTransportKindIssue), string(jsonClientLaunchProblemTransportKindSetup)})
+	}
+}
+
+// MarshalJSON writes the selected branch name and value.
+func (u jsonClientLaunchProblemTransport) MarshalJSON() ([]byte, error) {
+	if err := u.Validate(); err != nil {
+		return nil, err
+	}
+	var value any
+	switch u.kind {
+	case jsonClientLaunchProblemTransportKindIssue:
+		value = u.Issue
+	case jsonClientLaunchProblemTransportKindSetup:
+		value = u.Setup
+	default:
+		return nil, fmt.Errorf("unexpected jsonClientLaunchProblemTransport branch %q", u.kind)
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{Type: string(u.kind), Value: value})
+}
+
+// UnmarshalJSON reads one complete branch name and value.
+func (u *jsonClientLaunchProblemTransport) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&raw); err != nil {
+		return err
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("decode jsonClientLaunchProblemTransport JSON: multiple JSON values")
+		}
+		return err
+	}
+	if raw.Type == "" {
+		return goa.MissingFieldError("kind", "jsonClientLaunchProblemTransport")
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "jsonClientLaunchProblemTransport")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(jsonClientLaunchProblemTransportKindIssue):
+		var value jsonClientLaunchProblemBranchIssueTransport
+		decoder := json.NewDecoder(bytes.NewReader(raw.Value))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		u.kind = jsonClientLaunchProblemTransportKindIssue
+		u.Issue = value
+	case string(jsonClientLaunchProblemTransportKindSetup):
+		var value *jsonClientSetupStepTransport
+		decoder := json.NewDecoder(bytes.NewReader(raw.Value))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		u.kind = jsonClientLaunchProblemTransportKindSetup
+		u.Setup = value
+	default:
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{string(jsonClientLaunchProblemTransportKindIssue), string(jsonClientLaunchProblemTransportKindSetup)})
 	}
 	return u.Validate()
 }
@@ -5668,6 +5898,89 @@ func DecodeClientModel(data []byte) (out *ClientModel, err error) {
 		out.Efforts = make([]string, len(body.Efforts))
 		for i, val := range body.Efforts {
 			out.Efforts[i] = val
+		}
+	}
+	return out, nil
+}
+
+// EncodeClientSetupStep turns a service value into JSON using the field names in the Goa design.
+func EncodeClientSetupStep(in *ClientSetupStep) ([]byte, error) {
+	if err := checkClientSetupStepValue(in); err != nil {
+		return nil, fmt.Errorf("encode ClientSetupStep JSON: %w", err)
+	}
+	if err := validateClientSetupStepOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate ClientSetupStep value: %w", err)
+	}
+	var body *jsonClientSetupStepTransport
+	{
+		body = &jsonClientSetupStepTransport{
+			Command: &in.Command,
+		}
+	}
+	if err := validatejsonClientSetupStepTransport(body); err != nil {
+		return nil, fmt.Errorf("validate ClientSetupStep JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode ClientSetupStep JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateClientSetupStepValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateClientSetupStepValue(in *ClientSetupStep) error {
+	if err := checkClientSetupStepValue(in); err != nil {
+		return fmt.Errorf("validate ClientSetupStep value: %w", err)
+	}
+	if err := validateClientSetupStepOriginal(in); err != nil {
+		return fmt.Errorf("validate ClientSetupStep value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "ClientSetupStep")
+	}
+
+	var body *jsonClientSetupStepTransport
+	{
+		body = &jsonClientSetupStepTransport{
+			Command: &in.Command,
+		}
+	}
+	if err := validatejsonClientSetupStepTransport(body); err != nil {
+		return fmt.Errorf("validate ClientSetupStep value: %w", err)
+	}
+	return nil
+}
+
+// DecodeClientSetupStep checks JSON field names from the Goa design and returns a service value.
+func DecodeClientSetupStep(data []byte) (out *ClientSetupStep, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode ClientSetupStep JSON: %w", err)
+	}
+	if err := validateAgentStartOptionsJSONValue6("", root, ""); err != nil {
+		return out, fmt.Errorf("decode ClientSetupStep JSON: %w", err)
+	}
+	var body *jsonClientSetupStepTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode ClientSetupStep JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode ClientSetupStep JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode ClientSetupStep JSON after first value: %w", err)
+	}
+	if err := validatejsonClientSetupStepTransport(body); err != nil {
+		return out, fmt.Errorf("validate ClientSetupStep JSON: %w", err)
+	}
+	{
+		out = &ClientSetupStep{
+			Command: *body.Command,
 		}
 	}
 	return out, nil
@@ -8420,8 +8733,27 @@ func EncodeUnavailableClient(in *UnavailableClient) ([]byte, error) {
 		body = &jsonUnavailableClientTransport{
 			Client: &in.Client,
 			Name:   &in.Name,
-			Reason: &in.Reason,
 		}
+		var problemValue jsonClientLaunchProblemTransport
+		switch string(in.Problem.Kind()) {
+		case "issue":
+			actual, _ := in.Problem.AsIssue()
+			obj := jsonClientLaunchProblemBranchIssueTransport(actual)
+
+			u := problemValue
+			u.SetIssue((jsonClientLaunchProblemBranchIssueTransport)(obj))
+			problemValue = u
+		case "setup":
+			actual, _ := in.Problem.AsSetup()
+			var obj *jsonClientSetupStepTransport
+			if actual != nil {
+				obj = encodeClientSetupStepToClientSetupStepTransport(actual)
+			}
+			u := problemValue
+			u.SetSetup((*jsonClientSetupStepTransport)(obj))
+			problemValue = u
+		}
+		body.Problem = &problemValue
 	}
 	if err := validatejsonUnavailableClientTransport(body); err != nil {
 		return nil, fmt.Errorf("validate UnavailableClient JSON: %w", err)
@@ -8453,8 +8785,27 @@ func ValidateUnavailableClientValue(in *UnavailableClient) error {
 		body = &jsonUnavailableClientTransport{
 			Client: &in.Client,
 			Name:   &in.Name,
-			Reason: &in.Reason,
 		}
+		var problemValue jsonClientLaunchProblemTransport
+		switch string(in.Problem.Kind()) {
+		case "issue":
+			actual, _ := in.Problem.AsIssue()
+			obj := jsonClientLaunchProblemBranchIssueTransport(actual)
+
+			u := problemValue
+			u.SetIssue((jsonClientLaunchProblemBranchIssueTransport)(obj))
+			problemValue = u
+		case "setup":
+			actual, _ := in.Problem.AsSetup()
+			var obj *jsonClientSetupStepTransport
+			if actual != nil {
+				obj = encodeClientSetupStepToClientSetupStepTransport(actual)
+			}
+			u := problemValue
+			u.SetSetup((*jsonClientSetupStepTransport)(obj))
+			problemValue = u
+		}
+		body.Problem = &problemValue
 	}
 	if err := validatejsonUnavailableClientTransport(body); err != nil {
 		return fmt.Errorf("validate UnavailableClient value: %w", err)
@@ -8490,7 +8841,24 @@ func DecodeUnavailableClient(data []byte) (out *UnavailableClient, err error) {
 		out = &UnavailableClient{
 			Client: *body.Client,
 			Name:   *body.Name,
-			Reason: *body.Reason,
+		}
+		switch string(body.Problem.Kind()) {
+		case "issue":
+			actual, _ := body.Problem.AsIssue()
+			obj := ClientLaunchProblemBranchIssue(actual)
+
+			u := out.Problem
+			u.SetIssue((ClientLaunchProblemBranchIssue)(obj))
+			out.Problem = u
+		case "setup":
+			actual, _ := body.Problem.AsSetup()
+			var obj *ClientSetupStep
+			if actual != nil {
+				obj = decodeClientSetupStepTransportToClientSetupStep(actual)
+			}
+			u := out.Problem
+			u.SetSetup((*ClientSetupStep)(obj))
+			out.Problem = u
 		}
 	}
 	return out, nil
@@ -8718,6 +9086,14 @@ func decodeClientModelTransportToClientModel(v *jsonClientModelTransport) *Clien
 	res.Efforts = make([]string, len(v.Efforts))
 	for i, val := range v.Efforts {
 		res.Efforts[i] = val
+	}
+
+	return res
+}
+
+func decodeClientSetupStepTransportToClientSetupStep(v *jsonClientSetupStepTransport) *ClientSetupStep {
+	res := &ClientSetupStep{
+		Command: *v.Command,
 	}
 
 	return res
@@ -9000,7 +9376,24 @@ func decodeUnavailableClientTransportToUnavailableClient(v *jsonUnavailableClien
 	res := &UnavailableClient{
 		Client: *v.Client,
 		Name:   *v.Name,
-		Reason: *v.Reason,
+	}
+	switch string(v.Problem.Kind()) {
+	case "issue":
+		actual, _ := v.Problem.AsIssue()
+		obj := ClientLaunchProblemBranchIssue(actual)
+
+		u := res.Problem
+		u.SetIssue((ClientLaunchProblemBranchIssue)(obj))
+		res.Problem = u
+	case "setup":
+		actual, _ := v.Problem.AsSetup()
+		var obj *ClientSetupStep
+		if actual != nil {
+			obj = decodeClientSetupStepTransportToClientSetupStep(actual)
+		}
+		u := res.Problem
+		u.SetSetup((*ClientSetupStep)(obj))
+		res.Problem = u
 	}
 
 	return res
@@ -9169,6 +9562,14 @@ func encodeClientModelToClientModelTransport(v *ClientModel) *jsonClientModelTra
 	res.Efforts = make([]string, len(v.Efforts))
 	for i, val := range v.Efforts {
 		res.Efforts[i] = val
+	}
+
+	return res
+}
+
+func encodeClientSetupStepToClientSetupStepTransport(v *ClientSetupStep) *jsonClientSetupStepTransport {
+	res := &jsonClientSetupStepTransport{
+		Command: &v.Command,
 	}
 
 	return res
@@ -9530,8 +9931,27 @@ func encodeUnavailableClientToUnavailableClientTransport(v *UnavailableClient) *
 	res := &jsonUnavailableClientTransport{
 		Client: &v.Client,
 		Name:   &v.Name,
-		Reason: &v.Reason,
 	}
+	var problemValue jsonClientLaunchProblemTransport
+	switch string(v.Problem.Kind()) {
+	case "issue":
+		actual, _ := v.Problem.AsIssue()
+		obj := jsonClientLaunchProblemBranchIssueTransport(actual)
+
+		u := problemValue
+		u.SetIssue((jsonClientLaunchProblemBranchIssueTransport)(obj))
+		problemValue = u
+	case "setup":
+		actual, _ := v.Problem.AsSetup()
+		var obj *jsonClientSetupStepTransport
+		if actual != nil {
+			obj = encodeClientSetupStepToClientSetupStepTransport(actual)
+		}
+		u := problemValue
+		u.SetSetup((*jsonClientSetupStepTransport)(obj))
+		problemValue = u
+	}
+	res.Problem = &problemValue
 
 	return res
 }
@@ -10288,7 +10708,7 @@ func validateAgentStartOptionsJSONValue(path string, value any, description stri
 		case "clients":
 			if err := validateAgentStartOptionsJSONValue2(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Installed clients that can start now, at most one per client family, in the order codex, claude, cursor. A client that is not installed is left out.",
+				typed[key], "Installed clients that can start now, at most one per client family, in the order codex, claude, cursor, antigravity. A client that is not installed is left out.",
 			); err != nil {
 				return err
 			}
@@ -10406,10 +10826,10 @@ func validateAgentStartOptionsJSONValue4(path string, value any, description str
 			); err != nil {
 				return err
 			}
-		case "reason":
-			if err := validateAgentJSONValue3(
+		case "problem":
+			if err := validateAgentStartOptionsJSONValue5(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "What setup is missing. connection_required: configure the client's Chorus connection to this server. configuration_conflict: Antigravity's global Chorus connection cannot be used. workspace_configuration_conflict: this checkout has a competing Antigravity Chorus entry or unreadable configuration. program_unsupported: point the client's run entry in Herdr's programs.json at a program Add agent can run. programs_invalid: Herdr's programs.json cannot be read.",
+				typed[key], "What the local user must resolve before starting this client.",
 			); err != nil {
 				return err
 			}
@@ -10417,7 +10837,79 @@ func validateAgentStartOptionsJSONValue4(path string, value any, description str
 			return unknownJSONFieldError(path, key, []string{
 				"client",
 				"name",
-				"reason",
+				"problem",
+			})
+		}
+	}
+	return nil
+}
+
+// validateAgentStartOptionsJSONValue5 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentStartOptionsJSONValue5(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	for key := range typed {
+		if key != "kind" && key != "value" {
+			return unknownJSONFieldError(path, key, []string{"kind", "value"})
+		}
+	}
+	discriminator, ok := typed["kind"].(string)
+	if !ok {
+		return fmt.Errorf("%s: missing or invalid union discriminator", field)
+	}
+	branch, exists := typed["value"]
+	if !exists {
+		return fmt.Errorf("%s: missing union value", field)
+	}
+	switch discriminator {
+	case "issue":
+		return validateAgentJSONValue3(generatedJSONChildPath(path, "value", false), branch, "What setup is missing. connection_required: configure the client's Chorus connection to this server. configuration_conflict: Antigravity's global Chorus connection cannot be used. workspace_configuration_conflict: this checkout has a competing Antigravity Chorus entry or unreadable configuration. program_unsupported: point the client's run entry in Herdr's programs.json at a program Add agent can run. programs_invalid: Herdr's programs.json cannot be read.")
+	case "setup":
+		return validateAgentStartOptionsJSONValue6(generatedJSONChildPath(path, "value", false), branch, "Run the command to connect this client to the daemon serving this dashboard.")
+	default:
+		return fmt.Errorf("%s: unknown union discriminator %q", field, discriminator)
+	}
+}
+
+// validateAgentStartOptionsJSONValue6 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentStartOptionsJSONValue6(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "command":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Command with the running Chorus daemon's executable and address.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"command",
 			})
 		}
 	}
@@ -13053,8 +13545,43 @@ func checkAgentStartOptionsUnavailableClientValue(in *UnavailableClient, active 
 		if !utf8.ValidString(string(in.Name)) {
 			return generatedJSONChildPath("", "name", false), fmt.Errorf("invalid UTF-8")
 		}
-		if !utf8.ValidString(string(in.Reason)) {
-			return generatedJSONChildPath("", "reason", false), fmt.Errorf("invalid UTF-8")
+		if branch1, ok := in.Problem.AsIssue(); ok {
+			_ = branch1
+			if suffix, err := checkAgentStartOptionsClientLaunchProblemIssueValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "problem", false), "value", false) + suffix, err
+			}
+		}
+		if branch1, ok := in.Problem.AsSetup(); ok {
+			_ = branch1
+			if suffix, err := checkAgentStartOptionsClientSetupStepValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "problem", false), "value", false) + suffix, err
+			}
+		}
+	}
+	return "", nil
+}
+
+// checkAgentStartOptionsClientLaunchProblemIssueValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkAgentStartOptionsClientLaunchProblemIssueValue(in ClientLaunchProblemBranchIssue, active map[any]bool) (string, error) {
+	if !utf8.ValidString(string(in)) {
+		return "", fmt.Errorf("invalid UTF-8")
+	}
+	return "", nil
+}
+
+// checkAgentStartOptionsClientSetupStepValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkAgentStartOptionsClientSetupStepValue(in *ClientSetupStep, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.Command)) {
+			return generatedJSONChildPath("", "command", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
 	return "", nil
@@ -13545,6 +14072,18 @@ func checkClientModelValue(in *ClientModel) error {
 	}
 	active := make(map[any]bool)
 	if suffix, err := checkAgentClientClientModelValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
+// checkClientSetupStepValue checks text and cycles before conversion.
+func checkClientSetupStepValue(in *ClientSetupStep) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkAgentStartOptionsClientSetupStepValue(in, active); err != nil {
 		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil

@@ -210,6 +210,18 @@ func (h *herdrAgentLauncher) Options(
 		return chorus.AgentStartOffer{}, fmt.Errorf("read the Herdr launcher's options: %w", err)
 	}
 	offer := genviewclient.NewAgentStartOptionsAgentStartOptionsOK(body)
+	for _, entry := range offer.Unavailable {
+		if reason, ok := entry.Problem.AsIssue(); !ok || entry.Client != "antigravity" || reason != "connection_required" {
+			continue
+		}
+		address, err := antigravityRelayAddress(h.origin)
+		if err != nil {
+			return chorus.AgentStartOffer{}, err
+		}
+		command := fmt.Sprintf("%s setup -antigravity -addr %s",
+			antigravityShellArg(h.relay), antigravityShellArg(address))
+		entry.Problem.SetSetup(&genview.ClientSetupStep{Command: command})
+	}
 	return chorus.AgentStartOffer{Clients: offer.Clients, Unavailable: offer.Unavailable}, nil
 }
 

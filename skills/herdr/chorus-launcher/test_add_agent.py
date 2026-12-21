@@ -222,7 +222,8 @@ class AddPeerTest(unittest.TestCase):
             result = add_agent.dashboard_options(request, self.app, self.core, self.folder, execute)
         self.assertEqual([client["client"] for client in result["options"]["clients"]], ["codex", "cursor"])
         self.assertEqual(result["options"]["unavailable"], [
-            {"client": "claude", "name": "Claude Code", "reason": "connection_required"},
+            {"client": "claude", "name": "Claude Code",
+             "problem": {"kind": "issue", "value": "connection_required"}},
         ])
         self.assertEqual(self.starts, [])
 
@@ -250,7 +251,8 @@ class AddPeerTest(unittest.TestCase):
                 result = add_agent.dashboard_options(request, self.app, self.core, self.folder,
                                                      lambda _: self.fail("probed an unavailable connection"))
                 self.assertEqual(result["options"], {"clients": [], "unavailable": [{
-                    "client": "antigravity", "name": "Antigravity", "reason": reason,
+                    "client": "antigravity", "name": "Antigravity",
+                    "problem": {"kind": "issue", "value": reason},
                 }]})
             request = {"target": self.target, "antigravity_connection": "ready"}
             result = add_agent.dashboard_options(request, self.app, self.core, self.folder, execute)
