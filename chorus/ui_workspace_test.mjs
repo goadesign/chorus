@@ -8718,15 +8718,27 @@ test('the Filter menu narrows All conversations by audience, channel and DM view
   assert.equal(titleEl.textContent, 'All conversations');
   assert.equal(rows().length, 6);
 
-  // 2. Seq A: Picking @alder in roster narrows by sender without changing the audience; All conversations resets it.
+  // 2. Seq A: Picking @alder in roster narrows by sender without changing the audience or the open
+  // conversation, and addresses the empty box to @alder until the filter clears; All conversations resets it.
   state.composeDestination = { kind: 'channel', name: '#library' };
-  await h.byId.get('team-list').querySelector('[data-focus-key="team:alder"]').click();
+  const openHash = h.window.location.hash;
+  const alderRow = () => h.byId.get('team-list').querySelector('[data-focus-key="team:alder"]');
+  await alderRow().click();
   assert.equal(state.memberFilter, 'alder');
   assert.deepEqual(checked(), ['all']);
+  assert.equal(state.selectedTarget.kind, 'conversations', 'a sender filter keeps All conversations open');
+  assert.equal(h.window.location.hash, openHash);
   assert.equal(titleEl.textContent, 'Conversations');
   assert.equal(memberChip.hidden, false);
-  assert.deepEqual(state.composeDestination, { kind: 'channel', name: '#library' }, 'member filter never alters composeDestination');
+  assert.deepEqual({ ...state.composeDestination }, { kind: 'dm', pairKey: 'alder↔sam', a: 'alder', b: 'sam' },
+    'an empty box is addressed to the filtered agent');
   assert.equal(rows().length, 4);
+  await memberChip.querySelector('.member-filter-clear').click();
+  assert.deepEqual(state.composeDestination, { kind: 'channel', name: '#library' },
+    'clearing the filter gives back the recipient it replaced');
+  assert.equal(h.window.location.hash, openHash);
+  assert.equal(rows().length, 6);
+  await alderRow().click();
 
   await h.byId.get('nav-conversations').click();
   assert.equal(state.memberFilter, '', 'All conversations clears stuck member filter');
