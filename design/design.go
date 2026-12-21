@@ -431,7 +431,7 @@ var Position = Type("Position", func() {
 		Minimum(0)
 		Example(2)
 	})
-	Attribute("mentioned", Boolean, "True when the member was @-mentioned, @all-mentioned, or replied to after read_seq.")
+	Attribute("mentioned", Boolean, "True when a published message after read_seq that the channel still retains @-mentions the member, mentions @all, or replies to the member.")
 	Required("handle", "read_seq", "behind", "mentioned")
 })
 

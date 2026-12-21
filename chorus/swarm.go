@@ -1443,12 +1443,16 @@ func (s *swarmHandle) appendDeparture(
 		return s.republishMessage(ctx, channel, announced, wake)
 	}
 	model, _ := s.state.Get(modelMapKey(handle))
+	// The line saves whom it wakes, because its text addresses nobody. A
+	// line published again above wakes the handles found now through their
+	// wake records only; see wakeReader.wokenBy.
 	event := messageEvent{
 		Sender:       handle,
 		Model:        model,
 		Text:         formatDepartureText(handle, gone, channel),
 		Gone:         gone,
 		LastSeenUnix: lastSeen,
+		Woke:         wake,
 	}
 	if requestID != "" {
 		event.Departure = &departureLine{RequestID: requestID, Handle: handle, State: departureCompleted}
@@ -2961,7 +2965,6 @@ func (s *swarmHandle) collectUnread(
 		return unreadBatch{}, err
 	}
 	targets := s.readTargets(agent, from)
-	agentLower := strings.ToLower(agent)
 
 	var batch unreadBatch
 	channels := newCurrentChannels(s)
@@ -2975,21 +2978,24 @@ func (s *swarmHandle) collectUnread(
 		if headSeq <= curSeq {
 			continue
 		}
-		if mentionsOnly && strings.HasPrefix(target, "#") {
-			mentionSeq := max(
-				parseSeq(snap[mentionMapKey(agentLower, target)]),
-				parseSeq(snap[mentionMapKey("all", target)]),
-			)
-			if mentionSeq <= curSeq || headSeq < mentionSeq {
-				continue
-			}
+		// A reader of messages addressed to it reads a channel only when a
+		// published, retained message there wakes it. The wake records
+		// only rule a channel out: the latest one can name a message that
+		// is not published yet, or no longer retained.
+		reader := newWakeReader(snap, target, agent)
+		filtered := mentionsOnly && strings.HasPrefix(target, "#")
+		if filtered && !reader.mayWakeAfter(curSeq) {
+			continue
 		}
 
 		events, _, err := s.snapshotTarget(ctx, target)
 		if err != nil {
 			return unreadBatch{}, err
 		}
-		msgs, newSeq, more := deltaMessages(ctx, agent, target, curSeq, headSeq, 0, limit, events)
+		if filtered && reader.latestWake(ctx, events, curSeq, headSeq) == 0 {
+			continue
+		}
+		msgs, newSeq, more := deltaMessages(ctx, reader, curSeq, headSeq, 0, limit, events)
 		for _, msg := range msgs {
 			batch.lines = append(batch.lines, formatMessageLine(target, agent, channels.name(ctx, msg.Channel), msg))
 			instruction, err := s.departureInstruction(ctx, snap, agent, target, msg)
@@ -3030,7 +3036,6 @@ func (s *swarmHandle) collectAnnounced(
 ) (unreadBatch, error) {
 	snap := s.state.Map()
 	targets := s.readTargets(agent, from)
-	agentLower := strings.ToLower(agent)
 
 	var batch unreadBatch
 	for _, target := range targets {
@@ -3042,32 +3047,50 @@ func (s *swarmHandle) collectAnnounced(
 		announced := parseWatchAnnouncement(snap[announcedMapKey(agent, target)]).sequence
 		after := max(read, announced)
 		addressedThrough := 0
-		mentionSeq := headSeq
+		reader := newWakeReader(snap, target, agent)
 		channel := strings.HasPrefix(target, "#")
+		// latest is the number of the newest unread message that wakes the
+		// reader: every direct message wakes its recipient. In a channel the
+		// stream is read for it only when a fresh command or a reader of
+		// messages addressed to it needs it and a wake record allows one.
+		latest := headSeq
+		var events []streaming.SnapshotEvent
+		loaded := false
 		if channel {
-			mentionSeq = max(
-				parseSeq(snap[mentionMapKey(agentLower, target)]),
-				parseSeq(snap[mentionMapKey("all", target)]),
-			)
+			latest = 0
+			position := after
+			if fresh {
+				position = read
+			}
+			if (fresh || mentionsOnly) && reader.mayWakeAfter(position) {
+				var err error
+				if events, _, err = s.snapshotTarget(ctx, target); err != nil {
+					return unreadBatch{}, err
+				}
+				loaded = true
+				latest = reader.latestWake(ctx, events, position, headSeq)
+			}
 		}
-		if fresh && mentionSeq > read && mentionSeq <= headSeq {
+		if fresh && latest > read {
 			after = read
 			addressedThrough = announced
-			if mentionsOnly && mentionSeq <= announced {
+			if mentionsOnly && latest <= announced {
 				addressedThrough = headSeq
 			}
 		}
 		if headSeq <= after {
 			continue
 		}
-		if mentionsOnly && channel && (mentionSeq <= after || headSeq < mentionSeq) {
+		if mentionsOnly && channel && latest <= after {
 			continue
 		}
-		events, _, err := s.snapshotTarget(ctx, target)
-		if err != nil {
-			return unreadBatch{}, err
+		if !loaded {
+			var err error
+			if events, _, err = s.snapshotTarget(ctx, target); err != nil {
+				return unreadBatch{}, err
+			}
 		}
-		msgs, lastSeq, _ := deltaMessages(ctx, agent, target, after, headSeq, addressedThrough, limit, events)
+		msgs, lastSeq, _ := deltaMessages(ctx, reader, after, headSeq, addressedThrough, limit, events)
 		if len(msgs) == 0 {
 			continue
 		}

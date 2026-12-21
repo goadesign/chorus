@@ -78,6 +78,15 @@ type (
 		// LastSeenUnix is, on a departure line, the Unix time in seconds of
 		// the departed handle's last call. Readers render it as an age.
 		LastSeenUnix int64 `json:"last_seen_unix,omitempty"`
+		// Woke lists, on a departure line, the lowercase handles the line
+		// woke: the pin's author and the senders of the messages addressed
+		// to the departed handle that it had not read, as found when the line
+		// was written. The text addresses nobody, so this is how a reader
+		// that waits only for messages addressed to it knows the line is
+		// for it. It is saved with the line and never recomputed, is trimmed
+		// with it, and is never shown. Empty on every other message and on
+		// departure lines written before Chorus saved it.
+		Woke []string `json:"woke,omitempty"`
 		// Departure is set only on a line about a person's request that an
 		// agent leave the channel (see departure_request.go): the request,
 		// its withdrawal, its end, or the agent's leave that completed it.
@@ -215,6 +224,21 @@ type (
 		// oldestMs is when the oldest of them was sent, in Unix
 		// milliseconds. It is zero when count is zero.
 		oldestMs int64
+	}
+
+	// wakeReader is one member reading one channel or inbox, with the wake
+	// records Chorus keeps for that channel. It decides which unread
+	// messages wake a member that waits only for messages addressed to it:
+	// the mentions-only read, the text watch and the native wake all ask
+	// it, so they agree. Counts of unread mentions do not: a departure line
+	// wakes without being a mention (see messageAddresses).
+	wakeReader struct {
+		// target is the channel or inbox, and handle the member reading it.
+		target, handle string
+		// record and allRecord are, in a channel, the numbers of the latest
+		// messages published to wake handle and every member; see
+		// commitMessage. Both are zero for an inbox.
+		record, allRecord int
 	}
 )
 
@@ -1184,14 +1208,14 @@ func channelMessages(
 }
 
 // deltaMessages returns the messages after afterSeq through the published
-// head that a read would deliver to agent, skipping the agent's own messages
-// while advancing over them, at most maxMessages of them. The second result
-// is the last delivered sequence number, or zero when it does not move.
-// Departure lines about the agent share the service's account of its absence
-// and are included in the delivery. The last result reports another
+// head that a read would deliver to the reader, skipping the reader's own
+// messages while advancing over them, at most maxMessages of them. The second
+// result is the last delivered sequence number, or zero when it does not
+// move. Departure lines about the reader share the service's account of its
+// absence and are included in the delivery. The last result reports another
 // deliverable message beyond the limit.
-// A fresh watch scans previously announced positions for addressed work
-// through addressedThrough, skipping passive posts in that interval.
+// A fresh watch scans previously announced positions for messages that wake
+// the reader through addressedThrough, skipping other posts in that interval.
 //
 // An entry that cannot be decoded is passed over (see decodeStoredEntry).
 // Read positions are message numbers and such an entry yields none, so the
@@ -1202,21 +1226,21 @@ func channelMessages(
 // be decoded can therefore count as unread until a later message is read.
 func deltaMessages(
 	ctx context.Context,
-	agent, target string,
+	reader wakeReader,
 	afterSeq, headSeq, addressedThrough, maxMessages int,
 	events []streaming.SnapshotEvent,
 ) ([]messageEvent, int, bool) {
 	var msgs []messageEvent
 	var lastSeq int
 	for _, ev := range events {
-		msg, ok := decodeStoredEntry(ctx, ev, target)
+		msg, ok := decodeStoredEntry(ctx, ev, reader.target)
 		if !ok || msg.Seq <= afterSeq {
 			continue
 		}
 		if msg.Seq > headSeq {
 			break
 		}
-		if msg.sentBy(agent) || msg.Seq <= addressedThrough && !messageAddresses(msg, target, agent) {
+		if msg.sentBy(reader.handle) || msg.Seq <= addressedThrough && !reader.wokenBy(msg) {
 			lastSeq = msg.Seq
 			continue
 		}
@@ -1243,9 +1267,21 @@ func countAddressed(msgs []messageEvent, target, handle string) int {
 }
 
 // messageAddresses reports whether this message explicitly reaches handle.
+// This is what counts as a mention: a departure line is not one, even when it
+// wakes handle (see wakeReader.wokenBy).
 func messageAddresses(msg messageEvent, target, handle string) bool {
 	return msg.ChannelClose != nil || strings.HasPrefix(target, "@") ||
 		addressed(extractMentionedHandles(msg.Text), msg.ReplyToSender, handle)
+}
+
+// newWakeReader returns handle reading target with the wake records of snap.
+func newWakeReader(snap map[string]string, target, handle string) wakeReader {
+	reader := wakeReader{target: target, handle: handle}
+	if strings.HasPrefix(target, "#") {
+		reader.record = parseSeq(snap[mentionMapKey(strings.ToLower(handle), target)])
+		reader.allRecord = parseSeq(snap[mentionMapKey("all", target)])
+	}
+	return reader
 }
 
 // formatTailLines decodes the active pinned manifest line (if any) and up to
@@ -1318,4 +1354,51 @@ func (m messageEvent) sentBy(handle string) bool {
 // addresses nobody.
 func (m messageEvent) writtenByChorus() bool {
 	return m.ChannelClose != nil || m.Gone != "" || m.Departure != nil && m.Departure.State == departureDropped
+}
+
+// mayWakeAfter reports whether a message numbered after position can wake the
+// reader. In a channel, every message that wakes the reader raised one of its
+// wake records to its own number, and a record never moves back, so when
+// neither is above position the channel need not be read. Every direct
+// message can wake its recipient.
+func (r wakeReader) mayWakeAfter(position int) bool {
+	return !strings.HasPrefix(r.target, "#") || max(r.record, r.allRecord) > position
+}
+
+// wokenBy reports whether msg wakes the reader while it is unread. A message
+// addressed to the reader does (messageAddresses), and so does a departure
+// line whose saved audience names it. So does the message the reader's own
+// wake record names: that covers a departure line written before Chorus saved
+// its audience, and a handle that a departure line published again later
+// added to its wake records but not to its saved audience (see
+// appendDeparture). The record names only the latest message published to
+// wake the reader, so such a line stops waking the reader once a newer message
+// addressed to it is stored, until that message is published too. The
+// reader's own messages never wake it.
+func (r wakeReader) wokenBy(msg messageEvent) bool {
+	if msg.sentBy(r.handle) {
+		return false
+	}
+	return msg.Seq == r.record || messageAddresses(msg, r.target, r.handle) ||
+		slices.Contains(msg.Woke, strings.ToLower(r.handle))
+}
+
+// latestWake returns the number of the newest message of events numbered
+// after position and no later than head that wakes the reader, or zero when
+// there is none. It decodes entries from the newest back to position. A
+// message that is not published yet, or no longer retained, wakes nobody.
+func (r wakeReader) latestWake(ctx context.Context, events []streaming.SnapshotEvent, position, head int) int {
+	for _, event := range slices.Backward(events) {
+		msg, ok := decodeStoredEntry(ctx, event, r.target)
+		if !ok || msg.Seq > head {
+			continue
+		}
+		if msg.Seq <= position {
+			break
+		}
+		if r.wokenBy(msg) {
+			return msg.Seq
+		}
+	}
+	return 0
 }
