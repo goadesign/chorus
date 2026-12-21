@@ -39,9 +39,13 @@
     popup.append(search, list, empty);
     modelField.append(element("span", "agent-model-label", "Model"), trigger);
 
-    const effortField = element("label", "agent-model-field agent-model-effort");
-    const effortSelect = element("select", "agent-model-effort-select");
-    effortField.append(element("span", "agent-model-label", "Effort"), effortSelect);
+    const effortField = element("div", "agent-model-field agent-model-effort");
+    const effortTrigger = element("button", "agent-model-trigger agent-model-effort-trigger");
+    effortTrigger.type = "button";
+    effortTrigger.setAttribute("role", "combobox");
+    effortTrigger.setAttribute("aria-expanded", "false");
+    effortTrigger.setAttribute("aria-controls", "agent-model-options");
+    effortField.append(element("span", "agent-model-label", "Effort"), effortTrigger);
     const customField = element("label", "agent-model-field agent-model-custom");
     const customInput = element("input", "agent-model-custom-input");
     customInput.type = "text";
@@ -52,6 +56,7 @@
     host.append(fields);
 
     let effort = null;
+    let menu = null;
     let visible = [];
     let active = -1;
 
@@ -60,8 +65,8 @@
         { id: null, label: "Default model", efforts: client.defaultEfforts },
         ...client.models,
       ];
-      if (client.customModel) {
-        options.push({ id: null, label: "Custom model ID…", efforts: [], custom: true });
+      if (client.customModel.allowed) {
+        options.push({ id: null, label: "Custom model ID…", efforts: client.customModel.efforts, custom: true });
       }
       return options.map((option) => ({ ...option, client }));
     });
@@ -72,29 +77,33 @@
       onChange(selection.custom && !model ? null : { client: selection.client.id, model, effort });
     }
 
+    function effortLabel(value) {
+      if (value === null) return "Default";
+      if (value === "xhigh") return "Extra high";
+      return value[0].toUpperCase() + value.slice(1);
+    }
+
     function renderFields() {
       const label = selection.client.label + " · " + selection.label;
       trigger.textContent = label;
       trigger.setAttribute("aria-label", "Model: " + label);
       customField.hidden = !selection.custom;
       effortField.hidden = selection.efforts.length === 0;
-      const defaultEffort = element("option", "", "Default");
-      defaultEffort.value = "";
-      effortSelect.replaceChildren(defaultEffort, ...selection.efforts.map((value) => {
-        const option = element("option", "", value[0].toUpperCase() + value.slice(1));
-        option.value = value;
-        return option;
-      }));
-      effortSelect.value = effort ?? "";
+      effortTrigger.textContent = effortLabel(effort);
+      effortTrigger.setAttribute("aria-label", "Effort: " + effortLabel(effort));
       publish();
     }
 
     function close(refocus) {
+      if (menu === null) return;
+      const owner = menu === "model" ? trigger : effortTrigger;
+      const focus = menu === "model" ? search : effortTrigger;
+      menu = null;
       popup.hidden = true;
-      trigger.setAttribute("aria-expanded", "false");
-      search.setAttribute("aria-expanded", "false");
-      search.removeAttribute("aria-activedescendant");
-      if (refocus) trigger.focus({ preventScroll: true });
+      if (owner !== focus) owner.setAttribute("aria-expanded", "false");
+      focus.setAttribute("aria-expanded", "false");
+      focus.removeAttribute("aria-activedescendant");
+      if (refocus) owner.focus({ preventScroll: true });
     }
 
     function choose(option) {
@@ -106,19 +115,26 @@
       (option.custom ? customInput : trigger).focus({ preventScroll: true });
     }
 
+    function chooseEffort(value) {
+      effort = value;
+      close(true);
+      renderFields();
+    }
+
     // Scroll only the list. Moving focus through models must never scroll the
     // conversation, even when the popup is inside a scrollable dialog.
     function activate(index) {
+      const focus = menu === "model" ? search : effortTrigger;
       visible[active]?.row.classList.remove("is-active");
       active = index;
       const match = visible[active];
       if (!match) {
-        search.removeAttribute("aria-activedescendant");
+        focus.removeAttribute("aria-activedescendant");
         return;
       }
       const { row } = match;
       row.classList.add("is-active");
-      search.setAttribute("aria-activedescendant", row.id);
+      focus.setAttribute("aria-activedescendant", row.id);
       const { top, bottom } = row.getBoundingClientRect();
       const start = list.getBoundingClientRect().top;
       const end = start + list.clientHeight;
@@ -127,84 +143,110 @@
     }
 
     function renderOptions(preferSelection) {
-      const terms = search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      const model = menu === "model";
+      const terms = model ? search.value.toLowerCase().trim().split(/\s+/).filter(Boolean) : [];
+      const sections = model ? groups : [[null, ...selection.efforts].map((id) => ({ id, label: effortLabel(id) }))];
       visible = [];
       active = -1;
       list.replaceChildren();
-      for (const group of groups) {
+      for (const group of sections) {
         const matches = group.filter((option) => {
+          if (!model) return true;
           const text = [option.client.label, option.label, option.id].join(" ").toLowerCase();
           return terms.every((term) => text.includes(term));
         });
         if (matches.length === 0) continue;
-        const section = element("div", "agent-model-group");
-        section.setAttribute("role", "group");
-        section.setAttribute("aria-label", matches[0].client.label);
-        const heading = element("div", "agent-model-group-label", matches[0].client.label);
-        heading.setAttribute("aria-hidden", "true");
-        section.append(heading);
+        const section = model ? element("div", "agent-model-group") : list;
+        if (model) {
+          section.setAttribute("role", "group");
+          section.setAttribute("aria-label", matches[0].client.label);
+          const heading = element("div", "agent-model-group-label", matches[0].client.label);
+          heading.setAttribute("aria-hidden", "true");
+          section.append(heading);
+        }
         for (const option of matches) {
           const row = element("div", "agent-model-option", option.label);
           row.id = "agent-model-option-" + visible.length;
           row.setAttribute("role", "option");
-          row.setAttribute("aria-selected", String(option === selection));
+          const selected = model ? option === selection : option.id === effort;
+          row.setAttribute("aria-selected", String(selected));
+          const pick = model ? () => choose(option) : () => chooseEffort(option.id);
           row.addEventListener("mousedown", (event) => event.preventDefault());
-          row.addEventListener("click", () => choose(option));
+          row.addEventListener("click", pick);
           section.append(row);
-          visible.push({ option, row });
+          visible.push({ selected, pick, row });
         }
-        list.append(section);
+        if (model) list.append(section);
       }
       empty.textContent = visible.length === 0 ? "No matching clients or models." : "";
       list.scrollTop = 0;
-      const selected = preferSelection ? visible.findIndex(({ option }) => option === selection) : -1;
+      const selected = preferSelection ? visible.findIndex((match) => match.selected) : -1;
       activate(Math.max(0, selected));
     }
 
-    function open() {
+    function open(kind) {
+      close(false);
+      menu = kind;
+      const model = kind === "model";
+      const owner = model ? trigger : effortTrigger;
+      const focus = model ? search : effortTrigger;
+      search.hidden = !model;
+      popup.dataset.kind = kind;
       popup.hidden = false;
-      trigger.setAttribute("aria-expanded", "true");
-      search.setAttribute("aria-expanded", "true");
+      if (owner !== focus) owner.setAttribute("aria-expanded", "true");
+      focus.setAttribute("aria-expanded", "true");
+      list.setAttribute("aria-label", model ? "Coding clients and models" : "Effort levels");
       search.value = "";
       renderOptions(true);
-      search.focus({ preventScroll: true });
+      focus.focus({ preventScroll: true });
     }
 
     trigger.addEventListener("click", () => {
-      if (popup.hidden) open();
+      if (menu !== "model") open("model");
       else close(true);
     });
     trigger.addEventListener("mousedown", (event) => {
-      if (!popup.hidden) event.preventDefault();
+      if (menu === "model") event.preventDefault();
     });
     trigger.addEventListener("keydown", (event) => {
-      if (popup.hidden && event.key === "ArrowDown") {
+      if (menu !== "model" && event.key === "ArrowDown") {
         event.preventDefault();
-        open();
+        open("model");
       }
     });
     popup.addEventListener("focusout", (event) => {
-      if (!popup.contains(event.relatedTarget)) close(false);
+      if (menu === "model" && !popup.contains(event.relatedTarget)) close(false);
     });
     search.addEventListener("input", () => renderOptions(false));
-    search.addEventListener("keydown", (event) => {
+    function optionKey(event) {
       if (event.isComposing) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
         close(true);
-      } else if (event.key === "Enter") {
+      } else if (event.key === "Enter" || (menu === "effort" && event.key === " ")) {
         event.preventDefault();
-        if (visible[active]) choose(visible[active].option);
+        visible[active]?.pick();
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         const step = event.key === "ArrowDown" ? 1 : -1;
         activate(Math.max(0, Math.min(visible.length - 1, active + step)));
       }
+    }
+    search.addEventListener("keydown", optionKey);
+    effortTrigger.addEventListener("click", () => {
+      if (menu === "effort") close(true);
+      else open("effort");
     });
-    effortSelect.addEventListener("change", () => {
-      effort = effortSelect.value || null;
-      publish();
+    effortTrigger.addEventListener("keydown", (event) => {
+      if (menu === "effort") optionKey(event);
+      else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        open("effort");
+      }
+    });
+    effortTrigger.addEventListener("blur", (event) => {
+      if (menu === "effort" && !popup.contains(event.relatedTarget)) close(false);
     });
     customInput.addEventListener("input", publish);
     renderFields();

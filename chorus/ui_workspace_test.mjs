@@ -2229,7 +2229,7 @@ async function mountAgentModelPicker() {
   const choices = [];
   h.window.ChorusAgentModelPicker.mount(host, [
     {
-      id: 'first', label: 'First client', customModel: true,
+      id: 'first', label: 'First client', customModel: { allowed: true, efforts: ['high'] },
       defaultEfforts: ['low', 'high'],
       models: [
         { id: 'regular-v2', label: 'Regular', efforts: ['low', 'high'] },
@@ -2237,7 +2237,7 @@ async function mountAgentModelPicker() {
       ],
     },
     {
-      id: 'second', label: 'Second client', customModel: false,
+      id: 'second', label: 'Second client', customModel: { allowed: false, efforts: [] },
       defaultEfforts: ['low'],
       models: [{ id: 'review-high', label: 'Review · high', efforts: [] }],
     },
@@ -2277,27 +2277,33 @@ test('the agent model picker retains an effort only for a compatible model on th
   const { h, host, choices } = await mountAgentModelPicker();
   const trigger = host.querySelector('.agent-model-trigger');
   const search = host.querySelector('[role="combobox"]');
-  const effort = host.querySelector('select');
+  const effort = host.querySelector('.agent-model-effort-trigger');
   async function pick(query) {
     await trigger.click();
     search.value = query;
     await search.dispatch('input');
     await search.dispatch('keydown', { key: 'Enter' });
   }
-  effort.value = 'high';
-  await effort.dispatch('change');
+  await effort.click();
+  await effort.dispatch('keydown', { key: 'ArrowDown' });
+  await effort.dispatch('keydown', { key: 'ArrowDown' });
+  await effort.dispatch('keydown', { key: 'Enter' });
+  assert.deepEqual(choices.at(-1), { client: 'first', model: null, effort: 'high' });
+  assert.equal(h.document.activeElement, effort);
   await pick('regular');
   assert.deepEqual(choices.at(-1), { client: 'first', model: 'regular-v2', effort: 'high' });
   await pick('fast');
   assert.deepEqual(choices.at(-1), { client: 'first', model: 'fast-v3', effort: null });
-  effort.value = 'low';
-  await effort.dispatch('change');
+  await effort.click();
+  await effort.dispatch('keydown', { key: 'ArrowDown' });
+  await effort.dispatch('keydown', { key: ' ' });
   await pick('second default');
   assert.deepEqual(choices.at(-1), { client: 'second', model: null, effort: null });
   await pick('custom');
   assert.equal(choices.at(-1), null);
   const custom = host.querySelector('.agent-model-custom input');
   assert.equal(h.document.activeElement, custom);
+  assert.equal(host.querySelector('.agent-model-effort').hidden, false);
   custom.value = 'provider/Model-v7';
   await custom.dispatch('input');
   assert.deepEqual(choices.at(-1), { client: 'first', model: 'provider/Model-v7', effort: null });
