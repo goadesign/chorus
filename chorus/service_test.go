@@ -1832,9 +1832,9 @@ func (a *emulatedAgent) callWithWatchHint(toolName string, args map[string]any) 
 	return *complete.Content[0].Text
 }
 
-// callExpectingError invokes toolName with invalid arguments and asserts that
-// the MCP server rejects the call.
-func (a *emulatedAgent) callExpectingError(toolName string, args map[string]any) {
+// callExpectingError invokes toolName with invalid arguments, asserts that
+// the MCP server rejects the call, and returns the rejection's text.
+func (a *emulatedAgent) callExpectingError(toolName string, args map[string]any) string {
 	a.t.Helper()
 	args = a.withIdentity(toolName, args)
 
@@ -1847,14 +1847,18 @@ func (a *emulatedAgent) callExpectingError(toolName string, args map[string]any)
 		Arguments: rawArgs,
 	})
 	if err != nil {
-		return
+		return err.Error()
 	}
 	res := resAny.(*genmcpchorus.ToolsCallResult)
 	complete, ok := res.Outcome.AsComplete()
 	if ok && complete.IsError != nil && *complete.IsError {
-		return
+		if len(complete.Content) > 0 && complete.Content[0].Text != nil {
+			return *complete.Content[0].Text
+		}
+		return ""
 	}
 	a.t.Fatalf("expected error from tool %s with args %v, but call succeeded", toolName, args)
+	return ""
 }
 
 // send invokes the "send" tool and parses both the sent acknowledgement

@@ -255,6 +255,11 @@ func (v *viewService) postMessage(
 	if err != nil {
 		return nil, err
 	}
+	if sent.pinFailure != nil {
+		// The result has no place for a notice, and the message is already
+		// published: the error's text says so and how to check the pin.
+		return nil, sent.pinFailure
+	}
 	sentAt, err := sentAtMs(sent.position.Anchor)
 	if err != nil {
 		return nil, err
