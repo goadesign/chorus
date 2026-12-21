@@ -113,14 +113,29 @@
     current = { route, channel, reads: new AbortController() };
   }
 
-  // readTeams consults the local desktop, using the route captured by render.
-  async function readTeams(target) {
+  // readTeams uses the selected channel and explains how to recover from its lookup failures.
+  async function readTeams(target, attempt) {
     const response = await fetch(`${target.route}/herdr-teams`, {
       headers: { Accept: "application/json" },
       signal: target.reads.signal,
-    });
-    if (!response.ok) throw new Error(`Herdr teams: HTTP ${response.status}`);
-    return response.json();
+    }).catch(() => null);
+    if (!response) {
+      fail(target, attempt, "Could not reach Chorus to check local Herdr teams.", true);
+      return null;
+    }
+    if (response.status === 403) {
+      fail(target, attempt, "Open the local Chorus dashboard at localhost, then choose Add agent again.");
+      return null;
+    }
+    if (response.status === 404 || response.status === 409) {
+      fail(target, attempt, "This channel changed or closed. Choose Add agent from an open channel.");
+      return null;
+    }
+    const result = response.ok ? await response.json().catch(() => null) : null;
+    if (!result) {
+      fail(target, attempt, "Chorus could not check local Herdr teams.", true);
+    }
+    return result;
   }
 
   // Choose only from tabs the server verified for this channel. invoker is
@@ -133,10 +148,7 @@
     button.disabled = true;
     retry.disabled = true;
     try {
-      const result = await readTeams(target).catch(() => {
-        fail(target, attempt, "Could not check local Herdr teams. Open Herdr, then retry.", true);
-        return null;
-      });
+      const result = await readTeams(target, attempt);
       if (!result || !live(target, attempt)) return;
       if (result.teams.length === 1) {
         await openChooser(target, attempt, result.teams[0].id, result.generation);
