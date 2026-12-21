@@ -11,7 +11,7 @@
 
   // Mount once a destination offers at least one client. The picker owns
   // the temporary selection and reports null while a custom ID is empty.
-  function mount(host, clients, onChange) {
+  function mount(host, clients, onChange, previous) {
     const fields = element("div", "agent-model-fields");
     const modelField = element("div", "agent-model-field");
     const trigger = element("button", "agent-model-trigger");
@@ -55,7 +55,6 @@
     fields.append(modelField, popup, effortField, customField);
     host.append(fields);
 
-    let effort = null;
     let menu = null;
     let visible = [];
     let active = -1;
@@ -70,11 +69,19 @@
       }
       return options.map((option) => ({ ...option, client }));
     });
-    let selection = groups[0][0];
+    const previousGroup = previous && groups.find(group => group[0].client.id === previous.client);
+    let selection = previousGroup?.find(option => !option.custom && option.id === previous.model);
+    if (!selection && previous?.custom) {
+      selection = previousGroup?.find(option => option.custom);
+      if (selection) customInput.value = previous.model;
+    }
+    selection ??= (previousGroup ?? groups[0])[0];
+    let effort = selection.efforts.includes(previous?.effort) ? previous.effort : null;
 
     function publish() {
       const model = selection.custom ? customInput.value.trim() : selection.id;
-      onChange(selection.custom && !model ? null : { client: selection.client.id, model, effort }, selection.client.id);
+      onChange(selection.custom && !model ? null : { client: selection.client.id, model, effort },
+        selection.client.id, Boolean(selection.custom));
     }
 
     function effortLabel(value) {

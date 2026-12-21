@@ -329,6 +329,10 @@
     fields.append(picker, catalogNote, permission);
     let choice;
     let client;
+    const previous = draft.choice;
+    const verified = previous && options.clients.find(entry => entry.client === previous.family);
+    const restore = verified && { ...previous, client: verified.option };
+    let initial = true;
     const start = button("Start agent", () => {
       if (form !== draft || draft.target.pending || !choice || start.disabled) return;
       return startAgent(draft, team, options, scope, choice, client, { start, fields, problem, destination });
@@ -340,9 +344,18 @@
       models: entry.models.map(model => ({ id: model.id, label: model.name, efforts: model.efforts })),
       defaultEfforts: entry.default_model.efforts,
       customModel: entry.custom_model,
-    })), (selected, option) => {
+    })), (selected, option, custom) => {
       choice = selected;
       client = options.clients.find(entry => entry.option === option);
+      draft.choice = selected && { family: client.client, model: selected.model, effort: selected.effort, custom };
+      if (initial && previous && (previous.family !== client.client || previous.model !== selected?.model)) {
+        problem.textContent = "Your previous client or model is unavailable in the " + tabPlace(team, draft.teams) + ".";
+      } else if (initial && previous?.effort && previous.effort !== selected?.effort) {
+        problem.textContent = "Your previous effort is unavailable for this model.";
+      } else {
+        problem.textContent = "";
+      }
+      initial = false;
       const available = client.permission_bypass.available;
       permission.hidden = !available;
       checkbox.checked = available && draft.skipPrompts;
@@ -351,7 +364,7 @@
       catalogNote.hidden = client.model_list !== "failed";
       if (!catalogNote.hidden) catalogNote.textContent = "Could not list " + client.name + " models. You can still use its default.";
       start.disabled = !selected;
-    });
+    }, restore);
     picker.querySelector(".agent-model-trigger").focus({ preventScroll: true });
   }
 
@@ -393,29 +406,46 @@
       bypass_permissions: client.permission_bypass.available && draft.skipPrompts,
     });
     const here = current.route === target.route && current.pending?.attempt === record.attempt;
-    // Only the server's explicit refusal of the option permits a fresh check.
-    // A busy or interrupted delivery can overlap a request already starting it.
-    if (response.status === 409 && response.body?.name === "option_changed") {
+    // A typed refusal is returned only by the copy that consumed the offer.
+    // An interrupted or unrecognized response can still have started the agent.
+    const refusal = response.body?.name;
+    const destinationChanged = (response.status === 409 && refusal === "conflict") ||
+      (response.status === 404 && refusal === "not_found");
+    const refused = destinationChanged || (response.status === 409 && ["option_changed", "offer_used", "busy"].includes(refusal)) ||
+      (response.status === 503 && refusal === "unavailable");
+    if (refused) {
       clearPending(target, record);
       if (!here) return;
-      const message = "Client settings changed in the " + record.place + ". Check again before starting.";
+      const retry = destinationChanged ? () => listTeams(draft) : () => discover(draft, team);
+      const message = destinationChanged ? "The " + record.place + " or channel changed. Check which Herdr tabs are available." :
+        refusal === "busy" ? "Another launch is in progress. Check the " + record.place + " again when it finishes." :
+        refusal === "offer_used" ? "Another Add agent dialog was used first. Check the " + record.place + " again before starting." :
+        refusal === "unavailable" ? "Could not start an agent in the " + record.place + ". Check Herdr and the local Chorus launcher." :
+        "Client settings changed in the " + record.place + ". Check again before starting.";
       if (form !== draft) {
-        current.message = message;
+        current.message = message + " Reopen Add agent to check again.";
         renderNotice();
       } else {
-        error(message, () => discover(draft, team));
+        error(message, retry);
       }
       return;
     }
     if (!here) return;
-    current.pending.phase = running(response) ? "running" : "uncertain";
+    const phase = applyLaunchStatus(current, current.pending, response);
     if (form === draft) closeForm(true);
     renderNotice();
-    if (current.pending.phase === "uncertain") await reconcile(current);
+    if (phase === "uncertain") await reconcile(current);
   }
 
-  function running(response) {
-    return response.ok && response.body?.state?.kind === "running" && Boolean(response.body.state.value?.terminal);
+  function applyLaunchStatus(target, record, response) {
+    const state = response.ok ? response.body?.state : null;
+    if (state?.kind === "ended" && state.value?.terminal) {
+      clearPending(target, record);
+      target.message = "The agent’s terminal in the " + record.place + " ended before Chorus saw it join.";
+      return "ended";
+    }
+    record.phase = state?.kind === "running" && state.value?.terminal ? "running" : "uncertain";
+    return record.phase;
   }
 
   async function reconcile(target) {
@@ -432,12 +462,7 @@
       if (target === current) renderNotice();
       return;
     }
-    if (response.ok && response.body?.state?.kind === "ended" && response.body.state.value?.terminal) {
-      clearPending(target, record);
-      target.message = "The agent’s terminal in the " + record.place + " ended before Chorus saw it join.";
-    } else {
-      record.phase = running(response) ? "running" : "uncertain";
-    }
+    applyLaunchStatus(target, record, response);
     renderNotice();
   }
 

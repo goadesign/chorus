@@ -1801,10 +1801,15 @@ function launchHarness(agentLaunchFetch, draftStorage = new Map()) {
   });
 }
 
-test('Add agent waits for Start, preserves an opt-out after option changes, and reports a roster join', async () => {
+test('Add agent keeps compatible choices through definitive refusals and reports a roster join', async () => {
   let discovery = 0;
   const starts = [];
   const shows = [];
+  const refusals = [
+    ['busy', /Another launch is in progress/],
+    ['offer_used', /Another Add agent dialog/],
+    ['option_changed', /Client settings changed/],
+  ];
   const h = launchHarness(async (url, opts) => {
     if (url.endsWith('/herdr-teams')) return launcherReply({ generation: '7', teams: [launchFixtureTeam] });
     const payload = JSON.parse(opts.body);
@@ -1813,7 +1818,7 @@ test('Add agent waits for Start, preserves an opt-out after option changes, and 
       assert.deepEqual(payload, { generation: '7', team: 'target' });
       return launcherReply({
         attempt: 'attempt-' + discovery, handle: 'peer-' + discovery,
-        clients: [launchFixtureClient], unavailable: [],
+        clients: [{ ...launchFixtureClient, option: 'verified-option-' + discovery }], unavailable: [],
       });
     }
     if (url.endsWith('/show')) {
@@ -1821,7 +1826,8 @@ test('Add agent waits for Start, preserves an opt-out after option changes, and 
       return launcherReply(null, 204);
     }
     starts.push([url, payload]);
-    if (starts.length === 1) return launcherReply({ name: 'option_changed' }, 409);
+    const refusal = refusals[starts.length - 1];
+    if (refusal) return launcherReply({ name: refusal[0] }, 409);
     return launcherReply({ state: { kind: 'running', value: { terminal: 't7' } } });
   });
   await h.flush();
@@ -1835,37 +1841,52 @@ test('Add agent waits for Start, preserves an opt-out after option changes, and 
   assert.match(nodeText(dialog), /Disables approval prompts and command sandboxing/);
   permission().checked = false;
   await permission().dispatch('change');
+  await dialog.querySelector('.agent-model-trigger').click();
+  const search = dialog.querySelector('.agent-model-search');
+  search.value = 'specific';
+  await search.dispatch('input');
+  await search.dispatch('keydown', { key: 'Enter' });
+  const effort = dialog.querySelector('.agent-model-effort-trigger');
+  await effort.click();
+  await effort.dispatch('keydown', { key: 'ArrowDown' });
+  await effort.dispatch('keydown', { key: 'Enter' });
+  for (const [i, [, message]] of refusals.entries()) {
+    await dialog.querySelector('.agent-launch-start').click();
+    await h.flush();
+    assert.equal(discovery, i + 1, 'a refusal waits for Check again');
+    assert.equal(dialog.querySelector('.agent-launch-start'), null);
+    assert.match(nodeText(dialog), message);
+    assert.match(nodeText(dialog), /Review/);
+    await dialog.querySelector('.agent-launch-retry').click();
+    await h.flush();
+    assert.equal(discovery, i + 2);
+    assert.equal(permission().checked, false);
+    assert.match(nodeText(dialog.querySelector('.agent-model-trigger')), /Specific model/);
+    assert.equal(nodeText(dialog.querySelector('.agent-model-effort-trigger')), 'High');
+  }
   await dialog.querySelector('.agent-launch-start').click();
   await h.flush();
-  assert.equal(discovery, 1, 'an invalid option does not automatically rediscover');
-  assert.match(nodeText(dialog), /Review/);
-  await dialog.querySelector('.agent-launch-retry').click();
-  await h.flush();
-  assert.equal(discovery, 2);
-  assert.equal(permission().checked, false);
-  await dialog.querySelector('.agent-launch-start').click();
-  await h.flush();
-  assert.deepEqual(starts, [1, 2].map(n => [launchFixtureRoute + '/agent-starts/attempt-' + n, {
-    generation: '7', team: 'target', option: 'verified-option', bypass_permissions: false,
-    model: { kind: 'client_default', value: {} }, effort: { kind: 'client_default', value: {} },
+  assert.deepEqual(starts, [1, 2, 3, 4].map(n => [launchFixtureRoute + '/agent-starts/attempt-' + n, {
+    generation: '7', team: 'target', option: 'verified-option-' + n, bypass_permissions: false,
+    model: { kind: 'exact', value: 'specific' }, effort: { kind: 'level', value: 'high' },
   }]));
   const notice = h.document.body.querySelector('.agent-launch-notice');
   assert.match(nodeText(notice), /Opened in the Review tab/);
   await notice.querySelector('.agent-launch-show').click();
   await h.flush();
-  assert.deepEqual(shows, [[launchFixtureRoute + '/agent-starts/attempt-2/show', { generation: '7', team: 'target' }]]);
+  assert.deepEqual(shows, [[launchFixtureRoute + '/agent-starts/attempt-4/show', { generation: '7', team: 'target' }]]);
   h.pushLiveView({ ...launchFixtureView, agents: [
-    { handle: 'peer-2', channels: ['#reports'], model: 'specific' },
+    { handle: 'peer-4', channels: ['#reports'], model: 'specific' },
   ] });
   await h.flush();
-  assert.match(nodeText(notice), /@peer-2 joined #reports/);
+  assert.match(nodeText(notice), /@peer-4 joined #reports/);
   assert.equal(notice.querySelector('.agent-launch-show').hidden, true);
   assert.deepEqual(h.posted, []);
 });
 
 test('an ambiguous Start reply and reload reconcile the same attempt without replaying it', async (t) => {
   await t.test('a disconnected response', () => assertUncertainStartReply(null));
-  await t.test('a busy response to a potentially overlapping delivery', () => assertUncertainStartReply(launcherReply({ name: 'busy' }, 409)));
+  await t.test('an unrecognized conflict', () => assertUncertainStartReply(launcherReply({ name: 'unknown_conflict' }, 409)));
 });
 
 test('a client without permission bypass cannot inherit the fresh Add default', async () => {
@@ -1875,15 +1896,18 @@ test('a client without permission bypass cannot inherit the fresh Add default', 
       attempt: 'single', handle: 'peer-single', unavailable: [],
       clients: [{ ...launchFixtureClient, permission_bypass: { available: false, effect: '' } }],
     });
+    assert.equal(opts.method, 'POST', 'an ended result does not need another status request');
     assert.equal(JSON.parse(opts.body).bypass_permissions, false);
-    return launcherReply({ state: { kind: 'running', value: { terminal: 't7' } } });
+    return launcherReply({ state: { kind: 'ended', value: { terminal: 't7' } } });
   });
   await h.flush();
   await h.byId.get('add-channel-agent').click();
   const dialog = h.document.body.querySelector('.agent-launch-dialog');
   assert.equal(dialog.querySelector('.agent-launch-permission').hidden, true);
   await dialog.querySelector('.agent-launch-start').click();
-  assert.match(nodeText(h.document.body.querySelector('.agent-launch-notice')), /Opened in the Review tab/);
+  const notice = h.document.body.querySelector('.agent-launch-notice');
+  assert.match(nodeText(notice), /Review tab ended/);
+  assert.equal(notice.querySelector('.agent-launch-show').hidden, true);
 });
 
 async function assertUncertainStartReply(startReply) {
