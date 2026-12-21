@@ -103,6 +103,11 @@
     overviewGrouped: false,
     // The sender filter belongs to this workspace in the current browser tab.
     memberFilter: "",
+    // filterRecipient records what the sender filter last did to Send to in
+    // All conversations: the filter's handle, the direct message it chose
+    // while Send to still shows that choice untouched (else null), and the
+    // recipient that choice replaced.
+    filterRecipient: null, // null | { handle, target, prior }
     selectedMessage: null, // null | { target, seq }
     planOpen: false,
     terminalHandle: "",
@@ -654,8 +659,9 @@
 
   // foldedChannel returns the project's only channel while All conversations
   // stands in for it: the sidebar lists no Channels section, the home row
-  // carries the channel's alerts, and the home header offers its Plan and
-  // Add agent. A first post's channel, not created yet, keeps the list.
+  // carries the channel's alerts, the home header offers its Plan, and Add
+  // agent adds to it from All conversations and from direct messages. A
+  // first post's channel, not created yet, keeps the list.
   function foldedChannel() {
     const channels = navigationChannels();
     const created = state.view?.channels || [];
@@ -853,6 +859,31 @@
     }
     state.composeDestination = null;
     return "";
+  }
+
+  // followMemberFilter lets a new sender filter in All conversations address
+  // its agent in Send to, as a choice the person can change. It acts only
+  // when the filter changes, while the box holds nothing the person wrote,
+  // and for an agent Send to already offers, so a roster update never picks
+  // a recipient. Clearing or switching the filter gives back the recipient
+  // the choice replaced while Send to still shows it with nothing written;
+  // anything the person chose or wrote stays where it is. Text never moves:
+  // each recipient keeps its own draft.
+  function followMemberFilter() {
+    const record = state.filterRecipient;
+    const dest = state.composeDestination;
+    if (record?.target && !isSameTarget(dest, record.target)) record.target = null;
+    const feed = Boolean(state.view) && state.selectedTarget?.kind === "conversations" && !state.overviewGrouped;
+    const handle = feed ? state.memberFilter : "";
+    if ((record?.handle || "") === handle) return;
+    const untouched = !document.getElementById("send-text").value.trim() && !state.replyTo;
+    const owned = untouched && Boolean(record?.target);
+    const prior = owned ? record.prior : dest;
+    const peer = untouched && handle && sendtoCandidates().some((item) => item.address === `@${handle}`)
+      ? pairForHandles(currentUserHandle() || "you", handle) : null;
+    if (peer) state.composeDestination = peer;
+    else if (owned) state.composeDestination = prior;
+    state.filterRecipient = handle ? { handle, target: peer, prior: peer ? prior : null } : null;
   }
 
   // sendtoCandidates returns the channels and writable 1-on-1 DM recipients
@@ -3036,18 +3067,12 @@
     ];
   }
 
-  // moreAddsAgent says whether the phone's More menu offers Add agent. It does
-  // in a channel, where the back arrow replaces the menu button and so the
-  // drawer's Add agent is out of reach. On All conversations the drawer has it.
-  function moreAddsAgent() {
-    return state.selectedTarget?.kind === "channel" && !document.getElementById("add-channel-agent").hidden;
-  }
-
   // moreChoices lists what the header's More menu offers. On a phone it holds
   // the header controls the narrow header folds away: on All conversations
   // its filters and grouping, then Timeline and Plan when the open view has
-  // them, then Add agent in a channel. At every width it ends with Close
-  // channel in a channel that can close, the channel's own action.
+  // them, then Add agent whenever the sidebar offers it. At every width it
+  // ends with Close channel in a channel that can close, the channel's own
+  // action.
   function moreChoices() {
     const phone = isPhone();
     const filters = phone && !document.getElementById("filter-anchor").hidden ? filterChoices() : [];
@@ -3064,7 +3089,9 @@
       });
     }
     if (filters.length && panes.length) panes[0].groupStart = true;
-    const launch = phone && moreAddsAgent() ? [{
+    // The sidebar's Add agent is the one owner of where an agent can be
+    // added; on a phone its drawer may be out of reach, so More repeats it.
+    const launch = phone && !document.getElementById("add-channel-agent").hidden ? [{
       label: "Add agent",
       role: "menuitem",
       groupStart: filters.length + panes.length > 0,
@@ -3981,6 +4008,7 @@
     const handle = effectivePersonHandle();
     const attention = computeAttention(state.view, handle);
     reconcileSelectedTarget(state.view, state.pairedDMs);
+    followMemberFilter();
     // A Send to channel that stopped taking posts is let go. Focus follows to
     // Send to only from the composer the person was using.
     const closedDestination = reconcileComposeDestination();
@@ -3994,13 +4022,14 @@
     catchUp?.update();
     const kind = document.getElementById("conversation-kind");
     const selected = state.selectedTarget;
-    // Add agent adds to the channel being read. On All conversations it adds
-    // to the channel folded into it; with several, the person opens one first.
-    // A closing or archived channel takes no new agent: Chorus refuses joins.
+    // Add agent adds to the channel being read. On All conversations and in a
+    // direct message it adds to the project's only channel; with several, the
+    // person opens one first. A closing or archived channel takes no new
+    // agent: Chorus refuses joins.
     const launchable = state.view?.agent_launch_available && state.view.swarm === state.activeSwarm
       ? state.view.channels.filter(channel => channel.lifecycle.kind === "open") : [];
     const launchTarget = selected?.kind === "channel" ? selected.name
-      : selected?.kind === "conversations" ? foldedChannel()?.name : null;
+      : selected?.kind === "conversations" || selected?.kind === "dm" ? foldedChannel()?.name : null;
     const launchChannel = launchable.find(channel => channel.name === launchTarget);
     window.ChorusAgentLaunch?.render(state.activeSwarm, launchChannel?.name, launchChannel?.generation, state.view?.agents ?? []);
     kind.hidden = !state.view || !["channel", "dm"].includes(selected?.kind) || Boolean(state.planOpen);

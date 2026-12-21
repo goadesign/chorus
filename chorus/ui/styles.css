@@ -637,6 +637,9 @@ html, body {
   min-block-size: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Keyboard focus scrolls a roster row clear of the stuck Agents heading
+     (28px row plus its 6px top extension), never underneath it. */
+  scroll-padding-block-start: 40px;
   padding: 6px 8px 12px;
   display: flex;
   flex-direction: column;
@@ -747,6 +750,20 @@ html, body {
   align-items: center;
   justify-content: space-between;
   padding: 0 8px;
+}
+
+/* The Agents heading carries Add agent, so it stays at the top of the
+   sidebar while a long roster scrolls under it. The -6px offset and matching
+   padding cover the sidebar body's 6px top padding strip, which rows would
+   otherwise show through above the stuck heading; the negative margin keeps
+   the heading at its resting position. */
+#team-section > .sidebar-section-header {
+  position: sticky;
+  inset-block-start: -6px;
+  z-index: 1;
+  padding-block-start: 6px;
+  margin-block-start: -6px;
+  background: var(--bg-sidebar);
 }
 
 .sidebar-heading {

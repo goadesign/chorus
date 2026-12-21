@@ -65,8 +65,8 @@ The agent appears in the channel roster once it joins. If you
 need to sign in, approve the project, or check the client's output, choose
 **Open in Herdr** for the new terminal. If Chorus could not confirm the start,
 check the selected team tab for the new terminal. Once you have checked it,
-**Add another agent** starts a different one. The first may still open, so close
-its terminal in Herdr if you no longer want it.
+**Add another agent** lets you start a different one. The first may still
+open, so close its terminal in Herdr if you no longer want it.
 
 ## Models and thinking levels
 
