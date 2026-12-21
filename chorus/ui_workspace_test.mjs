@@ -1810,7 +1810,7 @@ test('Add agent opens a chooser for the channel being read and never posts to ch
   await button.click();
   await h.flush();
   const dialog = h.document.body.querySelector('.agent-launch-dialog');
-  assert.match(nodeText(dialog), /Could not check local Herdr teams/);
+  assert.equal(dialog.querySelector('[role="status"]').textContent, 'Chorus could not check local Herdr teams.');
   assert.equal(button.hidden, false);
   assert.equal(button.disabled, false);
   assert.deepEqual(opened, []);
@@ -1868,6 +1868,43 @@ test('Add agent opens a chooser for the channel being read and never posts to ch
   await h.flush();
   assert.equal(button.hidden, true, 'an unsupported dashboard never offers the action');
   assert.deepEqual(h.posted, []);
+});
+
+test('Add agent explains team lookup refusals and a disconnected dashboard', async (t) => {
+  const cases = [
+    { status: 403, notice: 'Open the local Chorus dashboard at localhost, then choose Add agent again.' },
+    { status: 404, notice: 'This channel changed or closed. Choose Add agent from an open channel.' },
+    { status: 409, notice: 'This channel changed or closed. Choose Add agent from an open channel.' },
+    { status: null, notice: 'Could not reach Chorus to check local Herdr teams.' },
+  ];
+  for (const { status, notice } of cases) {
+    await t.test(status === null ? 'connection loss' : `HTTP ${status}`, async () => {
+      const h = createWorkspaceHarness({
+        hash: '#swarm=work&target=%23reports',
+        swarms: ['work'],
+        initialView: {
+          swarm: 'work', agents: [], inboxes: [], agent_launch_available: true,
+          channels: [{ name: '#reports', head_seq: 0, positions: [], messages: [] }],
+        },
+        agentLaunchFetch: async (_url, opts) => {
+          assert.notEqual(opts.method, 'POST', 'a failed read cannot request a chooser');
+          if (status === null) throw new TypeError('network unavailable');
+          return { ok: false, status, json: async () => ({ message: 'private diagnostic' }) };
+        },
+      });
+      await h.flush();
+      const button = h.byId.get('add-channel-agent');
+      await button.click();
+      await h.flush();
+      const dialog = h.document.body.querySelector('.agent-launch-dialog');
+      const retry = dialog.querySelector('.agent-launch-retry');
+      assert.equal(dialog.querySelector('[role="status"]').textContent, notice);
+      assert.equal(retry.hidden, status !== null);
+      if (status === null) assert.equal(h.document.activeElement, retry);
+      assert.equal(button.disabled, false);
+      assert.deepEqual(h.posted, []);
+    });
+  }
 });
 
 test('a live roster and message update keeps unchanged Reply and Message sender controls attached', async () => {
