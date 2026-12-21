@@ -26,10 +26,33 @@ import (
 type Service interface {
 	// List the local Herdr teams that can add an agent to the selected channel. An
 	// empty list means the person must first open a subscribed team in Herdr.
+	// Reading teams runs no code in any checkout.
 	HerdrTeams(context.Context, *HerdrTeamsPayload) (res *HerdrTeamsResult, err error)
-	// Open the local Herdr chooser for a subscribed team's checkout. Herdr starts
-	// an agent only after the person confirms its settings.
-	OpenAgentChooser(context.Context, *OpenAgentChooserPayload) (err error)
+	// Check the selected team again, reserve the new agent's attempt and handle,
+	// and ask each installed client in that checkout which models, efforts and
+	// permission flag it offers. Send only when the person picks a team: the check
+	// runs the clients' programs in the checkout's login shell.
+	AgentStartOptions(context.Context, *AgentStartOptionsPayload) (res *AgentStartOptions, err error)
+	// Start the chosen client beside the selected team. Clicking Start is the
+	// person's confirmation. The first Start of any attempt issued since the
+	// channel's last start uses up that chance to start. Chorus then checks the
+	// team, the option and the choices again, and opens one Herdr terminal that
+	// joins this channel as the reserved handle. That start continues when the
+	// browser disconnects. A Start the browser delivers again, or any later Start
+	// for an attempt that already started, only reads what the first one produced,
+	// as agent_start does. Never send it again for the same attempt: read
+	// agent_start instead.
+	StartAgent(context.Context, *StartAgentPayload) (res *AgentStart, err error)
+	// Read what one start produced, for example after its reply was lost or the
+	// page reloaded. Chorus checks the team again, finds the terminal labeled for
+	// this attempt in the team's tab, and proves the terminal prepared or
+	// completed its first join in this channel.
+	AgentStart(context.Context, *AgentStartPayload) (res *AgentStart, err error)
+	// Show this start's live terminal in Herdr, when the person chooses Open in
+	// Herdr. Chorus proves the terminal as agent_start does, shows that agent in
+	// Herdr as choosing it in Herdr's agent list does, and brings Herdr's window
+	// to the front.
+	ShowAgentStart(context.Context, *ShowAgentStartPayload) (err error)
 	// Record the channel selected in Herdr before starting its new agent. Chorus
 	// verifies the new local terminal, then uses this channel for the agent's
 	// first join. The agent is listed only after it declares its model and joins.
@@ -98,7 +121,7 @@ const ServiceName = "view"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [14]string{"herdr_teams", "open_agent_chooser", "prepare_agent_join", "close_channel", "cancel_channel_close", "remove_channel_closing_member", "swarms", "view", "post_message", "request_departure", "withdraw_departure", "seen", "dismiss_questions", "observe_terminal"}
+var MethodNames = [17]string{"herdr_teams", "agent_start_options", "start_agent", "agent_start", "show_agent_start", "prepare_agent_join", "close_channel", "cancel_channel_close", "remove_channel_closing_member", "swarms", "view", "post_message", "request_departure", "withdraw_departure", "seen", "dismiss_questions", "observe_terminal"}
 
 // ObserveTerminalServerStream allows streaming instances of *TerminalEvent to
 // the client.
@@ -167,6 +190,91 @@ type Agent struct {
 	// When the oldest of those messages was sent, in Unix milliseconds. Absent
 	// when unread_mentions is 0.
 	OldestUnreadMentionMs *int64
+}
+
+// An installed coding client that can start beside the selected team, with the
+// model, effort and permission choices its program offers in that checkout.
+type AgentClient struct {
+	// Identifies the checked Herdr entry: the client, its command and the program
+	// that command resolves to in this checkout. Start refuses this option once
+	// any of them changed.
+	Option string
+	// Client family. It decides which launch flags carry the model, effort and
+	// permission choices.
+	Client string
+	// Name Herdr shows for this client, such as Codex.
+	Name string
+	// Whether the program listed its models. listed: models holds them.
+	// not_supported: the program has no model option and always uses its
+	// configured model. failed: the list could not be read; the client default and
+	// an exact model ID remain available.
+	ModelList string
+	// Models the program listed, in its order, each with the exact ID the client
+	// launches with. Empty unless model_list is listed.
+	Models []*ClientModel
+	// Effort levels allowed when the client starts with its own configured model.
+	DefaultModel *DefaultModel
+	// Whether the client accepts an exact model ID typed by the person, and the
+	// effort levels allowed with it.
+	CustomModel *CustomModel
+	// The client's flag for skipping permission prompts and what that flag does.
+	PermissionBypass *PermissionBypass
+	// True when the client may ask in its own terminal to approve this project
+	// before it joins. It does not mean the client needs a login.
+	MayAskApproval bool
+}
+
+// AgentStart is the result type of the view service start_agent method.
+type AgentStart struct {
+	// The start's proven state.
+	State AgentStartState
+}
+
+// AgentStartOptions is the result type of the view service agent_start_options
+// method.
+type AgentStartOptions struct {
+	// Attempt reserved by agent_start_options for one channel generation and team.
+	// It names the new agent's handle and its one start. Treat it as opaque.
+	Attempt string
+	// Chorus handle the new agent receives: peer- followed by the attempt.
+	Handle string
+	// Installed clients that can start now, at most one per client family, in the
+	// order codex, claude, cursor. A client that is not installed is left out.
+	Clients []*AgentClient
+	// Installed clients that need setup first.
+	Unavailable []*UnavailableClient
+}
+
+// AgentStartOptionsPayload is the payload type of the view service
+// agent_start_options method.
+type AgentStartOptionsPayload struct {
+	// Swarm containing the channel.
+	Swarm string
+	// Existing channel name without its leading number sign.
+	Channel string
+	// Pulse generation of the selected channel. Omit when first listing teams and
+	// return it unchanged in every later Add agent request.
+	Generation string
+	// Identifier of the Herdr team and checkout the person selected, from
+	// herdr_teams.
+	Team string
+}
+
+// AgentStartPayload is the payload type of the view service agent_start method.
+type AgentStartPayload struct {
+	// Swarm containing the channel.
+	Swarm string
+	// Existing channel name without its leading number sign.
+	Channel string
+	// Attempt reserved by agent_start_options for one channel generation and team.
+	// It names the new agent's handle and its one start. Treat it as opaque.
+	Attempt string
+	// Pulse generation of the selected channel. Omit when first listing teams and
+	// return it unchanged in every later Add agent request.
+	Generation string
+	// Identifier of the Herdr team and checkout the person selected, from
+	// herdr_teams.
+	Team string
 }
 
 // A read-only channel whose retained messages remain at their original
@@ -249,6 +357,22 @@ type ChannelLifecycle struct {
 	Lifecycle ChannelPhase
 }
 
+// The client's own configured value, passed to the client by omitting its flag.
+type ClientDefault struct {
+}
+
+// A model a client listed, with the effort levels it accepts.
+type ClientModel struct {
+	// Exact model ID the client launches with, such as gpt-6.1-sol or a Cursor
+	// variant such as gpt-6-high.
+	ID string
+	// Name the client shows for the model.
+	Name string
+	// Effort levels offered with this model, in the client's order. Empty when
+	// only the client's default effort applies.
+	Efforts []string
+}
+
 // CloseChannelPayload is the payload type of the view service close_channel
 // method.
 type CloseChannelPayload struct {
@@ -285,6 +409,16 @@ type ConversationAttention struct {
 	Count int
 }
 
+// A model ID the person types instead of choosing a listed model.
+type CustomModel struct {
+	// True when the program advertises a model option, so the client checks a
+	// typed ID when it starts.
+	Allowed bool
+	// Effort levels allowed with a typed model ID. Empty when only the client's
+	// default effort applies.
+	Efforts []string
+}
+
 type DashboardAttention struct {
 	// Handle of the person who requested these counts.
 	Viewer string
@@ -299,6 +433,13 @@ type DashboardMessage struct {
 	Seq int
 	// Exact stored entry identifier supplied by the dashboard view.
 	Anchor string
+}
+
+// The client's own configured model, which Chorus does not name.
+type DefaultModel struct {
+	// Effort levels allowed with the client's configured model. Empty when only
+	// the client's default effort applies.
+	Efforts []string
 }
 
 // An agent that is not present: dormant (still registered and subscribed, but
@@ -379,6 +520,9 @@ type DismissQuestionsPayload struct {
 	Questions []*QuestionPosition
 }
 
+// An effort level offered with the chosen model.
+type EffortChoiceBranchLevel string
+
 // Base64-encoded terminal bytes.
 type EventBranchOutput []byte
 
@@ -405,7 +549,7 @@ type HerdrTeamsPayload struct {
 	// Existing channel name without its leading number sign.
 	Channel string
 	// Pulse generation of the selected channel. Omit when first listing teams and
-	// return it unchanged when opening or confirming the chooser.
+	// return it unchanged in every later Add agent request.
 	Generation *string
 }
 
@@ -414,7 +558,7 @@ type HerdrTeamsResult struct {
 	// Verified local teams containing a subscribed agent.
 	Teams []*HerdrTeam
 	// Pulse generation of the selected channel. Omit when first listing teams and
-	// return it unchanged when opening or confirming the chooser.
+	// return it unchanged in every later Add agent request.
 	Generation string
 }
 
@@ -430,6 +574,13 @@ type Inbox struct {
 	Behind int
 	// Every retained message, oldest first. Older messages may have been trimmed.
 	Messages []*Message
+}
+
+// The local Herdr terminal opened for this start, proven by its labels and its
+// first join in the selected channel.
+type LaunchedTerminal struct {
+	// Herdr terminal address, such as t7.
+	Terminal string
 }
 
 // A retained channel post or direct message.
@@ -493,6 +644,10 @@ type MessagePosition struct {
 	Anchor string
 }
 
+// Exact model ID: a listed model's ID, or an ID the person typed when
+// custom_model.allowed is true.
+type ModelChoiceBranchExact string
+
 // ObserveTerminalPayload is the payload type of the view service
 // observe_terminal method.
 type ObserveTerminalPayload struct {
@@ -502,20 +657,6 @@ type ObserveTerminalPayload struct {
 	Handle string
 }
 
-// OpenAgentChooserPayload is the payload type of the view service
-// open_agent_chooser method.
-type OpenAgentChooserPayload struct {
-	// Swarm containing the channel.
-	Swarm string
-	// Existing channel name without its leading number sign.
-	Channel string
-	// Pulse generation of the selected channel. Omit when first listing teams and
-	// return it unchanged when opening or confirming the chooser.
-	Generation string
-	// Identifier of the Herdr team and checkout the person selected.
-	Team string
-}
-
 // A channel that currently accepts joins and posts.
 type OpenChannel struct {
 	// The identity to submit when confirming Close channel for an eligible channel.
@@ -523,6 +664,14 @@ type OpenChannel struct {
 	// Whether the channel can be closed. The channel with the swarm's own name
 	// stays open.
 	CanClose bool
+}
+
+// A client flag that skips the client's permission prompts.
+type PermissionBypass struct {
+	// True when the installed program advertises the flag.
+	Available bool
+	// What the flag does for this client, or why it is unavailable.
+	Effect string
 }
 
 // The channel's active pinned message.
@@ -609,7 +758,7 @@ type PrepareAgentJoinPayload struct {
 	// Existing channel name without its leading number sign.
 	Channel string
 	// Pulse generation of the selected channel. Omit when first listing teams and
-	// return it unchanged when opening or confirming the chooser.
+	// return it unchanged in every later Add agent request.
 	Generation string
 	// Handle assigned to the new terminal by the local launcher.
 	Agent string
@@ -689,6 +838,50 @@ type SeenPosition struct {
 	Generation string
 }
 
+// ShowAgentStartPayload is the payload type of the view service
+// show_agent_start method.
+type ShowAgentStartPayload struct {
+	// Swarm containing the channel.
+	Swarm string
+	// Existing channel name without its leading number sign.
+	Channel string
+	// Attempt reserved by agent_start_options for one channel generation and team.
+	// It names the new agent's handle and its one start. Treat it as opaque.
+	Attempt string
+	// Pulse generation of the selected channel. Omit when first listing teams and
+	// return it unchanged in every later Add agent request.
+	Generation string
+	// Identifier of the Herdr team and checkout the person selected, from
+	// herdr_teams.
+	Team string
+}
+
+// StartAgentPayload is the payload type of the view service start_agent method.
+type StartAgentPayload struct {
+	// Swarm containing the channel.
+	Swarm string
+	// Existing channel name without its leading number sign.
+	Channel string
+	// Attempt reserved by agent_start_options for one channel generation and team.
+	// It names the new agent's handle and its one start. Treat it as opaque.
+	Attempt string
+	// Pulse generation of the selected channel. Omit when first listing teams and
+	// return it unchanged in every later Add agent request.
+	Generation string
+	// Identifier of the Herdr team and checkout the person selected, from
+	// herdr_teams.
+	Team string
+	// Option of the chosen client, from agent_start_options.
+	Option string
+	// Model the new agent starts with.
+	Model ModelChoice
+	// Effort level the new agent starts with.
+	Effort EffortChoice
+	// True to start the client with its flag for skipping permission prompts.
+	// Chorus supplies no default.
+	BypassPermissions bool
+}
+
 // SwarmView is the result type of the view service view method.
 type SwarmView struct {
 	// Swarm name.
@@ -708,8 +901,8 @@ type SwarmView struct {
 	// Unseen counts and dismissed questions for the person named in a local
 	// Chorus-Viewer request.
 	Attention *DashboardAttention
-	// True when this local dashboard can open the Herdr agent chooser. Read the
-	// channel's teams when the person chooses Add agent.
+	// True when this local dashboard can start agents in local Herdr teams. Read
+	// the channel's teams when the person chooses Add agent.
 	AgentLaunchAvailable *bool
 	// Hash of the response body. Send it back as If-None-Match to wait for the
 	// next change.
@@ -739,6 +932,26 @@ type TerminalSize struct {
 	Cols uint32
 	// Height in character cells.
 	Rows uint32
+}
+
+// An installed client that cannot start in this checkout until the person
+// changes its setup.
+type UnavailableClient struct {
+	// Client family.
+	Client string
+	// Name Herdr shows for this client.
+	Name string
+	// What setup is missing. connection_required: the client has no Chorus
+	// connection to this server; run chorus setup --global. program_unsupported:
+	// Herdr starts this client with a shell function, an alias or a command Add
+	// agent cannot run; point the client's run entry in Herdr's programs.json at a
+	// program. programs_invalid: Herdr's programs.json cannot be read.
+	Reason string
+}
+
+// A start that may have opened a terminal, which Chorus cannot prove yet.
+// Start is never sent again for this attempt.
+type UnconfirmedStart struct {
 }
 
 // ViewPayload is the payload type of the view service view method.
@@ -777,6 +990,21 @@ func MakeConflict(err error) *goa.ServiceError {
 // MakeUnavailable builds a goa.ServiceError from an error.
 func MakeUnavailable(err error) *goa.ServiceError {
 	return goa.NewServiceError(err, "unavailable", false, false, false)
+}
+
+// MakeOptionChanged builds a goa.ServiceError from an error.
+func MakeOptionChanged(err error) *goa.ServiceError {
+	return goa.NewServiceError(err, "option_changed", false, false, false)
+}
+
+// MakeOfferUsed builds a goa.ServiceError from an error.
+func MakeOfferUsed(err error) *goa.ServiceError {
+	return goa.NewServiceError(err, "offer_used", false, false, false)
+}
+
+// MakeBusy builds a goa.ServiceError from an error.
+func MakeBusy(err error) *goa.ServiceError {
+	return goa.NewServiceError(err, "busy", false, false, false)
 }
 
 // MakeInvalidViewer builds a goa.ServiceError from an error.
@@ -1016,6 +1244,207 @@ func (value *inboxIntTransport) UnmarshalJSON(data []byte) error {
 // ValidateinboxIntTransport checks decoded JSON before it becomes a service value.
 func ValidateinboxIntTransport(value inboxIntTransport) (err error) {
 
+	return err
+}
+
+// jsonAgentClientTransport stores JSON fields until they have been validated.
+type jsonAgentClientTransport struct {
+	// Identifies the checked Herdr entry: the client, its command and the program
+	// that command resolves to in this checkout. Start refuses this option once
+	// any of them changed.
+	Option *string `json:"option"`
+	// Client family. It decides which launch flags carry the model, effort and
+	// permission choices.
+	Client *string `json:"client"`
+	// Name Herdr shows for this client, such as Codex.
+	Name *string `json:"name"`
+	// Whether the program listed its models. listed: models holds them.
+	// not_supported: the program has no model option and always uses its
+	// configured model. failed: the list could not be read; the client default and
+	// an exact model ID remain available.
+	ModelList *string `json:"model_list"`
+	// Models the program listed, in its order, each with the exact ID the client
+	// launches with. Empty unless model_list is listed.
+	Models []*jsonClientModelTransport `json:"models"`
+	// Effort levels allowed when the client starts with its own configured model.
+	DefaultModel *jsonDefaultModelTransport `json:"default_model"`
+	// Whether the client accepts an exact model ID typed by the person, and the
+	// effort levels allowed with it.
+	CustomModel *jsonCustomModelTransport `json:"custom_model"`
+	// The client's flag for skipping permission prompts and what that flag does.
+	PermissionBypass *jsonPermissionBypassTransport `json:"permission_bypass"`
+	// True when the client may ask in its own terminal to approve this project
+	// before it joins. It does not mean the client needs a login.
+	MayAskApproval *bool `json:"may_ask_approval"`
+}
+
+// validatejsonAgentClientTransport checks decoded JSON before it becomes a service value.
+func validatejsonAgentClientTransport(value *jsonAgentClientTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Option == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("option", "body"))
+	}
+	if value.Client == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("client", "body"))
+	}
+	if value.Name == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("name", "body"))
+	}
+	if value.ModelList == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("model_list", "body"))
+	}
+	if value.Models == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("models", "body"))
+	}
+	if value.DefaultModel == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("default_model", "body"))
+	}
+	if value.CustomModel == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("custom_model", "body"))
+	}
+	if value.PermissionBypass == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("permission_bypass", "body"))
+	}
+	if value.MayAskApproval == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("may_ask_approval", "body"))
+	}
+	if value.Option != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.option", *value.Option, "^[a-z2-7]{26}$"))
+	}
+	if value.Client != nil {
+		if !(*value.Client == "codex" || *value.Client == "claude" || *value.Client == "cursor") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.client", *value.Client, []any{"codex", "claude", "cursor"}))
+		}
+	}
+	if value.Name != nil {
+		if utf8.RuneCountInString(*value.Name) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.name", *value.Name, utf8.RuneCountInString(*value.Name), 1, true))
+		}
+	}
+	if value.ModelList != nil {
+		if !(*value.ModelList == "listed" || *value.ModelList == "not_supported" || *value.ModelList == "failed") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.model_list", *value.ModelList, []any{"listed", "not_supported", "failed"}))
+		}
+	}
+	for _, e := range value.Models {
+		if e != nil {
+			if err2 := validatejsonClientModelTransport(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	if value.DefaultModel != nil {
+		if err2 := validatejsonDefaultModelTransport(value.DefaultModel); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	if value.CustomModel != nil {
+		if err2 := validatejsonCustomModelTransport(value.CustomModel); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	if value.PermissionBypass != nil {
+		if err2 := validatejsonPermissionBypassTransport(value.PermissionBypass); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	return err
+}
+
+// jsonAgentStartOptionsTransport stores JSON fields until they have been validated.
+type jsonAgentStartOptionsTransport struct {
+	// Attempt reserved by agent_start_options for one channel generation and team.
+	// It names the new agent's handle and its one start. Treat it as opaque.
+	Attempt *string `json:"attempt"`
+	// Chorus handle the new agent receives: peer- followed by the attempt.
+	Handle *string `json:"handle"`
+	// Installed clients that can start now, at most one per client family, in the
+	// order codex, claude, cursor. A client that is not installed is left out.
+	Clients []*jsonAgentClientTransport `json:"clients"`
+	// Installed clients that need setup first.
+	Unavailable []*jsonUnavailableClientTransport `json:"unavailable"`
+}
+
+// validatejsonAgentStartOptionsTransport checks decoded JSON before it becomes a service value.
+func validatejsonAgentStartOptionsTransport(value *jsonAgentStartOptionsTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Attempt == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("attempt", "body"))
+	}
+	if value.Handle == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("handle", "body"))
+	}
+	if value.Clients == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("clients", "body"))
+	}
+	if value.Unavailable == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("unavailable", "body"))
+	}
+	if value.Attempt != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.attempt", *value.Attempt, "^[a-z2-7]{26}$"))
+	}
+	if value.Handle != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.handle", *value.Handle, "^peer-[a-z2-7]{26}$"))
+	}
+	for _, e := range value.Clients {
+		if e != nil {
+			if err2 := validatejsonAgentClientTransport(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	for _, e := range value.Unavailable {
+		if e != nil {
+			if err2 := validatejsonUnavailableClientTransport(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	return err
+}
+
+// jsonAgentStartTransport stores JSON fields until they have been validated.
+type jsonAgentStartTransport struct {
+	// The start's proven state.
+	State *jsonAgentStartStateTransport `json:"state"`
+}
+
+// validatejsonAgentStartTransport checks decoded JSON before it becomes a service value.
+func validatejsonAgentStartTransport(value *jsonAgentStartTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.State == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("state", "body"))
+	}
+	if value.State != nil {
+
+		if err2 := value.State.Validate(); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		} else {
+			switch string(value.State.Kind()) {
+			case "running":
+				actual, _ := value.State.AsRunning()
+				if actual != nil {
+					if err2 := validatejsonLaunchedTerminalTransport(actual); err2 != nil {
+						err = goa.MergeErrors(err, err2)
+					}
+				}
+			case "ended":
+				actual, _ := value.State.AsEnded()
+				if actual != nil {
+					if err2 := validatejsonLaunchedTerminalTransport(actual); err2 != nil {
+						err = goa.MergeErrors(err, err2)
+					}
+				}
+			}
+		}
+
+	}
 	return err
 }
 
@@ -1348,6 +1777,62 @@ func validatejsonChannelTransport(value *jsonChannelTransport) (err error) {
 	return err
 }
 
+// jsonClientDefaultTransport stores JSON fields until they have been validated.
+type jsonClientDefaultTransport struct {
+}
+
+// validatejsonClientDefaultTransport checks decoded JSON before it becomes a service value.
+func validatejsonClientDefaultTransport(value *jsonClientDefaultTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+
+	return err
+}
+
+// jsonClientModelTransport stores JSON fields until they have been validated.
+type jsonClientModelTransport struct {
+	// Exact model ID the client launches with, such as gpt-6.1-sol or a Cursor
+	// variant such as gpt-6-high.
+	ID *string `json:"id"`
+	// Name the client shows for the model.
+	Name *string `json:"name"`
+	// Effort levels offered with this model, in the client's order. Empty when
+	// only the client's default effort applies.
+	Efforts []string `json:"efforts"`
+}
+
+// validatejsonClientModelTransport checks decoded JSON before it becomes a service value.
+func validatejsonClientModelTransport(value *jsonClientModelTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.ID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("id", "body"))
+	}
+	if value.Name == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("name", "body"))
+	}
+	if value.Efforts == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", "body"))
+	}
+	if value.ID != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.id", *value.ID, "^[^\\s\\x00-\\x1f\\x7f-](?:[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f])?$"))
+		if utf8.RuneCountInString(*value.ID) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.id", *value.ID, utf8.RuneCountInString(*value.ID), 200, false))
+		}
+	}
+	if value.Name != nil {
+		if utf8.RuneCountInString(*value.Name) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.name", *value.Name, utf8.RuneCountInString(*value.Name), 1, true))
+		}
+	}
+	for _, e := range value.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
+	}
+	return err
+}
+
 // jsonClosingChannelTransport stores JSON fields until they have been validated.
 type jsonClosingChannelTransport struct {
 	// Identifier of the close request to finish or cancel.
@@ -1444,6 +1929,33 @@ func validatejsonConversationAttentionTransport(value *jsonConversationAttention
 	return err
 }
 
+// jsonCustomModelTransport stores JSON fields until they have been validated.
+type jsonCustomModelTransport struct {
+	// True when the program advertises a model option, so the client checks a
+	// typed ID when it starts.
+	Allowed *bool `json:"allowed"`
+	// Effort levels allowed with a typed model ID. Empty when only the client's
+	// default effort applies.
+	Efforts []string `json:"efforts"`
+}
+
+// validatejsonCustomModelTransport checks decoded JSON before it becomes a service value.
+func validatejsonCustomModelTransport(value *jsonCustomModelTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Allowed == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("allowed", "body"))
+	}
+	if value.Efforts == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", "body"))
+	}
+	for _, e := range value.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
+	}
+	return err
+}
+
 // jsonDashboardAttentionTransport stores JSON fields until they have been validated.
 type jsonDashboardAttentionTransport struct {
 	// Handle of the person who requested these counts.
@@ -1511,6 +2023,27 @@ func validatejsonDashboardMessageTransport(value *jsonDashboardMessageTransport)
 	}
 	if value.Anchor != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.anchor", *value.Anchor, "^[1-9][0-9]{0,19}-(0|[1-9][0-9]{0,19})$"))
+	}
+	return err
+}
+
+// jsonDefaultModelTransport stores JSON fields until they have been validated.
+type jsonDefaultModelTransport struct {
+	// Effort levels allowed with the client's configured model. Empty when only
+	// the client's default effort applies.
+	Efforts []string `json:"efforts"`
+}
+
+// validatejsonDefaultModelTransport checks decoded JSON before it becomes a service value.
+func validatejsonDefaultModelTransport(value *jsonDefaultModelTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Efforts == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", "body"))
+	}
+	for _, e := range value.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
 	}
 	return err
 }
@@ -1789,6 +2322,26 @@ func validatejsonInboxTransport(value *jsonInboxTransport) (err error) {
 	return err
 }
 
+// jsonLaunchedTerminalTransport stores JSON fields until they have been validated.
+type jsonLaunchedTerminalTransport struct {
+	// Herdr terminal address, such as t7.
+	Terminal *string `json:"terminal"`
+}
+
+// validatejsonLaunchedTerminalTransport checks decoded JSON before it becomes a service value.
+func validatejsonLaunchedTerminalTransport(value *jsonLaunchedTerminalTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Terminal == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("terminal", "body"))
+	}
+	if value.Terminal != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.terminal", *value.Terminal, "^t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}$"))
+	}
+	return err
+}
+
 // jsonMessagePositionTransport stores JSON fields until they have been validated.
 type jsonMessagePositionTransport struct {
 	// Stream incarnation that owns the entry.
@@ -1955,6 +2508,33 @@ func validatejsonOpenChannelTransport(value *jsonOpenChannelTransport) (err erro
 	}
 	if value.CanClose == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("can_close", "body"))
+	}
+	return err
+}
+
+// jsonPermissionBypassTransport stores JSON fields until they have been validated.
+type jsonPermissionBypassTransport struct {
+	// True when the installed program advertises the flag.
+	Available *bool `json:"available"`
+	// What the flag does for this client, or why it is unavailable.
+	Effect *string `json:"effect"`
+}
+
+// validatejsonPermissionBypassTransport checks decoded JSON before it becomes a service value.
+func validatejsonPermissionBypassTransport(value *jsonPermissionBypassTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Available == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("available", "body"))
+	}
+	if value.Effect == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("effect", "body"))
+	}
+	if value.Effect != nil {
+		if utf8.RuneCountInString(*value.Effect) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.effect", *value.Effect, utf8.RuneCountInString(*value.Effect), 1, true))
+		}
 	}
 	return err
 }
@@ -2227,8 +2807,8 @@ type jsonSwarmViewTransport struct {
 	// Unseen counts and dismissed questions for the person named in a local
 	// Chorus-Viewer request.
 	Attention *jsonDashboardAttentionTransport `json:"attention,omitempty"`
-	// True when this local dashboard can open the Herdr agent chooser. Read the
-	// channel's teams when the person chooses Add agent.
+	// True when this local dashboard can start agents in local Herdr teams. Read
+	// the channel's teams when the person chooses Add agent.
 	AgentLaunchAvailable *bool `json:"agent_launch_available,omitempty"`
 	// Hash of the response body. Send it back as If-None-Match to wait for the
 	// next change.
@@ -2384,6 +2964,65 @@ func validatejsonTerminalSizeTransport(value *jsonTerminalSizeTransport) (err er
 	return err
 }
 
+// jsonUnavailableClientTransport stores JSON fields until they have been validated.
+type jsonUnavailableClientTransport struct {
+	// Client family.
+	Client *string `json:"client"`
+	// Name Herdr shows for this client.
+	Name *string `json:"name"`
+	// What setup is missing. connection_required: the client has no Chorus
+	// connection to this server; run chorus setup --global. program_unsupported:
+	// Herdr starts this client with a shell function, an alias or a command Add
+	// agent cannot run; point the client's run entry in Herdr's programs.json at a
+	// program. programs_invalid: Herdr's programs.json cannot be read.
+	Reason *string `json:"reason"`
+}
+
+// validatejsonUnavailableClientTransport checks decoded JSON before it becomes a service value.
+func validatejsonUnavailableClientTransport(value *jsonUnavailableClientTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Client == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("client", "body"))
+	}
+	if value.Name == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("name", "body"))
+	}
+	if value.Reason == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("reason", "body"))
+	}
+	if value.Client != nil {
+		if !(*value.Client == "codex" || *value.Client == "claude" || *value.Client == "cursor") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.client", *value.Client, []any{"codex", "claude", "cursor"}))
+		}
+	}
+	if value.Name != nil {
+		if utf8.RuneCountInString(*value.Name) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.name", *value.Name, utf8.RuneCountInString(*value.Name), 1, true))
+		}
+	}
+	if value.Reason != nil {
+		if !(*value.Reason == "connection_required" || *value.Reason == "program_unsupported" || *value.Reason == "programs_invalid") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *value.Reason, []any{"connection_required", "program_unsupported", "programs_invalid"}))
+		}
+	}
+	return err
+}
+
+// jsonUnconfirmedStartTransport stores JSON fields until they have been validated.
+type jsonUnconfirmedStartTransport struct {
+}
+
+// validatejsonUnconfirmedStartTransport checks decoded JSON before it becomes a service value.
+func validatejsonUnconfirmedStartTransport(value *jsonUnconfirmedStartTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+
+	return err
+}
+
 // terminalCreditUint32Transport stores JSON fields until they have been validated.
 type terminalCreditUint32Transport uint32
 
@@ -2436,6 +3075,180 @@ func validateAgentOriginal(value *Agent) (err error) {
 	}
 	if value.UnreadMentions < 0 {
 		err = goa.MergeErrors(err, goa.InvalidRangeError("value.unread_mentions", value.UnreadMentions, 0, true))
+	}
+	return err
+}
+
+// validateAgentClientOriginal checks the original typed value before JSON conversion.
+func validateAgentClientOriginal(value *AgentClient) (err error) {
+	if value.Models == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("models", "value"))
+	}
+	if value.DefaultModel == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("default_model", "value"))
+	}
+	if value.CustomModel == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("custom_model", "value"))
+	}
+	if value.PermissionBypass == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("permission_bypass", "value"))
+	}
+	err = goa.MergeErrors(err, goa.ValidatePattern("value.option", value.Option, "^[a-z2-7]{26}$"))
+	if !(value.Client == "codex" || value.Client == "claude" || value.Client == "cursor") {
+		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.client", value.Client, []any{"codex", "claude", "cursor"}))
+	}
+	if utf8.RuneCountInString(value.Name) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.name", value.Name, utf8.RuneCountInString(value.Name), 1, true))
+	}
+	if !(value.ModelList == "listed" || value.ModelList == "not_supported" || value.ModelList == "failed") {
+		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.model_list", value.ModelList, []any{"listed", "not_supported", "failed"}))
+	}
+	for _, e := range value.Models {
+		if e != nil {
+			if err2 := validateClientModelOriginal(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	if value.DefaultModel != nil {
+		if err2 := validateDefaultModelOriginal(value.DefaultModel); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	if value.CustomModel != nil {
+		if err2 := validateCustomModelOriginal(value.CustomModel); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	if value.PermissionBypass != nil {
+		if err2 := validatePermissionBypassOriginal(value.PermissionBypass); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	return err
+}
+
+// validateClientModelOriginal checks the original typed value before JSON conversion.
+func validateClientModelOriginal(value *ClientModel) (err error) {
+	if value.Efforts == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", "value"))
+	}
+	err = goa.MergeErrors(err, goa.ValidatePattern("value.id", value.ID, "^[^\\s\\x00-\\x1f\\x7f-](?:[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f])?$"))
+	if utf8.RuneCountInString(value.ID) > 200 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.id", value.ID, utf8.RuneCountInString(value.ID), 200, false))
+	}
+	if utf8.RuneCountInString(value.Name) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.name", value.Name, utf8.RuneCountInString(value.Name), 1, true))
+	}
+	for _, e := range value.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern("value.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
+	}
+	return err
+}
+
+// validateDefaultModelOriginal checks the original typed value before JSON conversion.
+func validateDefaultModelOriginal(value *DefaultModel) (err error) {
+	if value.Efforts == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", "value"))
+	}
+	for _, e := range value.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern("value.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
+	}
+	return err
+}
+
+// validateCustomModelOriginal checks the original typed value before JSON conversion.
+func validateCustomModelOriginal(value *CustomModel) (err error) {
+	if value.Efforts == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", "value"))
+	}
+	for _, e := range value.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern("value.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
+	}
+	return err
+}
+
+// validatePermissionBypassOriginal checks the original typed value before JSON conversion.
+func validatePermissionBypassOriginal(value *PermissionBypass) (err error) {
+	if utf8.RuneCountInString(value.Effect) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.effect", value.Effect, utf8.RuneCountInString(value.Effect), 1, true))
+	}
+	return err
+}
+
+// validateAgentStartOriginal checks the original typed value before JSON conversion.
+func validateAgentStartOriginal(value *AgentStart) (err error) {
+	if value.State.Kind() == "" {
+		err = goa.MergeErrors(err, goa.MissingFieldError("state", "value"))
+	}
+
+	if err2 := value.State.Validate(); err2 != nil {
+		err = goa.MergeErrors(err, err2)
+	} else {
+		switch string(value.State.Kind()) {
+		case "running":
+			actual, _ := value.State.AsRunning()
+			if actual != nil {
+				if err2 := validateLaunchedTerminalOriginal(actual); err2 != nil {
+					err = goa.MergeErrors(err, err2)
+				}
+			}
+		case "ended":
+			actual, _ := value.State.AsEnded()
+			if actual != nil {
+				if err2 := validateLaunchedTerminalOriginal(actual); err2 != nil {
+					err = goa.MergeErrors(err, err2)
+				}
+			}
+		}
+	}
+
+	return err
+}
+
+// validateLaunchedTerminalOriginal checks the original typed value before JSON conversion.
+func validateLaunchedTerminalOriginal(value *LaunchedTerminal) (err error) {
+	err = goa.MergeErrors(err, goa.ValidatePattern("value.terminal", value.Terminal, "^t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}$"))
+	return err
+}
+
+// validateAgentStartOptionsOriginal checks the original typed value before JSON conversion.
+func validateAgentStartOptionsOriginal(value *AgentStartOptions) (err error) {
+	if value.Clients == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("clients", "value"))
+	}
+	if value.Unavailable == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("unavailable", "value"))
+	}
+	err = goa.MergeErrors(err, goa.ValidatePattern("value.attempt", value.Attempt, "^[a-z2-7]{26}$"))
+	err = goa.MergeErrors(err, goa.ValidatePattern("value.handle", value.Handle, "^peer-[a-z2-7]{26}$"))
+	for _, e := range value.Clients {
+		if e != nil {
+			if err2 := validateAgentClientOriginal(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	for _, e := range value.Unavailable {
+		if e != nil {
+			if err2 := validateUnavailableClientOriginal(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	return err
+}
+
+// validateUnavailableClientOriginal checks the original typed value before JSON conversion.
+func validateUnavailableClientOriginal(value *UnavailableClient) (err error) {
+	if !(value.Client == "codex" || value.Client == "claude" || value.Client == "cursor") {
+		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.client", value.Client, []any{"codex", "claude", "cursor"}))
+	}
+	if utf8.RuneCountInString(value.Name) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.name", value.Name, utf8.RuneCountInString(value.Name), 1, true))
+	}
+	if !(value.Reason == "connection_required" || value.Reason == "program_unsupported" || value.Reason == "programs_invalid") {
+		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.reason", value.Reason, []any{"connection_required", "program_unsupported", "programs_invalid"}))
 	}
 	return err
 }
@@ -2916,6 +3729,192 @@ func validateTerminalSizeOriginal(value *TerminalSize) (err error) {
 	return err
 }
 
+// jsonAgentStartStateTransport stores exactly one selected Goa OneOf branch.
+type jsonAgentStartStateTransport struct {
+	kind      jsonAgentStartStateTransportKind
+	Running   *jsonLaunchedTerminalTransport
+	Ended     *jsonLaunchedTerminalTransport
+	Uncertain *jsonUnconfirmedStartTransport
+}
+
+// jsonAgentStartStateTransportKind identifies the selected branch of jsonAgentStartStateTransport.
+type jsonAgentStartStateTransportKind string
+
+const (
+	jsonAgentStartStateTransportKindRunning   jsonAgentStartStateTransportKind = "running"
+	jsonAgentStartStateTransportKindEnded     jsonAgentStartStateTransportKind = "ended"
+	jsonAgentStartStateTransportKindUncertain jsonAgentStartStateTransportKind = "uncertain"
+)
+
+// Kind returns the selected branch.
+func (u jsonAgentStartStateTransport) Kind() jsonAgentStartStateTransportKind {
+	return u.kind
+}
+
+// newjsonAgentStartStateTransportRunning creates jsonAgentStartStateTransport with its running branch selected.
+func newjsonAgentStartStateTransportRunning(value *jsonLaunchedTerminalTransport) jsonAgentStartStateTransport {
+	return jsonAgentStartStateTransport{kind: jsonAgentStartStateTransportKindRunning, Running: value}
+}
+
+// AsRunning returns the running branch when it is selected.
+func (u jsonAgentStartStateTransport) AsRunning() (_ *jsonLaunchedTerminalTransport, ok bool) {
+	if u.kind != jsonAgentStartStateTransportKindRunning {
+		return
+	}
+	return u.Running, true
+}
+
+// SetRunning selects the running branch.
+func (u *jsonAgentStartStateTransport) SetRunning(value *jsonLaunchedTerminalTransport) {
+	u.kind = jsonAgentStartStateTransportKindRunning
+	u.Running = value
+}
+
+// newjsonAgentStartStateTransportEnded creates jsonAgentStartStateTransport with its ended branch selected.
+func newjsonAgentStartStateTransportEnded(value *jsonLaunchedTerminalTransport) jsonAgentStartStateTransport {
+	return jsonAgentStartStateTransport{kind: jsonAgentStartStateTransportKindEnded, Ended: value}
+}
+
+// AsEnded returns the ended branch when it is selected.
+func (u jsonAgentStartStateTransport) AsEnded() (_ *jsonLaunchedTerminalTransport, ok bool) {
+	if u.kind != jsonAgentStartStateTransportKindEnded {
+		return
+	}
+	return u.Ended, true
+}
+
+// SetEnded selects the ended branch.
+func (u *jsonAgentStartStateTransport) SetEnded(value *jsonLaunchedTerminalTransport) {
+	u.kind = jsonAgentStartStateTransportKindEnded
+	u.Ended = value
+}
+
+// newjsonAgentStartStateTransportUncertain creates jsonAgentStartStateTransport with its uncertain branch selected.
+func newjsonAgentStartStateTransportUncertain(value *jsonUnconfirmedStartTransport) jsonAgentStartStateTransport {
+	return jsonAgentStartStateTransport{kind: jsonAgentStartStateTransportKindUncertain, Uncertain: value}
+}
+
+// AsUncertain returns the uncertain branch when it is selected.
+func (u jsonAgentStartStateTransport) AsUncertain() (_ *jsonUnconfirmedStartTransport, ok bool) {
+	if u.kind != jsonAgentStartStateTransportKindUncertain {
+		return
+	}
+	return u.Uncertain, true
+}
+
+// SetUncertain selects the uncertain branch.
+func (u *jsonAgentStartStateTransport) SetUncertain(value *jsonUnconfirmedStartTransport) {
+	u.kind = jsonAgentStartStateTransportKindUncertain
+	u.Uncertain = value
+}
+
+// Validate checks that one complete branch is selected.
+func (u jsonAgentStartStateTransport) Validate() error {
+	switch u.kind {
+	case jsonAgentStartStateTransportKindRunning:
+		if u.Running == nil {
+			return goa.MissingFieldError("value", "jsonAgentStartStateTransport")
+		}
+		return nil
+	case jsonAgentStartStateTransportKindEnded:
+		if u.Ended == nil {
+			return goa.MissingFieldError("value", "jsonAgentStartStateTransport")
+		}
+		return nil
+	case jsonAgentStartStateTransportKindUncertain:
+		if u.Uncertain == nil {
+			return goa.MissingFieldError("value", "jsonAgentStartStateTransport")
+		}
+		return nil
+	case "":
+		return goa.MissingFieldError("kind", "jsonAgentStartStateTransport")
+	default:
+		return goa.InvalidEnumValueError("kind", u.kind, []any{string(jsonAgentStartStateTransportKindRunning), string(jsonAgentStartStateTransportKindEnded), string(jsonAgentStartStateTransportKindUncertain)})
+	}
+}
+
+// MarshalJSON writes the selected branch name and value.
+func (u jsonAgentStartStateTransport) MarshalJSON() ([]byte, error) {
+	if err := u.Validate(); err != nil {
+		return nil, err
+	}
+	var value any
+	switch u.kind {
+	case jsonAgentStartStateTransportKindRunning:
+		value = u.Running
+	case jsonAgentStartStateTransportKindEnded:
+		value = u.Ended
+	case jsonAgentStartStateTransportKindUncertain:
+		value = u.Uncertain
+	default:
+		return nil, fmt.Errorf("unexpected jsonAgentStartStateTransport branch %q", u.kind)
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{Type: string(u.kind), Value: value})
+}
+
+// UnmarshalJSON reads one complete branch name and value.
+func (u *jsonAgentStartStateTransport) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&raw); err != nil {
+		return err
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("decode jsonAgentStartStateTransport JSON: multiple JSON values")
+		}
+		return err
+	}
+	if raw.Type == "" {
+		return goa.MissingFieldError("kind", "jsonAgentStartStateTransport")
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "jsonAgentStartStateTransport")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(jsonAgentStartStateTransportKindRunning):
+		var value *jsonLaunchedTerminalTransport
+		decoder := json.NewDecoder(bytes.NewReader(raw.Value))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		u.kind = jsonAgentStartStateTransportKindRunning
+		u.Running = value
+	case string(jsonAgentStartStateTransportKindEnded):
+		var value *jsonLaunchedTerminalTransport
+		decoder := json.NewDecoder(bytes.NewReader(raw.Value))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		u.kind = jsonAgentStartStateTransportKindEnded
+		u.Ended = value
+	case string(jsonAgentStartStateTransportKindUncertain):
+		var value *jsonUnconfirmedStartTransport
+		decoder := json.NewDecoder(bytes.NewReader(raw.Value))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		u.kind = jsonAgentStartStateTransportKindUncertain
+		u.Uncertain = value
+	default:
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{string(jsonAgentStartStateTransportKindRunning), string(jsonAgentStartStateTransportKindEnded), string(jsonAgentStartStateTransportKindUncertain)})
+	}
+	return u.Validate()
+}
+
 // jsonChannelPhaseTransport stores exactly one selected Goa OneOf branch.
 type jsonChannelPhaseTransport struct {
 	kind     jsonChannelPhaseTransportKind
@@ -3378,6 +4377,436 @@ func DecodeAgent(data []byte) (out *Agent, err error) {
 		out.Channels = make([]string, len(body.Channels))
 		for i, val := range body.Channels {
 			out.Channels[i] = val
+		}
+	}
+	return out, nil
+}
+
+// EncodeAgentClient turns a service value into JSON using the field names in the Goa design.
+func EncodeAgentClient(in *AgentClient) ([]byte, error) {
+	if err := checkAgentClientValue(in); err != nil {
+		return nil, fmt.Errorf("encode AgentClient JSON: %w", err)
+	}
+	if err := validateAgentClientOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate AgentClient value: %w", err)
+	}
+	var body *jsonAgentClientTransport
+	{
+		body = &jsonAgentClientTransport{
+			Option:         &in.Option,
+			Client:         &in.Client,
+			Name:           &in.Name,
+			ModelList:      &in.ModelList,
+			MayAskApproval: &in.MayAskApproval,
+		}
+		body.Models = make([]*jsonClientModelTransport, len(in.Models))
+		for i, val := range in.Models {
+			if val == nil {
+				body.Models[i] = nil
+				continue
+			}
+			body.Models[i] = encodeClientModelToClientModelTransport(val)
+		}
+		body.DefaultModel = encodeDefaultModelToDefaultModelTransport(in.DefaultModel)
+		body.CustomModel = encodeCustomModelToCustomModelTransport(in.CustomModel)
+		body.PermissionBypass = encodePermissionBypassToPermissionBypassTransport(in.PermissionBypass)
+	}
+	if err := validatejsonAgentClientTransport(body); err != nil {
+		return nil, fmt.Errorf("validate AgentClient JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode AgentClient JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateAgentClientValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateAgentClientValue(in *AgentClient) error {
+	if err := checkAgentClientValue(in); err != nil {
+		return fmt.Errorf("validate AgentClient value: %w", err)
+	}
+	if err := validateAgentClientOriginal(in); err != nil {
+		return fmt.Errorf("validate AgentClient value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "AgentClient")
+	}
+
+	var body *jsonAgentClientTransport
+	{
+		body = &jsonAgentClientTransport{
+			Option:         &in.Option,
+			Client:         &in.Client,
+			Name:           &in.Name,
+			ModelList:      &in.ModelList,
+			MayAskApproval: &in.MayAskApproval,
+		}
+		body.Models = make([]*jsonClientModelTransport, len(in.Models))
+		for i, val := range in.Models {
+			if val == nil {
+				body.Models[i] = nil
+				continue
+			}
+			body.Models[i] = encodeClientModelToClientModelTransport(val)
+		}
+		body.DefaultModel = encodeDefaultModelToDefaultModelTransport(in.DefaultModel)
+		body.CustomModel = encodeCustomModelToCustomModelTransport(in.CustomModel)
+		body.PermissionBypass = encodePermissionBypassToPermissionBypassTransport(in.PermissionBypass)
+	}
+	if err := validatejsonAgentClientTransport(body); err != nil {
+		return fmt.Errorf("validate AgentClient value: %w", err)
+	}
+	return nil
+}
+
+// DecodeAgentClient checks JSON field names from the Goa design and returns a service value.
+func DecodeAgentClient(data []byte) (out *AgentClient, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode AgentClient JSON: %w", err)
+	}
+	if err := validateAgentClientJSONValue("", root, ""); err != nil {
+		return out, fmt.Errorf("decode AgentClient JSON: %w", err)
+	}
+	var body *jsonAgentClientTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode AgentClient JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode AgentClient JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode AgentClient JSON after first value: %w", err)
+	}
+	if err := validatejsonAgentClientTransport(body); err != nil {
+		return out, fmt.Errorf("validate AgentClient JSON: %w", err)
+	}
+	{
+		out = &AgentClient{
+			Option:         *body.Option,
+			Client:         *body.Client,
+			Name:           *body.Name,
+			ModelList:      *body.ModelList,
+			MayAskApproval: *body.MayAskApproval,
+		}
+		out.Models = make([]*ClientModel, len(body.Models))
+		for i, val := range body.Models {
+			if val == nil {
+				out.Models[i] = nil
+				continue
+			}
+			out.Models[i] = decodeClientModelTransportToClientModel(val)
+		}
+		out.DefaultModel = decodeDefaultModelTransportToDefaultModel(body.DefaultModel)
+		out.CustomModel = decodeCustomModelTransportToCustomModel(body.CustomModel)
+		out.PermissionBypass = decodePermissionBypassTransportToPermissionBypass(body.PermissionBypass)
+	}
+	return out, nil
+}
+
+// EncodeAgentStart turns a service value into JSON using the field names in the Goa design.
+func EncodeAgentStart(in *AgentStart) ([]byte, error) {
+	if err := checkAgentStartValue(in); err != nil {
+		return nil, fmt.Errorf("encode AgentStart JSON: %w", err)
+	}
+	if err := validateAgentStartOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate AgentStart value: %w", err)
+	}
+	var body *jsonAgentStartTransport
+	{
+		body = &jsonAgentStartTransport{}
+		var stateValue jsonAgentStartStateTransport
+		switch string(in.State.Kind()) {
+		case "running":
+			actual, _ := in.State.AsRunning()
+			var obj *jsonLaunchedTerminalTransport
+			if actual != nil {
+				obj = encodeLaunchedTerminalToLaunchedTerminalTransport2(actual)
+			}
+			u := stateValue
+			u.SetRunning((*jsonLaunchedTerminalTransport)(obj))
+			stateValue = u
+		case "ended":
+			actual, _ := in.State.AsEnded()
+			var obj *jsonLaunchedTerminalTransport
+			if actual != nil {
+				obj = encodeLaunchedTerminalToLaunchedTerminalTransport(actual)
+			}
+			u := stateValue
+			u.SetEnded((*jsonLaunchedTerminalTransport)(obj))
+			stateValue = u
+		case "uncertain":
+			actual, _ := in.State.AsUncertain()
+			var obj *jsonUnconfirmedStartTransport
+			if actual != nil {
+				obj = encodeUnconfirmedStartToUnconfirmedStartTransport(actual)
+			}
+			u := stateValue
+			u.SetUncertain((*jsonUnconfirmedStartTransport)(obj))
+			stateValue = u
+		}
+		body.State = &stateValue
+	}
+	if err := validatejsonAgentStartTransport(body); err != nil {
+		return nil, fmt.Errorf("validate AgentStart JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode AgentStart JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateAgentStartValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateAgentStartValue(in *AgentStart) error {
+	if err := checkAgentStartValue(in); err != nil {
+		return fmt.Errorf("validate AgentStart value: %w", err)
+	}
+	if err := validateAgentStartOriginal(in); err != nil {
+		return fmt.Errorf("validate AgentStart value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "AgentStart")
+	}
+
+	var body *jsonAgentStartTransport
+	{
+		body = &jsonAgentStartTransport{}
+		var stateValue jsonAgentStartStateTransport
+		switch string(in.State.Kind()) {
+		case "running":
+			actual, _ := in.State.AsRunning()
+			var obj *jsonLaunchedTerminalTransport
+			if actual != nil {
+				obj = encodeLaunchedTerminalToLaunchedTerminalTransport2(actual)
+			}
+			u := stateValue
+			u.SetRunning((*jsonLaunchedTerminalTransport)(obj))
+			stateValue = u
+		case "ended":
+			actual, _ := in.State.AsEnded()
+			var obj *jsonLaunchedTerminalTransport
+			if actual != nil {
+				obj = encodeLaunchedTerminalToLaunchedTerminalTransport(actual)
+			}
+			u := stateValue
+			u.SetEnded((*jsonLaunchedTerminalTransport)(obj))
+			stateValue = u
+		case "uncertain":
+			actual, _ := in.State.AsUncertain()
+			var obj *jsonUnconfirmedStartTransport
+			if actual != nil {
+				obj = encodeUnconfirmedStartToUnconfirmedStartTransport(actual)
+			}
+			u := stateValue
+			u.SetUncertain((*jsonUnconfirmedStartTransport)(obj))
+			stateValue = u
+		}
+		body.State = &stateValue
+	}
+	if err := validatejsonAgentStartTransport(body); err != nil {
+		return fmt.Errorf("validate AgentStart value: %w", err)
+	}
+	return nil
+}
+
+// DecodeAgentStart checks JSON field names from the Goa design and returns a service value.
+func DecodeAgentStart(data []byte) (out *AgentStart, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode AgentStart JSON: %w", err)
+	}
+	if err := validateAgentStartJSONValue("", root, ""); err != nil {
+		return out, fmt.Errorf("decode AgentStart JSON: %w", err)
+	}
+	var body *jsonAgentStartTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode AgentStart JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode AgentStart JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode AgentStart JSON after first value: %w", err)
+	}
+	if err := validatejsonAgentStartTransport(body); err != nil {
+		return out, fmt.Errorf("validate AgentStart JSON: %w", err)
+	}
+	{
+		out = &AgentStart{}
+		switch string(body.State.Kind()) {
+		case "running":
+			actual, _ := body.State.AsRunning()
+			var obj *LaunchedTerminal
+			if actual != nil {
+				obj = decodeLaunchedTerminalTransportToLaunchedTerminal(actual)
+			}
+			u := out.State
+			u.SetRunning((*LaunchedTerminal)(obj))
+			out.State = u
+		case "ended":
+			actual, _ := body.State.AsEnded()
+			var obj *LaunchedTerminal
+			if actual != nil {
+				obj = decodeLaunchedTerminalTransportToLaunchedTerminal(actual)
+			}
+			u := out.State
+			u.SetEnded((*LaunchedTerminal)(obj))
+			out.State = u
+		case "uncertain":
+			actual, _ := body.State.AsUncertain()
+			var obj *UnconfirmedStart
+			if actual != nil {
+				obj = decodeUnconfirmedStartTransportToUnconfirmedStart(actual)
+			}
+			u := out.State
+			u.SetUncertain((*UnconfirmedStart)(obj))
+			out.State = u
+		}
+	}
+	return out, nil
+}
+
+// EncodeAgentStartOptions turns a service value into JSON using the field names in the Goa design.
+func EncodeAgentStartOptions(in *AgentStartOptions) ([]byte, error) {
+	if err := checkAgentStartOptionsValue(in); err != nil {
+		return nil, fmt.Errorf("encode AgentStartOptions JSON: %w", err)
+	}
+	if err := validateAgentStartOptionsOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate AgentStartOptions value: %w", err)
+	}
+	var body *jsonAgentStartOptionsTransport
+	{
+		body = &jsonAgentStartOptionsTransport{
+			Attempt: &in.Attempt,
+			Handle:  &in.Handle,
+		}
+		body.Clients = make([]*jsonAgentClientTransport, len(in.Clients))
+		for i, val := range in.Clients {
+			if val == nil {
+				body.Clients[i] = nil
+				continue
+			}
+			body.Clients[i] = encodeAgentClientToAgentClientTransport(val)
+		}
+		body.Unavailable = make([]*jsonUnavailableClientTransport, len(in.Unavailable))
+		for i, val := range in.Unavailable {
+			if val == nil {
+				body.Unavailable[i] = nil
+				continue
+			}
+			body.Unavailable[i] = encodeUnavailableClientToUnavailableClientTransport(val)
+		}
+	}
+	if err := validatejsonAgentStartOptionsTransport(body); err != nil {
+		return nil, fmt.Errorf("validate AgentStartOptions JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode AgentStartOptions JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateAgentStartOptionsValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateAgentStartOptionsValue(in *AgentStartOptions) error {
+	if err := checkAgentStartOptionsValue(in); err != nil {
+		return fmt.Errorf("validate AgentStartOptions value: %w", err)
+	}
+	if err := validateAgentStartOptionsOriginal(in); err != nil {
+		return fmt.Errorf("validate AgentStartOptions value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "AgentStartOptions")
+	}
+
+	var body *jsonAgentStartOptionsTransport
+	{
+		body = &jsonAgentStartOptionsTransport{
+			Attempt: &in.Attempt,
+			Handle:  &in.Handle,
+		}
+		body.Clients = make([]*jsonAgentClientTransport, len(in.Clients))
+		for i, val := range in.Clients {
+			if val == nil {
+				body.Clients[i] = nil
+				continue
+			}
+			body.Clients[i] = encodeAgentClientToAgentClientTransport(val)
+		}
+		body.Unavailable = make([]*jsonUnavailableClientTransport, len(in.Unavailable))
+		for i, val := range in.Unavailable {
+			if val == nil {
+				body.Unavailable[i] = nil
+				continue
+			}
+			body.Unavailable[i] = encodeUnavailableClientToUnavailableClientTransport(val)
+		}
+	}
+	if err := validatejsonAgentStartOptionsTransport(body); err != nil {
+		return fmt.Errorf("validate AgentStartOptions value: %w", err)
+	}
+	return nil
+}
+
+// DecodeAgentStartOptions checks JSON field names from the Goa design and returns a service value.
+func DecodeAgentStartOptions(data []byte) (out *AgentStartOptions, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode AgentStartOptions JSON: %w", err)
+	}
+	if err := validateAgentStartOptionsJSONValue("", root, ""); err != nil {
+		return out, fmt.Errorf("decode AgentStartOptions JSON: %w", err)
+	}
+	var body *jsonAgentStartOptionsTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode AgentStartOptions JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode AgentStartOptions JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode AgentStartOptions JSON after first value: %w", err)
+	}
+	if err := validatejsonAgentStartOptionsTransport(body); err != nil {
+		return out, fmt.Errorf("validate AgentStartOptions JSON: %w", err)
+	}
+	{
+		out = &AgentStartOptions{
+			Attempt: *body.Attempt,
+			Handle:  *body.Handle,
+		}
+		out.Clients = make([]*AgentClient, len(body.Clients))
+		for i, val := range body.Clients {
+			if val == nil {
+				out.Clients[i] = nil
+				continue
+			}
+			out.Clients[i] = decodeAgentClientTransportToAgentClient(val)
+		}
+		out.Unavailable = make([]*UnavailableClient, len(body.Unavailable))
+		for i, val := range body.Unavailable {
+			if val == nil {
+				out.Unavailable[i] = nil
+				continue
+			}
+			out.Unavailable[i] = decodeUnavailableClientTransportToUnavailableClient(val)
 		}
 	}
 	return out, nil
@@ -4071,6 +5500,175 @@ func DecodeChannelLifecycle(data []byte) (out *ChannelLifecycle, err error) {
 	return out, nil
 }
 
+// EncodeClientDefault turns a service value into JSON using the field names in the Goa design.
+func EncodeClientDefault(in *ClientDefault) ([]byte, error) {
+	if err := checkClientDefaultValue(in); err != nil {
+		return nil, fmt.Errorf("encode ClientDefault JSON: %w", err)
+	}
+	var body *jsonClientDefaultTransport
+	{
+		body = &jsonClientDefaultTransport{}
+	}
+	if err := validatejsonClientDefaultTransport(body); err != nil {
+		return nil, fmt.Errorf("validate ClientDefault JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode ClientDefault JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateClientDefaultValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateClientDefaultValue(in *ClientDefault) error {
+	if err := checkClientDefaultValue(in); err != nil {
+		return fmt.Errorf("validate ClientDefault value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "ClientDefault")
+	}
+
+	var body *jsonClientDefaultTransport
+	{
+		body = &jsonClientDefaultTransport{}
+	}
+	if err := validatejsonClientDefaultTransport(body); err != nil {
+		return fmt.Errorf("validate ClientDefault value: %w", err)
+	}
+	return nil
+}
+
+// DecodeClientDefault checks JSON field names from the Goa design and returns a service value.
+func DecodeClientDefault(data []byte) (out *ClientDefault, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode ClientDefault JSON: %w", err)
+	}
+	if err := validateClientDefaultJSONValue("", root, ""); err != nil {
+		return out, fmt.Errorf("decode ClientDefault JSON: %w", err)
+	}
+	var body *jsonClientDefaultTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode ClientDefault JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode ClientDefault JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode ClientDefault JSON after first value: %w", err)
+	}
+	if err := validatejsonClientDefaultTransport(body); err != nil {
+		return out, fmt.Errorf("validate ClientDefault JSON: %w", err)
+	}
+	{
+		out = &ClientDefault{}
+	}
+	return out, nil
+}
+
+// EncodeClientModel turns a service value into JSON using the field names in the Goa design.
+func EncodeClientModel(in *ClientModel) ([]byte, error) {
+	if err := checkClientModelValue(in); err != nil {
+		return nil, fmt.Errorf("encode ClientModel JSON: %w", err)
+	}
+	if err := validateClientModelOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate ClientModel value: %w", err)
+	}
+	var body *jsonClientModelTransport
+	{
+		body = &jsonClientModelTransport{
+			ID:   &in.ID,
+			Name: &in.Name,
+		}
+		body.Efforts = make([]string, len(in.Efforts))
+		for i, val := range in.Efforts {
+			body.Efforts[i] = val
+		}
+	}
+	if err := validatejsonClientModelTransport(body); err != nil {
+		return nil, fmt.Errorf("validate ClientModel JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode ClientModel JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateClientModelValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateClientModelValue(in *ClientModel) error {
+	if err := checkClientModelValue(in); err != nil {
+		return fmt.Errorf("validate ClientModel value: %w", err)
+	}
+	if err := validateClientModelOriginal(in); err != nil {
+		return fmt.Errorf("validate ClientModel value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "ClientModel")
+	}
+
+	var body *jsonClientModelTransport
+	{
+		body = &jsonClientModelTransport{
+			ID:   &in.ID,
+			Name: &in.Name,
+		}
+		body.Efforts = make([]string, len(in.Efforts))
+		for i, val := range in.Efforts {
+			body.Efforts[i] = val
+		}
+	}
+	if err := validatejsonClientModelTransport(body); err != nil {
+		return fmt.Errorf("validate ClientModel value: %w", err)
+	}
+	return nil
+}
+
+// DecodeClientModel checks JSON field names from the Goa design and returns a service value.
+func DecodeClientModel(data []byte) (out *ClientModel, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode ClientModel JSON: %w", err)
+	}
+	if err := validateAgentClientJSONValue7("", root, ""); err != nil {
+		return out, fmt.Errorf("decode ClientModel JSON: %w", err)
+	}
+	var body *jsonClientModelTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode ClientModel JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode ClientModel JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode ClientModel JSON after first value: %w", err)
+	}
+	if err := validatejsonClientModelTransport(body); err != nil {
+		return out, fmt.Errorf("validate ClientModel JSON: %w", err)
+	}
+	{
+		out = &ClientModel{
+			ID:   *body.ID,
+			Name: *body.Name,
+		}
+		out.Efforts = make([]string, len(body.Efforts))
+		for i, val := range body.Efforts {
+			out.Efforts[i] = val
+		}
+	}
+	return out, nil
+}
+
 // EncodeClosingChannel turns a service value into JSON using the field names in the Goa design.
 func EncodeClosingChannel(in *ClosingChannel) ([]byte, error) {
 	if err := checkClosingChannelValue(in); err != nil {
@@ -4301,6 +5899,101 @@ func DecodeConversationAttention(data []byte) (out *ConversationAttention, err e
 	return out, nil
 }
 
+// EncodeCustomModel turns a service value into JSON using the field names in the Goa design.
+func EncodeCustomModel(in *CustomModel) ([]byte, error) {
+	if err := checkCustomModelValue(in); err != nil {
+		return nil, fmt.Errorf("encode CustomModel JSON: %w", err)
+	}
+	if err := validateCustomModelOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate CustomModel value: %w", err)
+	}
+	var body *jsonCustomModelTransport
+	{
+		body = &jsonCustomModelTransport{
+			Allowed: &in.Allowed,
+		}
+		body.Efforts = make([]string, len(in.Efforts))
+		for i, val := range in.Efforts {
+			body.Efforts[i] = val
+		}
+	}
+	if err := validatejsonCustomModelTransport(body); err != nil {
+		return nil, fmt.Errorf("validate CustomModel JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode CustomModel JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateCustomModelValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateCustomModelValue(in *CustomModel) error {
+	if err := checkCustomModelValue(in); err != nil {
+		return fmt.Errorf("validate CustomModel value: %w", err)
+	}
+	if err := validateCustomModelOriginal(in); err != nil {
+		return fmt.Errorf("validate CustomModel value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "CustomModel")
+	}
+
+	var body *jsonCustomModelTransport
+	{
+		body = &jsonCustomModelTransport{
+			Allowed: &in.Allowed,
+		}
+		body.Efforts = make([]string, len(in.Efforts))
+		for i, val := range in.Efforts {
+			body.Efforts[i] = val
+		}
+	}
+	if err := validatejsonCustomModelTransport(body); err != nil {
+		return fmt.Errorf("validate CustomModel value: %w", err)
+	}
+	return nil
+}
+
+// DecodeCustomModel checks JSON field names from the Goa design and returns a service value.
+func DecodeCustomModel(data []byte) (out *CustomModel, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode CustomModel JSON: %w", err)
+	}
+	if err := validateAgentClientJSONValue2("", root, ""); err != nil {
+		return out, fmt.Errorf("decode CustomModel JSON: %w", err)
+	}
+	var body *jsonCustomModelTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode CustomModel JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode CustomModel JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode CustomModel JSON after first value: %w", err)
+	}
+	if err := validatejsonCustomModelTransport(body); err != nil {
+		return out, fmt.Errorf("validate CustomModel JSON: %w", err)
+	}
+	{
+		out = &CustomModel{
+			Allowed: *body.Allowed,
+		}
+		out.Efforts = make([]string, len(body.Efforts))
+		for i, val := range body.Efforts {
+			out.Efforts[i] = val
+		}
+	}
+	return out, nil
+}
+
 // EncodeDashboardAttention turns a service value into JSON using the field names in the Goa design.
 func EncodeDashboardAttention(in *DashboardAttention) ([]byte, error) {
 	if err := checkDashboardAttentionValue(in); err != nil {
@@ -4515,6 +6208,95 @@ func DecodeDashboardMessage(data []byte) (out *DashboardMessage, err error) {
 		out = &DashboardMessage{
 			Seq:    int(*body.Seq),
 			Anchor: *body.Anchor,
+		}
+	}
+	return out, nil
+}
+
+// EncodeDefaultModel turns a service value into JSON using the field names in the Goa design.
+func EncodeDefaultModel(in *DefaultModel) ([]byte, error) {
+	if err := checkDefaultModelValue(in); err != nil {
+		return nil, fmt.Errorf("encode DefaultModel JSON: %w", err)
+	}
+	if err := validateDefaultModelOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate DefaultModel value: %w", err)
+	}
+	var body *jsonDefaultModelTransport
+	{
+		body = &jsonDefaultModelTransport{}
+		body.Efforts = make([]string, len(in.Efforts))
+		for i, val := range in.Efforts {
+			body.Efforts[i] = val
+		}
+	}
+	if err := validatejsonDefaultModelTransport(body); err != nil {
+		return nil, fmt.Errorf("validate DefaultModel JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode DefaultModel JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateDefaultModelValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateDefaultModelValue(in *DefaultModel) error {
+	if err := checkDefaultModelValue(in); err != nil {
+		return fmt.Errorf("validate DefaultModel value: %w", err)
+	}
+	if err := validateDefaultModelOriginal(in); err != nil {
+		return fmt.Errorf("validate DefaultModel value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "DefaultModel")
+	}
+
+	var body *jsonDefaultModelTransport
+	{
+		body = &jsonDefaultModelTransport{}
+		body.Efforts = make([]string, len(in.Efforts))
+		for i, val := range in.Efforts {
+			body.Efforts[i] = val
+		}
+	}
+	if err := validatejsonDefaultModelTransport(body); err != nil {
+		return fmt.Errorf("validate DefaultModel value: %w", err)
+	}
+	return nil
+}
+
+// DecodeDefaultModel checks JSON field names from the Goa design and returns a service value.
+func DecodeDefaultModel(data []byte) (out *DefaultModel, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode DefaultModel JSON: %w", err)
+	}
+	if err := validateAgentClientJSONValue4("", root, ""); err != nil {
+		return out, fmt.Errorf("decode DefaultModel JSON: %w", err)
+	}
+	var body *jsonDefaultModelTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode DefaultModel JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode DefaultModel JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode DefaultModel JSON after first value: %w", err)
+	}
+	if err := validatejsonDefaultModelTransport(body); err != nil {
+		return out, fmt.Errorf("validate DefaultModel JSON: %w", err)
+	}
+	{
+		out = &DefaultModel{}
+		out.Efforts = make([]string, len(body.Efforts))
+		for i, val := range body.Efforts {
+			out.Efforts[i] = val
 		}
 	}
 	return out, nil
@@ -5039,6 +6821,89 @@ func DecodeInbox(data []byte) (out *Inbox, err error) {
 	return out, nil
 }
 
+// EncodeLaunchedTerminal turns a service value into JSON using the field names in the Goa design.
+func EncodeLaunchedTerminal(in *LaunchedTerminal) ([]byte, error) {
+	if err := checkLaunchedTerminalValue(in); err != nil {
+		return nil, fmt.Errorf("encode LaunchedTerminal JSON: %w", err)
+	}
+	if err := validateLaunchedTerminalOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate LaunchedTerminal value: %w", err)
+	}
+	var body *jsonLaunchedTerminalTransport
+	{
+		body = &jsonLaunchedTerminalTransport{
+			Terminal: &in.Terminal,
+		}
+	}
+	if err := validatejsonLaunchedTerminalTransport(body); err != nil {
+		return nil, fmt.Errorf("validate LaunchedTerminal JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode LaunchedTerminal JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateLaunchedTerminalValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateLaunchedTerminalValue(in *LaunchedTerminal) error {
+	if err := checkLaunchedTerminalValue(in); err != nil {
+		return fmt.Errorf("validate LaunchedTerminal value: %w", err)
+	}
+	if err := validateLaunchedTerminalOriginal(in); err != nil {
+		return fmt.Errorf("validate LaunchedTerminal value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "LaunchedTerminal")
+	}
+
+	var body *jsonLaunchedTerminalTransport
+	{
+		body = &jsonLaunchedTerminalTransport{
+			Terminal: &in.Terminal,
+		}
+	}
+	if err := validatejsonLaunchedTerminalTransport(body); err != nil {
+		return fmt.Errorf("validate LaunchedTerminal value: %w", err)
+	}
+	return nil
+}
+
+// DecodeLaunchedTerminal checks JSON field names from the Goa design and returns a service value.
+func DecodeLaunchedTerminal(data []byte) (out *LaunchedTerminal, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode LaunchedTerminal JSON: %w", err)
+	}
+	if err := validateAgentStartJSONValue3("", root, ""); err != nil {
+		return out, fmt.Errorf("decode LaunchedTerminal JSON: %w", err)
+	}
+	var body *jsonLaunchedTerminalTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode LaunchedTerminal JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode LaunchedTerminal JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode LaunchedTerminal JSON after first value: %w", err)
+	}
+	if err := validatejsonLaunchedTerminalTransport(body); err != nil {
+		return out, fmt.Errorf("validate LaunchedTerminal JSON: %w", err)
+	}
+	{
+		out = &LaunchedTerminal{
+			Terminal: *body.Terminal,
+		}
+	}
+	return out, nil
+}
+
 // EncodeMessage turns a service value into JSON using the field names in the Goa design.
 func EncodeMessage(in *Message) ([]byte, error) {
 	if err := checkMessageValue(in); err != nil {
@@ -5368,6 +7233,92 @@ func DecodeOpenChannel(data []byte) (out *OpenChannel, err error) {
 		out = &OpenChannel{
 			Revision: *body.Revision,
 			CanClose: *body.CanClose,
+		}
+	}
+	return out, nil
+}
+
+// EncodePermissionBypass turns a service value into JSON using the field names in the Goa design.
+func EncodePermissionBypass(in *PermissionBypass) ([]byte, error) {
+	if err := checkPermissionBypassValue(in); err != nil {
+		return nil, fmt.Errorf("encode PermissionBypass JSON: %w", err)
+	}
+	if err := validatePermissionBypassOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate PermissionBypass value: %w", err)
+	}
+	var body *jsonPermissionBypassTransport
+	{
+		body = &jsonPermissionBypassTransport{
+			Available: &in.Available,
+			Effect:    &in.Effect,
+		}
+	}
+	if err := validatejsonPermissionBypassTransport(body); err != nil {
+		return nil, fmt.Errorf("validate PermissionBypass JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode PermissionBypass JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidatePermissionBypassValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidatePermissionBypassValue(in *PermissionBypass) error {
+	if err := checkPermissionBypassValue(in); err != nil {
+		return fmt.Errorf("validate PermissionBypass value: %w", err)
+	}
+	if err := validatePermissionBypassOriginal(in); err != nil {
+		return fmt.Errorf("validate PermissionBypass value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "PermissionBypass")
+	}
+
+	var body *jsonPermissionBypassTransport
+	{
+		body = &jsonPermissionBypassTransport{
+			Available: &in.Available,
+			Effect:    &in.Effect,
+		}
+	}
+	if err := validatejsonPermissionBypassTransport(body); err != nil {
+		return fmt.Errorf("validate PermissionBypass value: %w", err)
+	}
+	return nil
+}
+
+// DecodePermissionBypass checks JSON field names from the Goa design and returns a service value.
+func DecodePermissionBypass(data []byte) (out *PermissionBypass, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode PermissionBypass JSON: %w", err)
+	}
+	if err := validateAgentClientJSONValue9("", root, ""); err != nil {
+		return out, fmt.Errorf("decode PermissionBypass JSON: %w", err)
+	}
+	var body *jsonPermissionBypassTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode PermissionBypass JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode PermissionBypass JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode PermissionBypass JSON after first value: %w", err)
+	}
+	if err := validatejsonPermissionBypassTransport(body); err != nil {
+		return out, fmt.Errorf("validate PermissionBypass JSON: %w", err)
+	}
+	{
+		out = &PermissionBypass{
+			Available: *body.Available,
+			Effect:    *body.Effect,
 		}
 	}
 	return out, nil
@@ -6452,6 +8403,189 @@ func DecodeTerminalSize(data []byte) (out *TerminalSize, err error) {
 	return out, nil
 }
 
+// EncodeUnavailableClient turns a service value into JSON using the field names in the Goa design.
+func EncodeUnavailableClient(in *UnavailableClient) ([]byte, error) {
+	if err := checkUnavailableClientValue(in); err != nil {
+		return nil, fmt.Errorf("encode UnavailableClient JSON: %w", err)
+	}
+	if err := validateUnavailableClientOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate UnavailableClient value: %w", err)
+	}
+	var body *jsonUnavailableClientTransport
+	{
+		body = &jsonUnavailableClientTransport{
+			Client: &in.Client,
+			Name:   &in.Name,
+			Reason: &in.Reason,
+		}
+	}
+	if err := validatejsonUnavailableClientTransport(body); err != nil {
+		return nil, fmt.Errorf("validate UnavailableClient JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode UnavailableClient JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateUnavailableClientValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateUnavailableClientValue(in *UnavailableClient) error {
+	if err := checkUnavailableClientValue(in); err != nil {
+		return fmt.Errorf("validate UnavailableClient value: %w", err)
+	}
+	if err := validateUnavailableClientOriginal(in); err != nil {
+		return fmt.Errorf("validate UnavailableClient value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "UnavailableClient")
+	}
+
+	var body *jsonUnavailableClientTransport
+	{
+		body = &jsonUnavailableClientTransport{
+			Client: &in.Client,
+			Name:   &in.Name,
+			Reason: &in.Reason,
+		}
+	}
+	if err := validatejsonUnavailableClientTransport(body); err != nil {
+		return fmt.Errorf("validate UnavailableClient value: %w", err)
+	}
+	return nil
+}
+
+// DecodeUnavailableClient checks JSON field names from the Goa design and returns a service value.
+func DecodeUnavailableClient(data []byte) (out *UnavailableClient, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode UnavailableClient JSON: %w", err)
+	}
+	if err := validateAgentStartOptionsJSONValue4("", root, ""); err != nil {
+		return out, fmt.Errorf("decode UnavailableClient JSON: %w", err)
+	}
+	var body *jsonUnavailableClientTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode UnavailableClient JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode UnavailableClient JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode UnavailableClient JSON after first value: %w", err)
+	}
+	if err := validatejsonUnavailableClientTransport(body); err != nil {
+		return out, fmt.Errorf("validate UnavailableClient JSON: %w", err)
+	}
+	{
+		out = &UnavailableClient{
+			Client: *body.Client,
+			Name:   *body.Name,
+			Reason: *body.Reason,
+		}
+	}
+	return out, nil
+}
+
+// EncodeUnconfirmedStart turns a service value into JSON using the field names in the Goa design.
+func EncodeUnconfirmedStart(in *UnconfirmedStart) ([]byte, error) {
+	if err := checkUnconfirmedStartValue(in); err != nil {
+		return nil, fmt.Errorf("encode UnconfirmedStart JSON: %w", err)
+	}
+	var body *jsonUnconfirmedStartTransport
+	{
+		body = &jsonUnconfirmedStartTransport{}
+	}
+	if err := validatejsonUnconfirmedStartTransport(body); err != nil {
+		return nil, fmt.Errorf("validate UnconfirmedStart JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode UnconfirmedStart JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateUnconfirmedStartValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateUnconfirmedStartValue(in *UnconfirmedStart) error {
+	if err := checkUnconfirmedStartValue(in); err != nil {
+		return fmt.Errorf("validate UnconfirmedStart value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "UnconfirmedStart")
+	}
+
+	var body *jsonUnconfirmedStartTransport
+	{
+		body = &jsonUnconfirmedStartTransport{}
+	}
+	if err := validatejsonUnconfirmedStartTransport(body); err != nil {
+		return fmt.Errorf("validate UnconfirmedStart value: %w", err)
+	}
+	return nil
+}
+
+// DecodeUnconfirmedStart checks JSON field names from the Goa design and returns a service value.
+func DecodeUnconfirmedStart(data []byte) (out *UnconfirmedStart, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode UnconfirmedStart JSON: %w", err)
+	}
+	if err := validateAgentStartJSONValue4("", root, ""); err != nil {
+		return out, fmt.Errorf("decode UnconfirmedStart JSON: %w", err)
+	}
+	var body *jsonUnconfirmedStartTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode UnconfirmedStart JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode UnconfirmedStart JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode UnconfirmedStart JSON after first value: %w", err)
+	}
+	if err := validatejsonUnconfirmedStartTransport(body); err != nil {
+		return out, fmt.Errorf("validate UnconfirmedStart JSON: %w", err)
+	}
+	{
+		out = &UnconfirmedStart{}
+	}
+	return out, nil
+}
+
+func decodeAgentClientTransportToAgentClient(v *jsonAgentClientTransport) *AgentClient {
+	res := &AgentClient{
+		Option:         *v.Option,
+		Client:         *v.Client,
+		Name:           *v.Name,
+		ModelList:      *v.ModelList,
+		MayAskApproval: *v.MayAskApproval,
+	}
+	res.Models = make([]*ClientModel, len(v.Models))
+	for i, val := range v.Models {
+		if val == nil {
+			res.Models[i] = nil
+			continue
+		}
+		res.Models[i] = decodeClientModelTransportToClientModel(val)
+	}
+	res.DefaultModel = decodeDefaultModelTransportToDefaultModel(v.DefaultModel)
+	res.CustomModel = decodeCustomModelTransportToCustomModel(v.CustomModel)
+	res.PermissionBypass = decodePermissionBypassTransportToPermissionBypass(v.PermissionBypass)
+
+	return res
+}
+
 func decodeAgentTransportToAgent(v *jsonAgentTransport) *Agent {
 	res := &Agent{
 		Handle:               *v.Handle,
@@ -6572,6 +8706,19 @@ func decodeChannelTransportToChannel(v *jsonChannelTransport) *Channel {
 	return res
 }
 
+func decodeClientModelTransportToClientModel(v *jsonClientModelTransport) *ClientModel {
+	res := &ClientModel{
+		ID:   *v.ID,
+		Name: *v.Name,
+	}
+	res.Efforts = make([]string, len(v.Efforts))
+	for i, val := range v.Efforts {
+		res.Efforts[i] = val
+	}
+
+	return res
+}
+
 func decodeClosingChannelTransportToClosingChannel(v *jsonClosingChannelTransport) *ClosingChannel {
 	res := &ClosingChannel{
 		RequestID:     *v.RequestID,
@@ -6608,6 +8755,18 @@ func decodeConversationAttentionTransportToConversationAttention(v *jsonConversa
 	return res
 }
 
+func decodeCustomModelTransportToCustomModel(v *jsonCustomModelTransport) *CustomModel {
+	res := &CustomModel{
+		Allowed: *v.Allowed,
+	}
+	res.Efforts = make([]string, len(v.Efforts))
+	for i, val := range v.Efforts {
+		res.Efforts[i] = val
+	}
+
+	return res
+}
+
 func decodeDashboardAttentionTransportToDashboardAttention(v *jsonDashboardAttentionTransport) *DashboardAttention {
 	res := &DashboardAttention{
 		Viewer: *v.Viewer,
@@ -6636,6 +8795,16 @@ func decodeDashboardMessageTransportToDashboardMessage(v *jsonDashboardMessageTr
 	res := &DashboardMessage{
 		Seq:    int(*v.Seq),
 		Anchor: *v.Anchor,
+	}
+
+	return res
+}
+
+func decodeDefaultModelTransportToDefaultModel(v *jsonDefaultModelTransport) *DefaultModel {
+	res := &DefaultModel{}
+	res.Efforts = make([]string, len(v.Efforts))
+	for i, val := range v.Efforts {
+		res.Efforts[i] = val
 	}
 
 	return res
@@ -6701,6 +8870,14 @@ func decodeInboxTransportToInbox(v *jsonInboxTransport) *Inbox {
 	return res
 }
 
+func decodeLaunchedTerminalTransportToLaunchedTerminal(v *jsonLaunchedTerminalTransport) *LaunchedTerminal {
+	res := &LaunchedTerminal{
+		Terminal: *v.Terminal,
+	}
+
+	return res
+}
+
 func decodeMessagePositionTransportToMessagePosition(v *jsonMessagePositionTransport) *MessagePosition {
 	res := &MessagePosition{
 		Generation: *v.Generation,
@@ -6754,6 +8931,15 @@ func decodeOpenChannelTransportToOpenChannel(v *jsonOpenChannelTransport) *OpenC
 	return res
 }
 
+func decodePermissionBypassTransportToPermissionBypass(v *jsonPermissionBypassTransport) *PermissionBypass {
+	res := &PermissionBypass{
+		Available: *v.Available,
+		Effect:    *v.Effect,
+	}
+
+	return res
+}
+
 func decodePinTransportToPin(v *jsonPinTransport) *Pin {
 	res := &Pin{
 		Seq:    int(*v.Seq),
@@ -6802,6 +8988,45 @@ func decodeTerminalSizeTransportToTerminalSize(v *jsonTerminalSizeTransport) *Te
 		Cols: uint32(*v.Cols),
 		Rows: uint32(*v.Rows),
 	}
+
+	return res
+}
+
+func decodeUnavailableClientTransportToUnavailableClient(v *jsonUnavailableClientTransport) *UnavailableClient {
+	res := &UnavailableClient{
+		Client: *v.Client,
+		Name:   *v.Name,
+		Reason: *v.Reason,
+	}
+
+	return res
+}
+
+func decodeUnconfirmedStartTransportToUnconfirmedStart(v *jsonUnconfirmedStartTransport) *UnconfirmedStart {
+	res := &UnconfirmedStart{}
+
+	return res
+}
+
+func encodeAgentClientToAgentClientTransport(v *AgentClient) *jsonAgentClientTransport {
+	res := &jsonAgentClientTransport{
+		Option:         &v.Option,
+		Client:         &v.Client,
+		Name:           &v.Name,
+		ModelList:      &v.ModelList,
+		MayAskApproval: &v.MayAskApproval,
+	}
+	res.Models = make([]*jsonClientModelTransport, len(v.Models))
+	for i, val := range v.Models {
+		if val == nil {
+			res.Models[i] = nil
+			continue
+		}
+		res.Models[i] = encodeClientModelToClientModelTransport(val)
+	}
+	res.DefaultModel = encodeDefaultModelToDefaultModelTransport(v.DefaultModel)
+	res.CustomModel = encodeCustomModelToCustomModelTransport(v.CustomModel)
+	res.PermissionBypass = encodePermissionBypassToPermissionBypassTransport(v.PermissionBypass)
 
 	return res
 }
@@ -6932,6 +9157,19 @@ func encodeChannelToChannelTransport(v *Channel) *jsonChannelTransport {
 	return res
 }
 
+func encodeClientModelToClientModelTransport(v *ClientModel) *jsonClientModelTransport {
+	res := &jsonClientModelTransport{
+		ID:   &v.ID,
+		Name: &v.Name,
+	}
+	res.Efforts = make([]string, len(v.Efforts))
+	for i, val := range v.Efforts {
+		res.Efforts[i] = val
+	}
+
+	return res
+}
+
 func encodeClosingChannelToClosingChannelTransport(v *ClosingChannel) *jsonClosingChannelTransport {
 	res := &jsonClosingChannelTransport{
 		RequestID:   &v.RequestID,
@@ -6970,6 +9208,18 @@ func encodeConversationAttentionToConversationAttentionTransport(v *Conversation
 	return res
 }
 
+func encodeCustomModelToCustomModelTransport(v *CustomModel) *jsonCustomModelTransport {
+	res := &jsonCustomModelTransport{
+		Allowed: &v.Allowed,
+	}
+	res.Efforts = make([]string, len(v.Efforts))
+	for i, val := range v.Efforts {
+		res.Efforts[i] = val
+	}
+
+	return res
+}
+
 func encodeDashboardAttentionToDashboardAttentionTransport(v *DashboardAttention) *jsonDashboardAttentionTransport {
 	res := &jsonDashboardAttentionTransport{
 		Viewer: &v.Viewer,
@@ -7000,6 +9250,16 @@ func encodeDashboardMessageToDashboardMessageTransport(v *DashboardMessage) *jso
 	}
 	seq := conversationAttentionIntTransport(v.Seq)
 	res.Seq = &seq
+
+	return res
+}
+
+func encodeDefaultModelToDefaultModelTransport(v *DefaultModel) *jsonDefaultModelTransport {
+	res := &jsonDefaultModelTransport{}
+	res.Efforts = make([]string, len(v.Efforts))
+	for i, val := range v.Efforts {
+		res.Efforts[i] = val
+	}
 
 	return res
 }
@@ -7066,6 +9326,22 @@ func encodeInboxToInboxTransport(v *Inbox) *jsonInboxTransport {
 			continue
 		}
 		res.Messages[i] = encodeMessageToMessageTransport(val)
+	}
+
+	return res
+}
+
+func encodeLaunchedTerminalToLaunchedTerminalTransport(v *LaunchedTerminal) *jsonLaunchedTerminalTransport {
+	res := &jsonLaunchedTerminalTransport{
+		Terminal: &v.Terminal,
+	}
+
+	return res
+}
+
+func encodeLaunchedTerminalToLaunchedTerminalTransport2(v *LaunchedTerminal) *jsonLaunchedTerminalTransport {
+	res := &jsonLaunchedTerminalTransport{
+		Terminal: &v.Terminal,
 	}
 
 	return res
@@ -7181,6 +9457,15 @@ func encodeOpenChannelToOpenChannelTransport(v *OpenChannel) *jsonOpenChannelTra
 	return res
 }
 
+func encodePermissionBypassToPermissionBypassTransport(v *PermissionBypass) *jsonPermissionBypassTransport {
+	res := &jsonPermissionBypassTransport{
+		Available: &v.Available,
+		Effect:    &v.Effect,
+	}
+
+	return res
+}
+
 func encodePinToPinTransport(v *Pin) *jsonPinTransport {
 	res := &jsonPinTransport{
 		Sender: &v.Sender,
@@ -7233,6 +9518,22 @@ func encodeTerminalSizeToTerminalSizeTransport(v *TerminalSize) *jsonTerminalSiz
 	res.Cols = &cols
 	rows := terminalEventUint32Transport(v.Rows)
 	res.Rows = &rows
+
+	return res
+}
+
+func encodeUnavailableClientToUnavailableClientTransport(v *UnavailableClient) *jsonUnavailableClientTransport {
+	res := &jsonUnavailableClientTransport{
+		Client: &v.Client,
+		Name:   &v.Name,
+		Reason: &v.Reason,
+	}
+
+	return res
+}
+
+func encodeUnconfirmedStartToUnconfirmedStartTransport(v *UnconfirmedStart) *jsonUnconfirmedStartTransport {
+	res := &jsonUnconfirmedStartTransport{}
 
 	return res
 }
@@ -7437,6 +9738,684 @@ func validateAgentJSONValue6(path string, value any, description string) error {
 	_, ok := value.(json.Number)
 	if !ok {
 		return invalidGeneratedFieldTypeError(field, "integer", decodedJSONType(value), description)
+	}
+	return nil
+}
+
+// validateAgentClientJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentClientJSONValue(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "client":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Client family. It decides which launch flags carry the model, effort and permission choices.",
+			); err != nil {
+				return err
+			}
+		case "custom_model":
+			if err := validateAgentClientJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Whether the client accepts an exact model ID typed by the person, and the effort levels allowed with it.",
+			); err != nil {
+				return err
+			}
+		case "default_model":
+			if err := validateAgentClientJSONValue4(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Effort levels allowed when the client starts with its own configured model.",
+			); err != nil {
+				return err
+			}
+		case "may_ask_approval":
+			if err := validateAgentJSONValue5(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "True when the client may ask in its own terminal to approve this project before it joins. It does not mean the client needs a login.",
+			); err != nil {
+				return err
+			}
+		case "model_list":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Whether the program listed its models. listed: models holds them. not_supported: the program has no model option and always uses its configured model. failed: the list could not be read; the client default and an exact model ID remain available.",
+			); err != nil {
+				return err
+			}
+		case "models":
+			if err := validateAgentClientJSONValue6(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Models the program listed, in its order, each with the exact ID the client launches with. Empty unless model_list is listed.",
+			); err != nil {
+				return err
+			}
+		case "name":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Name Herdr shows for this client, such as Codex.",
+			); err != nil {
+				return err
+			}
+		case "option":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Identifies the checked Herdr entry: the client, its command and the program that command resolves to in this checkout. Start refuses this option once any of them changed.",
+			); err != nil {
+				return err
+			}
+		case "permission_bypass":
+			if err := validateAgentClientJSONValue9(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The client's flag for skipping permission prompts and what that flag does.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"client",
+				"custom_model",
+				"default_model",
+				"may_ask_approval",
+				"model_list",
+				"models",
+				"name",
+				"option",
+				"permission_bypass",
+			})
+		}
+	}
+	return nil
+}
+
+// validateAgentClientJSONValue2 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentClientJSONValue2(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "allowed":
+			if err := validateAgentJSONValue5(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "True when the program advertises a model option, so the client checks a typed ID when it starts.",
+			); err != nil {
+				return err
+			}
+		case "efforts":
+			if err := validateAgentClientJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Effort levels allowed with a typed model ID. Empty when only the client's default effort applies.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"allowed",
+				"efforts",
+			})
+		}
+	}
+	return nil
+}
+
+// validateAgentClientJSONValue3 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentClientJSONValue3(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "array", "null", description)
+	}
+	typed, ok := value.([]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "array", decodedJSONType(value), description)
+	}
+	for index, item := range typed {
+		if err := validateAgentJSONValue3(
+			generatedJSONChildPath(path, strconv.Itoa(index), true),
+			item, description,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateAgentClientJSONValue4 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentClientJSONValue4(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "efforts":
+			if err := validateAgentClientJSONValue5(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Effort levels allowed with the client's configured model. Empty when only the client's default effort applies.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"efforts",
+			})
+		}
+	}
+	return nil
+}
+
+// validateAgentClientJSONValue5 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentClientJSONValue5(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "array", "null", description)
+	}
+	typed, ok := value.([]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "array", decodedJSONType(value), description)
+	}
+	for index, item := range typed {
+		if err := validateAgentJSONValue3(
+			generatedJSONChildPath(path, strconv.Itoa(index), true),
+			item, description,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateAgentClientJSONValue6 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentClientJSONValue6(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "array", "null", description)
+	}
+	typed, ok := value.([]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "array", decodedJSONType(value), description)
+	}
+	for index, item := range typed {
+		if item == nil {
+			continue
+		}
+		if err := validateAgentClientJSONValue7(
+			generatedJSONChildPath(path, strconv.Itoa(index), true),
+			item, description,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateAgentClientJSONValue7 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentClientJSONValue7(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "efforts":
+			if err := validateAgentClientJSONValue8(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Effort levels offered with this model, in the client's order. Empty when only the client's default effort applies.",
+			); err != nil {
+				return err
+			}
+		case "id":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Exact model ID the client launches with, such as gpt-6.1-sol or a Cursor variant such as gpt-6-high.",
+			); err != nil {
+				return err
+			}
+		case "name":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Name the client shows for the model.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"efforts",
+				"id",
+				"name",
+			})
+		}
+	}
+	return nil
+}
+
+// validateAgentClientJSONValue8 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentClientJSONValue8(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "array", "null", description)
+	}
+	typed, ok := value.([]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "array", decodedJSONType(value), description)
+	}
+	for index, item := range typed {
+		if err := validateAgentJSONValue3(
+			generatedJSONChildPath(path, strconv.Itoa(index), true),
+			item, description,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateAgentClientJSONValue9 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentClientJSONValue9(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "available":
+			if err := validateAgentJSONValue5(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "True when the installed program advertises the flag.",
+			); err != nil {
+				return err
+			}
+		case "effect":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "What the flag does for this client, or why it is unavailable.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"available",
+				"effect",
+			})
+		}
+	}
+	return nil
+}
+
+// validateAgentStartJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentStartJSONValue(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "state":
+			if err := validateAgentStartJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The start's proven state.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"state",
+			})
+		}
+	}
+	return nil
+}
+
+// validateAgentStartJSONValue2 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentStartJSONValue2(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	for key := range typed {
+		if key != "kind" && key != "value" {
+			return unknownJSONFieldError(path, key, []string{"kind", "value"})
+		}
+	}
+	discriminator, ok := typed["kind"].(string)
+	if !ok {
+		return fmt.Errorf("%s: missing or invalid union discriminator", field)
+	}
+	branch, exists := typed["value"]
+	if !exists {
+		return fmt.Errorf("%s: missing union value", field)
+	}
+	switch discriminator {
+	case "running":
+		return validateAgentStartJSONValue3(generatedJSONChildPath(path, "value", false), branch, "The new agent's terminal is live in the team's tab and prepared or joined in this channel.")
+	case "ended":
+		return validateAgentStartJSONValue3(generatedJSONChildPath(path, "value", false), branch, "The new agent's terminal was proven, then finished. Its output stays in Herdr.")
+	case "uncertain":
+		return validateAgentStartJSONValue4(generatedJSONChildPath(path, "value", false), branch, "No terminal is proven for this start: it may still be opening, or the start may not have run.")
+	default:
+		return fmt.Errorf("%s: unknown union discriminator %q", field, discriminator)
+	}
+}
+
+// validateAgentStartJSONValue3 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentStartJSONValue3(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "terminal":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Herdr terminal address, such as t7.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"terminal",
+			})
+		}
+	}
+	return nil
+}
+
+// validateAgentStartJSONValue4 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentStartJSONValue4(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		default:
+			return unknownJSONFieldError(path, key, []string{})
+		}
+	}
+	return nil
+}
+
+// validateAgentStartOptionsJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentStartOptionsJSONValue(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "attempt":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.",
+			); err != nil {
+				return err
+			}
+		case "clients":
+			if err := validateAgentStartOptionsJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Installed clients that can start now, at most one per client family, in the order codex, claude, cursor. A client that is not installed is left out.",
+			); err != nil {
+				return err
+			}
+		case "handle":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Chorus handle the new agent receives: peer- followed by the attempt.",
+			); err != nil {
+				return err
+			}
+		case "unavailable":
+			if err := validateAgentStartOptionsJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Installed clients that need setup first.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"attempt",
+				"clients",
+				"handle",
+				"unavailable",
+			})
+		}
+	}
+	return nil
+}
+
+// validateAgentStartOptionsJSONValue2 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentStartOptionsJSONValue2(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "array", "null", description)
+	}
+	typed, ok := value.([]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "array", decodedJSONType(value), description)
+	}
+	for index, item := range typed {
+		if item == nil {
+			continue
+		}
+		if err := validateAgentClientJSONValue(
+			generatedJSONChildPath(path, strconv.Itoa(index), true),
+			item, description,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateAgentStartOptionsJSONValue3 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentStartOptionsJSONValue3(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "array", "null", description)
+	}
+	typed, ok := value.([]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "array", decodedJSONType(value), description)
+	}
+	for index, item := range typed {
+		if item == nil {
+			continue
+		}
+		if err := validateAgentStartOptionsJSONValue4(
+			generatedJSONChildPath(path, strconv.Itoa(index), true),
+			item, description,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateAgentStartOptionsJSONValue4 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAgentStartOptionsJSONValue4(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "client":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Client family.",
+			); err != nil {
+				return err
+			}
+		case "name":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Name Herdr shows for this client.",
+			); err != nil {
+				return err
+			}
+		case "reason":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "What setup is missing. connection_required: the client has no Chorus connection to this server; run chorus setup --global. program_unsupported: Herdr starts this client with a shell function, an alias or a command Add agent cannot run; point the client's run entry in Herdr's programs.json at a program. programs_invalid: Herdr's programs.json cannot be read.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"client",
+				"name",
+				"reason",
+			})
+		}
 	}
 	return nil
 }
@@ -8447,6 +11426,33 @@ func validateChannelLifecycleJSONValue(path string, value any, description strin
 	return nil
 }
 
+// validateClientDefaultJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
+func validateClientDefaultJSONValue(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		default:
+			return unknownJSONFieldError(path, key, []string{})
+		}
+	}
+	return nil
+}
+
 // validateConversationAttentionJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
 func validateConversationAttentionJSONValue(path string, value any, description string) error {
 	field := path
@@ -9181,7 +12187,7 @@ func validateSwarmViewJSONValue(path string, value any, description string) erro
 		case "agent_launch_available":
 			if err := validateAgentJSONValue5(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "True when this local dashboard can open the Herdr agent chooser. Read the channel's teams when the person chooses Add agent.",
+				typed[key], "True when this local dashboard can start agents in local Herdr teams. Read the channel's teams when the person chooses Add agent.",
 			); err != nil {
 				return err
 			}
@@ -9756,6 +12762,300 @@ func checkAgentAgentValue(in *Agent, active map[any]bool) (string, error) {
 	return "", nil
 }
 
+// checkAgentClientValue checks text and cycles before conversion.
+func checkAgentClientValue(in *AgentClient) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkAgentClientAgentClientValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
+// checkAgentClientAgentClientValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkAgentClientAgentClientValue(in *AgentClient, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.Option)) {
+			return generatedJSONChildPath("", "option", false), fmt.Errorf("invalid UTF-8")
+		}
+		if !utf8.ValidString(string(in.Client)) {
+			return generatedJSONChildPath("", "client", false), fmt.Errorf("invalid UTF-8")
+		}
+		if !utf8.ValidString(string(in.Name)) {
+			return generatedJSONChildPath("", "name", false), fmt.Errorf("invalid UTF-8")
+		}
+		if !utf8.ValidString(string(in.ModelList)) {
+			return generatedJSONChildPath("", "model_list", false), fmt.Errorf("invalid UTF-8")
+		}
+		for index1, item1 := range in.Models {
+			_ = index1
+			_ = item1
+			if suffix, err := checkAgentClientClientModelValue(item1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "models", false), strconv.Itoa(index1), true) + suffix, err
+			}
+		}
+		if suffix, err := checkAgentClientDefaultModelValue(in.DefaultModel, active); err != nil {
+			return generatedJSONChildPath("", "default_model", false) + suffix, err
+		}
+		if suffix, err := checkAgentClientCustomModelValue(in.CustomModel, active); err != nil {
+			return generatedJSONChildPath("", "custom_model", false) + suffix, err
+		}
+		if suffix, err := checkAgentClientPermissionBypassValue(in.PermissionBypass, active); err != nil {
+			return generatedJSONChildPath("", "permission_bypass", false) + suffix, err
+		}
+	}
+	return "", nil
+}
+
+// checkAgentClientClientModelValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkAgentClientClientModelValue(in *ClientModel, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.ID)) {
+			return generatedJSONChildPath("", "id", false), fmt.Errorf("invalid UTF-8")
+		}
+		if !utf8.ValidString(string(in.Name)) {
+			return generatedJSONChildPath("", "name", false), fmt.Errorf("invalid UTF-8")
+		}
+		for index1, item1 := range in.Efforts {
+			_ = index1
+			_ = item1
+			if !utf8.ValidString(string(item1)) {
+				return generatedJSONChildPath(generatedJSONChildPath("", "efforts", false), strconv.Itoa(index1), true), fmt.Errorf("invalid UTF-8")
+			}
+		}
+	}
+	return "", nil
+}
+
+// checkAgentClientDefaultModelValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkAgentClientDefaultModelValue(in *DefaultModel, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		for index1, item1 := range in.Efforts {
+			_ = index1
+			_ = item1
+			if !utf8.ValidString(string(item1)) {
+				return generatedJSONChildPath(generatedJSONChildPath("", "efforts", false), strconv.Itoa(index1), true), fmt.Errorf("invalid UTF-8")
+			}
+		}
+	}
+	return "", nil
+}
+
+// checkAgentClientCustomModelValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkAgentClientCustomModelValue(in *CustomModel, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		for index1, item1 := range in.Efforts {
+			_ = index1
+			_ = item1
+			if !utf8.ValidString(string(item1)) {
+				return generatedJSONChildPath(generatedJSONChildPath("", "efforts", false), strconv.Itoa(index1), true), fmt.Errorf("invalid UTF-8")
+			}
+		}
+	}
+	return "", nil
+}
+
+// checkAgentClientPermissionBypassValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkAgentClientPermissionBypassValue(in *PermissionBypass, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.Effect)) {
+			return generatedJSONChildPath("", "effect", false), fmt.Errorf("invalid UTF-8")
+		}
+	}
+	return "", nil
+}
+
+// checkAgentStartValue checks text and cycles before conversion.
+func checkAgentStartValue(in *AgentStart) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkAgentStartAgentStartValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
+// checkAgentStartAgentStartValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkAgentStartAgentStartValue(in *AgentStart, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if branch1, ok := in.State.AsRunning(); ok {
+			_ = branch1
+			if suffix, err := checkAgentStartLaunchedTerminalValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "state", false), "value", false) + suffix, err
+			}
+		}
+		if branch1, ok := in.State.AsEnded(); ok {
+			_ = branch1
+			if suffix, err := checkAgentStartLaunchedTerminalValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "state", false), "value", false) + suffix, err
+			}
+		}
+		if branch1, ok := in.State.AsUncertain(); ok {
+			_ = branch1
+			if suffix, err := checkAgentStartUnconfirmedStartValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "state", false), "value", false) + suffix, err
+			}
+		}
+	}
+	return "", nil
+}
+
+// checkAgentStartLaunchedTerminalValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkAgentStartLaunchedTerminalValue(in *LaunchedTerminal, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.Terminal)) {
+			return generatedJSONChildPath("", "terminal", false), fmt.Errorf("invalid UTF-8")
+		}
+	}
+	return "", nil
+}
+
+// checkAgentStartUnconfirmedStartValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkAgentStartUnconfirmedStartValue(in *UnconfirmedStart, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+	}
+	return "", nil
+}
+
+// checkAgentStartOptionsValue checks text and cycles before conversion.
+func checkAgentStartOptionsValue(in *AgentStartOptions) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkAgentStartOptionsAgentStartOptionsValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
+// checkAgentStartOptionsAgentStartOptionsValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkAgentStartOptionsAgentStartOptionsValue(in *AgentStartOptions, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.Attempt)) {
+			return generatedJSONChildPath("", "attempt", false), fmt.Errorf("invalid UTF-8")
+		}
+		if !utf8.ValidString(string(in.Handle)) {
+			return generatedJSONChildPath("", "handle", false), fmt.Errorf("invalid UTF-8")
+		}
+		for index1, item1 := range in.Clients {
+			_ = index1
+			_ = item1
+			if suffix, err := checkAgentClientAgentClientValue(item1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "clients", false), strconv.Itoa(index1), true) + suffix, err
+			}
+		}
+		for index1, item1 := range in.Unavailable {
+			_ = index1
+			_ = item1
+			if suffix, err := checkAgentStartOptionsUnavailableClientValue(item1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "unavailable", false), strconv.Itoa(index1), true) + suffix, err
+			}
+		}
+	}
+	return "", nil
+}
+
+// checkAgentStartOptionsUnavailableClientValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkAgentStartOptionsUnavailableClientValue(in *UnavailableClient, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.Client)) {
+			return generatedJSONChildPath("", "client", false), fmt.Errorf("invalid UTF-8")
+		}
+		if !utf8.ValidString(string(in.Name)) {
+			return generatedJSONChildPath("", "name", false), fmt.Errorf("invalid UTF-8")
+		}
+		if !utf8.ValidString(string(in.Reason)) {
+			return generatedJSONChildPath("", "reason", false), fmt.Errorf("invalid UTF-8")
+		}
+	}
+	return "", nil
+}
+
 // checkArchivedChannelValue checks text and cycles before conversion.
 func checkArchivedChannelValue(in *ArchivedChannel) error {
 	if in == nil {
@@ -10207,6 +13507,45 @@ func checkChannelLifecycleChannelLifecycleValue(in *ChannelLifecycle, active map
 	return "", nil
 }
 
+// checkClientDefaultValue checks text and cycles before conversion.
+func checkClientDefaultValue(in *ClientDefault) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkClientDefaultClientDefaultValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
+// checkClientDefaultClientDefaultValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkClientDefaultClientDefaultValue(in *ClientDefault, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+	}
+	return "", nil
+}
+
+// checkClientModelValue checks text and cycles before conversion.
+func checkClientModelValue(in *ClientModel) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkAgentClientClientModelValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
 // checkClosingChannelValue checks text and cycles before conversion.
 func checkClosingChannelValue(in *ClosingChannel) error {
 	if in == nil {
@@ -10300,6 +13639,18 @@ func checkConversationAttentionDashboardMessageValue(in *DashboardMessage, activ
 	return "", nil
 }
 
+// checkCustomModelValue checks text and cycles before conversion.
+func checkCustomModelValue(in *CustomModel) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkAgentClientCustomModelValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
 // checkDashboardAttentionValue checks text and cycles before conversion.
 func checkDashboardAttentionValue(in *DashboardAttention) error {
 	if in == nil {
@@ -10372,6 +13723,18 @@ func checkDashboardMessageValue(in *DashboardMessage) error {
 	}
 	active := make(map[any]bool)
 	if suffix, err := checkConversationAttentionDashboardMessageValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
+// checkDefaultModelValue checks text and cycles before conversion.
+func checkDefaultModelValue(in *DefaultModel) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkAgentClientDefaultModelValue(in, active); err != nil {
 		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
@@ -10523,6 +13886,18 @@ func checkInboxInboxValue(in *Inbox, active map[any]bool) (string, error) {
 	return "", nil
 }
 
+// checkLaunchedTerminalValue checks text and cycles before conversion.
+func checkLaunchedTerminalValue(in *LaunchedTerminal) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkAgentStartLaunchedTerminalValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
 // checkMessageValue checks text and cycles before conversion.
 func checkMessageValue(in *Message) error {
 	if in == nil {
@@ -10554,6 +13929,18 @@ func checkOpenChannelValue(in *OpenChannel) error {
 	}
 	active := make(map[any]bool)
 	if suffix, err := checkChannelOpenChannelValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
+// checkPermissionBypassValue checks text and cycles before conversion.
+func checkPermissionBypassValue(in *PermissionBypass) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkAgentClientPermissionBypassValue(in, active); err != nil {
 		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
@@ -10842,6 +14229,30 @@ func checkTerminalSizeValue(in *TerminalSize) error {
 	}
 	active := make(map[any]bool)
 	if suffix, err := checkTerminalEventTerminalSizeValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
+// checkUnavailableClientValue checks text and cycles before conversion.
+func checkUnavailableClientValue(in *UnavailableClient) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkAgentStartOptionsUnavailableClientValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
+// checkUnconfirmedStartValue checks text and cycles before conversion.
+func checkUnconfirmedStartValue(in *UnconfirmedStart) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkAgentStartUnconfirmedStartValue(in, active); err != nil {
 		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil

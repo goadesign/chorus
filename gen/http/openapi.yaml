@@ -70,13 +70,13 @@ paths:
                             timeout: false
             schemes:
                 - ws
-    /swarms/{swarm}/channels/{channel}/agent-chooser:
+    /swarms/{swarm}/channels/{channel}/agent-start-options:
         post:
             tags:
                 - view
-            summary: open_agent_chooser view
-            description: Open the local Herdr chooser for a subscribed team's checkout. Herdr starts an agent only after the person confirms its settings.
-            operationId: view#open_agent_chooser
+            summary: agent_start_options view
+            description: 'Check the selected team again, reserve the new agent''s attempt and handle, and ask each installed client in that checkout which models, efforts and permission flag it offers. Send only when the person picks a team: the check runs the clients'' programs in the checkout''s login shell.'
+            operationId: view#agent_start_options
             parameters:
                 - name: swarm
                   in: path
@@ -90,21 +90,28 @@ paths:
                   required: true
                   type: string
                   pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
-                - name: open_agent_chooser_request_body
+                - name: agent_start_options_request_body
                   in: body
                   required: true
                   schema:
-                    $ref: '#/definitions/ViewOpenAgentChooserRequestBody'
+                    $ref: '#/definitions/ViewAgentStartOptionsRequestBody'
                     required:
                         - team
                         - generation
             responses:
-                "204":
-                    description: No Content response.
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/AgentStartOptions'
+                        required:
+                            - attempt
+                            - handle
+                            - clients
+                            - unavailable
                 "404":
                     description: 'not_found: The channel is no longer available.'
                     schema:
-                        $ref: '#/definitions/ViewOpenAgentChooserNotFoundResponseBody'
+                        $ref: '#/definitions/ViewAgentStartOptionsNotFoundResponseBody'
                     examples:
                         application/vnd.goa.error:
                             fault: false
@@ -114,9 +121,9 @@ paths:
                             temporary: false
                             timeout: false
                 "409":
-                    description: 'conflict: The channel or selected local Herdr team changed after Add agent opened.'
+                    description: 'conflict: The channel or the selected Herdr team changed after Add agent opened.'
                     schema:
-                        $ref: '#/definitions/ViewOpenAgentChooserConflictResponseBody'
+                        $ref: '#/definitions/ViewAgentStartOptionsConflictResponseBody'
                     examples:
                         application/vnd.goa.error:
                             fault: false
@@ -126,9 +133,256 @@ paths:
                             temporary: false
                             timeout: false
                 "503":
-                    description: 'unavailable: The local chooser could not open.'
+                    description: 'unavailable: The local launcher is unavailable, does not match this Chorus release, or Herdr could not answer.'
                     schema:
-                        $ref: '#/definitions/ViewOpenAgentChooserUnavailableResponseBody'
+                        $ref: '#/definitions/ViewAgentStartOptionsUnavailableResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: unavailable
+                            temporary: false
+                            timeout: false
+            schemes:
+                - http
+    /swarms/{swarm}/channels/{channel}/agent-starts/{attempt}:
+        get:
+            tags:
+                - view
+            summary: agent_start view
+            description: Read what one start produced, for example after its reply was lost or the page reloaded. Chorus checks the team again, finds the terminal labeled for this attempt in the team's tab, and proves the terminal prepared or completed its first join in this channel.
+            operationId: view#agent_start
+            parameters:
+                - name: generation
+                  in: query
+                  description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged in every later Add agent request.
+                  required: true
+                  type: string
+                  pattern: ^[1-9][0-9]*$
+                - name: team
+                  in: query
+                  description: Identifier of the Herdr team and checkout the person selected, from herdr_teams.
+                  required: true
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+                - name: swarm
+                  in: path
+                  description: Swarm containing the channel.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                - name: channel
+                  in: path
+                  description: Existing channel name without its leading number sign.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                - name: attempt
+                  in: path
+                  description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.
+                  required: true
+                  type: string
+                  pattern: ^[a-z2-7]{26}$
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/AgentStart'
+                        required:
+                            - state
+                "404":
+                    description: 'not_found: The channel is no longer available.'
+                    schema:
+                        $ref: '#/definitions/ViewAgentStartNotFoundResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: not_found
+                            temporary: false
+                            timeout: false
+                "409":
+                    description: 'conflict: The channel or the selected Herdr team changed, so this start can no longer be checked here.'
+                    schema:
+                        $ref: '#/definitions/ViewAgentStartConflictResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: conflict
+                            temporary: false
+                            timeout: false
+                "503":
+                    description: 'unavailable: The local launcher is unavailable or Herdr could not answer.'
+                    schema:
+                        $ref: '#/definitions/ViewAgentStartUnavailableResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: unavailable
+                            temporary: false
+                            timeout: false
+            schemes:
+                - http
+        post:
+            tags:
+                - view
+            summary: start_agent view
+            description: 'Start the chosen client beside the selected team. Clicking Start is the person''s confirmation. The first Start of any attempt issued since the channel''s last start uses up that chance to start. Chorus then checks the team, the option and the choices again, and opens one Herdr terminal that joins this channel as the reserved handle. That start continues when the browser disconnects. A Start the browser delivers again, or any later Start for an attempt that already started, only reads what the first one produced, as agent_start does. Never send it again for the same attempt: read agent_start instead.'
+            operationId: view#start_agent
+            parameters:
+                - name: swarm
+                  in: path
+                  description: Swarm containing the channel.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                - name: channel
+                  in: path
+                  description: Existing channel name without its leading number sign.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                - name: attempt
+                  in: path
+                  description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.
+                  required: true
+                  type: string
+                  pattern: ^[a-z2-7]{26}$
+                - name: start_agent_request_body
+                  in: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/ViewStartAgentRequestBody'
+                    required:
+                        - generation
+                        - team
+                        - option
+                        - model
+                        - effort
+                        - bypass_permissions
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/AgentStart'
+                        required:
+                            - state
+                "404":
+                    description: 'not_found: The channel is no longer available.'
+                    schema:
+                        $ref: '#/definitions/ViewStartAgentNotFoundResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: not_found
+                            temporary: false
+                            timeout: false
+                "409":
+                    description: |-
+                        conflict: The channel or the selected Herdr team changed. Nothing was started.
+
+                        option_changed: The chosen client's program, setup or choices changed after the options were read. Nothing was started; read the options again when the person asks.
+
+                        offer_used: Another Add agent dialog in this channel started first. Nothing was started for this attempt; read the options again when the person asks.
+
+                        busy: Another agent or team is starting in Herdr. Nothing was started for this attempt; read the options again when the person asks.
+                    schema:
+                        $ref: '#/definitions/ViewStartAgentConflictResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: conflict
+                            temporary: false
+                            timeout: false
+                "503":
+                    description: 'unavailable: The local launcher is unavailable, does not match this Chorus release, or Herdr could not answer before the start. Nothing was started.'
+                    schema:
+                        $ref: '#/definitions/ViewStartAgentUnavailableResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: unavailable
+                            temporary: false
+                            timeout: false
+            schemes:
+                - http
+    /swarms/{swarm}/channels/{channel}/agent-starts/{attempt}/show:
+        post:
+            tags:
+                - view
+            summary: show_agent_start view
+            description: Show this start's live terminal in Herdr, when the person chooses Open in Herdr. Chorus proves the terminal as agent_start does, shows that agent in Herdr as choosing it in Herdr's agent list does, and brings Herdr's window to the front.
+            operationId: view#show_agent_start
+            parameters:
+                - name: swarm
+                  in: path
+                  description: Swarm containing the channel.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                - name: channel
+                  in: path
+                  description: Existing channel name without its leading number sign.
+                  required: true
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                - name: attempt
+                  in: path
+                  description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.
+                  required: true
+                  type: string
+                  pattern: ^[a-z2-7]{26}$
+                - name: show_agent_start_request_body
+                  in: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/ViewShowAgentStartRequestBody'
+                    required:
+                        - generation
+                        - team
+            responses:
+                "204":
+                    description: No Content response.
+                "404":
+                    description: 'not_found: The channel is no longer available.'
+                    schema:
+                        $ref: '#/definitions/ViewShowAgentStartNotFoundResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: not_found
+                            temporary: false
+                            timeout: false
+                "409":
+                    description: 'conflict: The channel or team changed, or no live terminal is proven for this start.'
+                    schema:
+                        $ref: '#/definitions/ViewShowAgentStartConflictResponseBody'
+                    examples:
+                        application/vnd.goa.error:
+                            fault: false
+                            id: 123abc
+                            message: parameter 'p' must be an integer
+                            name: conflict
+                            temporary: false
+                            timeout: false
+                "503":
+                    description: 'unavailable: The local launcher is unavailable or Herdr could not show the terminal.'
+                    schema:
+                        $ref: '#/definitions/ViewShowAgentStartUnavailableResponseBody'
                     examples:
                         application/vnd.goa.error:
                             fault: false
@@ -359,12 +613,12 @@ paths:
             tags:
                 - view
             summary: herdr_teams view
-            description: List the local Herdr teams that can add an agent to the selected channel. An empty list means the person must first open a subscribed team in Herdr.
+            description: List the local Herdr teams that can add an agent to the selected channel. An empty list means the person must first open a subscribed team in Herdr. Reading teams runs no code in any checkout.
             operationId: view#herdr_teams
             parameters:
                 - name: generation
                   in: query
-                  description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged when opening or confirming the chooser.
+                  description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged in every later Add agent request.
                   required: false
                   type: string
                   pattern: ^[1-9][0-9]*$
@@ -413,7 +667,7 @@ paths:
                             temporary: false
                             timeout: false
                 "503":
-                    description: 'unavailable: The local chooser is unavailable or Herdr could not report its current teams.'
+                    description: 'unavailable: The local launcher is unavailable or Herdr could not report its current teams.'
                     schema:
                         $ref: '#/definitions/ViewHerdrTeamsUnavailableResponseBody'
                     examples:
@@ -1084,6 +1338,536 @@ definitions:
             - watching_on_this_server
             - terminal_available
             - unread_mentions
+    AgentClient:
+        title: AgentClient
+        type: object
+        properties:
+            client:
+                type: string
+                description: Client family. It decides which launch flags carry the model, effort and permission choices.
+                example: claude
+                enum:
+                    - codex
+                    - claude
+                    - cursor
+            custom_model:
+                $ref: '#/definitions/CustomModel'
+            default_model:
+                $ref: '#/definitions/DefaultModel'
+            may_ask_approval:
+                type: boolean
+                description: True when the client may ask in its own terminal to approve this project before it joins. It does not mean the client needs a login.
+                example: true
+            model_list:
+                type: string
+                description: 'Whether the program listed its models. listed: models holds them. not_supported: the program has no model option and always uses its configured model. failed: the list could not be read; the client default and an exact model ID remain available.'
+                example: not_supported
+                enum:
+                    - listed
+                    - not_supported
+                    - failed
+            models:
+                type: array
+                items:
+                    $ref: '#/definitions/ClientModel'
+                description: Models the program listed, in its order, each with the exact ID the client launches with. Empty unless model_list is listed.
+                example:
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+            name:
+                type: string
+                description: Name Herdr shows for this client, such as Codex.
+                example: iv8
+                minLength: 1
+            option:
+                type: string
+                description: 'Identifies the checked Herdr entry: the client, its command and the program that command resolves to in this checkout. Start refuses this option once any of them changed.'
+                example: qcelfwmn5hi2beghl6atezfcsl
+                pattern: ^[a-z2-7]{26}$
+            permission_bypass:
+                $ref: '#/definitions/PermissionBypass'
+        description: An installed coding client that can start beside the selected team, with the model, effort and permission choices its program offers in that checkout.
+        example:
+            client: claude
+            custom_model:
+                allowed: false
+                efforts:
+                    - q
+                    - x2w00e
+                    - a6
+            default_model:
+                efforts:
+                    - ga
+                    - c
+                    - "4"
+            may_ask_approval: true
+            model_list: not_supported
+            models:
+                - efforts:
+                    - "7"
+                    - 8bt
+                    - r
+                    - h
+                  id: un3
+                  name: k
+                - efforts:
+                    - "7"
+                    - 8bt
+                    - r
+                    - h
+                  id: un3
+                  name: k
+                - efforts:
+                    - "7"
+                    - 8bt
+                    - r
+                    - h
+                  id: un3
+                  name: k
+                - efforts:
+                    - "7"
+                    - 8bt
+                    - r
+                    - h
+                  id: un3
+                  name: k
+            name: iv8
+            option: qcelfwmn5hi2beghl6atezfcsl
+            permission_bypass:
+                available: false
+                effect: c
+        required:
+            - option
+            - client
+            - name
+            - model_list
+            - models
+            - default_model
+            - custom_model
+            - permission_bypass
+            - may_ask_approval
+    AgentStart:
+        title: AgentStart
+        type: object
+        properties:
+            state:
+                type: object
+                description: The start's proven state.
+                example:
+                    kind: running
+                    value:
+                        terminal: t6
+                anyOf:
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - running
+                        value:
+                            $ref: '#/definitions/LaunchedTerminal'
+                      required:
+                        - kind
+                        - value
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - ended
+                        value:
+                            $ref: '#/definitions/LaunchedTerminal'
+                      required:
+                        - kind
+                        - value
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - uncertain
+                        value:
+                            $ref: '#/definitions/UnconfirmedStart'
+                      required:
+                        - kind
+                        - value
+        description: What Chorus can prove about one start of a new agent.
+        example:
+            state:
+                kind: running
+                value:
+                    terminal: t6
+        required:
+            - state
+    AgentStartOptions:
+        title: AgentStartOptions
+        type: object
+        properties:
+            attempt:
+                type: string
+                description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.
+                example: tvzcpqps73m35r4laizdfyee3m
+                pattern: ^[a-z2-7]{26}$
+            clients:
+                type: array
+                items:
+                    $ref: '#/definitions/AgentClient'
+                description: Installed clients that can start now, at most one per client family, in the order codex, claude, cursor. A client that is not installed is left out.
+                example:
+                    - client: claude
+                      custom_model:
+                        allowed: false
+                        efforts:
+                            - q
+                            - x2w00e
+                            - a6
+                      default_model:
+                        efforts:
+                            - ga
+                            - c
+                            - "4"
+                      may_ask_approval: true
+                      model_list: not_supported
+                      models:
+                        - efforts:
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
+                          name: k
+                        - efforts:
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
+                          name: k
+                        - efforts:
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
+                          name: k
+                        - efforts:
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
+                          name: k
+                      name: iv8
+                      option: qcelfwmn5hi2beghl6atezfcsl
+                      permission_bypass:
+                        available: false
+                        effect: c
+                    - client: claude
+                      custom_model:
+                        allowed: false
+                        efforts:
+                            - q
+                            - x2w00e
+                            - a6
+                      default_model:
+                        efforts:
+                            - ga
+                            - c
+                            - "4"
+                      may_ask_approval: true
+                      model_list: not_supported
+                      models:
+                        - efforts:
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
+                          name: k
+                        - efforts:
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
+                          name: k
+                        - efforts:
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
+                          name: k
+                        - efforts:
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
+                          name: k
+                      name: iv8
+                      option: qcelfwmn5hi2beghl6atezfcsl
+                      permission_bypass:
+                        available: false
+                        effect: c
+                    - client: claude
+                      custom_model:
+                        allowed: false
+                        efforts:
+                            - q
+                            - x2w00e
+                            - a6
+                      default_model:
+                        efforts:
+                            - ga
+                            - c
+                            - "4"
+                      may_ask_approval: true
+                      model_list: not_supported
+                      models:
+                        - efforts:
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
+                          name: k
+                        - efforts:
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
+                          name: k
+                        - efforts:
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
+                          name: k
+                        - efforts:
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
+                          name: k
+                      name: iv8
+                      option: qcelfwmn5hi2beghl6atezfcsl
+                      permission_bypass:
+                        available: false
+                        effect: c
+            handle:
+                type: string
+                description: 'Chorus handle the new agent receives: peer- followed by the attempt.'
+                example: peer-xk5sspwsyklsy65cuii4h5ejal
+                pattern: ^peer-[a-z2-7]{26}$
+            unavailable:
+                type: array
+                items:
+                    $ref: '#/definitions/UnavailableClient'
+                description: Installed clients that need setup first.
+                example:
+                    - client: cursor
+                      name: 0c
+                      reason: programs_invalid
+                    - client: cursor
+                      name: 0c
+                      reason: programs_invalid
+                    - client: cursor
+                      name: 0c
+                      reason: programs_invalid
+        description: The clients that can start beside the selected team, and the identity reserved for the new agent.
+        example:
+            attempt: tvzcpqps73m35r4laizdfyee3m
+            clients:
+                - client: claude
+                  custom_model:
+                    allowed: false
+                    efforts:
+                        - q
+                        - x2w00e
+                        - a6
+                  default_model:
+                    efforts:
+                        - ga
+                        - c
+                        - "4"
+                  may_ask_approval: true
+                  model_list: not_supported
+                  models:
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+                  name: iv8
+                  option: qcelfwmn5hi2beghl6atezfcsl
+                  permission_bypass:
+                    available: false
+                    effect: c
+                - client: claude
+                  custom_model:
+                    allowed: false
+                    efforts:
+                        - q
+                        - x2w00e
+                        - a6
+                  default_model:
+                    efforts:
+                        - ga
+                        - c
+                        - "4"
+                  may_ask_approval: true
+                  model_list: not_supported
+                  models:
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+                  name: iv8
+                  option: qcelfwmn5hi2beghl6atezfcsl
+                  permission_bypass:
+                    available: false
+                    effect: c
+                - client: claude
+                  custom_model:
+                    allowed: false
+                    efforts:
+                        - q
+                        - x2w00e
+                        - a6
+                  default_model:
+                    efforts:
+                        - ga
+                        - c
+                        - "4"
+                  may_ask_approval: true
+                  model_list: not_supported
+                  models:
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+                    - efforts:
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
+                      name: k
+                  name: iv8
+                  option: qcelfwmn5hi2beghl6atezfcsl
+                  permission_bypass:
+                    available: false
+                    effect: c
+            handle: peer-xk5sspwsyklsy65cuii4h5ejal
+            unavailable:
+                - client: cursor
+                  name: 0c
+                  reason: programs_invalid
+                - client: cursor
+                  name: 0c
+                  reason: programs_invalid
+                - client: cursor
+                  name: 0c
+                  reason: programs_invalid
+        required:
+            - attempt
+            - handle
+            - clients
+            - unavailable
     ArchivedChannel:
         title: ArchivedChannel
         type: object
@@ -1563,6 +2347,51 @@ definitions:
                     requested_by: Vitae quidem distinctio.
         required:
             - lifecycle
+    ClientDefault:
+        title: ClientDefault
+        type: object
+        description: The client's own configured value, passed to the client by omitting its flag.
+        example: {}
+    ClientModel:
+        title: ClientModel
+        type: object
+        properties:
+            efforts:
+                type: array
+                items:
+                    type: string
+                    example: "7"
+                    pattern: ^[a-z0-9][a-z0-9_-]{0,31}$
+                description: Effort levels offered with this model, in the client's order. Empty when only the client's default effort applies.
+                example:
+                    - "7"
+                    - 8bt
+                    - r
+                    - h
+            id:
+                type: string
+                description: Exact model ID the client launches with, such as gpt-6.1-sol or a Cursor variant such as gpt-6-high.
+                example: un3
+                pattern: ^[^\s\x00-\x1f\x7f-](?:[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f])?$
+                maxLength: 200
+            name:
+                type: string
+                description: Name the client shows for the model.
+                example: k
+                minLength: 1
+        description: A model a client listed, with the effort levels it accepts.
+        example:
+            efforts:
+                - "7"
+                - 8bt
+                - r
+                - h
+            id: un3
+            name: k
+        required:
+            - id
+            - name
+            - efforts
     ClosingChannel:
         title: ClosingChannel
         type: object
@@ -1655,6 +2484,35 @@ definitions:
             - oldest_seq
             - count
             - unseen
+    CustomModel:
+        title: CustomModel
+        type: object
+        properties:
+            allowed:
+                type: boolean
+                description: True when the program advertises a model option, so the client checks a typed ID when it starts.
+                example: false
+            efforts:
+                type: array
+                items:
+                    type: string
+                    example: q
+                    pattern: ^[a-z0-9][a-z0-9_-]{0,31}$
+                description: Effort levels allowed with a typed model ID. Empty when only the client's default effort applies.
+                example:
+                    - q
+                    - x2w00e
+                    - a6
+        description: A model ID the person types instead of choosing a listed model.
+        example:
+            allowed: false
+            efforts:
+                - q
+                - x2w00e
+                - a6
+        required:
+            - allowed
+            - efforts
     DashboardAttention:
         title: DashboardAttention
         type: object
@@ -1802,6 +2660,29 @@ definitions:
         required:
             - seq
             - anchor
+    DefaultModel:
+        title: DefaultModel
+        type: object
+        properties:
+            efforts:
+                type: array
+                items:
+                    type: string
+                    example: ga
+                    pattern: ^[a-z0-9][a-z0-9_-]{0,31}$
+                description: Effort levels allowed with the client's configured model. Empty when only the client's default effort applies.
+                example:
+                    - ga
+                    - c
+                    - "4"
+        description: The client's own configured model, which Chorus does not name.
+        example:
+            efforts:
+                - ga
+                - c
+                - "4"
+        required:
+            - efforts
     Departed:
         title: Departed
         type: object
@@ -2177,6 +3058,20 @@ definitions:
             - read_seq
             - behind
             - messages
+    LaunchedTerminal:
+        title: LaunchedTerminal
+        type: object
+        properties:
+            terminal:
+                type: string
+                description: Herdr terminal address, such as t7.
+                example: t6
+                pattern: ^t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}$
+        description: The local Herdr terminal opened for this start, proven by its labels and its first join in the selected channel.
+        example:
+            terminal: t6
+        required:
+            - terminal
     Message:
         title: Message
         type: object
@@ -2320,6 +3215,26 @@ definitions:
         required:
             - revision
             - can_close
+    PermissionBypass:
+        title: PermissionBypass
+        type: object
+        properties:
+            available:
+                type: boolean
+                description: True when the installed program advertises the flag.
+                example: false
+            effect:
+                type: string
+                description: What the flag does for this client, or why it is unavailable.
+                example: c
+                minLength: 1
+        description: A client flag that skips the client's permission prompts.
+        example:
+            available: false
+            effect: c
+        required:
+            - available
+            - effect
     Pin:
         title: Pin
         type: object
@@ -2536,7 +3451,7 @@ definitions:
         properties:
             agent_launch_available:
                 type: boolean
-                description: True when this local dashboard can open the Herdr agent chooser. Read the channel's teams when the person chooses Add agent.
+                description: True when this local dashboard can start agents in local Herdr teams. Read the channel's teams when the person chooses Add agent.
                 example: true
             agents:
                 type: array
@@ -4240,6 +5155,323 @@ definitions:
         required:
             - cols
             - rows
+    UnavailableClient:
+        title: UnavailableClient
+        type: object
+        properties:
+            client:
+                type: string
+                description: Client family.
+                example: cursor
+                enum:
+                    - codex
+                    - claude
+                    - cursor
+            name:
+                type: string
+                description: Name Herdr shows for this client.
+                example: 0c
+                minLength: 1
+            reason:
+                type: string
+                description: 'What setup is missing. connection_required: the client has no Chorus connection to this server; run chorus setup --global. program_unsupported: Herdr starts this client with a shell function, an alias or a command Add agent cannot run; point the client''s run entry in Herdr''s programs.json at a program. programs_invalid: Herdr''s programs.json cannot be read.'
+                example: programs_invalid
+                enum:
+                    - connection_required
+                    - program_unsupported
+                    - programs_invalid
+        description: An installed client that cannot start in this checkout until the person changes its setup.
+        example:
+            client: cursor
+            name: 0c
+            reason: programs_invalid
+        required:
+            - client
+            - name
+            - reason
+    UnconfirmedStart:
+        title: UnconfirmedStart
+        type: object
+        description: A start that may have opened a terminal, which Chorus cannot prove yet. Start is never sent again for this attempt.
+        example: {}
+    ViewAgentStartConflictResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewAgentStartNotFoundResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: true
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: true
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewAgentStartOptionsConflictResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: true
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: true
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewAgentStartOptionsNotFoundResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewAgentStartOptionsRequestBody:
+        title: ViewAgentStartOptionsRequestBody
+        type: object
+        properties:
+            generation:
+                type: string
+                description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged in every later Add agent request.
+                example: "713"
+                pattern: ^[1-9][0-9]*$
+            team:
+                type: string
+                description: Identifier of the Herdr team and checkout the person selected, from herdr_teams.
+                example: a66546a32d237df6d71d1b7f855726cf625851910a237b92d3d301caa75e2d12
+                pattern: ^[a-f0-9]{64}$
+        example:
+            generation: "713"
+            team: a66546a32d237df6d71d1b7f855726cf625851910a237b92d3d301caa75e2d12
+        required:
+            - team
+            - generation
+    ViewAgentStartOptionsUnavailableResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: true
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: true
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewAgentStartUnavailableResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
     ViewCancelChannelCloseChannelChangedResponseBody:
         title: 'Mediatype identifier: application/vnd.goa.error; view=default'
         type: object
@@ -4771,7 +6003,7 @@ definitions:
         properties:
             generation:
                 type: string
-                description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged when opening or confirming the chooser.
+                description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged in every later Add agent request.
                 example: "185"
                 pattern: ^[1-9][0-9]*$
             teams:
@@ -4880,155 +6112,6 @@ definitions:
         description: Error response result type (default view)
         example:
             fault: true
-            id: 123abc
-            message: parameter 'p' must be an integer
-            name: bad_request
-            temporary: false
-            timeout: false
-        required:
-            - name
-            - id
-            - message
-            - temporary
-            - timeout
-            - fault
-    ViewOpenAgentChooserConflictResponseBody:
-        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
-        type: object
-        properties:
-            fault:
-                type: boolean
-                description: Is the error a server-side fault?
-                example: false
-            id:
-                type: string
-                description: ID is a unique identifier for this particular occurrence of the problem.
-                example: 123abc
-            message:
-                type: string
-                description: Message is a human-readable explanation specific to this occurrence of the problem.
-                example: parameter 'p' must be an integer
-            name:
-                type: string
-                description: Name is the name of this class of errors.
-                example: bad_request
-            temporary:
-                type: boolean
-                description: Is the error temporary?
-                example: false
-            timeout:
-                type: boolean
-                description: Is the error a timeout?
-                example: false
-        description: Error response result type (default view)
-        example:
-            fault: false
-            id: 123abc
-            message: parameter 'p' must be an integer
-            name: bad_request
-            temporary: false
-            timeout: false
-        required:
-            - name
-            - id
-            - message
-            - temporary
-            - timeout
-            - fault
-    ViewOpenAgentChooserNotFoundResponseBody:
-        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
-        type: object
-        properties:
-            fault:
-                type: boolean
-                description: Is the error a server-side fault?
-                example: false
-            id:
-                type: string
-                description: ID is a unique identifier for this particular occurrence of the problem.
-                example: 123abc
-            message:
-                type: string
-                description: Message is a human-readable explanation specific to this occurrence of the problem.
-                example: parameter 'p' must be an integer
-            name:
-                type: string
-                description: Name is the name of this class of errors.
-                example: bad_request
-            temporary:
-                type: boolean
-                description: Is the error temporary?
-                example: false
-            timeout:
-                type: boolean
-                description: Is the error a timeout?
-                example: false
-        description: Error response result type (default view)
-        example:
-            fault: false
-            id: 123abc
-            message: parameter 'p' must be an integer
-            name: bad_request
-            temporary: false
-            timeout: false
-        required:
-            - name
-            - id
-            - message
-            - temporary
-            - timeout
-            - fault
-    ViewOpenAgentChooserRequestBody:
-        title: ViewOpenAgentChooserRequestBody
-        type: object
-        properties:
-            generation:
-                type: string
-                description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged when opening or confirming the chooser.
-                example: "4"
-                pattern: ^[1-9][0-9]*$
-            team:
-                type: string
-                description: Identifier of the Herdr team and checkout the person selected.
-                example: 14256b778a993b72dd85b66e55a6f0e51bb372b754bee1a27ca916542c7edb0f
-                pattern: ^[a-f0-9]{64}$
-        example:
-            generation: "4"
-            team: 14256b778a993b72dd85b66e55a6f0e51bb372b754bee1a27ca916542c7edb0f
-        required:
-            - team
-            - generation
-    ViewOpenAgentChooserUnavailableResponseBody:
-        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
-        type: object
-        properties:
-            fault:
-                type: boolean
-                description: Is the error a server-side fault?
-                example: false
-            id:
-                type: string
-                description: ID is a unique identifier for this particular occurrence of the problem.
-                example: 123abc
-            message:
-                type: string
-                description: Message is a human-readable explanation specific to this occurrence of the problem.
-                example: parameter 'p' must be an integer
-            name:
-                type: string
-                description: Name is the name of this class of errors.
-                example: bad_request
-            temporary:
-                type: boolean
-                description: Is the error temporary?
-                example: false
-            timeout:
-                type: boolean
-                description: Is the error a timeout?
-                example: false
-        description: Error response result type (default view)
-        example:
-            fault: false
             id: 123abc
             message: parameter 'p' must be an integer
             name: bad_request
@@ -5371,7 +6454,7 @@ definitions:
                 pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
             generation:
                 type: string
-                description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged when opening or confirming the chooser.
+                description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged in every later Add agent request.
                 example: "48"
                 pattern: ^[1-9][0-9]*$
         example:
@@ -5883,6 +6966,515 @@ definitions:
                   source: '#review'
         required:
             - conversations
+    ViewShowAgentStartConflictResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewShowAgentStartNotFoundResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewShowAgentStartRequestBody:
+        title: ViewShowAgentStartRequestBody
+        type: object
+        properties:
+            generation:
+                type: string
+                description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged in every later Add agent request.
+                example: "8"
+                pattern: ^[1-9][0-9]*$
+            team:
+                type: string
+                description: Identifier of the Herdr team and checkout the person selected, from herdr_teams.
+                example: 468111d95f0a0268b906421ad68997658f4903839b37150f67cf90e87b9f9e83
+                pattern: ^[a-f0-9]{64}$
+        example:
+            generation: "8"
+            team: 468111d95f0a0268b906421ad68997658f4903839b37150f67cf90e87b9f9e83
+        required:
+            - generation
+            - team
+    ViewShowAgentStartUnavailableResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewStartAgentBusyResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: true
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: true
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewStartAgentConflictResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: true
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: true
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewStartAgentNotFoundResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewStartAgentOfferUsedResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewStartAgentOptionChangedResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: false
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: false
+        description: Error response result type (default view)
+        example:
+            fault: false
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: false
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
+    ViewStartAgentRequestBody:
+        title: ViewStartAgentRequestBody
+        type: object
+        properties:
+            bypass_permissions:
+                type: boolean
+                description: True to start the client with its flag for skipping permission prompts. Chorus supplies no default.
+                example: false
+            effort:
+                type: object
+                description: Effort level the new agent starts with.
+                example:
+                    kind: client_default
+                    value: {}
+                anyOf:
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - level
+                        value:
+                            type: string
+                            pattern: ^[a-z0-9][a-z0-9_-]{0,31}$
+                      required:
+                        - kind
+                        - value
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - client_default
+                        value:
+                            $ref: '#/definitions/ClientDefault'
+                      required:
+                        - kind
+                        - value
+            generation:
+                type: string
+                description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged in every later Add agent request.
+                example: "883"
+                pattern: ^[1-9][0-9]*$
+            model:
+                type: object
+                description: Model the new agent starts with.
+                example:
+                    kind: exact
+                    value: mvh
+                anyOf:
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - exact
+                        value:
+                            type: string
+                            pattern: ^[^\s\x00-\x1f\x7f-](?:[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f])?$
+                            maxLength: 200
+                      required:
+                        - kind
+                        - value
+                    - type: object
+                      properties:
+                        kind:
+                            type: string
+                            enum:
+                                - client_default
+                        value:
+                            $ref: '#/definitions/ClientDefault'
+                      required:
+                        - kind
+                        - value
+            option:
+                type: string
+                description: Option of the chosen client, from agent_start_options.
+                example: xkykqhheus633pmn3votqrqxpc
+                pattern: ^[a-z2-7]{26}$
+            team:
+                type: string
+                description: Identifier of the Herdr team and checkout the person selected, from herdr_teams.
+                example: 2327abf27bb8f51163546a7345a5e9e34d216be48324e4290fc541f1935d8d7b
+                pattern: ^[a-f0-9]{64}$
+        example:
+            bypass_permissions: false
+            effort:
+                kind: client_default
+                value: {}
+            generation: "883"
+            model:
+                kind: exact
+                value: mvh
+            option: xkykqhheus633pmn3votqrqxpc
+            team: 2327abf27bb8f51163546a7345a5e9e34d216be48324e4290fc541f1935d8d7b
+        required:
+            - generation
+            - team
+            - option
+            - model
+            - effort
+            - bypass_permissions
+    ViewStartAgentUnavailableResponseBody:
+        title: 'Mediatype identifier: application/vnd.goa.error; view=default'
+        type: object
+        properties:
+            fault:
+                type: boolean
+                description: Is the error a server-side fault?
+                example: true
+            id:
+                type: string
+                description: ID is a unique identifier for this particular occurrence of the problem.
+                example: 123abc
+            message:
+                type: string
+                description: Message is a human-readable explanation specific to this occurrence of the problem.
+                example: parameter 'p' must be an integer
+            name:
+                type: string
+                description: Name is the name of this class of errors.
+                example: bad_request
+            temporary:
+                type: boolean
+                description: Is the error temporary?
+                example: false
+            timeout:
+                type: boolean
+                description: Is the error a timeout?
+                example: true
+        description: Error response result type (default view)
+        example:
+            fault: true
+            id: 123abc
+            message: parameter 'p' must be an integer
+            name: bad_request
+            temporary: false
+            timeout: true
+        required:
+            - name
+            - id
+            - message
+            - temporary
+            - timeout
+            - fault
     ViewSwarmsResponseBody:
         title: ViewSwarmsResponseBody
         type: object

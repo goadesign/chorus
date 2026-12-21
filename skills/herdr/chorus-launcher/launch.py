@@ -282,8 +282,23 @@ def cursor_family_name(name: str, effort: str, fast: bool) -> str:
     return re.sub(r"\s{2,}", " ", cleaned).strip() or name
 
 
+def model_rows(key: str, output: str) -> list[tuple[str, str]]:
+    """Read the exact model IDs and labels from a client's text catalog."""
+    separator = "\t" if key == "antigravity" else " - "
+    raw = []
+    for line in output.splitlines():
+        model, found, name = line.strip().partition(separator)
+        if found and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/\[\],=+-]*", model) and name:
+            if key == "cursor":
+                name = re.sub(r"\s+\((?:current|default|current,\s*default)\)$", "", name.replace("\u200b", "")).strip()
+            raw.append((model, name))
+    if not raw:
+        raise ValueError("The client returned no readable models.")
+    return raw
+
+
 def model_choices(key: str, output: str, efforts: list[str] | None = None) -> list[dict]:
-    """Read each client's own model-list format and per-model thinking levels."""
+    """Read each client's models and group the variants shown in the native launcher."""
     if key == "codex":
         models = []
         for m in json.loads(output)["models"]:
@@ -296,16 +311,7 @@ def model_choices(key: str, output: str, efforts: list[str] | None = None) -> li
                 item["efforts"] = levels
             models.append(item)
         return models
-    separator = "\t" if key == "antigravity" else " - "
-    raw = []
-    for line in output.splitlines():
-        model, found, name = line.strip().partition(separator)
-        if found and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/\[\],=+-]*", model) and name:
-            if key == "cursor":
-                name = re.sub(r"\s+\((?:current|default|current,\s*default)\)$", "", name.replace("\u200b", "")).strip()
-            raw.append((model, name))
-    if not raw:
-        raise ValueError("The client returned no readable models.")
+    raw = model_rows(key, output)
     if key == "antigravity" and efforts:
         grouped = {}
         for model, name in raw:
@@ -364,7 +370,12 @@ def model_choices(key: str, output: str, efforts: list[str] | None = None) -> li
     return [{"id": model, "name": name} for model, name in raw]
 
 
-def discover(agent: dict, cli: Callable[[list[str]], str]) -> dict:
+def discover(
+    agent: dict,
+    cli: Callable[[list[str]], str],
+    *,
+    catalog: Callable[[str, str, list[str]], list[dict]] = model_choices,
+) -> dict:
     """Return flags verified by installed help and models supplied by the client."""
     agent_command(agent)
     key = agent["key"]
@@ -402,7 +413,7 @@ def discover(agent: dict, cli: Callable[[list[str]], str]) -> dict:
     elif key in ("codex", "antigravity", "cursor"):
         args = {"codex": ["debug", "models"], "antigravity": ["models"], "cursor": ["--list-models"]}[key]
         try:
-            result["models"] = model_choices(key, cli([*agent["run"], *args]), result["efforts"])
+            result["models"] = catalog(key, cli([*agent["run"], *args]), result["efforts"])
             if key == "codex" and result["thinking_supported"]:
                 seen = []
                 for model in result["models"]:
@@ -1064,14 +1075,18 @@ def main() -> int:
         if action == "inspect":
             print(json.dumps(inspect_team(request, app, core, app_home)))
             return 0
-        if action == "add-agent-inspect":
+        if action == "dashboard-options":
             import add_agent
-            print(json.dumps(add_agent.inspect_clients(request, app, core)))
+            print(json.dumps(add_agent.dashboard_options(request, app, core, app_home, execute)))
+            return 0
+        if action == "dashboard-start-status":
+            import add_agent
+            print(json.dumps(add_agent.dashboard_start_status(request, app, core)))
             return 0
         if action == "models":
             print(json.dumps(discover(request, lambda argv: execute(split_argv(argv, os.getcwd())))))
             return 0
-        if action not in ("launch", "team-launch", "add-agent"):
+        if action not in ("launch", "team-launch", "dashboard-start"):
             raise ValueError("Unknown launcher action. Reopen Start Chorus.")
 
         # flock is released by the OS even if this process or Herdr exits.
@@ -1079,13 +1094,17 @@ def main() -> int:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                if action == "dashboard-start":
+                    import add_agent
+                    print(json.dumps(add_agent.refused("busy")))
+                    return 0
                 raise RuntimeError("A Chorus team is already opening. Wait for it to finish, then reopen the launcher.") from None
             if action == "team-launch":
                 import team_cli
                 result = team_cli.start(request, app, core, app_home, execute)
-            elif action == "add-agent":
+            elif action == "dashboard-start":
                 import add_agent
-                result = add_agent.start(request, app, core, directory)
+                result = add_agent.dashboard_start(request, app, core, app_home, directory, execute)
             else:
                 result = launch_team(request, app, core, app_home)
         print(json.dumps(result))

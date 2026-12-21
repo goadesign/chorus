@@ -24,7 +24,7 @@ import (
 //	command (subcommand1|subcommand2|...)
 func UsageCommands() []string {
 	return []string{
-		"view (herdr-teams|open-agent-chooser|prepare-agent-join|close-channel|cancel-channel-close|remove-channel-closing-member|swarms|view|post-message|request-departure|withdraw-departure|seen|dismiss-questions|observe-terminal)",
+		"view (herdr-teams|agent-start-options|start-agent|agent-start|show-agent-start|prepare-agent-join|close-channel|cancel-channel-close|remove-channel-closing-member|swarms|view|post-message|request-departure|withdraw-departure|seen|dismiss-questions|observe-terminal)",
 		"watch (collect|confirm|claim-wake)",
 	}
 }
@@ -74,10 +74,29 @@ func ParseEndpoint(
 		viewHerdrTeamsChannelFlag    = new(cliStringFlag)
 		viewHerdrTeamsGenerationFlag = new(cliStringFlag)
 
-		viewOpenAgentChooserFlags       = flag.NewFlagSet("open-agent-chooser", flag.ExitOnError)
-		viewOpenAgentChooserBodyFlag    = new(cliStringFlag)
-		viewOpenAgentChooserSwarmFlag   = new(cliStringFlag)
-		viewOpenAgentChooserChannelFlag = new(cliStringFlag)
+		viewAgentStartOptionsFlags       = flag.NewFlagSet("agent-start-options", flag.ExitOnError)
+		viewAgentStartOptionsBodyFlag    = new(cliStringFlag)
+		viewAgentStartOptionsSwarmFlag   = new(cliStringFlag)
+		viewAgentStartOptionsChannelFlag = new(cliStringFlag)
+
+		viewStartAgentFlags       = flag.NewFlagSet("start-agent", flag.ExitOnError)
+		viewStartAgentBodyFlag    = new(cliStringFlag)
+		viewStartAgentSwarmFlag   = new(cliStringFlag)
+		viewStartAgentChannelFlag = new(cliStringFlag)
+		viewStartAgentAttemptFlag = new(cliStringFlag)
+
+		viewAgentStartFlags          = flag.NewFlagSet("agent-start", flag.ExitOnError)
+		viewAgentStartSwarmFlag      = new(cliStringFlag)
+		viewAgentStartChannelFlag    = new(cliStringFlag)
+		viewAgentStartAttemptFlag    = new(cliStringFlag)
+		viewAgentStartGenerationFlag = new(cliStringFlag)
+		viewAgentStartTeamFlag       = new(cliStringFlag)
+
+		viewShowAgentStartFlags       = flag.NewFlagSet("show-agent-start", flag.ExitOnError)
+		viewShowAgentStartBodyFlag    = new(cliStringFlag)
+		viewShowAgentStartSwarmFlag   = new(cliStringFlag)
+		viewShowAgentStartChannelFlag = new(cliStringFlag)
+		viewShowAgentStartAttemptFlag = new(cliStringFlag)
 
 		viewPrepareAgentJoinFlags       = flag.NewFlagSet("prepare-agent-join", flag.ExitOnError)
 		viewPrepareAgentJoinBodyFlag    = new(cliStringFlag)
@@ -154,9 +173,22 @@ func ParseEndpoint(
 	viewHerdrTeamsFlags.Var(viewHerdrTeamsSwarmFlag, "swarm", "Swarm containing the channel.")
 	viewHerdrTeamsFlags.Var(viewHerdrTeamsChannelFlag, "channel", "Existing channel name without its leading number sign.")
 	viewHerdrTeamsFlags.Var(viewHerdrTeamsGenerationFlag, "generation", "")
-	viewOpenAgentChooserFlags.Var(viewOpenAgentChooserBodyFlag, "body", "")
-	viewOpenAgentChooserFlags.Var(viewOpenAgentChooserSwarmFlag, "swarm", "Swarm containing the channel.")
-	viewOpenAgentChooserFlags.Var(viewOpenAgentChooserChannelFlag, "channel", "Existing channel name without its leading number sign.")
+	viewAgentStartOptionsFlags.Var(viewAgentStartOptionsBodyFlag, "body", "")
+	viewAgentStartOptionsFlags.Var(viewAgentStartOptionsSwarmFlag, "swarm", "Swarm containing the channel.")
+	viewAgentStartOptionsFlags.Var(viewAgentStartOptionsChannelFlag, "channel", "Existing channel name without its leading number sign.")
+	viewStartAgentFlags.Var(viewStartAgentBodyFlag, "body", "")
+	viewStartAgentFlags.Var(viewStartAgentSwarmFlag, "swarm", "Swarm containing the channel.")
+	viewStartAgentFlags.Var(viewStartAgentChannelFlag, "channel", "Existing channel name without its leading number sign.")
+	viewStartAgentFlags.Var(viewStartAgentAttemptFlag, "attempt", "Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.")
+	viewAgentStartFlags.Var(viewAgentStartSwarmFlag, "swarm", "Swarm containing the channel.")
+	viewAgentStartFlags.Var(viewAgentStartChannelFlag, "channel", "Existing channel name without its leading number sign.")
+	viewAgentStartFlags.Var(viewAgentStartAttemptFlag, "attempt", "Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.")
+	viewAgentStartFlags.Var(viewAgentStartGenerationFlag, "generation", "")
+	viewAgentStartFlags.Var(viewAgentStartTeamFlag, "team", "")
+	viewShowAgentStartFlags.Var(viewShowAgentStartBodyFlag, "body", "")
+	viewShowAgentStartFlags.Var(viewShowAgentStartSwarmFlag, "swarm", "Swarm containing the channel.")
+	viewShowAgentStartFlags.Var(viewShowAgentStartChannelFlag, "channel", "Existing channel name without its leading number sign.")
+	viewShowAgentStartFlags.Var(viewShowAgentStartAttemptFlag, "attempt", "Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.")
 	viewPrepareAgentJoinFlags.Var(viewPrepareAgentJoinBodyFlag, "body", "")
 	viewPrepareAgentJoinFlags.Var(viewPrepareAgentJoinSwarmFlag, "swarm", "Swarm containing the channel.")
 	viewPrepareAgentJoinFlags.Var(viewPrepareAgentJoinChannelFlag, "channel", "Existing channel name without its leading number sign.")
@@ -199,7 +231,10 @@ func ParseEndpoint(
 
 	viewFlags.Usage = viewUsage
 	viewHerdrTeamsFlags.Usage = viewHerdrTeamsUsage
-	viewOpenAgentChooserFlags.Usage = viewOpenAgentChooserUsage
+	viewAgentStartOptionsFlags.Usage = viewAgentStartOptionsUsage
+	viewStartAgentFlags.Usage = viewStartAgentUsage
+	viewAgentStartFlags.Usage = viewAgentStartUsage
+	viewShowAgentStartFlags.Usage = viewShowAgentStartUsage
 	viewPrepareAgentJoinFlags.Usage = viewPrepareAgentJoinUsage
 	viewCloseChannelFlags.Usage = viewCloseChannelUsage
 	viewCancelChannelCloseFlags.Usage = viewCancelChannelCloseUsage
@@ -257,8 +292,17 @@ func ParseEndpoint(
 			case "herdr-teams":
 				epf = viewHerdrTeamsFlags
 
-			case "open-agent-chooser":
-				epf = viewOpenAgentChooserFlags
+			case "agent-start-options":
+				epf = viewAgentStartOptionsFlags
+
+			case "start-agent":
+				epf = viewStartAgentFlags
+
+			case "agent-start":
+				epf = viewAgentStartFlags
+
+			case "show-agent-start":
+				epf = viewShowAgentStartFlags
 
 			case "prepare-agent-join":
 				epf = viewPrepareAgentJoinFlags
@@ -337,9 +381,18 @@ func ParseEndpoint(
 			case "herdr-teams":
 				endpoint = c.HerdrTeams()
 				data, err = viewc.BuildHerdrTeamsPayload(viewHerdrTeamsSwarmFlag.value, viewHerdrTeamsChannelFlag.value, viewHerdrTeamsGenerationFlag.value)
-			case "open-agent-chooser":
-				endpoint = c.OpenAgentChooser()
-				data, err = viewc.BuildOpenAgentChooserPayload(viewOpenAgentChooserBodyFlag.value, viewOpenAgentChooserSwarmFlag.value, viewOpenAgentChooserChannelFlag.value)
+			case "agent-start-options":
+				endpoint = c.AgentStartOptions()
+				data, err = viewc.BuildAgentStartOptionsPayload(viewAgentStartOptionsBodyFlag.value, viewAgentStartOptionsSwarmFlag.value, viewAgentStartOptionsChannelFlag.value)
+			case "start-agent":
+				endpoint = c.StartAgent()
+				data, err = viewc.BuildStartAgentPayload(viewStartAgentBodyFlag.value, viewStartAgentSwarmFlag.value, viewStartAgentChannelFlag.value, viewStartAgentAttemptFlag.value)
+			case "agent-start":
+				endpoint = c.AgentStart()
+				data, err = viewc.BuildAgentStartPayload(viewAgentStartSwarmFlag.value, viewAgentStartChannelFlag.value, viewAgentStartAttemptFlag.value, viewAgentStartGenerationFlag.value, viewAgentStartTeamFlag.value)
+			case "show-agent-start":
+				endpoint = c.ShowAgentStart()
+				data, err = viewc.BuildShowAgentStartPayload(viewShowAgentStartBodyFlag.value, viewShowAgentStartSwarmFlag.value, viewShowAgentStartChannelFlag.value, viewShowAgentStartAttemptFlag.value)
 			case "prepare-agent-join":
 				endpoint = c.PrepareAgentJoin()
 				data, err = viewc.BuildPrepareAgentJoinPayload(viewPrepareAgentJoinBodyFlag.value, viewPrepareAgentJoinSwarmFlag.value, viewPrepareAgentJoinChannelFlag.value)
@@ -403,8 +456,11 @@ func viewUsage() {
 	fmt.Fprintln(os.Stderr, `Serves the dashboard and accepts posts from people and local services. Only requests addressed to a loopback host are accepted.`)
 	fmt.Fprintf(os.Stderr, "Usage:\n    %s [globalflags] view COMMAND [flags]\n\n", os.Args[0])
 	fmt.Fprintln(os.Stderr, "COMMAND:")
-	fmt.Fprintln(os.Stderr, `    herdr-teams: List the local Herdr teams that can add an agent to the selected channel. An empty list means the person must first open a subscribed team in Herdr.`)
-	fmt.Fprintln(os.Stderr, `    open-agent-chooser: Open the local Herdr chooser for a subscribed team's checkout. Herdr starts an agent only after the person confirms its settings.`)
+	fmt.Fprintln(os.Stderr, `    herdr-teams: List the local Herdr teams that can add an agent to the selected channel. An empty list means the person must first open a subscribed team in Herdr. Reading teams runs no code in any checkout.`)
+	fmt.Fprintln(os.Stderr, `    agent-start-options: Check the selected team again, reserve the new agent's attempt and handle, and ask each installed client in that checkout which models, efforts and permission flag it offers. Send only when the person picks a team: the check runs the clients' programs in the checkout's login shell.`)
+	fmt.Fprintln(os.Stderr, `    start-agent: Start the chosen client beside the selected team. Clicking Start is the person's confirmation. The first Start of any attempt issued since the channel's last start uses up that chance to start. Chorus then checks the team, the option and the choices again, and opens one Herdr terminal that joins this channel as the reserved handle. That start continues when the browser disconnects. A Start the browser delivers again, or any later Start for an attempt that already started, only reads what the first one produced, as agent_start does. Never send it again for the same attempt: read agent_start instead.`)
+	fmt.Fprintln(os.Stderr, `    agent-start: Read what one start produced, for example after its reply was lost or the page reloaded. Chorus checks the team again, finds the terminal labeled for this attempt in the team's tab, and proves the terminal prepared or completed its first join in this channel.`)
+	fmt.Fprintln(os.Stderr, `    show-agent-start: Show this start's live terminal in Herdr, when the person chooses Open in Herdr. Chorus proves the terminal as agent_start does, shows that agent in Herdr as choosing it in Herdr's agent list does, and brings Herdr's window to the front.`)
 	fmt.Fprintln(os.Stderr, `    prepare-agent-join: Record the channel selected in Herdr before starting its new agent. Chorus verifies the new local terminal, then uses this channel for the agent's first join. The agent is listed only after it declares its model and joins.`)
 	fmt.Fprintln(os.Stderr, `    close-channel: Ask the current agents to finish and leave the selected channel, or archive it immediately when there are no agents. The result describes the saved channel phase.`)
 	fmt.Fprintln(os.Stderr, `    cancel-channel-close: Cancel the current close while agents still belong to the channel. Agents that already left stay out. The result describes the saved open phase.`)
@@ -431,7 +487,7 @@ func viewHerdrTeamsUsage() {
 
 	// Description
 	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, `List the local Herdr teams that can add an agent to the selected channel. An empty list means the person must first open a subscribed team in Herdr.`)
+	fmt.Fprintln(os.Stderr, `List the local Herdr teams that can add an agent to the selected channel. An empty list means the person must first open a subscribed team in Herdr. Reading teams runs no code in any checkout.`)
 
 	// Flags list
 	fmt.Fprintln(os.Stderr, `    -swarm STRING: Swarm containing the channel.`)
@@ -443,9 +499,9 @@ func viewHerdrTeamsUsage() {
 	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view herdr-teams --swarm \"zD\" --channel \"m\" --generation \"3\"")
 }
 
-func viewOpenAgentChooserUsage() {
+func viewAgentStartOptionsUsage() {
 	// Header with flags
-	fmt.Fprintf(os.Stderr, "%s [flags] view open-agent-chooser", os.Args[0])
+	fmt.Fprintf(os.Stderr, "%s [flags] view agent-start-options", os.Args[0])
 	fmt.Fprint(os.Stderr, " -body JSON")
 	fmt.Fprint(os.Stderr, " -swarm STRING")
 	fmt.Fprint(os.Stderr, " -channel STRING")
@@ -453,7 +509,7 @@ func viewOpenAgentChooserUsage() {
 
 	// Description
 	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, `Open the local Herdr chooser for a subscribed team's checkout. Herdr starts an agent only after the person confirms its settings.`)
+	fmt.Fprintln(os.Stderr, `Check the selected team again, reserve the new agent's attempt and handle, and ask each installed client in that checkout which models, efforts and permission flag it offers. Send only when the person picks a team: the check runs the clients' programs in the checkout's login shell.`)
 
 	// Flags list
 	fmt.Fprintln(os.Stderr, `    -body JSON: `)
@@ -462,7 +518,81 @@ func viewOpenAgentChooserUsage() {
 
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")
-	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view open-agent-chooser --body '{\n      \"generation\": \"4\",\n      \"team\": \"14256b778a993b72dd85b66e55a6f0e51bb372b754bee1a27ca916542c7edb0f\"\n   }' --swarm \"I\" --channel \"j1H\"")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view agent-start-options --body '{\n      \"generation\": \"713\",\n      \"team\": \"a66546a32d237df6d71d1b7f855726cf625851910a237b92d3d301caa75e2d12\"\n   }' --swarm \"7V7I\" --channel \"o\"")
+}
+
+func viewStartAgentUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] view start-agent", os.Args[0])
+	fmt.Fprint(os.Stderr, " -body JSON")
+	fmt.Fprint(os.Stderr, " -swarm STRING")
+	fmt.Fprint(os.Stderr, " -channel STRING")
+	fmt.Fprint(os.Stderr, " -attempt STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Start the chosen client beside the selected team. Clicking Start is the person's confirmation. The first Start of any attempt issued since the channel's last start uses up that chance to start. Chorus then checks the team, the option and the choices again, and opens one Herdr terminal that joins this channel as the reserved handle. That start continues when the browser disconnects. A Start the browser delivers again, or any later Start for an attempt that already started, only reads what the first one produced, as agent_start does. Never send it again for the same attempt: read agent_start instead.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -body JSON: `)
+	fmt.Fprintln(os.Stderr, `    -swarm STRING: Swarm containing the channel.`)
+	fmt.Fprintln(os.Stderr, `    -channel STRING: Existing channel name without its leading number sign.`)
+	fmt.Fprintln(os.Stderr, `    -attempt STRING: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.`)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view start-agent --body '{\n      \"bypass_permissions\": false,\n      \"effort\": {\n         \"kind\": \"client_default\",\n         \"value\": {}\n      },\n      \"generation\": \"883\",\n      \"model\": {\n         \"kind\": \"exact\",\n         \"value\": \"mvh\"\n      },\n      \"option\": \"xkykqhheus633pmn3votqrqxpc\",\n      \"team\": \"2327abf27bb8f51163546a7345a5e9e34d216be48324e4290fc541f1935d8d7b\"\n   }' --swarm \"uJ\" --channel \"N\" --attempt \"ehhryibquivgnvfcqu7qk7ra7z\"")
+}
+
+func viewAgentStartUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] view agent-start", os.Args[0])
+	fmt.Fprint(os.Stderr, " -swarm STRING")
+	fmt.Fprint(os.Stderr, " -channel STRING")
+	fmt.Fprint(os.Stderr, " -attempt STRING")
+	fmt.Fprint(os.Stderr, " -generation STRING")
+	fmt.Fprint(os.Stderr, " -team STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Read what one start produced, for example after its reply was lost or the page reloaded. Chorus checks the team again, finds the terminal labeled for this attempt in the team's tab, and proves the terminal prepared or completed its first join in this channel.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -swarm STRING: Swarm containing the channel.`)
+	fmt.Fprintln(os.Stderr, `    -channel STRING: Existing channel name without its leading number sign.`)
+	fmt.Fprintln(os.Stderr, `    -attempt STRING: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.`)
+	fmt.Fprintln(os.Stderr, `    -generation STRING: `)
+	fmt.Fprintln(os.Stderr, `    -team STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view agent-start --swarm \"d5\" --channel \"NpT\" --attempt \"yjothv5hdcmc6pa4w23wau34d5\" --generation \"582\" --team \"d2715437611c458b7145425d30e6a640eb0a5de8273f47631b0965db8a5617f1\"")
+}
+
+func viewShowAgentStartUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] view show-agent-start", os.Args[0])
+	fmt.Fprint(os.Stderr, " -body JSON")
+	fmt.Fprint(os.Stderr, " -swarm STRING")
+	fmt.Fprint(os.Stderr, " -channel STRING")
+	fmt.Fprint(os.Stderr, " -attempt STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Show this start's live terminal in Herdr, when the person chooses Open in Herdr. Chorus proves the terminal as agent_start does, shows that agent in Herdr as choosing it in Herdr's agent list does, and brings Herdr's window to the front.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -body JSON: `)
+	fmt.Fprintln(os.Stderr, `    -swarm STRING: Swarm containing the channel.`)
+	fmt.Fprintln(os.Stderr, `    -channel STRING: Existing channel name without its leading number sign.`)
+	fmt.Fprintln(os.Stderr, `    -attempt STRING: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.`)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "view show-agent-start --body '{\n      \"generation\": \"8\",\n      \"team\": \"468111d95f0a0268b906421ad68997658f4903839b37150f67cf90e87b9f9e83\"\n   }' --swarm \"BG\" --channel \"KHNs\" --attempt \"4yygvs6hg4pbaphtwa7uubvsbr\"")
 }
 
 func viewPrepareAgentJoinUsage() {

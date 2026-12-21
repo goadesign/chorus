@@ -1,235 +1,507 @@
-// Open the local Herdr agent chooser from the currently selected Chorus channel.
+// Start an agent in a verified Herdr tab and follow it in the selected channel.
 (() => {
   "use strict";
 
   let current;
-  let button;
+  let form;
+  let add;
   let dialog;
-  let title;
-  let body;
-  let retry;
+  let heading;
+  let content;
+  let actions;
+  let closeButton;
+  let notice;
+  let noticeText;
+  let checkButton;
+  let showButton;
+  let anotherButton;
 
-  // Mount on Add agent beside the Agents heading without replacing its state.
-  function mount(control) {
-    button = control;
-    button.addEventListener("click", () => void choose(current, button));
-
-    dialog = document.createElement("dialog");
-    dialog.className = "agent-launch-dialog";
-    dialog.setAttribute("aria-labelledby", "agent-launch-title");
-    // Let the modal handle Escape before the page can dismiss a drawer beneath it.
-    dialog.addEventListener("keydown", event => {
-      if (dialog.matches(":modal")) event.stopPropagation();
-    });
-    dialog.addEventListener("cancel", event => {
-      event.preventDefault();
-      dismiss();
-    });
-    title = document.createElement("h2");
-    title.id = "agent-launch-title";
-    body = document.createElement("div");
-    body.className = "agent-launch-content";
-    const actions = document.createElement("div");
-    actions.className = "agent-launch-actions";
-    retry = document.createElement("button");
-    retry.type = "button";
-    retry.className = "agent-launch-button agent-launch-retry";
-    retry.textContent = "Retry";
-    retry.hidden = true;
-    retry.addEventListener("click", () => void choose(current));
-    const close = document.createElement("button");
-    close.type = "button";
-    close.className = "agent-launch-button";
-    close.textContent = "Close";
-    close.addEventListener("click", dismiss);
-    actions.append(retry, close);
-    dialog.append(title, body, actions);
-    document.body.append(dialog);
+  function element(tag, className, words) {
+    const node = document.createElement(tag);
+    node.className = className;
+    if (words) node.textContent = words;
+    return node;
   }
 
-  // Return people who cancel the team choice to the action that opened it,
-  // Add agent or on a phone the More menu that offered it. When that control
-  // is hidden or disabled, because the window crossed the narrow breakpoint,
-  // the channel stopped offering Add agent, or Add agent waits for a chosen
-  // tab to open, focus goes to the next one the person can use: Add agent,
-  // More, then the channel's message box. More counts only on a phone, the
-  // one width where it holds Add agent; wider, it lists only Close channel.
-  // Focus moves after the page finishes the update that closed the choice,
-  // without scrolling the page. A dismissed attempt still reports a failure
-  // (fail) but no confirmation.
-  function dismiss() {
-    const selectingTeam = dialog.matches(":modal");
-    dialog.close();
-    current.attempt = null;
-    if (!selectingTeam) return;
-    const { invoker } = current;
+  function button(words, onClick, style = "") {
+    const node = element("button", ("agent-launch-button " + style).trim(), words);
+    node.type = "button";
+    node.addEventListener("click", onClick);
+    return node;
+  }
+
+  function mount(control) {
+    add = control;
+    add.addEventListener("click", () => open(add));
+    dialog = element("dialog", "agent-launch-dialog");
+    dialog.setAttribute("aria-labelledby", "agent-launch-title");
+    dialog.addEventListener("keydown", event => event.stopPropagation());
+    dialog.addEventListener("cancel", event => {
+      event.preventDefault();
+      closeForm(true);
+    });
+    heading = element("h2", "", "");
+    heading.id = "agent-launch-title";
+    content = element("div", "agent-launch-content");
+    actions = element("div", "agent-launch-actions");
+    closeButton = button("Cancel", () => closeForm(true));
+    dialog.append(heading, content, actions);
+
+    notice = element("aside", "agent-launch-notice");
+    notice.setAttribute("aria-label", "Agent launch");
+    noticeText = element("p", "agent-launch-status");
+    noticeText.setAttribute("role", "status");
+    checkButton = button("Check status", () => reconcile(current), "agent-launch-check");
+    showButton = button("Open in Herdr", () => showInHerdr(current), "agent-launch-show");
+    anotherButton = button("Add another agent", addAnother, "agent-launch-another");
+    const dismiss = button("Dismiss", () => {
+      current.dismissed = true;
+      renderNotice();
+      returnFocus(add);
+    });
+    const noticeActions = element("div", "agent-launch-actions");
+    noticeActions.append(checkButton, showButton, anotherButton, dismiss);
+    notice.append(noticeText, noticeActions);
+    notice.hidden = true;
+    document.body.append(dialog);
+    document.getElementById("stage-header").append(notice);
+  }
+
+  // Focus follows the visible control that still offers Add agent.
+  function returnFocus(invoker) {
     queueMicrotask(() => {
       const more = document.getElementById("more-button");
       const phone = window.matchMedia("(max-width: 767px)").matches;
-      // Browsers name the visibility option either way; each ignores the other.
       const usable = control => control && !control.disabled && (control !== more || phone) &&
         control.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true });
-      [invoker, button, more, document.getElementById("send-text")].find(usable)?.focus({ preventScroll: true });
+      [invoker, add, more, document.getElementById("send-text")].find(usable)?.focus({ preventScroll: true });
     });
   }
 
-  // live reports whether attempt still owns the dialog: its channel is still
-  // the one being read, and the person has neither dismissed it nor started
-  // another attempt.
-  function live(target, attempt) {
-    return target === current && target.attempt === attempt;
+  function closeForm(refocus) {
+    if (!form) return;
+    const { invoker, target } = form;
+    form = null;
+    dialog.close();
+    if (refocus) returnFocus(invoker);
+    if (target === current) renderNotice();
   }
 
-  // fail shows an attempt's failure while its channel is still being read,
-  // even after the person dismissed the attempt, so nobody waits in Herdr for
-  // a chooser that is not coming. A dismissed attempt's notice leaves focus
-  // where the person moved it.
-  function fail(target, attempt, message, canRetry = false) {
-    if (target !== current) return;
-    const dismissed = target.attempt !== attempt;
-    const focused = document.activeElement;
-    show(target, message, [], canRetry);
-    if (dismissed) focused?.focus({ preventScroll: true });
+  function storageKey(target) {
+    return "chorus:agent-start:" + target.route;
   }
 
-  // render keeps pending choices from one channel out of another.
-  function render(swarm, channel) {
-    if (!button) {
+  function readPending(target) {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storageKey(target)));
+      if (saved?.attempt && saved.handle && saved.generation && saved.team && saved.place) {
+        return { ...saved, phase: "uncertain" };
+      }
+    } catch {
+      // Start reports a storage error before sending if the tab cannot remember it.
+    }
+    return null;
+  }
+
+  function clearPending(target, record) {
+    if (readPending(target)?.attempt === record.attempt) sessionStorage.removeItem(storageKey(target));
+    if (target.pending?.attempt === record.attempt) target.pending = null;
+    if (current?.route === target.route && current.pending?.attempt === record.attempt) current.pending = null;
+  }
+
+  function render(swarm, channel, generation, agents) {
+    if (!add) {
       const control = document.getElementById("add-channel-agent");
       if (!control) return;
       mount(control);
     }
     const route = channel && swarm
-      ? `/swarms/${encodeURIComponent(swarm)}/channels/${encodeURIComponent(channel.slice(1))}`
+      ? "/swarms/" + encodeURIComponent(swarm) + "/channels/" + encodeURIComponent(channel.slice(1))
       : null;
-    if (current?.route === route) return;
-    current?.reads.abort();
-    if (dialog.open) dismiss();
-    button.hidden = route === null;
-    button.disabled = false;
-    const label = channel ? `Add agent to ${channel}` : "Add agent";
-    button.setAttribute("aria-label", label);
-    button.title = label;
-    current = { route, channel, reads: new AbortController() };
+    const changed = current?.route !== route || (generation && current.generation && generation !== current.generation);
+    if (changed) {
+      closeForm(true);
+      add.hidden = route === null;
+      const label = channel ? "Add agent to " + channel : "Add agent";
+      add.setAttribute("aria-label", label);
+      add.title = label;
+      current = { route, channel, generation, pending: null };
+      if (route) current.pending = readPending(current);
+    } else if (generation) {
+      current.generation = generation;
+    }
+    const record = current?.pending;
+    if (record && generation && generation !== record.generation) {
+      clearPending(current, record);
+      current.message = "The channel changed. Check the " + record.place + " in Herdr for the previous start.";
+    } else if (record && record.generation === generation &&
+      agents.some(agent => agent.handle === record.handle && agent.channels.includes(channel))) {
+      clearPending(current, record);
+      current.message = "@" + record.handle + " joined " + channel + ".";
+      if (form?.target === current) closeForm(true);
+    } else if (changed && record) {
+      void reconcile(current);
+    }
+    renderNotice();
   }
 
-  // readTeams uses the selected channel and explains how to recover from its lookup failures.
-  async function readTeams(target, attempt) {
-    const response = await fetch(`${target.route}/herdr-teams`, {
-      headers: { Accept: "application/json" },
-      signal: target.reads.signal,
-    }).catch(() => null);
-    if (!response) {
-      fail(target, attempt, "Could not reach Chorus to check local Herdr teams.", true);
-      return null;
+  function renderNotice() {
+    const record = current?.pending;
+    const phase = record?.phase;
+    const focused = document.activeElement;
+    let message = current?.message;
+    if (phase === "sending") message = "Starting an agent in the " + record.place + ".";
+    else if (phase === "running") {
+      message = "Opened in the " + record.place + ". The agent appears here after it joins.";
+      if (record.mayAskApproval) message += " The client may ask for project approval in its terminal.";
+    } else if (phase === "uncertain") {
+      message = "Could not confirm the start. Check the " + record.place + " in Herdr: the agent may still open there.";
     }
-    if (response.status === 403) {
-      fail(target, attempt, "Open the local Chorus dashboard at localhost, then choose Add agent again.");
-      return null;
+    if (record?.notice) message = record.notice;
+    notice.hidden = Boolean(form || !message || current.dismissed);
+    if (noticeText.textContent !== (message ?? "")) noticeText.textContent = message ?? "";
+    checkButton.hidden = phase !== "uncertain" && phase !== "running";
+    checkButton.setAttribute("aria-disabled", String(Boolean(record?.checking || record?.showing)));
+    showButton.hidden = phase !== "running";
+    showButton.setAttribute("aria-disabled", String(Boolean(record?.showing || record?.checking)));
+    anotherButton.hidden = checkButton.hidden;
+    anotherButton.setAttribute("aria-disabled", checkButton.getAttribute("aria-disabled"));
+    if ([checkButton, showButton, anotherButton].some(control => control.hidden && focused === control)) {
+      if (!notice.hidden && !checkButton.hidden) checkButton.focus({ preventScroll: true });
+      else returnFocus(add);
     }
-    if (response.status === 404 || response.status === 409) {
-      fail(target, attempt, "This channel changed or closed. Choose Add agent from an open channel.");
-      return null;
-    }
-    const result = response.ok ? await response.json().catch(() => null) : null;
-    if (!result) {
-      fail(target, attempt, "Chorus could not check local Herdr teams.", true);
-    }
-    return result;
   }
 
-  // Choose only from tabs the server verified for this channel. invoker is
-  // the control that asked, for focus to return to; Retry keeps the first one.
-  async function choose(target, invoker) {
-    if (!target?.route || button.disabled) return;
-    if (invoker) target.invoker = invoker;
-    const attempt = {};
-    target.attempt = attempt;
-    button.disabled = true;
-    retry.disabled = true;
+  function open(invoker) {
+    if (!current?.route || form) return;
+    current.dismissed = false;
+    if (current.pending) {
+      renderNotice();
+      if (!checkButton.hidden) checkButton.focus({ preventScroll: true });
+      return;
+    }
+    current.message = undefined;
+    const draft = { target: current, invoker, skipPrompts: true };
+    form = draft;
+    heading.textContent = "Add agent to " + current.channel;
+    const lookup = listTeams(draft);
+    dialog.showModal();
+    closeButton.focus({ preventScroll: true });
+    renderNotice();
+    return lookup;
+  }
+
+  // addAnother lets the person, after checking Herdr, stop following a start
+  // that is uncertain or running and choose a new agent. The first start may
+  // still open or join: this tab only forgets it, and the new attempt starts
+  // nothing until the person confirms a choice. A start still being sent has
+  // no reply yet, so it is never set aside.
+  function addAnother() {
+    const record = current?.pending;
+    if (!record || record.phase === "sending" || record.checking || record.showing) return;
+    clearPending(current, record);
+    open(add);
+  }
+
+  function show(nodes, ...controls) {
+    content.replaceChildren(...nodes);
+    closeButton.textContent = "Cancel";
+    actions.replaceChildren(closeButton, ...controls);
+  }
+
+  function status(words) {
+    const text = element("p", "agent-launch-status", words);
+    text.setAttribute("role", "status");
+    return text;
+  }
+
+  function error(words, retry) {
+    const check = retry && button("Check again", retry, "agent-launch-retry");
+    show([status(words)], ...(check ? [check] : []));
+    (check || closeButton).focus({ preventScroll: true });
+  }
+
+  async function request(path, payload) {
     try {
-      const result = await readTeams(target, attempt);
-      if (!result || !live(target, attempt)) return;
-      if (result.teams.length === 1) {
-        await openChooser(target, attempt, result.teams[0].id, result.generation);
-        return;
-      }
-      if (!result.teams.length) {
-        fail(target, attempt, "Open a subscribed team in Herdr, then retry.", true);
-        return;
-      }
-      const choices = [];
-      for (const team of result.teams) {
-        const item = document.createElement("button");
-        item.type = "button";
-        item.className = "agent-launch-button agent-launch-target";
-        const name = document.createElement("span");
-        name.className = "agent-launch-target-name";
-        name.textContent = team.tab_name.trim() || "Untitled tab";
-        // The new pane opens beside this teammate, even when the tab has no title.
-        const detail = document.createElement("span");
-        detail.className = "agent-launch-target-context";
-        detail.textContent = [ `Next to @${team.member}`, team.space, team.folder ].filter(Boolean).join(" · ");
-        item.append(name, detail);
-        item.addEventListener("click", async () => {
-          if (button.disabled || !live(target, attempt)) return;
-          button.disabled = true;
-          body.querySelectorAll("button").forEach(control => { control.disabled = true; });
-          try {
-            await openChooser(target, attempt, team.id, result.generation);
-          } catch (error) {
-            fail(target, attempt, error.message);
-          } finally {
-            if (target === current) button.disabled = false;
-          }
-        });
-        choices.push(item);
-      }
-      show(target, "Choose the Herdr tab for this agent.", choices);
-    } catch (error) {
-      fail(target, attempt, error.message);
-    } finally {
-      if (target === current) {
-        button.disabled = false;
-        retry.disabled = false;
-        if (live(target, attempt) && !retry.hidden) retry.focus();
-      }
+      const response = await fetch(path, payload === undefined ? {
+        headers: { Accept: "application/json" },
+      } : {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body = response.status === 204 ? null : await response.json().catch(() => null);
+      return { ok: response.ok, status: response.status, body };
+    } catch {
+      return { ok: false, status: 0, body: null };
     }
   }
 
-  // The chooser opens in Herdr. Only a separate native confirmation starts an
-  // agent, so the request is never cancelled; once the person dismissed the
-  // attempt, the chooser opening in Herdr is its only confirmation.
-  async function openChooser(target, attempt, team, generation) {
-    const response = await fetch(`${target.route}/agent-chooser`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ team, generation }),
-    });
+  async function listTeams(draft) {
+    show([status("Finding Herdr tabs…")]);
+    const response = await request(draft.target.route + "/herdr-teams");
+    if (form !== draft) return;
+    if (response.status === 403) {
+      error("Open the local Chorus dashboard at localhost, then choose Add agent again.");
+      return;
+    }
     if (response.status === 404 || response.status === 409) {
-      throw new Error("The selected channel or Herdr team changed. Close this message and choose Add agent again.");
+      error("This channel changed or closed. Choose Add agent from an open channel.");
+      return;
     }
+    if (!response.ok || !response.body) {
+      error(response.status === 0 ? "Could not reach Chorus to check local Herdr teams." :
+        "Chorus could not check local Herdr teams.", () => listTeams(draft));
+      return;
+    }
+    if (draft.target.generation && response.body.generation !== draft.target.generation) {
+      error("This channel changed. Reopen Add agent after Chorus updates the channel.");
+      return;
+    }
+    draft.generation = response.body.generation;
+    draft.teams = response.body.teams;
+    if (draft.teams.length === 0) error("Open a subscribed team in Herdr, then check again.", () => listTeams(draft));
+    else if (draft.teams.length === 1) await discover(draft, draft.teams[0]);
+    else chooseTeam(draft);
+  }
+
+  function tabName(team) {
+    return team.tab_name.trim() || "Untitled tab";
+  }
+
+  function needsSpace(team, teams) {
+    return teams.some(other => other !== team && tabName(other) === tabName(team) &&
+      other.folder === team.folder && other.member === team.member);
+  }
+
+  function tabDetails(team, teams) {
+    return ["Next to @" + team.member, needsSpace(team, teams) ? team.space : "", team.folder].filter(Boolean).join(" · ");
+  }
+
+  function tabPlace(team, teams) {
+    return tabName(team) + " tab" + (needsSpace(team, teams) && team.space ? " (" + team.space + " space)" : "");
+  }
+
+  function chooseTeam(draft) {
+    const choices = draft.teams.map(team => {
+      const option = button("", () => discover(draft, team), "agent-launch-target");
+      option.append(element("span", "agent-launch-target-name", tabName(team)),
+        element("span", "agent-launch-target-context", tabDetails(team, draft.teams)));
+      return option;
+    });
+    show([element("p", "", "Choose the Herdr tab for this agent."), ...choices]);
+    choices[0].focus({ preventScroll: true });
+  }
+
+  async function discover(draft, team) {
+    const place = tabPlace(team, draft.teams);
+    const destination = element("div", "agent-launch-destination");
+    destination.append(element("strong", "", tabName(team)), element("span", "", tabDetails(team, draft.teams)));
+    show([destination, status("Checking available clients…")]);
+    closeButton.focus({ preventScroll: true });
+    const scope = { generation: draft.generation, team: team.id };
+    const response = await request(draft.target.route + "/agent-start-options", scope);
+    if (form !== draft) return;
+    if (!response.ok || !response.body) {
+      if (response.status === 404 || response.status === 409) {
+        error("The " + place + " or channel changed. Check which Herdr tabs are available.", () => listTeams(draft));
+      } else {
+        error("Could not check clients in the " + place + ". Check Herdr and the local Chorus launcher.", () => discover(draft, team));
+      }
+      return;
+    }
+    configure(draft, team, destination, response.body, scope);
+  }
+
+  function unavailableText(entry) {
+    if (entry.reason === "connection_required") return entry.name + ": run chorus setup --global, then reopen Add agent.";
+    if (entry.reason === "programs_invalid") return entry.name + ": fix the Herdr programs.json file, then check again.";
+    return entry.name + ": check its configured run command in Herdr, then check again.";
+  }
+
+  function configure(draft, team, destination, options, scope) {
+    const change = draft.teams.length > 1 ? button("Change tab", () => chooseTeam(draft)) : null;
+    if (change) destination.append(change);
+    const problem = status("");
+    const unavailable = options.unavailable.map(entry => element("p", "agent-launch-unavailable", unavailableText(entry)));
+    if (options.clients.length === 0) {
+      const retry = button("Check again", () => discover(draft, team), "agent-launch-retry");
+      show([destination, status("No clients are ready in the " + tabPlace(team, draft.teams) + "."), ...unavailable], retry);
+      retry.focus({ preventScroll: true });
+      return;
+    }
+    const fields = element("fieldset", "agent-launch-fields");
+    const picker = element("div", "agent-launch-choices");
+    const catalogNote = element("p", "agent-launch-catalog-note");
+    const permission = element("label", "agent-launch-permission");
+    const checkbox = element("input", "");
+    checkbox.type = "checkbox";
+    const effect = element("span", "agent-launch-permission-effect");
+    permission.append(checkbox, element("span", "", "Skip permission prompts"), effect);
+    checkbox.addEventListener("change", () => {
+      draft.skipPrompts = checkbox.checked;
+      effect.hidden = !checkbox.checked;
+    });
+    fields.append(picker, catalogNote, permission);
+    let choice;
+    let client;
+    const previous = draft.choice;
+    const verified = previous && options.clients.find(entry => entry.client === previous.family);
+    const restore = verified && { ...previous, client: verified.option };
+    let initial = true;
+    const start = button("Start agent", () => {
+      if (form !== draft || draft.target.pending || !choice || start.disabled) return;
+      return startAgent(draft, team, options, scope, choice, client, { start, fields, problem, destination });
+    }, "agent-launch-start");
+    show([destination, fields, problem, ...unavailable], start);
+    window.ChorusAgentModelPicker.mount(picker, options.clients.map(entry => ({
+      id: entry.option,
+      label: entry.name,
+      models: entry.models.map(model => ({ id: model.id, label: model.name, efforts: model.efforts })),
+      defaultEfforts: entry.default_model.efforts,
+      customModel: entry.custom_model,
+    })), (selected, option, custom) => {
+      choice = selected;
+      client = options.clients.find(entry => entry.option === option);
+      draft.choice = selected && { family: client.client, model: selected.model, effort: selected.effort, custom };
+      if (initial && previous && (previous.family !== client.client || previous.model !== selected?.model)) {
+        problem.textContent = "Your previous client or model is unavailable in the " + tabPlace(team, draft.teams) + ".";
+      } else if (initial && previous?.effort && previous.effort !== selected?.effort) {
+        problem.textContent = "Your previous effort is unavailable for this model.";
+      } else {
+        problem.textContent = "";
+      }
+      initial = false;
+      const available = client.permission_bypass.available;
+      permission.hidden = !available;
+      checkbox.checked = available && draft.skipPrompts;
+      effect.hidden = !checkbox.checked;
+      effect.textContent = client.permission_bypass.effect;
+      catalogNote.hidden = client.model_list !== "failed";
+      if (!catalogNote.hidden) catalogNote.textContent = "Could not list " + client.name + " models. You can still use its default.";
+      start.disabled = !selected;
+    }, restore);
+    picker.querySelector(".agent-model-trigger").focus({ preventScroll: true });
+  }
+
+  function startPath(target, record) {
+    return target.route + "/agent-starts/" + encodeURIComponent(record.attempt);
+  }
+
+  function choiceValue(kind, value) {
+    return value === null ? { kind: "client_default", value: {} } : { kind, value };
+  }
+
+  async function startAgent(draft, team, options, scope, choice, client, ui) {
+    const { target } = draft;
+    const { start, fields, problem, destination } = ui;
+    const identity = {
+      ...scope, attempt: options.attempt, handle: options.handle, place: tabPlace(team, draft.teams),
+      mayAskApproval: client.may_ask_approval,
+    };
+    try {
+      // Commit the identity before dispatch. Reload may read it, but never sends Start.
+      sessionStorage.setItem(storageKey(target), JSON.stringify(identity));
+    } catch {
+      problem.textContent = "Chorus could not remember this start in this browser tab. Allow session storage and try again.";
+      return;
+    }
+    const record = { ...identity, phase: "sending" };
+    target.pending = record;
+    start.disabled = true;
+    fields.disabled = true;
+    const change = destination.querySelector("button");
+    if (change) change.disabled = true;
+    start.textContent = "Starting…";
+    closeButton.textContent = "Close";
+    problem.textContent = "Starting an agent in the " + record.place + ".";
+    closeButton.focus({ preventScroll: true });
+
+    const response = await request(startPath(target, record), {
+      ...scope, option: choice.client, model: choiceValue("exact", choice.model), effort: choiceValue("level", choice.effort),
+      bypass_permissions: client.permission_bypass.available && draft.skipPrompts,
+    });
+    const here = current.route === target.route && current.pending?.attempt === record.attempt;
+    // A typed refusal is returned only by the copy that consumed the offer.
+    // An interrupted or unrecognized response can still have started the agent.
+    const refusal = response.body?.name;
+    const destinationChanged = (response.status === 409 && refusal === "conflict") ||
+      (response.status === 404 && refusal === "not_found");
+    // Chorus checks a request's form before it runs anything, so a 400 also
+    // proves nothing started.
+    const malformed = response.status === 400;
+    const refused = destinationChanged || malformed ||
+      (response.status === 409 && ["option_changed", "offer_used", "busy"].includes(refusal)) ||
+      (response.status === 503 && refusal === "unavailable");
+    if (refused) {
+      clearPending(target, record);
+      if (!here) return;
+      const retry = destinationChanged ? () => listTeams(draft) : () => discover(draft, team);
+      const message = destinationChanged ? "The " + record.place + " or channel changed. Check which Herdr tabs are available." :
+        refusal === "busy" ? "Another launch is in progress. Check the " + record.place + " again when it finishes." :
+        refusal === "offer_used" ? "Another Add agent dialog was used first. Check the " + record.place + " again before starting." :
+        refusal === "unavailable" ? "Could not start an agent in the " + record.place + ". Check Herdr and the local Chorus launcher." :
+        malformed ? "Chorus could not accept this choice, so nothing was started in the " + record.place + ". Check the choice and try again." :
+        "Client settings changed in the " + record.place + ". Check again before starting.";
+      if (form !== draft) {
+        current.message = message + " Reopen Add agent to check again.";
+        renderNotice();
+      } else {
+        error(message, retry);
+      }
+      return;
+    }
+    if (!here) return;
+    const phase = applyLaunchStatus(current, current.pending, response);
+    if (form === draft) closeForm(true);
+    renderNotice();
+    if (phase === "uncertain") await reconcile(current);
+  }
+
+  function applyLaunchStatus(target, record, response) {
+    const state = response.ok ? response.body?.state : null;
+    if (state?.kind === "ended" && state.value?.terminal) {
+      clearPending(target, record);
+      target.message = "The agent’s terminal in the " + record.place + " ended before Chorus saw it join.";
+      return "ended";
+    }
+    record.phase = state?.kind === "running" && state.value?.terminal ? "running" : "uncertain";
+    return record.phase;
+  }
+
+  async function reconcile(target) {
+    const record = target?.pending;
+    if (!record || record.phase === "sending" || record.checking || record.showing) return;
+    const phase = record.phase;
+    record.checking = true;
+    record.notice = undefined;
+    renderNotice();
+    const query = new URLSearchParams({ generation: record.generation, team: record.team });
+    const response = await request(startPath(target, record) + "?" + query);
+    record.checking = false;
+    if (target !== current || target.pending !== record || record.phase !== phase) {
+      if (target === current) renderNotice();
+      return;
+    }
+    applyLaunchStatus(target, record, response);
+    renderNotice();
+  }
+
+  async function showInHerdr(target) {
+    const record = target?.pending;
+    if (record?.phase !== "running" || record.showing || record.checking) return;
+    record.showing = true;
+    record.notice = undefined;
+    renderNotice();
+    const response = await request(startPath(target, record) + "/show", { generation: record.generation, team: record.team });
+    record.showing = false;
+    if (target !== current || target.pending !== record) return;
     if (!response.ok) {
-      throw new Error("Chorus could not confirm that the chooser opened. Check Herdr before trying again.");
+      record.phase = "uncertain";
+      record.notice = "Could not open the agent’s terminal. Check the " + record.place + " in Herdr.";
     }
-    if (live(target, attempt)) show(target, "Continue in Herdr to start the agent. It will appear in Chorus after it joins the channel.");
+    renderNotice();
   }
 
-  // Dismissing this dialog has no effect on chat or the native chooser.
-  function show(target, message, choices = [], canRetry = false) {
-    title.textContent = `Add agent to ${target.channel}`;
-    const text = document.createElement("p");
-    text.textContent = message;
-    const selectingTeam = choices.length > 0;
-    if (!selectingTeam) text.setAttribute("role", "status");
-    if (dialog.open) dialog.close();
-    dialog.classList.toggle("agent-launch-notice", !selectingTeam);
-    retry.hidden = !canRetry;
-    body.replaceChildren(text, ...choices);
-    if (selectingTeam) dialog.showModal();
-    else dialog.show();
-  }
-
-  // open starts Add agent from another control, such as the phone's More menu.
-  window.ChorusAgentLaunch = { render, open: invoker => void choose(current, invoker) };
+  window.ChorusAgentLaunch = { render, open };
 })();

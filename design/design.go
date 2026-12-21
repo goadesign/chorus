@@ -675,7 +675,7 @@ var SwarmView = Type("SwarmView", func() {
 	Attribute("channels", ArrayOf(Channel), "Channels, sorted by name.")
 	Attribute("inboxes", ArrayOf(Inbox), "Direct-message inboxes that hold at least one message, sorted by recipient.")
 	Attribute("attention", DashboardAttention, "Unseen counts and dismissed questions for the person named in a local Chorus-Viewer request.")
-	Attribute("agent_launch_available", Boolean, "True when this local dashboard can open the Herdr agent chooser. Read the channel's teams when the person chooses Add agent.")
+	Attribute("agent_launch_available", Boolean, "True when this local dashboard can start agents in local Herdr teams. Read the channel's teams when the person chooses Add agent.")
 	Attribute("etag", String, "Hash of the response body. Send it back as If-None-Match to wait for the next change.")
 	Required("swarm", "agents", "departed", "channels", "inboxes", "etag")
 })

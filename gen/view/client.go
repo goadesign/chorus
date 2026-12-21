@@ -16,7 +16,10 @@ import (
 // Client is the "view" service client.
 type Client struct {
 	HerdrTeamsEndpoint                 goa.Endpoint
-	OpenAgentChooserEndpoint           goa.Endpoint
+	AgentStartOptionsEndpoint          goa.Endpoint
+	StartAgentEndpoint                 goa.Endpoint
+	AgentStartEndpoint                 goa.Endpoint
+	ShowAgentStartEndpoint             goa.Endpoint
 	PrepareAgentJoinEndpoint           goa.Endpoint
 	CloseChannelEndpoint               goa.Endpoint
 	CancelChannelCloseEndpoint         goa.Endpoint
@@ -32,10 +35,13 @@ type Client struct {
 }
 
 // NewClient initializes a "view" service client given the endpoints.
-func NewClient(herdrTeams, openAgentChooser, prepareAgentJoin, closeChannel, cancelChannelClose, removeChannelClosingMember, swarms, view, postMessage, requestDeparture, withdrawDeparture, seen, dismissQuestions, observeTerminal goa.Endpoint) *Client {
+func NewClient(herdrTeams, agentStartOptions, startAgent, agentStart, showAgentStart, prepareAgentJoin, closeChannel, cancelChannelClose, removeChannelClosingMember, swarms, view, postMessage, requestDeparture, withdrawDeparture, seen, dismissQuestions, observeTerminal goa.Endpoint) *Client {
 	return &Client{
 		HerdrTeamsEndpoint:                 herdrTeams,
-		OpenAgentChooserEndpoint:           openAgentChooser,
+		AgentStartOptionsEndpoint:          agentStartOptions,
+		StartAgentEndpoint:                 startAgent,
+		AgentStartEndpoint:                 agentStart,
+		ShowAgentStartEndpoint:             showAgentStart,
 		PrepareAgentJoinEndpoint:           prepareAgentJoin,
 		CloseChannelEndpoint:               closeChannel,
 		CancelChannelCloseEndpoint:         cancelChannelClose,
@@ -55,7 +61,7 @@ func NewClient(herdrTeams, openAgentChooser, prepareAgentJoin, closeChannel, can
 // HerdrTeams may return the following errors:
 //   - "not_found" (type *goa.ServiceError): The channel is no longer available.
 //   - "conflict" (type *goa.ServiceError): The channel changed after the person opened Add agent.
-//   - "unavailable" (type *goa.ServiceError): The local chooser is unavailable or Herdr could not report its current teams.
+//   - "unavailable" (type *goa.ServiceError): The local launcher is unavailable or Herdr could not report its current teams.
 //   - error: internal error
 func (c *Client) HerdrTeams(ctx context.Context, p *HerdrTeamsPayload) (res *HerdrTeamsResult, err error) {
 	var ires any
@@ -66,15 +72,63 @@ func (c *Client) HerdrTeams(ctx context.Context, p *HerdrTeamsPayload) (res *Her
 	return ires.(*HerdrTeamsResult), nil
 }
 
-// OpenAgentChooser calls the "open_agent_chooser" endpoint of the "view"
+// AgentStartOptions calls the "agent_start_options" endpoint of the "view"
 // service.
-// OpenAgentChooser may return the following errors:
+// AgentStartOptions may return the following errors:
 //   - "not_found" (type *goa.ServiceError): The channel is no longer available.
-//   - "conflict" (type *goa.ServiceError): The channel or selected local Herdr team changed after Add agent opened.
-//   - "unavailable" (type *goa.ServiceError): The local chooser could not open.
+//   - "conflict" (type *goa.ServiceError): The channel or the selected Herdr team changed after Add agent opened.
+//   - "unavailable" (type *goa.ServiceError): The local launcher is unavailable, does not match this Chorus release, or Herdr could not answer.
 //   - error: internal error
-func (c *Client) OpenAgentChooser(ctx context.Context, p *OpenAgentChooserPayload) (err error) {
-	_, err = c.OpenAgentChooserEndpoint(ctx, p)
+func (c *Client) AgentStartOptions(ctx context.Context, p *AgentStartOptionsPayload) (res *AgentStartOptions, err error) {
+	var ires any
+	ires, err = c.AgentStartOptionsEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*AgentStartOptions), nil
+}
+
+// StartAgent calls the "start_agent" endpoint of the "view" service.
+// StartAgent may return the following errors:
+//   - "not_found" (type *goa.ServiceError): The channel is no longer available.
+//   - "conflict" (type *goa.ServiceError): The channel or the selected Herdr team changed. Nothing was started.
+//   - "option_changed" (type *goa.ServiceError): The chosen client's program, setup or choices changed after the options were read. Nothing was started; read the options again when the person asks.
+//   - "offer_used" (type *goa.ServiceError): Another Add agent dialog in this channel started first. Nothing was started for this attempt; read the options again when the person asks.
+//   - "busy" (type *goa.ServiceError): Another agent or team is starting in Herdr. Nothing was started for this attempt; read the options again when the person asks.
+//   - "unavailable" (type *goa.ServiceError): The local launcher is unavailable, does not match this Chorus release, or Herdr could not answer before the start. Nothing was started.
+//   - error: internal error
+func (c *Client) StartAgent(ctx context.Context, p *StartAgentPayload) (res *AgentStart, err error) {
+	var ires any
+	ires, err = c.StartAgentEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*AgentStart), nil
+}
+
+// AgentStart calls the "agent_start" endpoint of the "view" service.
+// AgentStart may return the following errors:
+//   - "not_found" (type *goa.ServiceError): The channel is no longer available.
+//   - "conflict" (type *goa.ServiceError): The channel or the selected Herdr team changed, so this start can no longer be checked here.
+//   - "unavailable" (type *goa.ServiceError): The local launcher is unavailable or Herdr could not answer.
+//   - error: internal error
+func (c *Client) AgentStart(ctx context.Context, p *AgentStartPayload) (res *AgentStart, err error) {
+	var ires any
+	ires, err = c.AgentStartEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*AgentStart), nil
+}
+
+// ShowAgentStart calls the "show_agent_start" endpoint of the "view" service.
+// ShowAgentStart may return the following errors:
+//   - "not_found" (type *goa.ServiceError): The channel is no longer available.
+//   - "conflict" (type *goa.ServiceError): The channel or team changed, or no live terminal is proven for this start.
+//   - "unavailable" (type *goa.ServiceError): The local launcher is unavailable or Herdr could not show the terminal.
+//   - error: internal error
+func (c *Client) ShowAgentStart(ctx context.Context, p *ShowAgentStartPayload) (err error) {
+	_, err = c.ShowAgentStartEndpoint(ctx, p)
 	return
 }
 

@@ -16,13 +16,45 @@ import (
 	goa "goa.design/goa/v3/pkg"
 )
 
-// OpenAgentChooserRequestBody is the type of the "view" service
-// "open_agent_chooser" endpoint HTTP request body.
-type OpenAgentChooserRequestBody struct {
+// AgentStartOptionsRequestBody is the type of the "view" service
+// "agent_start_options" endpoint HTTP request body.
+type AgentStartOptionsRequestBody struct {
 	// Pulse generation of the selected channel. Omit when first listing teams and
-	// return it unchanged when opening or confirming the chooser.
+	// return it unchanged in every later Add agent request.
 	Generation *string `form:"generation,omitempty" json:"generation,omitempty" xml:"generation,omitempty"`
-	// Identifier of the Herdr team and checkout the person selected.
+	// Identifier of the Herdr team and checkout the person selected, from
+	// herdr_teams.
+	Team *string `form:"team,omitempty" json:"team,omitempty" xml:"team,omitempty"`
+}
+
+// StartAgentRequestBody is the type of the "view" service "start_agent"
+// endpoint HTTP request body.
+type StartAgentRequestBody struct {
+	// Pulse generation of the selected channel. Omit when first listing teams and
+	// return it unchanged in every later Add agent request.
+	Generation *string `form:"generation,omitempty" json:"generation,omitempty" xml:"generation,omitempty"`
+	// Identifier of the Herdr team and checkout the person selected, from
+	// herdr_teams.
+	Team *string `form:"team,omitempty" json:"team,omitempty" xml:"team,omitempty"`
+	// Option of the chosen client, from agent_start_options.
+	Option *string `form:"option,omitempty" json:"option,omitempty" xml:"option,omitempty"`
+	// Model the new agent starts with.
+	Model *ModelChoiceRequestBody `form:"model,omitempty" json:"model,omitempty" xml:"model,omitempty"`
+	// Effort level the new agent starts with.
+	Effort *EffortChoiceRequestBody `form:"effort,omitempty" json:"effort,omitempty" xml:"effort,omitempty"`
+	// True to start the client with its flag for skipping permission prompts.
+	// Chorus supplies no default.
+	BypassPermissions *bool `form:"bypass_permissions,omitempty" json:"bypass_permissions,omitempty" xml:"bypass_permissions,omitempty"`
+}
+
+// ShowAgentStartRequestBody is the type of the "view" service
+// "show_agent_start" endpoint HTTP request body.
+type ShowAgentStartRequestBody struct {
+	// Pulse generation of the selected channel. Omit when first listing teams and
+	// return it unchanged in every later Add agent request.
+	Generation *string `form:"generation,omitempty" json:"generation,omitempty" xml:"generation,omitempty"`
+	// Identifier of the Herdr team and checkout the person selected, from
+	// herdr_teams.
 	Team *string `form:"team,omitempty" json:"team,omitempty" xml:"team,omitempty"`
 }
 
@@ -30,7 +62,7 @@ type OpenAgentChooserRequestBody struct {
 // "prepare_agent_join" endpoint HTTP request body.
 type PrepareAgentJoinRequestBody struct {
 	// Pulse generation of the selected channel. Omit when first listing teams and
-	// return it unchanged when opening or confirming the chooser.
+	// return it unchanged in every later Add agent request.
 	Generation *string `form:"generation,omitempty" json:"generation,omitempty" xml:"generation,omitempty"`
 	// Handle assigned to the new terminal by the local launcher.
 	Agent *string `form:"agent,omitempty" json:"agent,omitempty" xml:"agent,omitempty"`
@@ -111,8 +143,37 @@ type HerdrTeamsResponseBody struct {
 	// Verified local teams containing a subscribed agent.
 	Teams []*HerdrTeamResponseBody `form:"teams" json:"teams" xml:"teams"`
 	// Pulse generation of the selected channel. Omit when first listing teams and
-	// return it unchanged when opening or confirming the chooser.
+	// return it unchanged in every later Add agent request.
 	Generation string `form:"generation" json:"generation" xml:"generation"`
+}
+
+// AgentStartOptionsResponseBody is the type of the "view" service
+// "agent_start_options" endpoint HTTP response body.
+type AgentStartOptionsResponseBody struct {
+	// Attempt reserved by agent_start_options for one channel generation and team.
+	// It names the new agent's handle and its one start. Treat it as opaque.
+	Attempt string `form:"attempt" json:"attempt" xml:"attempt"`
+	// Chorus handle the new agent receives: peer- followed by the attempt.
+	Handle string `form:"handle" json:"handle" xml:"handle"`
+	// Installed clients that can start now, at most one per client family, in the
+	// order codex, claude, cursor. A client that is not installed is left out.
+	Clients []*AgentClientResponseBody `form:"clients" json:"clients" xml:"clients"`
+	// Installed clients that need setup first.
+	Unavailable []*UnavailableClientResponseBody `form:"unavailable" json:"unavailable" xml:"unavailable"`
+}
+
+// StartAgentResponseBody is the type of the "view" service "start_agent"
+// endpoint HTTP response body.
+type StartAgentResponseBody struct {
+	// The start's proven state.
+	State AgentStartStateResponseBody `form:"state" json:"state" xml:"state"`
+}
+
+// AgentStartResponseBody is the type of the "view" service "agent_start"
+// endpoint HTTP response body.
+type AgentStartResponseBody struct {
+	// The start's proven state.
+	State AgentStartStateResponseBody `form:"state" json:"state" xml:"state"`
 }
 
 // CloseChannelResponseBody is the type of the "view" service "close_channel"
@@ -163,8 +224,8 @@ type ViewResponseBody struct {
 	// Unseen counts and dismissed questions for the person named in a local
 	// Chorus-Viewer request.
 	Attention *DashboardAttentionResponseBody `form:"attention,omitempty" json:"attention,omitempty" xml:"attention,omitempty"`
-	// True when this local dashboard can open the Herdr agent chooser. Read the
-	// channel's teams when the person chooses Add agent.
+	// True when this local dashboard can start agents in local Herdr teams. Read
+	// the channel's teams when the person chooses Add agent.
 	AgentLaunchAvailable *bool `form:"agent_launch_available,omitempty" json:"agent_launch_available,omitempty" xml:"agent_launch_available,omitempty"`
 }
 
@@ -262,9 +323,9 @@ type HerdrTeamsUnavailableResponseBody struct {
 	Fault bool `form:"fault" json:"fault" xml:"fault"`
 }
 
-// OpenAgentChooserNotFoundResponseBody is the type of the "view" service
-// "open_agent_chooser" endpoint HTTP response body for the "not_found" error.
-type OpenAgentChooserNotFoundResponseBody struct {
+// AgentStartOptionsNotFoundResponseBody is the type of the "view" service
+// "agent_start_options" endpoint HTTP response body for the "not_found" error.
+type AgentStartOptionsNotFoundResponseBody struct {
 	// Name is the name of this class of errors.
 	Name string `form:"name" json:"name" xml:"name"`
 	// ID is a unique identifier for this particular occurrence of the problem.
@@ -280,9 +341,9 @@ type OpenAgentChooserNotFoundResponseBody struct {
 	Fault bool `form:"fault" json:"fault" xml:"fault"`
 }
 
-// OpenAgentChooserConflictResponseBody is the type of the "view" service
-// "open_agent_chooser" endpoint HTTP response body for the "conflict" error.
-type OpenAgentChooserConflictResponseBody struct {
+// AgentStartOptionsConflictResponseBody is the type of the "view" service
+// "agent_start_options" endpoint HTTP response body for the "conflict" error.
+type AgentStartOptionsConflictResponseBody struct {
 	// Name is the name of this class of errors.
 	Name string `form:"name" json:"name" xml:"name"`
 	// ID is a unique identifier for this particular occurrence of the problem.
@@ -298,9 +359,226 @@ type OpenAgentChooserConflictResponseBody struct {
 	Fault bool `form:"fault" json:"fault" xml:"fault"`
 }
 
-// OpenAgentChooserUnavailableResponseBody is the type of the "view" service
-// "open_agent_chooser" endpoint HTTP response body for the "unavailable" error.
-type OpenAgentChooserUnavailableResponseBody struct {
+// AgentStartOptionsUnavailableResponseBody is the type of the "view" service
+// "agent_start_options" endpoint HTTP response body for the "unavailable"
+// error.
+type AgentStartOptionsUnavailableResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// StartAgentNotFoundResponseBody is the type of the "view" service
+// "start_agent" endpoint HTTP response body for the "not_found" error.
+type StartAgentNotFoundResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// StartAgentConflictResponseBody is the type of the "view" service
+// "start_agent" endpoint HTTP response body for the "conflict" error.
+type StartAgentConflictResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// StartAgentOptionChangedResponseBody is the type of the "view" service
+// "start_agent" endpoint HTTP response body for the "option_changed" error.
+type StartAgentOptionChangedResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// StartAgentOfferUsedResponseBody is the type of the "view" service
+// "start_agent" endpoint HTTP response body for the "offer_used" error.
+type StartAgentOfferUsedResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// StartAgentBusyResponseBody is the type of the "view" service "start_agent"
+// endpoint HTTP response body for the "busy" error.
+type StartAgentBusyResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// StartAgentUnavailableResponseBody is the type of the "view" service
+// "start_agent" endpoint HTTP response body for the "unavailable" error.
+type StartAgentUnavailableResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// AgentStartNotFoundResponseBody is the type of the "view" service
+// "agent_start" endpoint HTTP response body for the "not_found" error.
+type AgentStartNotFoundResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// AgentStartConflictResponseBody is the type of the "view" service
+// "agent_start" endpoint HTTP response body for the "conflict" error.
+type AgentStartConflictResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// AgentStartUnavailableResponseBody is the type of the "view" service
+// "agent_start" endpoint HTTP response body for the "unavailable" error.
+type AgentStartUnavailableResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// ShowAgentStartNotFoundResponseBody is the type of the "view" service
+// "show_agent_start" endpoint HTTP response body for the "not_found" error.
+type ShowAgentStartNotFoundResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// ShowAgentStartConflictResponseBody is the type of the "view" service
+// "show_agent_start" endpoint HTTP response body for the "conflict" error.
+type ShowAgentStartConflictResponseBody struct {
+	// Name is the name of this class of errors.
+	Name string `form:"name" json:"name" xml:"name"`
+	// ID is a unique identifier for this particular occurrence of the problem.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Message is a human-readable explanation specific to this occurrence of the
+	// problem.
+	Message string `form:"message" json:"message" xml:"message"`
+	// Is the error temporary?
+	Temporary bool `form:"temporary" json:"temporary" xml:"temporary"`
+	// Is the error a timeout?
+	Timeout bool `form:"timeout" json:"timeout" xml:"timeout"`
+	// Is the error a server-side fault?
+	Fault bool `form:"fault" json:"fault" xml:"fault"`
+}
+
+// ShowAgentStartUnavailableResponseBody is the type of the "view" service
+// "show_agent_start" endpoint HTTP response body for the "unavailable" error.
+type ShowAgentStartUnavailableResponseBody struct {
 	// Name is the name of this class of errors.
 	Name string `form:"name" json:"name" xml:"name"`
 	// ID is a unique identifier for this particular occurrence of the problem.
@@ -850,6 +1128,99 @@ type HerdrTeamResponseBody struct {
 	Member string `form:"member" json:"member" xml:"member"`
 }
 
+// AgentClientResponseBody is used to define fields on response body types.
+type AgentClientResponseBody struct {
+	// Identifies the checked Herdr entry: the client, its command and the program
+	// that command resolves to in this checkout. Start refuses this option once
+	// any of them changed.
+	Option string `form:"option" json:"option" xml:"option"`
+	// Client family. It decides which launch flags carry the model, effort and
+	// permission choices.
+	Client string `form:"client" json:"client" xml:"client"`
+	// Name Herdr shows for this client, such as Codex.
+	Name string `form:"name" json:"name" xml:"name"`
+	// Whether the program listed its models. listed: models holds them.
+	// not_supported: the program has no model option and always uses its
+	// configured model. failed: the list could not be read; the client default and
+	// an exact model ID remain available.
+	ModelList string `form:"model_list" json:"model_list" xml:"model_list"`
+	// Models the program listed, in its order, each with the exact ID the client
+	// launches with. Empty unless model_list is listed.
+	Models []*ClientModelResponseBody `form:"models" json:"models" xml:"models"`
+	// Effort levels allowed when the client starts with its own configured model.
+	DefaultModel *DefaultModelResponseBody `form:"default_model" json:"default_model" xml:"default_model"`
+	// Whether the client accepts an exact model ID typed by the person, and the
+	// effort levels allowed with it.
+	CustomModel *CustomModelResponseBody `form:"custom_model" json:"custom_model" xml:"custom_model"`
+	// The client's flag for skipping permission prompts and what that flag does.
+	PermissionBypass *PermissionBypassResponseBody `form:"permission_bypass" json:"permission_bypass" xml:"permission_bypass"`
+	// True when the client may ask in its own terminal to approve this project
+	// before it joins. It does not mean the client needs a login.
+	MayAskApproval bool `form:"may_ask_approval" json:"may_ask_approval" xml:"may_ask_approval"`
+}
+
+// ClientModelResponseBody is used to define fields on response body types.
+type ClientModelResponseBody struct {
+	// Exact model ID the client launches with, such as gpt-6.1-sol or a Cursor
+	// variant such as gpt-6-high.
+	ID string `form:"id" json:"id" xml:"id"`
+	// Name the client shows for the model.
+	Name string `form:"name" json:"name" xml:"name"`
+	// Effort levels offered with this model, in the client's order. Empty when
+	// only the client's default effort applies.
+	Efforts []string `form:"efforts" json:"efforts" xml:"efforts"`
+}
+
+// DefaultModelResponseBody is used to define fields on response body types.
+type DefaultModelResponseBody struct {
+	// Effort levels allowed with the client's configured model. Empty when only
+	// the client's default effort applies.
+	Efforts []string `form:"efforts" json:"efforts" xml:"efforts"`
+}
+
+// CustomModelResponseBody is used to define fields on response body types.
+type CustomModelResponseBody struct {
+	// True when the program advertises a model option, so the client checks a
+	// typed ID when it starts.
+	Allowed bool `form:"allowed" json:"allowed" xml:"allowed"`
+	// Effort levels allowed with a typed model ID. Empty when only the client's
+	// default effort applies.
+	Efforts []string `form:"efforts" json:"efforts" xml:"efforts"`
+}
+
+// PermissionBypassResponseBody is used to define fields on response body types.
+type PermissionBypassResponseBody struct {
+	// True when the installed program advertises the flag.
+	Available bool `form:"available" json:"available" xml:"available"`
+	// What the flag does for this client, or why it is unavailable.
+	Effect string `form:"effect" json:"effect" xml:"effect"`
+}
+
+// UnavailableClientResponseBody is used to define fields on response body
+// types.
+type UnavailableClientResponseBody struct {
+	// Client family.
+	Client string `form:"client" json:"client" xml:"client"`
+	// Name Herdr shows for this client.
+	Name string `form:"name" json:"name" xml:"name"`
+	// What setup is missing. connection_required: the client has no Chorus
+	// connection to this server; run chorus setup --global. program_unsupported:
+	// Herdr starts this client with a shell function, an alias or a command Add
+	// agent cannot run; point the client's run entry in Herdr's programs.json at a
+	// program. programs_invalid: Herdr's programs.json cannot be read.
+	Reason string `form:"reason" json:"reason" xml:"reason"`
+}
+
+// LaunchedTerminalResponseBody is used to define fields on response body types.
+type LaunchedTerminalResponseBody struct {
+	// Herdr terminal address, such as t7.
+	Terminal string `form:"terminal" json:"terminal" xml:"terminal"`
+}
+
+// UnconfirmedStartResponseBody is used to define fields on response body types.
+type UnconfirmedStartResponseBody struct {
+}
+
 // OpenChannelResponseBody is used to define fields on response body types.
 type OpenChannelResponseBody struct {
 	// The identity to submit when confirming Close channel for an eligible channel.
@@ -1213,6 +1584,10 @@ type TerminalSizeResponseBody struct {
 	Rows uint32 `form:"rows" json:"rows" xml:"rows"`
 }
 
+// ClientDefaultRequestBody is used to define fields on request body types.
+type ClientDefaultRequestBody struct {
+}
+
 // MessagePositionRequestBody is used to define fields on request body types.
 type MessagePositionRequestBody struct {
 	// Stream incarnation that owns the entry.
@@ -1254,6 +1629,205 @@ type QuestionPositionRequestBody struct {
 type TerminalCreditStreamingBody struct {
 	// Number of terminal output bytes rendered.
 	Bytes *uint32 `form:"bytes,omitempty" json:"bytes,omitempty" xml:"bytes,omitempty"`
+}
+
+// AgentStartStateResponseBody holds exactly one of its branch values.
+type AgentStartStateResponseBody struct {
+	kind      AgentStartStateResponseBodyKind
+	running   *LaunchedTerminalResponseBody
+	ended     *LaunchedTerminalResponseBody
+	uncertain *UnconfirmedStartResponseBody
+}
+
+// AgentStartStateResponseBodyKind records which AgentStartStateResponseBody branch is selected.
+type AgentStartStateResponseBodyKind string
+
+const (
+	// AgentStartStateResponseBodyKindRunning identifies the running branch.
+	AgentStartStateResponseBodyKindRunning AgentStartStateResponseBodyKind = "running"
+	// AgentStartStateResponseBodyKindEnded identifies the ended branch.
+	AgentStartStateResponseBodyKindEnded AgentStartStateResponseBodyKind = "ended"
+	// AgentStartStateResponseBodyKindUncertain identifies the uncertain branch.
+	AgentStartStateResponseBodyKindUncertain AgentStartStateResponseBodyKind = "uncertain"
+)
+
+// Kind returns the selected branch.
+func (u AgentStartStateResponseBody) Kind() AgentStartStateResponseBodyKind {
+	return u.kind
+}
+
+// NewAgentStartStateResponseBodyRunning constructs AgentStartStateResponseBody with the running branch set.
+func NewAgentStartStateResponseBodyRunning(v *LaunchedTerminalResponseBody) AgentStartStateResponseBody {
+	return AgentStartStateResponseBody{
+		kind:    AgentStartStateResponseBodyKindRunning,
+		running: v,
+	}
+}
+
+// AsRunning returns the value when the running branch is selected.
+func (u AgentStartStateResponseBody) AsRunning() (_ *LaunchedTerminalResponseBody, ok bool) {
+	if u.kind != AgentStartStateResponseBodyKindRunning {
+		return
+	}
+	return u.running, true
+}
+
+// SetRunning selects the running branch and stores v.
+func (u *AgentStartStateResponseBody) SetRunning(v *LaunchedTerminalResponseBody) {
+	*u = AgentStartStateResponseBody{
+		kind:    AgentStartStateResponseBodyKindRunning,
+		running: v,
+	}
+}
+
+// NewAgentStartStateResponseBodyEnded constructs AgentStartStateResponseBody with the ended branch set.
+func NewAgentStartStateResponseBodyEnded(v *LaunchedTerminalResponseBody) AgentStartStateResponseBody {
+	return AgentStartStateResponseBody{
+		kind:  AgentStartStateResponseBodyKindEnded,
+		ended: v,
+	}
+}
+
+// AsEnded returns the value when the ended branch is selected.
+func (u AgentStartStateResponseBody) AsEnded() (_ *LaunchedTerminalResponseBody, ok bool) {
+	if u.kind != AgentStartStateResponseBodyKindEnded {
+		return
+	}
+	return u.ended, true
+}
+
+// SetEnded selects the ended branch and stores v.
+func (u *AgentStartStateResponseBody) SetEnded(v *LaunchedTerminalResponseBody) {
+	*u = AgentStartStateResponseBody{
+		kind:  AgentStartStateResponseBodyKindEnded,
+		ended: v,
+	}
+}
+
+// NewAgentStartStateResponseBodyUncertain constructs AgentStartStateResponseBody with the uncertain branch set.
+func NewAgentStartStateResponseBodyUncertain(v *UnconfirmedStartResponseBody) AgentStartStateResponseBody {
+	return AgentStartStateResponseBody{
+		kind:      AgentStartStateResponseBodyKindUncertain,
+		uncertain: v,
+	}
+}
+
+// AsUncertain returns the value when the uncertain branch is selected.
+func (u AgentStartStateResponseBody) AsUncertain() (_ *UnconfirmedStartResponseBody, ok bool) {
+	if u.kind != AgentStartStateResponseBodyKindUncertain {
+		return
+	}
+	return u.uncertain, true
+}
+
+// SetUncertain selects the uncertain branch and stores v.
+func (u *AgentStartStateResponseBody) SetUncertain(v *UnconfirmedStartResponseBody) {
+	*u = AgentStartStateResponseBody{
+		kind:      AgentStartStateResponseBodyKindUncertain,
+		uncertain: v,
+	}
+}
+
+// Validate ensures exactly one valid branch is selected.
+func (u AgentStartStateResponseBody) Validate() error {
+	_, err := u.Value()
+	return err
+}
+
+// Value returns the selected branch value, or the same selection error as Validate.
+// Go templates can read this method directly; an invalid selection stops execution.
+func (u AgentStartStateResponseBody) Value() (any, error) {
+	switch u.kind {
+	case "":
+		return nil, goa.InvalidEnumValueError("kind", "", []any{
+			string(AgentStartStateResponseBodyKindRunning),
+			string(AgentStartStateResponseBodyKindEnded),
+			string(AgentStartStateResponseBodyKindUncertain),
+		})
+	case AgentStartStateResponseBodyKindRunning:
+		if u.running == nil {
+			return nil, goa.MissingFieldError("value", "AgentStartStateResponseBody")
+		}
+		return u.running, nil
+	case AgentStartStateResponseBodyKindEnded:
+		if u.ended == nil {
+			return nil, goa.MissingFieldError("value", "AgentStartStateResponseBody")
+		}
+		return u.ended, nil
+	case AgentStartStateResponseBodyKindUncertain:
+		if u.uncertain == nil {
+			return nil, goa.MissingFieldError("value", "AgentStartStateResponseBody")
+		}
+		return u.uncertain, nil
+	default:
+		return nil, goa.InvalidEnumValueError("kind", u.kind, []any{
+			string(AgentStartStateResponseBodyKindRunning),
+			string(AgentStartStateResponseBodyKindEnded),
+			string(AgentStartStateResponseBodyKindUncertain),
+		})
+	}
+}
+
+// MarshalJSON marshals the union into the canonical {type,value} JSON shape.
+func (u AgentStartStateResponseBody) MarshalJSON() ([]byte, error) {
+	value, err := u.Value()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{
+		Type:  string(u.kind),
+		Value: value,
+	})
+}
+
+// UnmarshalJSON unmarshals the union from the canonical {type,value} JSON shape.
+func (u *AgentStartStateResponseBody) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "AgentStartStateResponseBody")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(AgentStartStateResponseBodyKindRunning):
+		var v *LaunchedTerminalResponseBody
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetRunning(v)
+	case string(AgentStartStateResponseBodyKindEnded):
+		var v *LaunchedTerminalResponseBody
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetEnded(v)
+	case string(AgentStartStateResponseBodyKindUncertain):
+		var v *UnconfirmedStartResponseBody
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetUncertain(v)
+	default:
+		if raw.Type == "" {
+			return goa.MissingFieldError("kind", "AgentStartStateResponseBody")
+		}
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{
+			string(AgentStartStateResponseBodyKindRunning),
+			string(AgentStartStateResponseBodyKindEnded),
+			string(AgentStartStateResponseBodyKindUncertain),
+		})
+	}
+	return nil
 }
 
 // ChannelPhaseResponseBody holds exactly one of its branch values.
@@ -1455,6 +2029,161 @@ func (u *ChannelPhaseResponseBody) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// EffortChoiceRequestBody holds exactly one of its branch values.
+type EffortChoiceRequestBody struct {
+	kind          EffortChoiceRequestBodyKind
+	level         string
+	clientDefault *ClientDefaultRequestBody
+}
+
+// EffortChoiceRequestBodyKind records which EffortChoiceRequestBody branch is selected.
+type EffortChoiceRequestBodyKind string
+
+const (
+	// EffortChoiceRequestBodyKindLevel identifies the level branch.
+	EffortChoiceRequestBodyKindLevel EffortChoiceRequestBodyKind = "level"
+	// EffortChoiceRequestBodyKindClientDefault identifies the client_default branch.
+	EffortChoiceRequestBodyKindClientDefault EffortChoiceRequestBodyKind = "client_default"
+)
+
+// Kind returns the selected branch.
+func (u EffortChoiceRequestBody) Kind() EffortChoiceRequestBodyKind {
+	return u.kind
+}
+
+// NewEffortChoiceRequestBodyLevel constructs EffortChoiceRequestBody with the level branch set.
+func NewEffortChoiceRequestBodyLevel(v string) EffortChoiceRequestBody {
+	return EffortChoiceRequestBody{
+		kind:  EffortChoiceRequestBodyKindLevel,
+		level: v,
+	}
+}
+
+// AsLevel returns the value when the level branch is selected.
+func (u EffortChoiceRequestBody) AsLevel() (_ string, ok bool) {
+	if u.kind != EffortChoiceRequestBodyKindLevel {
+		return
+	}
+	return u.level, true
+}
+
+// SetLevel selects the level branch and stores v.
+func (u *EffortChoiceRequestBody) SetLevel(v string) {
+	*u = EffortChoiceRequestBody{
+		kind:  EffortChoiceRequestBodyKindLevel,
+		level: v,
+	}
+}
+
+// NewEffortChoiceRequestBodyClientDefault constructs EffortChoiceRequestBody with the client_default branch set.
+func NewEffortChoiceRequestBodyClientDefault(v *ClientDefaultRequestBody) EffortChoiceRequestBody {
+	return EffortChoiceRequestBody{
+		kind:          EffortChoiceRequestBodyKindClientDefault,
+		clientDefault: v,
+	}
+}
+
+// AsClientDefault returns the value when the client_default branch is selected.
+func (u EffortChoiceRequestBody) AsClientDefault() (_ *ClientDefaultRequestBody, ok bool) {
+	if u.kind != EffortChoiceRequestBodyKindClientDefault {
+		return
+	}
+	return u.clientDefault, true
+}
+
+// SetClientDefault selects the client_default branch and stores v.
+func (u *EffortChoiceRequestBody) SetClientDefault(v *ClientDefaultRequestBody) {
+	*u = EffortChoiceRequestBody{
+		kind:          EffortChoiceRequestBodyKindClientDefault,
+		clientDefault: v,
+	}
+}
+
+// Validate ensures exactly one valid branch is selected.
+func (u EffortChoiceRequestBody) Validate() error {
+	_, err := u.Value()
+	return err
+}
+
+// Value returns the selected branch value, or the same selection error as Validate.
+// Go templates can read this method directly; an invalid selection stops execution.
+func (u EffortChoiceRequestBody) Value() (any, error) {
+	switch u.kind {
+	case "":
+		return nil, goa.InvalidEnumValueError("kind", "", []any{
+			string(EffortChoiceRequestBodyKindLevel),
+			string(EffortChoiceRequestBodyKindClientDefault),
+		})
+	case EffortChoiceRequestBodyKindLevel:
+		return u.level, nil
+	case EffortChoiceRequestBodyKindClientDefault:
+		if u.clientDefault == nil {
+			return nil, goa.MissingFieldError("value", "EffortChoiceRequestBody")
+		}
+		return u.clientDefault, nil
+	default:
+		return nil, goa.InvalidEnumValueError("kind", u.kind, []any{
+			string(EffortChoiceRequestBodyKindLevel),
+			string(EffortChoiceRequestBodyKindClientDefault),
+		})
+	}
+}
+
+// MarshalJSON marshals the union into the canonical {type,value} JSON shape.
+func (u EffortChoiceRequestBody) MarshalJSON() ([]byte, error) {
+	value, err := u.Value()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{
+		Type:  string(u.kind),
+		Value: value,
+	})
+}
+
+// UnmarshalJSON unmarshals the union from the canonical {type,value} JSON shape.
+func (u *EffortChoiceRequestBody) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "EffortChoiceRequestBody")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(EffortChoiceRequestBodyKindLevel):
+		var v string
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetLevel(v)
+	case string(EffortChoiceRequestBodyKindClientDefault):
+		var v *ClientDefaultRequestBody
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetClientDefault(v)
+	default:
+		if raw.Type == "" {
+			return goa.MissingFieldError("kind", "EffortChoiceRequestBody")
+		}
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{
+			string(EffortChoiceRequestBodyKindLevel),
+			string(EffortChoiceRequestBodyKindClientDefault),
+		})
+	}
+	return nil
+}
+
 // EventResponseBody holds exactly one of its branch values.
 type EventResponseBody struct {
 	kind   EventResponseBodyKind
@@ -1613,6 +2342,161 @@ func (u *EventResponseBody) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ModelChoiceRequestBody holds exactly one of its branch values.
+type ModelChoiceRequestBody struct {
+	kind          ModelChoiceRequestBodyKind
+	exact         string
+	clientDefault *ClientDefaultRequestBody
+}
+
+// ModelChoiceRequestBodyKind records which ModelChoiceRequestBody branch is selected.
+type ModelChoiceRequestBodyKind string
+
+const (
+	// ModelChoiceRequestBodyKindExact identifies the exact branch.
+	ModelChoiceRequestBodyKindExact ModelChoiceRequestBodyKind = "exact"
+	// ModelChoiceRequestBodyKindClientDefault identifies the client_default branch.
+	ModelChoiceRequestBodyKindClientDefault ModelChoiceRequestBodyKind = "client_default"
+)
+
+// Kind returns the selected branch.
+func (u ModelChoiceRequestBody) Kind() ModelChoiceRequestBodyKind {
+	return u.kind
+}
+
+// NewModelChoiceRequestBodyExact constructs ModelChoiceRequestBody with the exact branch set.
+func NewModelChoiceRequestBodyExact(v string) ModelChoiceRequestBody {
+	return ModelChoiceRequestBody{
+		kind:  ModelChoiceRequestBodyKindExact,
+		exact: v,
+	}
+}
+
+// AsExact returns the value when the exact branch is selected.
+func (u ModelChoiceRequestBody) AsExact() (_ string, ok bool) {
+	if u.kind != ModelChoiceRequestBodyKindExact {
+		return
+	}
+	return u.exact, true
+}
+
+// SetExact selects the exact branch and stores v.
+func (u *ModelChoiceRequestBody) SetExact(v string) {
+	*u = ModelChoiceRequestBody{
+		kind:  ModelChoiceRequestBodyKindExact,
+		exact: v,
+	}
+}
+
+// NewModelChoiceRequestBodyClientDefault constructs ModelChoiceRequestBody with the client_default branch set.
+func NewModelChoiceRequestBodyClientDefault(v *ClientDefaultRequestBody) ModelChoiceRequestBody {
+	return ModelChoiceRequestBody{
+		kind:          ModelChoiceRequestBodyKindClientDefault,
+		clientDefault: v,
+	}
+}
+
+// AsClientDefault returns the value when the client_default branch is selected.
+func (u ModelChoiceRequestBody) AsClientDefault() (_ *ClientDefaultRequestBody, ok bool) {
+	if u.kind != ModelChoiceRequestBodyKindClientDefault {
+		return
+	}
+	return u.clientDefault, true
+}
+
+// SetClientDefault selects the client_default branch and stores v.
+func (u *ModelChoiceRequestBody) SetClientDefault(v *ClientDefaultRequestBody) {
+	*u = ModelChoiceRequestBody{
+		kind:          ModelChoiceRequestBodyKindClientDefault,
+		clientDefault: v,
+	}
+}
+
+// Validate ensures exactly one valid branch is selected.
+func (u ModelChoiceRequestBody) Validate() error {
+	_, err := u.Value()
+	return err
+}
+
+// Value returns the selected branch value, or the same selection error as Validate.
+// Go templates can read this method directly; an invalid selection stops execution.
+func (u ModelChoiceRequestBody) Value() (any, error) {
+	switch u.kind {
+	case "":
+		return nil, goa.InvalidEnumValueError("kind", "", []any{
+			string(ModelChoiceRequestBodyKindExact),
+			string(ModelChoiceRequestBodyKindClientDefault),
+		})
+	case ModelChoiceRequestBodyKindExact:
+		return u.exact, nil
+	case ModelChoiceRequestBodyKindClientDefault:
+		if u.clientDefault == nil {
+			return nil, goa.MissingFieldError("value", "ModelChoiceRequestBody")
+		}
+		return u.clientDefault, nil
+	default:
+		return nil, goa.InvalidEnumValueError("kind", u.kind, []any{
+			string(ModelChoiceRequestBodyKindExact),
+			string(ModelChoiceRequestBodyKindClientDefault),
+		})
+	}
+}
+
+// MarshalJSON marshals the union into the canonical {type,value} JSON shape.
+func (u ModelChoiceRequestBody) MarshalJSON() ([]byte, error) {
+	value, err := u.Value()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{
+		Type:  string(u.kind),
+		Value: value,
+	})
+}
+
+// UnmarshalJSON unmarshals the union from the canonical {type,value} JSON shape.
+func (u *ModelChoiceRequestBody) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "ModelChoiceRequestBody")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(ModelChoiceRequestBodyKindExact):
+		var v string
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetExact(v)
+	case string(ModelChoiceRequestBodyKindClientDefault):
+		var v *ClientDefaultRequestBody
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetClientDefault(v)
+	default:
+		if raw.Type == "" {
+			return goa.MissingFieldError("kind", "ModelChoiceRequestBody")
+		}
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{
+			string(ModelChoiceRequestBodyKindExact),
+			string(ModelChoiceRequestBodyKindClientDefault),
+		})
+	}
+	return nil
+}
+
 // NewHerdrTeamsResponseBody builds the HTTP response body from the result of
 // the "herdr_teams" endpoint of the "view" service.
 func NewHerdrTeamsResponseBody(res *view.HerdrTeamsResult) *HerdrTeamsResponseBody {
@@ -1630,6 +2514,116 @@ func NewHerdrTeamsResponseBody(res *view.HerdrTeamsResult) *HerdrTeamsResponseBo
 		}
 	} else {
 		body.Teams = []*HerdrTeamResponseBody{}
+	}
+	return body
+}
+
+// NewAgentStartOptionsResponseBody builds the HTTP response body from the
+// result of the "agent_start_options" endpoint of the "view" service.
+func NewAgentStartOptionsResponseBody(res *view.AgentStartOptions) *AgentStartOptionsResponseBody {
+	body := &AgentStartOptionsResponseBody{
+		Attempt: res.Attempt,
+		Handle:  res.Handle,
+	}
+	if res.Clients != nil {
+		body.Clients = make([]*AgentClientResponseBody, len(res.Clients))
+		for i, val := range res.Clients {
+			if val == nil {
+				body.Clients[i] = nil
+				continue
+			}
+			body.Clients[i] = marshalViewAgentClientToAgentClientResponseBody(val)
+		}
+	} else {
+		body.Clients = []*AgentClientResponseBody{}
+	}
+	if res.Unavailable != nil {
+		body.Unavailable = make([]*UnavailableClientResponseBody, len(res.Unavailable))
+		for i, val := range res.Unavailable {
+			if val == nil {
+				body.Unavailable[i] = nil
+				continue
+			}
+			body.Unavailable[i] = marshalViewUnavailableClientToUnavailableClientResponseBody(val)
+		}
+	} else {
+		body.Unavailable = []*UnavailableClientResponseBody{}
+	}
+	return body
+}
+
+// NewStartAgentResponseBody builds the HTTP response body from the result of
+// the "start_agent" endpoint of the "view" service.
+func NewStartAgentResponseBody(res *view.AgentStart) *StartAgentResponseBody {
+	body := &StartAgentResponseBody{}
+	if res.State.Kind() != "" {
+		switch string(res.State.Kind()) {
+		case "running":
+			actual, _ := res.State.AsRunning()
+			var obj *LaunchedTerminalResponseBody
+			if actual != nil {
+				obj = marshalViewLaunchedTerminalToLaunchedTerminalResponseBody(actual)
+			}
+			u := body.State
+			u.SetRunning((*LaunchedTerminalResponseBody)(obj))
+			body.State = u
+		case "ended":
+			actual, _ := res.State.AsEnded()
+			var obj *LaunchedTerminalResponseBody
+			if actual != nil {
+				obj = marshalViewLaunchedTerminalToLaunchedTerminalResponseBody(actual)
+			}
+			u := body.State
+			u.SetEnded((*LaunchedTerminalResponseBody)(obj))
+			body.State = u
+		case "uncertain":
+			actual, _ := res.State.AsUncertain()
+			var obj *UnconfirmedStartResponseBody
+			if actual != nil {
+				obj = marshalViewUnconfirmedStartToUnconfirmedStartResponseBody(actual)
+			}
+			u := body.State
+			u.SetUncertain((*UnconfirmedStartResponseBody)(obj))
+			body.State = u
+		}
+	}
+	return body
+}
+
+// NewAgentStartResponseBody builds the HTTP response body from the result of
+// the "agent_start" endpoint of the "view" service.
+func NewAgentStartResponseBody(res *view.AgentStart) *AgentStartResponseBody {
+	body := &AgentStartResponseBody{}
+	if res.State.Kind() != "" {
+		switch string(res.State.Kind()) {
+		case "running":
+			actual, _ := res.State.AsRunning()
+			var obj *LaunchedTerminalResponseBody
+			if actual != nil {
+				obj = marshalViewLaunchedTerminalToLaunchedTerminalResponseBody(actual)
+			}
+			u := body.State
+			u.SetRunning((*LaunchedTerminalResponseBody)(obj))
+			body.State = u
+		case "ended":
+			actual, _ := res.State.AsEnded()
+			var obj *LaunchedTerminalResponseBody
+			if actual != nil {
+				obj = marshalViewLaunchedTerminalToLaunchedTerminalResponseBody(actual)
+			}
+			u := body.State
+			u.SetEnded((*LaunchedTerminalResponseBody)(obj))
+			body.State = u
+		case "uncertain":
+			actual, _ := res.State.AsUncertain()
+			var obj *UnconfirmedStartResponseBody
+			if actual != nil {
+				obj = marshalViewUnconfirmedStartToUnconfirmedStartResponseBody(actual)
+			}
+			u := body.State
+			u.SetUncertain((*UnconfirmedStartResponseBody)(obj))
+			body.State = u
+		}
 	}
 	return body
 }
@@ -1924,10 +2918,10 @@ func NewHerdrTeamsUnavailableResponseBody(res *goa.ServiceError) *HerdrTeamsUnav
 	return body
 }
 
-// NewOpenAgentChooserNotFoundResponseBody builds the HTTP response body from
-// the result of the "open_agent_chooser" endpoint of the "view" service.
-func NewOpenAgentChooserNotFoundResponseBody(res *goa.ServiceError) *OpenAgentChooserNotFoundResponseBody {
-	body := &OpenAgentChooserNotFoundResponseBody{
+// NewAgentStartOptionsNotFoundResponseBody builds the HTTP response body from
+// the result of the "agent_start_options" endpoint of the "view" service.
+func NewAgentStartOptionsNotFoundResponseBody(res *goa.ServiceError) *AgentStartOptionsNotFoundResponseBody {
+	body := &AgentStartOptionsNotFoundResponseBody{
 		Name:      res.Name,
 		ID:        res.ID,
 		Message:   res.Message,
@@ -1938,10 +2932,10 @@ func NewOpenAgentChooserNotFoundResponseBody(res *goa.ServiceError) *OpenAgentCh
 	return body
 }
 
-// NewOpenAgentChooserConflictResponseBody builds the HTTP response body from
-// the result of the "open_agent_chooser" endpoint of the "view" service.
-func NewOpenAgentChooserConflictResponseBody(res *goa.ServiceError) *OpenAgentChooserConflictResponseBody {
-	body := &OpenAgentChooserConflictResponseBody{
+// NewAgentStartOptionsConflictResponseBody builds the HTTP response body from
+// the result of the "agent_start_options" endpoint of the "view" service.
+func NewAgentStartOptionsConflictResponseBody(res *goa.ServiceError) *AgentStartOptionsConflictResponseBody {
+	body := &AgentStartOptionsConflictResponseBody{
 		Name:      res.Name,
 		ID:        res.ID,
 		Message:   res.Message,
@@ -1952,10 +2946,178 @@ func NewOpenAgentChooserConflictResponseBody(res *goa.ServiceError) *OpenAgentCh
 	return body
 }
 
-// NewOpenAgentChooserUnavailableResponseBody builds the HTTP response body
-// from the result of the "open_agent_chooser" endpoint of the "view" service.
-func NewOpenAgentChooserUnavailableResponseBody(res *goa.ServiceError) *OpenAgentChooserUnavailableResponseBody {
-	body := &OpenAgentChooserUnavailableResponseBody{
+// NewAgentStartOptionsUnavailableResponseBody builds the HTTP response body
+// from the result of the "agent_start_options" endpoint of the "view" service.
+func NewAgentStartOptionsUnavailableResponseBody(res *goa.ServiceError) *AgentStartOptionsUnavailableResponseBody {
+	body := &AgentStartOptionsUnavailableResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewStartAgentNotFoundResponseBody builds the HTTP response body from the
+// result of the "start_agent" endpoint of the "view" service.
+func NewStartAgentNotFoundResponseBody(res *goa.ServiceError) *StartAgentNotFoundResponseBody {
+	body := &StartAgentNotFoundResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewStartAgentConflictResponseBody builds the HTTP response body from the
+// result of the "start_agent" endpoint of the "view" service.
+func NewStartAgentConflictResponseBody(res *goa.ServiceError) *StartAgentConflictResponseBody {
+	body := &StartAgentConflictResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewStartAgentOptionChangedResponseBody builds the HTTP response body from
+// the result of the "start_agent" endpoint of the "view" service.
+func NewStartAgentOptionChangedResponseBody(res *goa.ServiceError) *StartAgentOptionChangedResponseBody {
+	body := &StartAgentOptionChangedResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewStartAgentOfferUsedResponseBody builds the HTTP response body from the
+// result of the "start_agent" endpoint of the "view" service.
+func NewStartAgentOfferUsedResponseBody(res *goa.ServiceError) *StartAgentOfferUsedResponseBody {
+	body := &StartAgentOfferUsedResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewStartAgentBusyResponseBody builds the HTTP response body from the result
+// of the "start_agent" endpoint of the "view" service.
+func NewStartAgentBusyResponseBody(res *goa.ServiceError) *StartAgentBusyResponseBody {
+	body := &StartAgentBusyResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewStartAgentUnavailableResponseBody builds the HTTP response body from the
+// result of the "start_agent" endpoint of the "view" service.
+func NewStartAgentUnavailableResponseBody(res *goa.ServiceError) *StartAgentUnavailableResponseBody {
+	body := &StartAgentUnavailableResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewAgentStartNotFoundResponseBody builds the HTTP response body from the
+// result of the "agent_start" endpoint of the "view" service.
+func NewAgentStartNotFoundResponseBody(res *goa.ServiceError) *AgentStartNotFoundResponseBody {
+	body := &AgentStartNotFoundResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewAgentStartConflictResponseBody builds the HTTP response body from the
+// result of the "agent_start" endpoint of the "view" service.
+func NewAgentStartConflictResponseBody(res *goa.ServiceError) *AgentStartConflictResponseBody {
+	body := &AgentStartConflictResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewAgentStartUnavailableResponseBody builds the HTTP response body from the
+// result of the "agent_start" endpoint of the "view" service.
+func NewAgentStartUnavailableResponseBody(res *goa.ServiceError) *AgentStartUnavailableResponseBody {
+	body := &AgentStartUnavailableResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewShowAgentStartNotFoundResponseBody builds the HTTP response body from the
+// result of the "show_agent_start" endpoint of the "view" service.
+func NewShowAgentStartNotFoundResponseBody(res *goa.ServiceError) *ShowAgentStartNotFoundResponseBody {
+	body := &ShowAgentStartNotFoundResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewShowAgentStartConflictResponseBody builds the HTTP response body from the
+// result of the "show_agent_start" endpoint of the "view" service.
+func NewShowAgentStartConflictResponseBody(res *goa.ServiceError) *ShowAgentStartConflictResponseBody {
+	body := &ShowAgentStartConflictResponseBody{
+		Name:      res.Name,
+		ID:        res.ID,
+		Message:   res.Message,
+		Temporary: res.Temporary,
+		Timeout:   res.Timeout,
+		Fault:     res.Fault,
+	}
+	return body
+}
+
+// NewShowAgentStartUnavailableResponseBody builds the HTTP response body from
+// the result of the "show_agent_start" endpoint of the "view" service.
+func NewShowAgentStartUnavailableResponseBody(res *goa.ServiceError) *ShowAgentStartUnavailableResponseBody {
+	body := &ShowAgentStartUnavailableResponseBody{
 		Name:      res.Name,
 		ID:        res.ID,
 		Message:   res.Message,
@@ -2374,15 +3536,92 @@ func NewHerdrTeamsPayload(swarm string, channel string, generation *string) *vie
 	return v
 }
 
-// NewOpenAgentChooserPayload builds a view service open_agent_chooser endpoint
-// payload.
-func NewOpenAgentChooserPayload(body *OpenAgentChooserRequestBody, swarm string, channel string) *view.OpenAgentChooserPayload {
-	v := &view.OpenAgentChooserPayload{
+// NewAgentStartOptionsPayload builds a view service agent_start_options
+// endpoint payload.
+func NewAgentStartOptionsPayload(body *AgentStartOptionsRequestBody, swarm string, channel string) *view.AgentStartOptionsPayload {
+	v := &view.AgentStartOptionsPayload{
 		Generation: *body.Generation,
 		Team:       *body.Team,
 	}
 	v.Swarm = swarm
 	v.Channel = channel
+
+	return v
+}
+
+// NewStartAgentPayload builds a view service start_agent endpoint payload.
+func NewStartAgentPayload(body *StartAgentRequestBody, swarm string, channel string, attempt string) *view.StartAgentPayload {
+	v := &view.StartAgentPayload{
+		Generation:        *body.Generation,
+		Team:              *body.Team,
+		Option:            *body.Option,
+		BypassPermissions: *body.BypassPermissions,
+	}
+	switch string(body.Model.Kind()) {
+	case "exact":
+		actual, _ := body.Model.AsExact()
+		obj := view.ModelChoiceBranchExact(actual)
+
+		u := v.Model
+		u.SetExact((view.ModelChoiceBranchExact)(obj))
+		v.Model = u
+	case "client_default":
+		actual, _ := body.Model.AsClientDefault()
+		var obj *view.ClientDefault
+		if actual != nil {
+			obj = unmarshalClientDefaultRequestBodyToViewClientDefault(actual)
+		}
+		u := v.Model
+		u.SetClientDefault((*view.ClientDefault)(obj))
+		v.Model = u
+	}
+	switch string(body.Effort.Kind()) {
+	case "level":
+		actual, _ := body.Effort.AsLevel()
+		obj := view.EffortChoiceBranchLevel(actual)
+
+		u := v.Effort
+		u.SetLevel((view.EffortChoiceBranchLevel)(obj))
+		v.Effort = u
+	case "client_default":
+		actual, _ := body.Effort.AsClientDefault()
+		var obj *view.ClientDefault
+		if actual != nil {
+			obj = unmarshalClientDefaultRequestBodyToViewClientDefault(actual)
+		}
+		u := v.Effort
+		u.SetClientDefault((*view.ClientDefault)(obj))
+		v.Effort = u
+	}
+	v.Swarm = swarm
+	v.Channel = channel
+	v.Attempt = attempt
+
+	return v
+}
+
+// NewAgentStartPayload builds a view service agent_start endpoint payload.
+func NewAgentStartPayload(swarm string, channel string, attempt string, generation string, team string) *view.AgentStartPayload {
+	v := &view.AgentStartPayload{}
+	v.Swarm = swarm
+	v.Channel = channel
+	v.Attempt = attempt
+	v.Generation = generation
+	v.Team = team
+
+	return v
+}
+
+// NewShowAgentStartPayload builds a view service show_agent_start endpoint
+// payload.
+func NewShowAgentStartPayload(body *ShowAgentStartRequestBody, swarm string, channel string, attempt string) *view.ShowAgentStartPayload {
+	v := &view.ShowAgentStartPayload{
+		Generation: *body.Generation,
+		Team:       *body.Team,
+	}
+	v.Swarm = swarm
+	v.Channel = channel
+	v.Attempt = attempt
 
 	return v
 }
@@ -2555,14 +3794,94 @@ func NewObserveTerminalStreamingBody(body *ObserveTerminalStreamingBody) *view.T
 	return v
 }
 
-// ValidateOpenAgentChooserRequestBody runs the validations defined on
-// OpenAgentChooserRequestBody
-func ValidateOpenAgentChooserRequestBody(body *OpenAgentChooserRequestBody) (err error) {
+// ValidateAgentStartOptionsRequestBody runs the validations defined on
+// AgentStartOptionsRequestBody
+func ValidateAgentStartOptionsRequestBody(body *AgentStartOptionsRequestBody) (err error) {
 	if body.Team == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("team", "body"))
 	}
 	if body.Generation == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("generation", "body"))
+	}
+	if body.Generation != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.generation", *body.Generation, "^[1-9][0-9]*$"))
+	}
+	if body.Team != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.team", *body.Team, "^[a-f0-9]{64}$"))
+	}
+	return
+}
+
+// ValidateStartAgentRequestBody runs the validations defined on
+// StartAgentRequestBody
+func ValidateStartAgentRequestBody(body *StartAgentRequestBody) (err error) {
+	if body.Generation == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("generation", "body"))
+	}
+	if body.Team == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("team", "body"))
+	}
+	if body.Option == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("option", "body"))
+	}
+	if body.Model == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("model", "body"))
+	}
+	if body.Effort == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("effort", "body"))
+	}
+	if body.BypassPermissions == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("bypass_permissions", "body"))
+	}
+	if body.Generation != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.generation", *body.Generation, "^[1-9][0-9]*$"))
+	}
+	if body.Team != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.team", *body.Team, "^[a-f0-9]{64}$"))
+	}
+	if body.Option != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.option", *body.Option, "^[a-z2-7]{26}$"))
+	}
+	if body.Model != nil {
+
+		if err2 := body.Model.Validate(); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		} else {
+			switch string(body.Model.Kind()) {
+			case "exact":
+				actual, _ := body.Model.AsExact()
+				err = goa.MergeErrors(err, goa.ValidatePattern("body.model.value", actual, "^[^\\s\\x00-\\x1f\\x7f-](?:[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f])?$"))
+				if utf8.RuneCountInString(actual) > 200 {
+					err = goa.MergeErrors(err, goa.InvalidLengthError("body.model.value", actual, utf8.RuneCountInString(actual), 200, false))
+				}
+			}
+		}
+
+	}
+	if body.Effort != nil {
+
+		if err2 := body.Effort.Validate(); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		} else {
+			switch string(body.Effort.Kind()) {
+			case "level":
+				actual, _ := body.Effort.AsLevel()
+				err = goa.MergeErrors(err, goa.ValidatePattern("body.effort.value", actual, "^[a-z0-9][a-z0-9_-]{0,31}$"))
+			}
+		}
+
+	}
+	return
+}
+
+// ValidateShowAgentStartRequestBody runs the validations defined on
+// ShowAgentStartRequestBody
+func ValidateShowAgentStartRequestBody(body *ShowAgentStartRequestBody) (err error) {
+	if body.Generation == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("generation", "body"))
+	}
+	if body.Team == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("team", "body"))
 	}
 	if body.Generation != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.generation", *body.Generation, "^[1-9][0-9]*$"))

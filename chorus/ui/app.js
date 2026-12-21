@@ -3998,11 +3998,11 @@
     // to the channel folded into it; with several, the person opens one first.
     // A closing or archived channel takes no new agent: Chorus refuses joins.
     const launchable = state.view?.agent_launch_available && state.view.swarm === state.activeSwarm
-      ? state.view.channels.filter(channel => channel.lifecycle.kind === "open").map(channel => channel.name) : [];
+      ? state.view.channels.filter(channel => channel.lifecycle.kind === "open") : [];
     const launchTarget = selected?.kind === "channel" ? selected.name
       : selected?.kind === "conversations" ? foldedChannel()?.name : null;
-    const launchChannel = launchable.find(name => name === launchTarget) || null;
-    window.ChorusAgentLaunch?.render(state.activeSwarm, launchChannel);
+    const launchChannel = launchable.find(channel => channel.name === launchTarget);
+    window.ChorusAgentLaunch?.render(state.activeSwarm, launchChannel?.name, launchChannel?.generation, state.view?.agents ?? []);
     kind.hidden = !state.view || !["channel", "dm"].includes(selected?.kind) || Boolean(state.planOpen);
     if (!kind.hidden) {
       kind.textContent = selected.kind === "channel" ? "Channel" : dmPeer(selected, handle) ? "Direct message" : "Team DM";

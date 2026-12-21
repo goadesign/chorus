@@ -14,9 +14,24 @@ func HerdrTeamsViewPath(swarm string, channel string) string {
 	return fmt.Sprintf("/swarms/%v/channels/%v/herdr-teams", swarm, channel)
 }
 
-// OpenAgentChooserViewPath returns the URL path to the view service open_agent_chooser HTTP endpoint.
-func OpenAgentChooserViewPath(swarm string, channel string) string {
-	return fmt.Sprintf("/swarms/%v/channels/%v/agent-chooser", swarm, channel)
+// AgentStartOptionsViewPath returns the URL path to the view service agent_start_options HTTP endpoint.
+func AgentStartOptionsViewPath(swarm string, channel string) string {
+	return fmt.Sprintf("/swarms/%v/channels/%v/agent-start-options", swarm, channel)
+}
+
+// StartAgentViewPath returns the URL path to the view service start_agent HTTP endpoint.
+func StartAgentViewPath(swarm string, channel string, attempt string) string {
+	return fmt.Sprintf("/swarms/%v/channels/%v/agent-starts/%v", swarm, channel, attempt)
+}
+
+// AgentStartViewPath returns the URL path to the view service agent_start HTTP endpoint.
+func AgentStartViewPath(swarm string, channel string, attempt string) string {
+	return fmt.Sprintf("/swarms/%v/channels/%v/agent-starts/%v", swarm, channel, attempt)
+}
+
+// ShowAgentStartViewPath returns the URL path to the view service show_agent_start HTTP endpoint.
+func ShowAgentStartViewPath(swarm string, channel string, attempt string) string {
+	return fmt.Sprintf("/swarms/%v/channels/%v/agent-starts/%v/show", swarm, channel, attempt)
 }
 
 // PrepareAgentJoinViewPath returns the URL path to the view service prepare_agent_join HTTP endpoint.

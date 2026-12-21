@@ -115,7 +115,8 @@ func seedDemoSwarm(ctx context.Context, baseURL *url.URL, swarm string) error {
 	transport := genviewclient.NewClient(baseURL.Scheme, baseURL.Host,
 		&http.Client{Timeout: demoToolTimeout}, goahttp.RequestEncoder, goahttp.ResponseDecoder, false, nil, nil)
 	client := genview.NewClient(
-		transport.HerdrTeams(), transport.OpenAgentChooser(), transport.PrepareAgentJoin(),
+		transport.HerdrTeams(), transport.AgentStartOptions(), transport.StartAgent(), transport.AgentStart(),
+		transport.ShowAgentStart(), transport.PrepareAgentJoin(),
 		transport.CloseChannel(), transport.CancelChannelClose(), transport.RemoveChannelClosingMember(),
 		transport.Swarms(), transport.View(), transport.PostMessage(), transport.RequestDeparture(),
 		transport.WithdrawDeparture(), transport.Seen(), transport.DismissQuestions(), transport.ObserveTerminal(),
