@@ -842,6 +842,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
   return {
     window,
     document,
+    loadScript: (source) => vm.runInNewContext(source, context),
     byId,
     posted,
     acknowledged,
@@ -2216,6 +2217,90 @@ test('on a phone, More adds an agent to the channel being read, where the drawer
   await openMore();
   assert.deepEqual(items().slice(-2), ['Add agent', 'Close channel…']);
   assert.deepEqual(h.posted, []);
+});
+
+// Mount the local picker with display data only. The workspace and its drafts
+// still belong to the surrounding dashboard.
+async function mountAgentModelPicker() {
+  const h = createWorkspaceHarness();
+  h.loadScript(await readFile(new URL('./ui/agent-model-picker.js', import.meta.url), 'utf8'));
+  const host = h.document.createElement('div');
+  h.document.body.append(host);
+  const choices = [];
+  h.window.ChorusAgentModelPicker.mount(host, [
+    {
+      id: 'first', label: 'First client', customModel: true,
+      defaultEfforts: ['low', 'high'],
+      models: [
+        { id: 'regular-v2', label: 'Regular', efforts: ['low', 'high'] },
+        { id: 'fast-v3', label: 'Fast', efforts: ['low'] },
+      ],
+    },
+    {
+      id: 'second', label: 'Second client', customModel: false,
+      defaultEfforts: ['low'],
+      models: [{ id: 'review-high', label: 'Review · high', efforts: [] }],
+    },
+  ], (choice) => choices.push(choice && { ...choice }));
+  return { h, host, choices };
+}
+
+test('the agent model picker finds exact variants by keyboard and restores focus', async () => {
+  const { h, host, choices } = await mountAgentModelPicker();
+  const trigger = host.querySelector('.agent-model-trigger');
+  const search = host.querySelector('[role="combobox"]');
+  await trigger.click();
+  assert.equal(h.document.activeElement, search);
+  assert.equal(host.querySelectorAll('[role="group"]').length, 2);
+  assert.equal(host.querySelector('[aria-selected="true"]').textContent, 'Default model');
+  search.value = 'second review-high';
+  await search.dispatch('input');
+  assert.equal(host.querySelectorAll('[role="option"]').length, 1);
+  await search.dispatch('keydown', { key: 'Enter', isComposing: true });
+  assert.equal(choices.length, 1);
+  await search.dispatch('keydown', { key: 'Enter' });
+  assert.deepEqual(choices.at(-1), { client: 'second', model: 'review-high', effort: null });
+  assert.equal(host.querySelector('.agent-model-effort').hidden, true);
+  assert.equal(h.document.activeElement, trigger);
+
+  await trigger.click();
+  search.value = 'missing';
+  await search.dispatch('input');
+  assert.equal(host.querySelector('[role="status"]').textContent, 'No matching clients or models.');
+  assert.equal(search.getAttribute('aria-activedescendant'), null);
+  const escape = await search.dispatch('keydown', { key: 'Escape' });
+  assert.equal(escape.propagationStopped, true);
+  assert.equal(h.document.activeElement, trigger);
+});
+
+test('the agent model picker retains an effort only for a compatible model on the same client', async () => {
+  const { h, host, choices } = await mountAgentModelPicker();
+  const trigger = host.querySelector('.agent-model-trigger');
+  const search = host.querySelector('[role="combobox"]');
+  const effort = host.querySelector('select');
+  async function pick(query) {
+    await trigger.click();
+    search.value = query;
+    await search.dispatch('input');
+    await search.dispatch('keydown', { key: 'Enter' });
+  }
+  effort.value = 'high';
+  await effort.dispatch('change');
+  await pick('regular');
+  assert.deepEqual(choices.at(-1), { client: 'first', model: 'regular-v2', effort: 'high' });
+  await pick('fast');
+  assert.deepEqual(choices.at(-1), { client: 'first', model: 'fast-v3', effort: null });
+  effort.value = 'low';
+  await effort.dispatch('change');
+  await pick('second default');
+  assert.deepEqual(choices.at(-1), { client: 'second', model: null, effort: null });
+  await pick('custom');
+  assert.equal(choices.at(-1), null);
+  const custom = host.querySelector('.agent-model-custom input');
+  assert.equal(h.document.activeElement, custom);
+  custom.value = 'provider/Model-v7';
+  await custom.dispatch('input');
+  assert.deepEqual(choices.at(-1), { client: 'first', model: 'provider/Model-v7', effort: null });
 });
 
 // refundsProject is project billing: its own channel #billing, which never
