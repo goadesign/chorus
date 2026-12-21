@@ -78,6 +78,7 @@
 
 .agent-launch-notice p {
   margin: 0 0 10px;
+  overflow-wrap: anywhere;
 }
 
 .agent-launch-dialog h2 {
@@ -163,13 +164,13 @@
   color: var(--text-secondary);
 }
 
-.agent-launch-start:enabled {
+.agent-launch-primary:enabled:not([aria-disabled="true"]) {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-contrast);
 }
 
-.agent-launch-start:hover:enabled {
+.agent-launch-primary:hover:enabled:not([aria-disabled="true"]) {
   background: var(--accent-hover);
 }
 
@@ -199,6 +200,13 @@
 
 .agent-launch-dialog .agent-launch-actions {
   justify-content: flex-end;
+}
+
+/* A second start is separate from continuing or checking the current one. */
+.agent-launch-actions:has(button:not([hidden])) + .agent-launch-alternatives {
+  border-block-start: 1px solid var(--border);
+  margin-block-start: 8px;
+  padding-block-start: 8px;
 }
 
 @media (max-width: 767px) {

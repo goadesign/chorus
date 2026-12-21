@@ -52,7 +52,7 @@
     noticeText = element("p", "agent-launch-status");
     noticeText.setAttribute("role", "status");
     checkButton = button("Check status", () => reconcile(current), "agent-launch-check");
-    showButton = button("Open in Herdr", () => showInHerdr(current), "agent-launch-show");
+    showButton = button("Open in Herdr", () => showInHerdr(current), "agent-launch-show agent-launch-primary");
     anotherButton = button("Add another agent", addAnother, "agent-launch-another");
     const dismiss = button("Dismiss", () => {
       current.dismissed = true;
@@ -60,8 +60,10 @@
       returnFocus(add);
     });
     const noticeActions = element("div", "agent-launch-actions");
-    noticeActions.append(checkButton, showButton, anotherButton, dismiss);
-    notice.append(noticeText, noticeActions);
+    noticeActions.append(showButton, checkButton);
+    const alternatives = element("div", "agent-launch-actions agent-launch-alternatives");
+    alternatives.append(anotherButton, dismiss);
+    notice.append(noticeText, noticeActions, alternatives);
     notice.hidden = true;
     document.body.append(dialog);
     document.getElementById("stage-header").append(notice);
@@ -152,8 +154,8 @@
     let message = current?.message;
     if (phase === "sending") message = "Starting an agent in the " + record.place + ".";
     else if (phase === "running") {
-      message = "Opened in the " + record.place + ". The agent appears here after it joins.";
-      if (record.mayAskApproval) message += " The client may ask for project approval in its terminal.";
+      message = "Opened in the " + record.place + ". @" + record.handle + " hasn’t joined " + current.channel + " yet.";
+      if (record.mayAskApproval) message += " Check its terminal for setup prompts.";
     } else if (phase === "uncertain") {
       message = "Could not confirm the start. Check the " + record.place + " in Herdr: the agent may still open there.";
     }
@@ -177,7 +179,8 @@
     current.dismissed = false;
     if (current.pending) {
       renderNotice();
-      if (!checkButton.hidden) checkButton.focus({ preventScroll: true });
+      const action = showButton.hidden ? checkButton : showButton;
+      if (!action.hidden) action.focus({ preventScroll: true });
       return;
     }
     current.message = undefined;
@@ -362,7 +365,7 @@
     const start = button("Start agent", () => {
       if (form !== draft || draft.target.pending || !choice || start.disabled) return;
       return startAgent(draft, team, options, scope, choice, client, { start, fields, problem, destination });
-    }, "agent-launch-start");
+    }, "agent-launch-start agent-launch-primary");
     show([destination, fields, problem, ...unavailable], start);
     window.ChorusAgentModelPicker.mount(picker, options.clients.map(entry => ({
       id: entry.option,
