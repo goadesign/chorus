@@ -324,10 +324,11 @@ again before offering a cue. Keep using the same Codex home for the session
 and `codex queue` if you use a custom home.
 
 The idle watcher waits up to 24 hours by default. Use `-wait` for a shorter
-handoff. Before a grant, the watcher can retry after a brief outage or an
-interruption while Chorus checks the registered terminal process. Retries
-for one continuous interruption use a 30-second reconnect window within the
-original wait. A successful claim request resets that window. The watcher can
+handoff. If Chorus temporarily cannot verify the registered terminal process,
+the watcher keeps trying until that wait ends. Chorus must verify the process
+before granting a wake. During a server outage, the watcher tries to reconnect
+for up to 30 seconds within the original wait. A completed claim or a reply
+reporting a temporary verification problem ends that outage. The watcher can
 start a new wait if its lease expired. If Chorus saved a grant but its reply
 was lost, that message remains unread and a later directed message can still
 wake the conversation.
