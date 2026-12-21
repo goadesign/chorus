@@ -2048,9 +2048,9 @@
 
   // noteReadingPlace records where the reader is before a jump: when they
   // ask Catch me up, so the request comes to them only if they stay there,
-  // and when they open the original a reply quotes. The selected message, if
-  // any, decides which rows of a long conversation are drawn. returnFocus
-  // finds the control that started the jump, for the way back.
+  // and when they open the original a reply quotes. The snapshot includes
+  // the rendered message range. returnFocus finds the control that started
+  // the jump, for the way back.
   function noteReadingPlace(returnFocus) {
     const streamEl = document.getElementById("message-stream");
     return {
@@ -2174,9 +2174,7 @@
   }
 
   // returnToPlace scrolls back to where the reader was before a jump, and
-  // gives focus back to the control that started it. Their earlier
-  // selection comes back first, so the rows they were reading are drawn
-  // again.
+  // gives focus back to the control that started it.
   function returnToPlace() {
     const { place } = returnPlace;
     hideReturnPlace();
@@ -2185,11 +2183,7 @@
     state.pinnedToBottom = place.atBottom;
     document.getElementById("search-input").value = state.searchQuery;
     writeHashState();
-    renderAll();
-    const streamEl = document.getElementById("message-stream");
-    window.ChorusStream.restoreScrollSnapshot(streamEl, streamEl, place.snapshot);
-    state.pinnedToBottom = place.atBottom;
-    updateJumpLatestButton({ fromScroll: false });
+    renderAll({ scrollSnapshot: place.snapshot });
     place.returnFocus()?.focus({ preventScroll: true });
   }
 
@@ -3868,7 +3862,10 @@
     }
     const maxScroll = Math.max(0, streamEl.scrollHeight - streamEl.clientHeight);
     const dist = Math.max(0, streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight);
-    if (fromScroll) {
+    if (window.ChorusStream.hasNewerMessages(streamEl)) {
+      state.pinnedToBottom = false;
+      lastStreamScrollTop = streamEl.scrollTop;
+    } else if (fromScroll) {
       if (smoothBottomScroll.active) {
         if (streamEl.scrollTop < smoothBottomScroll.lastTop - 2) {
           cancelSmoothBottomScroll(streamEl, { syncPin: false });
@@ -4079,9 +4076,10 @@
     const tailChanged = !switchedTarget && Boolean(nextTailKey) && nextTailKey !== state.lastTailKey;
 
     let shouldPinBottom = false;
-    if (opts.revealSelection) {
+    if (opts.revealSelection || (opts.scrollSnapshot && !opts.scrollSnapshot.atBottom)) {
       cancelSmoothBottomScroll(streamEl, { syncPin: false });
-      shouldPinBottom = false;
+      state.pinnedToBottom = false;
+      if (switchedTarget) state.hasNewBelow = false;
     } else if (opts.forceBottom || switchedTarget) {
       if (switchedTarget) cancelSmoothBottomScroll(streamEl, { syncPin: false });
       state.pinnedToBottom = true;
@@ -4098,9 +4096,9 @@
     const smoothBottom = shouldPinBottom && !switchedTarget && (
       tailChanged || Boolean(opts.smoothBottom) || smoothBottomScroll.active
     );
-    const scrollSnapshot = !shouldPinBottom && window.ChorusStream?.captureScrollSnapshot
+    const scrollSnapshot = opts.scrollSnapshot || (!shouldPinBottom && window.ChorusStream?.captureScrollSnapshot
       ? window.ChorusStream.captureScrollSnapshot(streamEl, streamEl)
-      : null;
+      : null);
     if (scrollSnapshot) scrollSnapshot.atBottom = false;
 
     if (window.ChorusStream?.render) {

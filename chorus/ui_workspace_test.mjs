@@ -8579,7 +8579,60 @@ test('All conversations renders a bounded chronological feed at 2000-turn scale 
   assert.equal(streamEl.querySelectorAll('article.message-row').length, 300, 'early timeline jump stays bounded instead of mounting all 2,000 rows');
   assert.ok(streamEl.querySelector('[data-focus-key="stream-newer"]'), 'bounded early window offers Show newer messages');
   assert.deepEqual(h.acknowledged, [], 'timeline dot jump in All must never mark seen');
-  await h.byId.get('btn-jump-latest').click();
+
+  const latest = h.byId.get('btn-jump-latest');
+  const pageEnd = () => streamEl.querySelectorAll('article.message-row').at(-1).dataset.messageKey;
+  const scrollToPageEnd = async () => {
+    streamEl.scrollHeight = 8000;
+    streamEl.clientHeight = 600;
+    streamEl.scrollTop = 7400;
+    await streamEl.dispatch('scroll');
+  };
+  await scrollToPageEnd();
+  assert.equal(state.pinnedToBottom, false, 'the end of a historical page is not the end of the conversation');
+  assert.equal(latest.hidden, false, 'the Latest shortcut is visible at the end of a historical page');
+
+  for (let page = 0; page < 2; page++) {
+    const previous = pageEnd();
+    await streamEl.querySelector('[data-focus-key="stream-newer"]').click();
+    assert.notEqual(pageEnd(), previous, 'paging advances through history');
+    assert.ok(streamEl.querySelectorAll('article.message-row').length <= 300, 'paging keeps at most two adjacent pages mounted');
+  }
+  const reached = pageEnd();
+  h.pushLiveView(structuredClone(initialView), '"same-page-content"');
+  await h.flush();
+  assert.equal(pageEnd(), reached, 'unchanged live refresh keeps the reader at the page they reached');
+
+  const replyAction = `[data-focus-key="reply:${reached}"]`;
+  streamEl.querySelector(replyAction).focus();
+  h.window.ChorusUI.actions.jumpToQuoted('#ops', 1, `reply:${reached}`);
+  assert.equal(streamEl.querySelector('.message-row.is-selected')?.dataset.messageKey, '#ops:1');
+  await h.byId.get('btn-return-place').click();
+  assert.equal(pageEnd(), reached, 'returning from a quote restores the range of messages');
+  assert.equal(h.document.activeElement, streamEl.querySelector(replyAction), 'returning from a quote restores focus');
+
+  await latest.click();
+  assert.equal(pageEnd(), '@editor:400', 'Latest goes straight to the end from a historical page');
+
+  // A reader can also reach the end by paging there. Refresh must not use
+  // the old timeline selection to take them back through those pages.
+  await mapEl.querySelector('[data-focus-key="map-dot:@dana:300"]').click();
+  let nextPage = streamEl.querySelector('[data-focus-key="stream-newer"]');
+  assert.ok(nextPage, 'opening an older turn leaves additional history below');
+  for (let page = 0; nextPage && page < 14; page++) {
+    const previous = pageEnd();
+    await nextPage.click();
+    assert.notEqual(pageEnd(), previous, 'each page advances until the latest message');
+    nextPage = streamEl.querySelector('[data-focus-key="stream-newer"]');
+  }
+  assert.equal(nextPage, null, 'sequential paging can reach the end');
+  await scrollToPageEnd();
+  assert.equal(state.pinnedToBottom, true);
+  assert.equal(state.selectedMessage.seq, 300, 'the old timeline selection is still recorded');
+  h.pushLiveView(structuredClone(initialView), '"same-latest-content"');
+  await h.flush();
+  assert.equal(pageEnd(), '@editor:400');
+  assert.equal(streamEl.querySelector('[data-focus-key="stream-newer"]'), null, 'reaching the actual end survives the refresh');
 
   // 3. Expanding a long clamped message (#ops:395) and receiving a live arrival while scrolled back keeps reader in place.
   const longRow = streamEl.querySelector('[data-message-key="#ops:395"]');
