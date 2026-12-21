@@ -11,6 +11,81 @@ from unittest.mock import patch
 import add_agent
 
 
+class PeerProgramsTest(unittest.TestCase):
+    """Read only the supported program entries from Herdr's configuration."""
+
+    def test_defaults_and_overrides_preserve_the_configured_program(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            defaults = add_agent.load_programs(home)
+            self.assertEqual(add_agent.peer_program(defaults, "codex")["run"], ["codex", "--no-daemon"])
+            self.assertEqual(add_agent.peer_program(defaults, "cursor")["run"], ["agent"])
+            (home / "programs.json").write_text(json.dumps({"programs": {
+                "codex": {"name": "My Codex", "run": ["/opt/tools/codex-wrapper", "--no-daemon"]},
+                "claude": {"name": "My Claude"},
+                "claude-alt": {"run": ["claude-alt"]},
+            }}))
+            programs = add_agent.load_programs(home)
+            self.assertEqual(add_agent.peer_program(programs, "codex"), {
+                "key": "codex", "name": "My Codex", "run": ["/opt/tools/codex-wrapper", "--no-daemon"],
+            })
+            self.assertEqual(add_agent.peer_program(programs, "claude"), {
+                "key": "claude", "name": "My Claude", "run": ["claude"],
+            })
+            with self.assertRaises(add_agent.SetupRequired):
+                add_agent.peer_program(programs, "claude-alt")
+
+    def test_malformed_override_does_not_choose_the_default(self):
+        for override in (None, {"run": []}, {"run": "claude"}, {"run": ["", "other"]}, {"run": ["-bad"]}):
+            with self.subTest(override=override), self.assertRaises(add_agent.SetupRequired):
+                add_agent.peer_program({"claude": override}, "claude")
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            (home / "programs.json").write_text('{"programs": null}')
+            with self.assertRaises(add_agent.SetupRequired):
+                add_agent.load_programs(home)
+
+    def test_resolved_executable_change_invalidates_the_offered_program(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "project with spaces"
+            root.mkdir()
+            program = root / "custom-claude"
+            program.write_text("#!/bin/sh\nexit 0\n")
+            program.chmod(0o700)
+            command = {"key": "claude", "name": "Claude Code", "run": ["./custom-claude"]}
+            selected, first_id = add_agent.resolve_peer_program(command, root, self.execute_without_profiles)
+            self.assertEqual(selected["run"], [str(program)])
+            replacement = root / "replacement"
+            replacement.write_text("#!/bin/sh\nexit 0\n")
+            replacement.chmod(0o700)
+            replacement.replace(program)
+            _, second_id = add_agent.resolve_peer_program(command, root, self.execute_without_profiles)
+            self.assertNotEqual(first_id, second_id)
+
+    def test_a_function_cannot_silently_select_an_executable_with_the_same_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            program = root / "custom-claude"
+            program.write_text("#!/bin/sh\nexit 0\n")
+            program.chmod(0o700)
+            command = {"key": "claude", "name": "Claude Code", "run": ["custom-claude"]}
+            with self.assertRaisesRegex(add_agent.SetupRequired, "executable wrapper"):
+                add_agent.resolve_peer_program(
+                    command, root,
+                    lambda argv: self.execute_without_profiles(
+                        argv, "custom-claude() { :; }\n", f"{root}:/usr/bin:/bin",
+                    ),
+                )
+
+    def execute_without_profiles(self, argv, setup="", path="/usr/bin:/bin"):
+        """Use the real shell lookup with a disposable PATH and no user profiles."""
+        self.assertEqual(argv[:2], ["/bin/zsh", "-lic"])
+        return subprocess.check_output(
+            [argv[0], "-fc", setup + argv[2], *argv[3:]],
+            env={"PATH": path}, stdin=subprocess.DEVNULL, text=True, timeout=5,
+        )
+
+
 class AddPeerTest(unittest.TestCase):
     """Use a simulated desktop with focus outside the authorized team."""
 

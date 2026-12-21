@@ -1,10 +1,12 @@
 """Start one ordinary peer from the channel-scoped Herdr chooser."""
 
+import hashlib
 import http.client
 import ipaddress
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -13,11 +15,96 @@ from urllib.parse import quote, urlsplit
 from launch import agent_command, app_command, client_argv, launch_model_instruction, validate
 
 
-PEER_CLIENTS = {"codex", "claude", "cursor"}
+# Herdr documents these commands in its programs.json guide. Add agent uses
+# only these client families and honors their overrides below.
+PEER_PROGRAM_DEFAULTS = {
+    "codex": ("Codex", ("codex", "--no-daemon")),
+    "claude": ("Claude Code", ("claude",)),
+    "cursor": ("Cursor", ("agent",)),
+}
 
 
 class SetupRequired(ValueError):
     """An installed client has a known, user-facing setup step."""
+
+
+def load_programs(app_home):
+    """Read one snapshot of Herdr's documented program overrides."""
+    try:
+        with (app_home / "programs.json").open(encoding="utf-8") as source:
+            config = json.load(source)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        raise SetupRequired("Check Herdr's programs.json, then reopen Add agent.") from None
+    programs = config.get("programs", {}) if isinstance(config, dict) else None
+    if not isinstance(programs, dict):
+        raise SetupRequired("Check Herdr's programs.json, then reopen Add agent.")
+    return programs
+
+
+def peer_program(programs, key):
+    """Apply one supported override without substituting for invalid settings."""
+    if key not in PEER_PROGRAM_DEFAULTS:
+        raise SetupRequired("Choose Codex, Claude Code, or Cursor to add an agent from Chorus.")
+    name, command = PEER_PROGRAM_DEFAULTS[key]
+    override = programs.get(key, {})
+    guidance = f"Check the {name} entry in Herdr's programs.json, then reopen Add agent."
+    if not isinstance(override, dict):
+        raise SetupRequired(guidance)
+    program = {
+        "key": key,
+        "name": override.get("name", name),
+        "run": override.get("run", list(command)),
+    }
+    try:
+        agent_command(program)
+    except ValueError:
+        raise SetupRequired(guidance) from None
+    if program["run"][0].startswith("-") or any(ord(char) < 32 for part in program["run"] for char in part):
+        raise SetupRequired(guidance)
+    return program
+
+
+def resolve_peer_program(program, root, execute):
+    """Resolve an executable in the checkout and identify the exact launch offer."""
+    # whence -p alone skips functions and aliases, which could silently choose
+    # a different client. Check how zsh would actually resolve the command first.
+    script = r"""
+        builtin cd -- "$1" || exit
+        case "$(builtin whence -w -- "$2")" in
+            (*": command") builtin printf '\0command\0%s\0' "$(builtin whence -p -- "$2")" ;;
+            (*": function") builtin printf '\0function\0\0' ;;
+            (*) builtin printf '\0unavailable\0\0' ;;
+        esac
+    """
+    guidance = f"Set {program['name']} to an installed executable in Herdr, then reopen Add agent."
+    try:
+        shell_output = execute(["/bin/zsh", "-lic", script, "/bin/zsh", str(root), program["run"][0]])
+        kind, path, tail = shell_output.rsplit("\0", 3)[1:]
+    except (OSError, ValueError, RuntimeError, TimeoutError, subprocess.SubprocessError):
+        raise SetupRequired(guidance) from None
+    if kind == "function":
+        raise SetupRequired(
+            f"Set {program['name']} to the client executable or an executable wrapper in Herdr, then reopen Add agent."
+        )
+    if kind != "command" or not path or tail:
+        raise SetupRequired(guidance)
+    executable = Path(root) / path
+    try:
+        resolved = executable.resolve(strict=True)
+        identity = resolved.stat()
+    except OSError:
+        raise SetupRequired(guidance) from None
+    if not stat.S_ISREG(identity.st_mode) or not os.access(executable, os.X_OK):
+        raise SetupRequired(guidance)
+
+    # Keep the invoked path, including its basename, for executable shims.
+    # The resolved file is part of the offer so retargeting a shim invalidates it.
+    facts = [program["key"], program["run"], str(executable), str(resolved),
+             identity.st_dev, identity.st_ino, identity.st_size, identity.st_mtime_ns]
+    option = hashlib.sha256(json.dumps(facts).encode("utf-8")).hexdigest()
+    return {**program, "run": [str(executable), *program["run"][1:]]}, option
 
 
 def inspect_target(target, app, core):
@@ -104,7 +191,7 @@ def inspect_clients(request, app, core):
     inspect_target(target, app, core)
     eligible, blocked, approval = [], [], []
     for agent in request["agents"]:
-        if agent["key"] not in PEER_CLIENTS:
+        if agent["key"] not in PEER_PROGRAM_DEFAULTS:
             continue
         try:
             _, may_require_approval = connection_options(agent, target)
@@ -131,7 +218,7 @@ def connection_options(agent, target):
     """Return launch arguments and whether the client may ask for project approval."""
     agent_command(agent)
     client = agent["key"]
-    if client not in PEER_CLIENTS:
+    if client not in PEER_PROGRAM_DEFAULTS:
         raise ValueError("Start this client from Herdr and join the channel using the Chorus skill.")
     root = Path(target["root"])
     error = connection_help(agent)
