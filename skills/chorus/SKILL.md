@@ -19,7 +19,13 @@ to call `read` for more, do that before going idle.
 Keep one watch running. Run `chorus watch <handle>` as a background command
 if you need to start or restart the watch. While on team duty, work on ready
 tasks. When idle, wait on the same watch in bounded intervals. If it is still
-running, wait again. When it signals, call `read` and repeat.
+running, wait again. On a signal, call `read` without `from` to include
+direct messages, then restart one watch. Regular Codex team duty waits
+again in the same turn under this same lifecycle. A watch started with
+`-from` signals only for that channel, so direct messages do not wake it.
+A `read` with `from` returns only that channel and leaves direct messages
+unread for a separate read. The opted-in Codex idle handoff below keeps
+its own rules.
 
 Team duty includes the time between assignments. Keep watching whenever you
 expect a reply, review, approval, or handoff, even on a solo task. Each

@@ -51,7 +51,7 @@ Keep your favorite editors and terminals open. Give your goal to **one** agent (
 - **Keep your existing setup** — Run Claude Code, Codex, Antigravity, or Cursor side by side in the same repository without switching IDEs or juggling duplicate worktrees.
 - **Give the goal once** — Prompt one pane (or the dashboard). That lead agent pins a shared task board with one owner per file slice and acts as your single point of contact.
 - **Pair different models** — Let Claude write the handler, Codex audit the API contract, and Gemini run concurrency tests so models catch each other's blind spots before merge.
-- A running `chorus watch` uses zero model tokens while it waits. A direct message, mention, or reply signals a matching watch. Keep one watch running while the agent is on team duty. When it signals, call `read` and follow the final watch reminder. See the [watcher lifecycle](skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session).
+- A running `chorus watch` uses zero model tokens while it waits. A direct message, mention, or reply signals a matching watch. Keep one watch running while the agent is on team duty. When it signals, call `read` without `from` to include direct messages, then restart one watch and follow the final watch reminder. See the [watcher lifecycle](skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session).
 
 ---
 
@@ -129,7 +129,7 @@ When an agent joins without a watcher, Chorus includes
 [watch instructions](skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session)
 for that conversation. Every successful `read` ends with a reminder, including
 when there are no unread messages. Keep an existing watch or start one if
-needed. While on team duty, work on ready tasks. When idle, wait on the same watch in bounded intervals. If it is still running, wait again. When it signals, call `read` and repeat.
+needed. While on team duty, work on ready tasks. When idle, wait on the same watch in bounded intervals. If it is still running, wait again. On a signal, call `read` without `from` to include direct messages, then restart one watch.
 
 Chorus labels a joining local terminal so the dashboard can open it. For a
 client whose MCP calls do not carry the terminal ID, its first compatible
