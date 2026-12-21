@@ -7849,6 +7849,34 @@ test('in All conversations a sender filter addresses its agent in Send to, gives
   await clear();
   assert.equal(recipient(), '@editor');
   assert.equal(textarea.value, 'Shelf order looks right.');
+
+  // Leaving grouped mode, or a jump that drops the filter, leaves a draft
+  // with its recipient; only an untouched choice gives the old one back.
+  const { state: firstState, actions: firstActions } = first.harness.window.ChorusUI;
+  await choose('#library');
+  await team('alder').click();
+  textarea.value = 'For alder.';
+  await textarea.dispatch('input');
+  await grouping.click();
+  await grouping.click();
+  assert.equal(recipient(), '@alder');
+  assert.equal(textarea.value, 'For alder.', 'back in the feed, the draft is still alder’s');
+  await firstActions.jumpToMessage('#library', 2);
+  assert.equal(firstState.memberFilter, '', 'showing a message from editor drops the filter');
+  assert.equal(recipient(), '@alder', 'the draft keeps its recipient when the filter drops');
+  assert.equal(textarea.value, 'For alder.');
+  textarea.value = '';
+  await textarea.dispatch('input');
+  await choose('#library');
+  await team('alder').click();
+  await grouping.click();
+  await firstActions.jumpToMessage('#library', 2);
+  assert.equal(firstState.overviewGrouped, false, 'the jump leaves grouped mode');
+  assert.equal(recipient(), '', 'grouping emptied Send to, and nothing picks a recipient after it');
+  await choose('#library');
+  await team('alder').click();
+  await firstActions.jumpToMessage('#library', 2);
+  assert.equal(recipient(), '#library', 'an untouched choice gives back the recipient it replaced');
   first.harness.window.ChorusUI.state.pollAbort?.abort();
 
   const second = await open();
