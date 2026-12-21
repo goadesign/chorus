@@ -74,7 +74,7 @@
 
     function publish() {
       const model = selection.custom ? customInput.value.trim() : selection.id;
-      onChange(selection.custom && !model ? null : { client: selection.client.id, model, effort });
+      onChange(selection.custom && !model ? null : { client: selection.client.id, model, effort }, selection.client.id);
     }
 
     function effortLabel(value) {
