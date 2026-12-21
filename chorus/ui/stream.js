@@ -42,6 +42,7 @@
     messageContextSignature,
     cleanPinHeadline,
     captureScrollSnapshot,
+    hasNewerMessages,
     restoreScrollSnapshot,
     syncPlanResizer,
     mentionSpans,
@@ -118,9 +119,9 @@
   const STREAM_CONVERSATION_WINDOW_STEP = 500;
   const STREAM_EARLIER_KEY = "stream-earlier";
 
-  // streamWindowLimits remembers the active tail-window cap per stream element
-  // and conversation signature without persisting browser storage.
-  const streamWindowLimits = new WeakMap();
+  // streamWindows keeps the rendered range by message identity so refreshes
+  // leave the same part of the conversation in place.
+  const streamWindows = new WeakMap();
 
   // streamRowCaches memoizes rendered <article class="message-row"> nodes per
   // stream container so live polls only lex newly added or modified messages.
@@ -939,10 +940,12 @@
       scope,
       revealSelection: Boolean(els.revealSelection),
       repinMapRight: Boolean(els.repinMapRight),
+      smoothBottom: Boolean(els.smoothBottom),
     });
 
     if (state.selectedTarget?.kind === "conversations" && state.overviewGrouped) {
       streamRowCaches.delete(els.streamEl);
+      streamWindows.delete(els.streamEl);
       els.streamEl.replaceChildren();
       els.streamEl.dataset.targetSig = `${state.activeSwarm}:conversations:grouped`;
       renderInspectedAgent(els.detailsEl, state, actions);
@@ -957,11 +960,12 @@
       ? `${state.activeSwarm}:conversations:${state.conversationFilter || "all"}:feed`
       : `${state.activeSwarm}:${targetKey(state.selectedTarget)}`;
     const switchedTarget = prevTargetSig !== nextTargetSig;
-    const resetToTail = switchedTarget || Boolean(els.forceBottom);
+    const windowSig = [nextTargetSig, state.memberFilter || "", state.searchQuery || ""].join("\u0001");
+    const hasSavedWindow = els.scrollSnapshot?.messageWindow?.sig === windowSig;
+    const resetToTail = Boolean(els.forceBottom) || (switchedTarget && !hasSavedWindow);
     const snapshot = resetToTail ? null : els.scrollSnapshot || captureScrollSnapshot(els.streamEl, scrollEl);
 
-    const newForYou = newForYouView(els.streamEl, state, me, visible,
-      [nextTargetSig, state.memberFilter || "", state.searchQuery || ""].join("\u0001"));
+    const newForYou = newForYouView(els.streamEl, state, me, visible, windowSig);
     renderStreamMessages(els.streamEl, visible, targetEntries, state, actions, {
       byTarget,
       me,
@@ -970,9 +974,10 @@
       requests: window.ChorusCatchUp?.requestsIn(state.view, state.activeSwarm, me) ?? new Map(),
       newForYou,
       scrollEl,
-      targetSig: nextTargetSig,
+      windowSig,
       resetToTail,
-      anchorKey: snapshot && !snapshot.atBottom ? snapshot.anchorKey : "",
+      revealSelection: Boolean(els.revealSelection),
+      snapshot,
     });
     if (els.streamEl) els.streamEl.dataset.targetSig = nextTargetSig;
 
@@ -2769,7 +2774,10 @@
         obsEntry.viewSeqs = seqs;
         const range = viewRange();
         const scroller = obsEntry.scrollerEl;
-        if (moved && (range || !seqs) && mapEl.classList.contains("is-scrollable") && !scroller.classList.contains("is-dragging")) {
+        // A newest-message glide is already driven by the render. Follow a
+        // visible reading position directly so the two panes stay aligned.
+        const follows = range || (!seqs && !obsEntry.smoothLeftActive);
+        if (moved && follows && mapEl.classList.contains("is-scrollable") && !scroller.classList.contains("is-dragging")) {
           const plotW = Number(scroller.dataset.plotWidth) || availPlotW;
           const left = scroller.scrollLeft || 0;
           const maxLeft = mapScrollLimit(scroller);
@@ -2784,13 +2792,9 @@
           desired = Math.max(0, Math.min(maxLeft, desired));
           if (Math.abs(desired - left) > 1) {
             obsEntry.pinnedRight = maxLeft - desired <= 24;
-            const far = Math.abs(desired - left) > plotW / 2;
-            const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
-            if (far && !reducedMotion && typeof scroller.scrollTo === "function") {
-              scroller.scrollTo({ left: desired, behavior: "smooth" });
-            } else {
-              scroller.scrollLeft = desired;
-            }
+            scrollMapHorizontally(obsEntry, desired);
+            placeViewMarks();
+            return;
           }
         }
         obsEntry.syncWindow();
@@ -2947,7 +2951,7 @@
     const maxLeft = mapScrollLimit(obsEntry.scrollerEl);
     if (opts.repinMapRight) {
       obsEntry.pinnedRight = true;
-      scrollMapHorizontally(obsEntry, maxLeft, true);
+      scrollMapHorizontally(obsEntry, maxLeft, opts.smoothBottom);
       return;
     }
     if (opts.revealSelection && selectedKey) {
@@ -3291,6 +3295,7 @@
 
     if (entries.length === 0) {
       streamRowCaches.delete(root);
+      streamWindows.delete(root);
       if (state.memberFilter) {
         nodes.push(empty(`No matching messages from @${state.memberFilter}`,
           "Clear the member filter to see the rest of the conversation."));
@@ -3350,49 +3355,44 @@
 
     const showSource = state.selectedTarget?.kind === "conversations";
     const windowStep = showSource ? STREAM_OVERVIEW_WINDOW_STEP : STREAM_CONVERSATION_WINDOW_STEP;
-    const windowSig = ctx.targetSig || `${state.activeSwarm || ""}:${targetKey(state.selectedTarget)}`;
-    let windowState = streamWindowLimits.get(root);
-    if (!windowState || windowState.sig !== windowSig || ctx.resetToTail) {
-      windowState = { sig: windowSig, limit: windowStep, startKey: "" };
-      streamWindowLimits.set(root, windowState);
-    }
-    const selectedCoord = state.selectedMessage
-      ? `${state.selectedMessage.target}:${state.selectedMessage.seq}`
-      : "";
-    let startIdx = Math.max(0, entries.length - windowState.limit);
-    let endIdx = entries.length;
-    const focusCoord = selectedCoord || ctx.anchorKey || windowState.startKey || "";
-    if (entries.length > windowState.limit && focusCoord) {
-      const anchorIdx = entries.findIndex((entry) => coordinate(entry) === focusCoord);
-      if (anchorIdx >= 0 && anchorIdx < startIdx) {
-        startIdx = selectedCoord
-          ? Math.max(0, anchorIdx - Math.floor(windowStep / 3))
-          : anchorIdx;
-        endIdx = Math.min(entries.length, startIdx + windowState.limit);
-        windowState.startKey = coordinate(entries[startIdx]);
+    const maxRows = 2 * windowStep;
+    const { first: startIdx, end: endIdx } = ctx.page ?? messageWindow(root, entries, state, ctx, windowStep);
+    streamWindows.set(root, {
+      sig: ctx.windowSig,
+      first: coordinate(entries[startIdx]),
+      last: coordinate(entries[endIdx - 1]),
+      hasNewer: endIdx < entries.length,
+    });
+
+    // Paging keeps one adjacent page for context and leaves the visible row
+    // stationary. Focus follows that row when it came from a page control.
+    const showPage = (first, end, button, boundary) => {
+      const scroller = ctx.scrollEl || root;
+      const snap = captureScrollSnapshot(root, scroller);
+      snap.atBottom = false;
+      const focus = document.activeElement === button;
+      const keepsAnchor = entries.slice(first, end).some((entry) => coordinate(entry) === snap.anchorKey);
+      if (!keepsAnchor) {
+        snap.anchorKey = boundary;
+        snap.anchorTop = nextRows.get(boundary).node.getBoundingClientRect().top;
       }
-    }
-    if (endIdx === entries.length) {
-      windowState.startKey = "";
-    }
+      renderStreamMessages(root, entries, targetEntries, state, actions, { ...ctx, page: { first, end } });
+      restoreScrollSnapshot(root, scroller, snap);
+      actions.holdReadingPlace();
+      if (focus) {
+        const row = streamRowCaches.get(root).rows.get(snap.anchorKey).node;
+        row.tabIndex = -1;
+        row.focus({ preventScroll: true });
+      }
+    };
     if (startIdx > 0) {
       const earlierBtn = element("button", "stream-action stream-earlier-btn",
         `Show earlier messages (${startIdx.toLocaleString()} more)`);
       earlierBtn.type = "button";
       earlierBtn.dataset.focusKey = STREAM_EARLIER_KEY;
       earlierBtn.addEventListener("click", () => {
-        const scroller = ctx.scrollEl || root;
-        const snap = captureScrollSnapshot(root, scroller);
-        snap.atBottom = false;
         const nextStart = Math.max(0, startIdx - windowStep);
-        windowState.limit += startIdx - nextStart;
-        windowState.startKey = endIdx < entries.length && entries[nextStart] ? coordinate(entries[nextStart]) : "";
-        renderStreamMessages(root, entries, targetEntries, state, actions, {
-          ...ctx,
-          resetToTail: false,
-          anchorKey: snap.anchorKey || (entries[startIdx] ? coordinate(entries[startIdx]) : ""),
-        });
-        restoreScrollSnapshot(root, scroller, snap, false, false);
+        showPage(nextStart, Math.min(endIdx, nextStart + maxRows), earlierBtn, coordinate(entries[startIdx]));
       });
       nodes.push(element("div", "stream-earlier-row", earlierBtn));
     }
@@ -3491,16 +3491,8 @@
       newerBtn.type = "button";
       newerBtn.dataset.focusKey = "stream-newer";
       newerBtn.addEventListener("click", () => {
-        const scroller = ctx.scrollEl || root;
-        const snap = captureScrollSnapshot(root, scroller);
-        snap.atBottom = false;
-        windowState.limit += Math.min(windowStep, newerCount);
-        renderStreamMessages(root, entries, targetEntries, state, actions, {
-          ...ctx,
-          resetToTail: false,
-          anchorKey: snap.anchorKey || (entries[endIdx - 1] ? coordinate(entries[endIdx - 1]) : ""),
-        });
-        restoreScrollSnapshot(root, scroller, snap, false, false);
+        const nextEnd = Math.min(entries.length, endIdx + windowStep);
+        showPage(Math.max(startIdx, nextEnd - maxRows), nextEnd, newerBtn, coordinate(entries[endIdx - 1]));
       });
       nodes.push(element("div", "stream-earlier-row", newerBtn));
     }
@@ -3509,6 +3501,45 @@
     if (waiting) nodes.push(waiting);
 
     reconcileMessageRows(root, nodes);
+  }
+
+  // messageWindow holds the existing range through live refreshes and only
+  // recenters on a selected message when the reader explicitly opens it.
+  function messageWindow(root, entries, state, ctx, step) {
+    const previous = ctx.snapshot?.messageWindow || streamWindows.get(root);
+    const indexOf = (key) => entries.findIndex((entry) => coordinate(entry) === key);
+    let first = Math.max(0, entries.length - step);
+    let end = entries.length;
+    if (!ctx.resetToTail && previous?.sig === ctx.windowSig) {
+      const oldFirst = indexOf(previous.first);
+      const oldLast = indexOf(previous.last);
+      if (oldLast >= 0) {
+        end = oldLast + 1;
+        first = Math.max(0, end - 2 * step, oldFirst >= 0 ? oldFirst : end - step);
+        // A reader in the newest range can still see incoming rows beneath
+        // their place. A reader paging history keeps the same boundary.
+        if (!previous.hasNewer) end = Math.min(entries.length, first + 2 * step);
+      } else if (oldFirst >= 0) {
+        first = oldFirst;
+        end = Math.min(entries.length, first + step);
+      }
+    }
+    if (ctx.revealSelection && state.selectedMessage) {
+      const { target, seq } = state.selectedMessage;
+      const selected = indexOf(`${target}:${seq}`);
+      if (selected >= 0 && (selected < first || selected >= end)) {
+        const size = Math.max(step, end - first);
+        first = Math.max(0, Math.min(selected - Math.floor(step / 3), entries.length - size));
+        end = Math.min(entries.length, first + size);
+      }
+    }
+    return { first, end };
+  }
+
+  // hasNewerMessages tells the scroller whether reaching the bottom of the
+  // mounted rows means reaching the latest message in this conversation.
+  function hasNewerMessages(root) {
+    return streamWindows.get(root)?.hasNewer === true;
   }
 
   // reconcileMessageRows keeps unchanged rows mounted when siblings change,
@@ -4657,7 +4688,7 @@
     const scroller = scrollEl || root;
     if (!root || !scroller) return { atBottom: true, anchorKey: "", anchorTop: 0, scrollTop: 0 };
     const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-    const atBottom = distanceFromBottom <= 32;
+    const atBottom = distanceFromBottom <= 32 && !hasNewerMessages(root);
     const scrollerTop = scroller.getBoundingClientRect?.().top || 0;
     let anchorKey = "";
     let anchorTop = 0;
@@ -4671,7 +4702,7 @@
         }
       }
     }
-    return { atBottom, anchorKey, anchorTop, scrollTop: scroller.scrollTop };
+    return { atBottom, anchorKey, anchorTop, scrollTop: scroller.scrollTop, messageWindow: streamWindows.get(root) };
   }
 
   // restoreScrollSnapshot pins to the live bottom when atBottom or forceBottom
