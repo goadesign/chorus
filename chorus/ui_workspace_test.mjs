@@ -1839,6 +1839,7 @@ test('Add agent keeps compatible choices through definitive refusals and reports
   let discovery = 0;
   const starts = [];
   const shows = [];
+  const checks = [];
   const refusals = [
     ['busy', /Another launch is in progress/, 409],
     ['offer_used', /Another Add agent dialog/, 409],
@@ -1847,18 +1848,22 @@ test('Add agent keeps compatible choices through definitive refusals and reports
   ];
   const h = launchHarness(async (url, opts) => {
     if (url.endsWith('/herdr-teams')) return launcherReply({ generation: '7', teams: [launchFixtureTeam] });
+    if (opts.method !== 'POST') {
+      checks.push(url);
+      return launcherReply({ state: { kind: 'running', value: { terminal: 't7' } } });
+    }
     const payload = JSON.parse(opts.body);
     if (url.endsWith('/agent-start-options')) {
       discovery += 1;
       assert.deepEqual(payload, { generation: '7', team: 'target' });
       return launcherReply({
         attempt: 'attempt-' + discovery, handle: 'peer-' + discovery,
-        clients: [{ ...launchFixtureClient, option: 'verified-option-' + discovery }], unavailable: [],
+        clients: [{ ...launchFixtureClient, option: 'verified-option-' + discovery, may_ask_approval: true }], unavailable: [],
       });
     }
     if (url.endsWith('/show')) {
       shows.push([url, payload]);
-      return launcherReply(null, 204);
+      return launcherReply(null, shows.length === 1 ? 204 : 503);
     }
     starts.push([url, payload]);
     const refusal = refusals[starts.length - 1];
@@ -1906,10 +1911,27 @@ test('Add agent keeps compatible choices through definitive refusals and reports
     model: { kind: 'exact', value: 'specific' }, effort: { kind: 'level', value: 'high' },
   }]));
   const notice = h.document.body.querySelector('.agent-launch-notice');
-  assert.match(nodeText(notice), /Opened in the Review tab/);
-  await notice.querySelector('.agent-launch-show').click();
+  assert.match(nodeText(notice), /Opened in the Review tab\. @peer-5 hasn’t joined #reports yet/);
+  assert.match(nodeText(notice), /Check its terminal for setup prompts/);
+  const show = notice.querySelector('.agent-launch-show');
+  const check = notice.querySelector('.agent-launch-check');
+  assert.deepEqual([...notice.querySelectorAll('button')].map(nodeText),
+    ['Open in Herdr', 'Check status', 'Add another agent', 'Dismiss']);
+  await h.byId.get('add-channel-agent').click();
+  assert.equal(h.document.activeElement, show);
+  await show.click();
   await h.flush();
   assert.deepEqual(shows, [[launchFixtureRoute + '/agent-starts/attempt-5/show', { generation: '7', team: 'target' }]]);
+  await show.click();
+  await h.flush();
+  assert.match(nodeText(notice), /Could not open the agent’s terminal/);
+  assert.equal(show.hidden, true);
+  assert.equal(h.document.activeElement, check);
+  await check.click();
+  await h.flush();
+  assert.deepEqual(checks, [launchFixtureRoute + '/agent-starts/attempt-5?generation=7&team=target']);
+  assert.match(nodeText(notice), /hasn’t joined #reports yet/);
+  assert.equal(starts.length, 5, 'checking status does not start another agent');
   h.pushLiveView({ ...launchFixtureView, agents: [
     { handle: 'peer-5', channels: ['#reports'], model: 'specific' },
   ] });
@@ -1999,7 +2021,7 @@ async function assertUncertainStartReply(startReply) {
   assert.equal(options, 1);
 
   // Dismissing and reopening keeps following the same start.
-  await notice.querySelector('.agent-launch-actions').children.find((node) => nodeText(node) === 'Dismiss').click();
+  await [...notice.querySelectorAll('button')].find((node) => nodeText(node) === 'Dismiss').click();
   assert.equal(notice.hidden, true);
   await h.byId.get('add-channel-agent').click();
   await h.flush();
@@ -2252,7 +2274,8 @@ test('closing the dialog during Start preserves focus when a late result arrives
   await h.flush();
   assert.equal(dialog.open, false);
   assert.equal(h.document.activeElement, composer);
-  assert.match(nodeText(h.document.body.querySelector('.agent-launch-notice')), /Opened in the Review tab/);
+  assert.match(nodeText(h.document.body.querySelector('.agent-launch-notice')),
+    /Opened in the Review tab\. @peer-active hasn’t joined #reports yet/);
   assert.deepEqual(h.posted, []);
 });
 
