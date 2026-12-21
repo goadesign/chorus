@@ -112,6 +112,16 @@ function nodeText(node) {
   return (node.childNodes || []).map(nodeText).join('');
 }
 
+// visibleText concatenates only the text a reader sees: a subtree marked
+// visibility:hidden contributes nothing.
+function visibleText(node) {
+  if (node === null || node === undefined) return '';
+  if (typeof node === 'string') return node;
+  if (node.nodeType === 3) return node.nodeValue;
+  if (node.style?.visibility === 'hidden') return '';
+  return (node.childNodes || []).map(visibleText).join('');
+}
+
 // unseenCounter supplies a private conversation count and its exact entries.
 function unseenCounter(source, oldest, count, peer) {
   const position = { source, generation: `generation-${source}` };
@@ -2735,7 +2745,7 @@ test('a closing channel waits for its agents, removes one after a warning, and a
   const dialog = () => h.document.body.querySelector('.channel-close-dialog');
   const button = (root, label) => root.querySelectorAll('button').find((b) => b.textContent === label);
   const request = '/swarms/billing/channels/refunds/close/6f1c9a52-0b4e-4c1e-9d0e-3c2a1b0f9e11';
-  const rows = () => dialog().querySelectorAll('.channel-close-member').map((row) => nodeText(row));
+  const rows = () => dialog().querySelectorAll('.channel-close-member').map((row) => visibleText(row));
 
   // Cancel closing brings back the empty box, which takes focus and the
   // question waiting there.
@@ -2941,7 +2951,7 @@ test('a closing channel with many agents keeps a count, lists each one, and leav
   await h.flush();
   const rows = dialog().querySelectorAll('.channel-close-member');
   assert.equal(rows.length, 18);
-  assert.equal(nodeText(rows.at(-1)), '@agent-18Remove…');
+  assert.equal(visibleText(rows.at(-1)), '@agent-18Remove…');
   await button(dialog(), 'Done').click();
   await h.flush();
 
@@ -3429,9 +3439,11 @@ test('a Remove warning or a late cancel answers only the close request and agent
   await h.flush();
   await button(dialog(), 'Remove').click();
   await h.flush();
-  const pending = () => dialog().querySelectorAll('.channel-close-member-state').find((el) => el.textContent === 'Removing…');
+  const pending = () => dialog().querySelectorAll('button').find((b) => b.attributes['aria-label'] === 'Removing @api from #refunds');
   assert.equal(button(dialog(), 'Keep'), undefined, 'a sent removal has no undo');
+  assert.equal(pending().attributes['aria-disabled'], 'true', 'the sent removal waits, unavailable');
   assert.equal(h.document.activeElement, pending());
+  assert.equal(visibleText(pending()), 'Removing…', 'the sent row shows Removing…');
   h.pushLiveView(refundsProject({ refunds: renewed(fourth, 'reg-api-2') }), '"fourth"');
   await h.flush();
   const closedAgain = '#refunds was closed again since you chose Remove. Check the list, then choose Remove again.';
@@ -3450,6 +3462,7 @@ test('a Remove warning or a late cancel answers only the close request and agent
   assert.deepEqual(decisions.at(-1).body, { handle: 'api', registration_id: 'reg-api-2' });
   const removeWeb = () => dialog().querySelectorAll('button').find((b) => b.attributes['aria-label'] === 'Remove @web from #refunds');
   assert.equal(removeWeb().attributes['aria-disabled'], 'true');
+  assert.equal(visibleText(removeWeb()), 'Remove…', 'a resting row shows Remove…');
   await removeWeb().click();
   await h.flush();
   assert.equal(button(dialog(), 'Keep'), undefined, 'the sent removal stays the one decision');
