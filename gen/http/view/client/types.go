@@ -1203,11 +1203,13 @@ type UnavailableClientResponseBody struct {
 	Client *string `form:"client,omitempty" json:"client,omitempty" xml:"client,omitempty"`
 	// Name Herdr shows for this client.
 	Name *string `form:"name,omitempty" json:"name,omitempty" xml:"name,omitempty"`
-	// What setup is missing. connection_required: the client has no Chorus
-	// connection to this server; run chorus setup --global. program_unsupported:
-	// Herdr starts this client with a shell function, an alias or a command Add
-	// agent cannot run; point the client's run entry in Herdr's programs.json at a
-	// program. programs_invalid: Herdr's programs.json cannot be read.
+	// What setup is missing. connection_required: configure the client's Chorus
+	// connection to this server. configuration_conflict: Antigravity's global
+	// Chorus connection cannot be used. workspace_configuration_conflict: this
+	// checkout has a competing Antigravity Chorus entry or unreadable
+	// configuration. program_unsupported: point the client's run entry in Herdr's
+	// programs.json at a program Add agent can run. programs_invalid: Herdr's
+	// programs.json cannot be read.
 	Reason *string `form:"reason,omitempty" json:"reason,omitempty" xml:"reason,omitempty"`
 }
 
@@ -5303,8 +5305,8 @@ func ValidateAgentClientResponseBody(body *AgentClientResponseBody) (err error) 
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.option", *body.Option, "^[a-z2-7]{26}$"))
 	}
 	if body.Client != nil {
-		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.client", *body.Client, []any{"codex", "claude", "cursor"}))
+		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor" || *body.Client == "antigravity") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.client", *body.Client, []any{"codex", "claude", "cursor", "antigravity"}))
 		}
 	}
 	if body.Name != nil {
@@ -5376,8 +5378,8 @@ func validateAgentClientResponseBody(body *AgentClientResponseBody, path string)
 		err = goa.MergeErrors(err, goa.ValidatePattern(path+".option", *body.Option, "^[a-z2-7]{26}$"))
 	}
 	if body.Client != nil {
-		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".client", *body.Client, []any{"codex", "claude", "cursor"}))
+		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor" || *body.Client == "antigravity") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".client", *body.Client, []any{"codex", "claude", "cursor", "antigravity"}))
 		}
 	}
 	if body.Name != nil {
@@ -5571,8 +5573,8 @@ func ValidateUnavailableClientResponseBody(body *UnavailableClientResponseBody) 
 		err = goa.MergeErrors(err, goa.MissingFieldError("reason", "body"))
 	}
 	if body.Client != nil {
-		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.client", *body.Client, []any{"codex", "claude", "cursor"}))
+		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor" || *body.Client == "antigravity") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.client", *body.Client, []any{"codex", "claude", "cursor", "antigravity"}))
 		}
 	}
 	if body.Name != nil {
@@ -5581,8 +5583,8 @@ func ValidateUnavailableClientResponseBody(body *UnavailableClientResponseBody) 
 		}
 	}
 	if body.Reason != nil {
-		if !(*body.Reason == "connection_required" || *body.Reason == "program_unsupported" || *body.Reason == "programs_invalid") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *body.Reason, []any{"connection_required", "program_unsupported", "programs_invalid"}))
+		if !(*body.Reason == "connection_required" || *body.Reason == "configuration_conflict" || *body.Reason == "workspace_configuration_conflict" || *body.Reason == "program_unsupported" || *body.Reason == "programs_invalid") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *body.Reason, []any{"connection_required", "configuration_conflict", "workspace_configuration_conflict", "program_unsupported", "programs_invalid"}))
 		}
 	}
 	return
@@ -5601,8 +5603,8 @@ func validateUnavailableClientResponseBody(body *UnavailableClientResponseBody, 
 		err = goa.MergeErrors(err, goa.MissingFieldError("reason", path))
 	}
 	if body.Client != nil {
-		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".client", *body.Client, []any{"codex", "claude", "cursor"}))
+		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor" || *body.Client == "antigravity") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".client", *body.Client, []any{"codex", "claude", "cursor", "antigravity"}))
 		}
 	}
 	if body.Name != nil {
@@ -5611,8 +5613,8 @@ func validateUnavailableClientResponseBody(body *UnavailableClientResponseBody, 
 		}
 	}
 	if body.Reason != nil {
-		if !(*body.Reason == "connection_required" || *body.Reason == "program_unsupported" || *body.Reason == "programs_invalid") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".reason", *body.Reason, []any{"connection_required", "program_unsupported", "programs_invalid"}))
+		if !(*body.Reason == "connection_required" || *body.Reason == "configuration_conflict" || *body.Reason == "workspace_configuration_conflict" || *body.Reason == "program_unsupported" || *body.Reason == "programs_invalid") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".reason", *body.Reason, []any{"connection_required", "configuration_conflict", "workspace_configuration_conflict", "program_unsupported", "programs_invalid"}))
 		}
 	}
 	return

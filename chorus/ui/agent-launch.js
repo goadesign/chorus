@@ -314,6 +314,16 @@
   }
 
   function unavailableText(entry) {
+    if (entry.reason === "configuration_conflict") {
+      return "Antigravity: check its global Chorus connection in Antigravity’s MCP settings, then reopen Add agent.";
+    }
+    if (entry.reason === "workspace_configuration_conflict") {
+      return "Antigravity: check the competing Chorus entry or unreadable MCP configuration in this checkout, then reopen Add agent.";
+    }
+    if (entry.client === "antigravity" && entry.reason === "connection_required") {
+      const address = window.location.hostname + ":" + (window.location.port || "80");
+      return "Antigravity: run chorus setup -antigravity -addr " + address + ", then reopen Add agent.";
+    }
     if (entry.reason === "connection_required") return entry.name + ": run chorus setup --global, then reopen Add agent.";
     if (entry.reason === "programs_invalid") return entry.name + ": fix the Herdr programs.json file, then check again.";
     return entry.name + ": check its configured run command in Herdr, then check again.";
@@ -357,7 +367,12 @@
     window.ChorusAgentModelPicker.mount(picker, options.clients.map(entry => ({
       id: entry.option,
       label: entry.name,
-      models: entry.models.map(model => ({ id: model.id, label: model.name, efforts: model.efforts })),
+      models: entry.models.map(model => ({
+        id: model.id, label: model.name, efforts: model.efforts,
+        initialEffort: entry.client === "antigravity"
+          ? model.efforts.find(level => model.id.endsWith("-" + level)) ?? null
+          : null,
+      })),
       defaultEfforts: entry.default_model.efforts,
       customModel: entry.custom_model,
     })), (selected, option, custom) => {

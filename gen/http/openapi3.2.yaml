@@ -129,7 +129,7 @@ paths:
                             example:
                                 attempt: tvzcpqps73m35r4laizdfyee3m
                                 clients:
-                                    - client: claude
+                                    - client: antigravity
                                       custom_model:
                                         allowed: false
                                         efforts:
@@ -177,7 +177,7 @@ paths:
                                       permission_bypass:
                                         available: false
                                         effect: c
-                                    - client: claude
+                                    - client: antigravity
                                       custom_model:
                                         allowed: false
                                         efforts:
@@ -225,7 +225,7 @@ paths:
                                       permission_bypass:
                                         available: false
                                         effect: c
-                                    - client: claude
+                                    - client: antigravity
                                       custom_model:
                                         allowed: false
                                         efforts:
@@ -275,15 +275,15 @@ paths:
                                         effect: c
                                 handle: peer-xk5sspwsyklsy65cuii4h5ejal
                                 unavailable:
-                                    - client: cursor
+                                    - client: antigravity
                                       name: 0c
-                                      reason: programs_invalid
-                                    - client: cursor
+                                      reason: workspace_configuration_conflict
+                                    - client: antigravity
                                       name: 0c
-                                      reason: programs_invalid
-                                    - client: cursor
+                                      reason: workspace_configuration_conflict
+                                    - client: antigravity
                                       name: 0c
-                                      reason: programs_invalid
+                                      reason: workspace_configuration_conflict
                 "404":
                     description: 'not_found: The channel is no longer available.'
                     content:
@@ -2872,11 +2872,12 @@ components:
                 client:
                     type: string
                     description: Client family. It decides which launch flags carry the model, effort and permission choices.
-                    example: claude
+                    example: antigravity
                     enum:
                         - codex
                         - claude
                         - cursor
+                        - antigravity
                 custom_model:
                     $ref: '#/components/schemas/CustomModel'
                 default_model:
@@ -2941,7 +2942,7 @@ components:
                     $ref: '#/components/schemas/PermissionBypass'
             description: An installed coding client that can start beside the selected team, with the model, effort and permission choices its program offers in that checkout.
             example:
-                client: claude
+                client: antigravity
                 custom_model:
                     allowed: false
                     efforts:
@@ -3065,7 +3066,7 @@ components:
                         $ref: '#/components/schemas/AgentClient'
                     description: Installed clients that can start now, at most one per client family, in the order codex, claude, cursor. A client that is not installed is left out.
                     example:
-                        - client: claude
+                        - client: antigravity
                           custom_model:
                             allowed: false
                             efforts:
@@ -3113,7 +3114,7 @@ components:
                           permission_bypass:
                             available: false
                             effect: c
-                        - client: claude
+                        - client: antigravity
                           custom_model:
                             allowed: false
                             efforts:
@@ -3161,7 +3162,7 @@ components:
                           permission_bypass:
                             available: false
                             effect: c
-                        - client: claude
+                        - client: antigravity
                           custom_model:
                             allowed: false
                             efforts:
@@ -3220,20 +3221,20 @@ components:
                         $ref: '#/components/schemas/UnavailableClient'
                     description: Installed clients that need setup first.
                     example:
-                        - client: cursor
+                        - client: antigravity
                           name: 0c
-                          reason: programs_invalid
-                        - client: cursor
+                          reason: workspace_configuration_conflict
+                        - client: antigravity
                           name: 0c
-                          reason: programs_invalid
-                        - client: cursor
+                          reason: workspace_configuration_conflict
+                        - client: antigravity
                           name: 0c
-                          reason: programs_invalid
+                          reason: workspace_configuration_conflict
             description: The clients that can start beside the selected team, and the identity reserved for the new agent.
             example:
                 attempt: tvzcpqps73m35r4laizdfyee3m
                 clients:
-                    - client: claude
+                    - client: antigravity
                       custom_model:
                         allowed: false
                         efforts:
@@ -3281,7 +3282,7 @@ components:
                       permission_bypass:
                         available: false
                         effect: c
-                    - client: claude
+                    - client: antigravity
                       custom_model:
                         allowed: false
                         efforts:
@@ -3329,7 +3330,7 @@ components:
                       permission_bypass:
                         available: false
                         effect: c
-                    - client: claude
+                    - client: antigravity
                       custom_model:
                         allowed: false
                         efforts:
@@ -3379,15 +3380,15 @@ components:
                         effect: c
                 handle: peer-xk5sspwsyklsy65cuii4h5ejal
                 unavailable:
-                    - client: cursor
+                    - client: antigravity
                       name: 0c
-                      reason: programs_invalid
-                    - client: cursor
+                      reason: workspace_configuration_conflict
+                    - client: antigravity
                       name: 0c
-                      reason: programs_invalid
-                    - client: cursor
+                      reason: workspace_configuration_conflict
+                    - client: antigravity
                       name: 0c
-                      reason: programs_invalid
+                      reason: workspace_configuration_conflict
             required:
                 - attempt
                 - handle
@@ -7371,11 +7372,12 @@ components:
                 client:
                     type: string
                     description: Client family.
-                    example: cursor
+                    example: antigravity
                     enum:
                         - codex
                         - claude
                         - cursor
+                        - antigravity
                 name:
                     type: string
                     description: Name Herdr shows for this client.
@@ -7383,17 +7385,19 @@ components:
                     minLength: 1
                 reason:
                     type: string
-                    description: 'What setup is missing. connection_required: the client has no Chorus connection to this server; run chorus setup --global. program_unsupported: Herdr starts this client with a shell function, an alias or a command Add agent cannot run; point the client''s run entry in Herdr''s programs.json at a program. programs_invalid: Herdr''s programs.json cannot be read.'
-                    example: programs_invalid
+                    description: 'What setup is missing. connection_required: configure the client''s Chorus connection to this server. configuration_conflict: Antigravity''s global Chorus connection cannot be used. workspace_configuration_conflict: this checkout has a competing Antigravity Chorus entry or unreadable configuration. program_unsupported: point the client''s run entry in Herdr''s programs.json at a program Add agent can run. programs_invalid: Herdr''s programs.json cannot be read.'
+                    example: workspace_configuration_conflict
                     enum:
                         - connection_required
+                        - configuration_conflict
+                        - workspace_configuration_conflict
                         - program_unsupported
                         - programs_invalid
             description: An installed client that cannot start in this checkout until the person changes its setup.
             example:
-                client: cursor
+                client: antigravity
                 name: 0c
-                reason: programs_invalid
+                reason: workspace_configuration_conflict
             required:
                 - client
                 - name

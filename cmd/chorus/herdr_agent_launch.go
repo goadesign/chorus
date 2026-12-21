@@ -35,6 +35,10 @@ type (
 		appHome string
 		// origin is this server's own address, which the new agent joins.
 		origin string
+		// home holds the Antigravity configuration for the local user.
+		home string
+		// relay is the stable executable setup registers with Antigravity.
+		relay string
 	}
 
 	// herdrLayout is the part of the live app listing needed to locate a team.
@@ -128,7 +132,13 @@ func localHerdrAgentLauncher(home, addr string) *herdrAgentLauncher {
 	if err != nil || !info.Mode().IsRegular() {
 		return nil
 	}
-	return &herdrAgentLauncher{command: app, appHome: appHome, origin: "http://" + addr}
+	executable, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	return &herdrAgentLauncher{
+		command: app, appHome: appHome, origin: "http://" + addr, home: home, relay: serviceExecutable(executable),
+	}
 }
 
 // Teams intersects verified terminals with the app's live local layout. Each
@@ -181,7 +191,10 @@ func (h *herdrAgentLauncher) Teams(
 func (h *herdrAgentLauncher) Options(
 	ctx context.Context, target chorus.AgentStartTarget,
 ) (chorus.AgentStartOffer, error) {
-	reply, err := h.run(ctx, "dashboard-options", map[string]any{"target": h.target(target)})
+	_, connection, _ := inspectAntigravityConnection(h.home, target.Team.Folder, h.origin, h.relay)
+	reply, err := h.run(ctx, "dashboard-options", map[string]any{
+		"target": h.target(target), "antigravity_connection": connection,
+	})
 	if err != nil {
 		return chorus.AgentStartOffer{}, err
 	}
@@ -205,8 +218,9 @@ func (h *herdrAgentLauncher) Options(
 func (h *herdrAgentLauncher) Start(
 	ctx context.Context, target chorus.AgentStartTarget, choice chorus.AgentChoice,
 ) (genview.AgentStartState, error) {
+	_, connection, _ := inspectAntigravityConnection(h.home, target.Team.Folder, h.origin, h.relay)
 	reply, err := h.run(ctx, "dashboard-start", map[string]any{
-		"target": h.target(target),
+		"target": h.target(target), "antigravity_connection": connection,
 		"choice": herdrStartChoice{
 			Option: choice.Option, Model: choice.Model, Effort: choice.Effort,
 			BypassPermissions: choice.BypassPermissions,

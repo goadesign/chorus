@@ -1811,6 +1811,30 @@ function launchHarness(agentLaunchFetch, draftStorage = new Map()) {
   });
 }
 
+test('Add agent explains Antigravity setup for the selected dashboard', async () => {
+  let reason = 'connection_required';
+  const h = launchHarness(async (url) => {
+    if (url.endsWith('/herdr-teams')) return launcherReply({ generation: '7', teams: [launchFixtureTeam] });
+    assert.ok(url.endsWith('/agent-start-options'));
+    return launcherReply({
+      attempt: 'attempt-setup', handle: 'peer-setup', clients: [launchFixtureClient],
+      unavailable: [{ client: 'antigravity', name: 'Antigravity', reason }],
+    });
+  });
+  Object.assign(h.window.location, { hostname: '127.0.0.1', port: '9550' });
+  await h.flush();
+  await h.byId.get('add-channel-agent').click();
+  await h.flush();
+  const dialog = h.document.body.querySelector('.agent-launch-dialog');
+  assert.match(nodeText(dialog), /chorus setup -antigravity -addr 127\.0\.0\.1:9550/);
+  await dialog.querySelector('.agent-launch-actions button').click();
+  reason = 'workspace_configuration_conflict';
+  await h.byId.get('add-channel-agent').click();
+  await h.flush();
+  assert.match(nodeText(dialog), /competing Chorus entry.+in this checkout/);
+  assert.doesNotMatch(nodeText(dialog), /setup -antigravity/);
+});
+
 test('Add agent keeps compatible choices through definitive refusals and reports a roster join', async () => {
   let discovery = 0;
   const starts = [];
@@ -2447,7 +2471,10 @@ function mountAgentModelPicker() {
     {
       id: 'second', label: 'Second client', customModel: { allowed: false, efforts: [] },
       defaultEfforts: ['low'],
-      models: [{ id: 'review-high', label: 'Review · high', efforts: [] }],
+      models: [
+        { id: 'review-high', label: 'Review · high', efforts: [] },
+        { id: 'neon-medium', label: 'Neon', efforts: ['low', 'medium', 'high'], initialEffort: 'medium' },
+      ],
     },
   ], (choice) => choices.push(choice && { ...choice }));
   return { h, host, choices };
@@ -2515,6 +2542,23 @@ test('the agent model picker retains an effort only for a compatible model on th
   custom.value = 'provider/Model-v7';
   await custom.dispatch('input');
   assert.deepEqual(choices.at(-1), { client: 'first', model: 'provider/Model-v7', effort: null });
+});
+
+test('a grouped model shows its listed initial effort without an unlisted default', async () => {
+  const { host, choices } = mountAgentModelPicker();
+  const trigger = host.querySelector('.agent-model-trigger');
+  const search = host.querySelector('[role="combobox"]');
+  await trigger.click();
+  search.value = 'second neon';
+  await search.dispatch('input');
+  await search.dispatch('keydown', { key: 'Enter' });
+  assert.equal(trigger.textContent, 'Second client · Neon');
+  assert.deepEqual(choices.at(-1), { client: 'second', model: 'neon-medium', effort: 'medium' });
+  const effort = host.querySelector('.agent-model-effort-trigger');
+  assert.equal(effort.textContent, 'Medium');
+  await effort.click();
+  assert.deepEqual(Array.from(host.querySelectorAll('[role="option"]'), row => row.textContent),
+    ['Low', 'Medium', 'High']);
 });
 
 // startModelRule is Start's rule for an exact model ID, read from the

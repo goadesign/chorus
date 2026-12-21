@@ -10,6 +10,7 @@ import re
 import stat
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -25,7 +26,14 @@ PEER_PROGRAM_DEFAULTS = {
     "codex": ("Codex", ("codex", "--no-daemon")),
     "claude": ("Claude Code", ("claude",)),
     "cursor": ("Cursor", ("agent",)),
+    "antigravity": ("Antigravity", ("agy",)),
 }
+ANTIGRAVITY_CONNECTION_ERRORS = {
+    "setup_required": "connection_required",
+    "conflict": "configuration_conflict",
+    "workspace_conflict": "workspace_configuration_conflict",
+}
+ANTIGRAVITY_CONNECTIONS = ("ready", *ANTIGRAVITY_CONNECTION_ERRORS)
 TERMINAL_ADDRESS = re.compile(r"t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}")
 
 
@@ -72,7 +80,7 @@ def load_programs(app_home):
 def peer_program(programs, key):
     """Apply one supported override without substituting for invalid settings."""
     if key not in PEER_PROGRAM_DEFAULTS:
-        raise SetupRequired("Choose Codex, Claude Code, or Cursor to add an agent from Chorus.")
+        raise SetupRequired("Choose Codex, Claude Code, Cursor, or Antigravity to add an agent from Chorus.")
     name, command = PEER_PROGRAM_DEFAULTS[key]
     override = programs.get(key, {})
     guidance = f"Check the {name} entry in Herdr's programs.json, then reopen Add agent."
@@ -145,7 +153,8 @@ def resolve_peer_program(program, root, execute):
 
 def dashboard_options(request, app, core, app_home, execute):
     """Return available clients and setup reasons from the selected team's checkout."""
-    if not isinstance(request, dict) or set(request) != {"target"}:
+    if (not isinstance(request, dict) or set(request) != {"target", "antigravity_connection"}
+            or request["antigravity_connection"] not in ANTIGRAVITY_CONNECTIONS):
         return refused("team_changed")
     try:
         target = request["target"]
@@ -166,46 +175,62 @@ def dashboard_options(request, app, core, app_home, execute):
             for key, (name, _) in PEER_PROGRAM_DEFAULTS.items()
         ]
         return {"options": {"clients": clients, "unavailable": unavailable}}
-    for key, (name, _) in PEER_PROGRAM_DEFAULTS.items():
+    def discover_peer(key):
+        name, _ = PEER_PROGRAM_DEFAULTS[key]
         try:
             program = peer_program(programs, key)
         except SetupRequired:
-            unavailable.append({"client": key, "name": name, "reason": "program_unsupported"})
-            continue
+            return None, {"client": key, "name": name, "reason": "program_unsupported"}
         try:
             agent, option = resolve_peer_program(program, Path(target["root"]), execute)
-            offer, _ = dashboard_offer(agent, option, target, execute)
+            offer, _, _ = dashboard_offer(agent, option, target, execute, request["antigravity_connection"])
         except ProgramNotInstalled:
-            continue
+            return None, None
         except SetupRequired:
-            unavailable.append({"client": key, "name": program["name"], "reason": "program_unsupported"})
+            return None, {"client": key, "name": program["name"], "reason": "program_unsupported"}
         except ClientUnavailable as error:
-            unavailable.append({"client": key, "name": program["name"], "reason": str(error)})
-        else:
-            clients.append(offer)
+            return None, {"client": key, "name": program["name"], "reason": str(error)}
+        return offer, None
+
+    with ThreadPoolExecutor(max_workers=len(PEER_PROGRAM_DEFAULTS)) as probes:
+        for client, missing in probes.map(discover_peer, PEER_PROGRAM_DEFAULTS):
+            if client is not None:
+                clients.append(client)
+            if missing is not None:
+                unavailable.append(missing)
     return {"options": {"clients": clients, "unavailable": unavailable}}
 
 
-def dashboard_offer(agent, option, target, execute):
+def dashboard_offer(agent, option, target, execute, antigravity_connection):
     """Check the connection and derive choices supported by this exact executable."""
     def client_command(argv):
         return execute(checkout_command(argv, target["root"]))
 
-    try:
-        connection, may_ask_approval = connection_options(agent, target, client_command)
-    except (OSError, ValueError, RuntimeError, TimeoutError, subprocess.SubprocessError):
-        raise ClientUnavailable("connection_required") from None
+    key = agent["key"]
+    if key == "antigravity":
+        if antigravity_connection != "ready":
+            raise ClientUnavailable(ANTIGRAVITY_CONNECTION_ERRORS[antigravity_connection])
+        connection, may_ask_approval = [], True
+    else:
+        try:
+            connection, may_ask_approval = connection_options(agent, target, client_command)
+        except (OSError, ValueError, RuntimeError, TimeoutError, subprocess.SubprocessError):
+            raise ClientUnavailable("connection_required") from None
     try:
         details = discover(agent, client_command, catalog=dashboard_model_choices)
     except (OSError, ValueError, RuntimeError, TimeoutError, subprocess.SubprocessError):
         raise ClientUnavailable("program_unsupported") from None
-    key = agent["key"]
     custom = details["model_supported"]
     default_efforts = details["efforts"] if key == "claude" else []
     models = []
+    variants = {}
     for model in details["models"]:
-        efforts = model.get("efforts", []) if key == "codex" and details["thinking_supported"] else default_efforts
+        efforts = default_efforts
+        if key in {"codex", "antigravity"} and details["thinking_supported"]:
+            efforts = model.get("efforts", [])
         models.append({"id": model["id"], "name": model["name"], "efforts": efforts})
+        if "variants" in model:
+            variants[model["id"]] = model["variants"]
     model_list = "not_supported"
     if custom:
         model_list = "failed" if details["error"] else "listed"
@@ -219,14 +244,20 @@ def dashboard_offer(agent, option, target, execute):
         "custom_model": {"allowed": custom, "efforts": default_efforts if custom else []},
         "permission_bypass": {"available": bool(details["yolo_flag"]), "effect": CLIENTS[key]["yolo_effect"]},
         "may_ask_approval": may_ask_approval,
-    }, connection
+    }, connection, variants
 
 
 def dashboard_model_choices(key, output, efforts):
-    """Keep Cursor variants as exact choices without a separate effort picker."""
+    """Offer exact launch IDs while keeping Antigravity families selectable."""
     if key == "cursor":
         return [{"id": model, "name": name} for model, name in model_rows(key, output)]
-    return model_choices(key, output, efforts)
+    models = model_choices(key, output, efforts)
+    if key == "antigravity":
+        advertised = dict(model_rows(key, output))
+        for model in models:
+            if model["id"] not in advertised:
+                model["id"] = next(iter(model["variants"].values()))
+    return models
 
 
 def checkout_command(argv, root):
@@ -237,7 +268,8 @@ def checkout_command(argv, root):
 
 def dashboard_start(request, app, core, app_home, directory, execute):
     """Recheck and launch the choice from the request that consumed the server offer."""
-    if not isinstance(request, dict) or set(request) != {"target", "choice"}:
+    if (not isinstance(request, dict) or set(request) != {"target", "choice", "antigravity_connection"}
+            or request["antigravity_connection"] not in ANTIGRAVITY_CONNECTIONS):
         return refused("option_changed")
     try:
         target, choice = request["target"], request["choice"]
@@ -261,7 +293,7 @@ def dashboard_start(request, app, core, app_home, directory, execute):
             return previous
         return {"uncertain": {}}
     try:
-        agent, connection = select_dashboard_agent(choice, target, app_home, execute)
+        agent, connection = select_dashboard_agent(choice, target, app_home, execute, request["antigravity_connection"])
     except (ClientUnavailable, ValueError):
         return refused("option_changed")
     try:
@@ -274,7 +306,7 @@ def dashboard_start(request, app, core, app_home, directory, execute):
     return {"running": {"terminal": terminal}}
 
 
-def select_dashboard_agent(choice, target, app_home, execute):
+def select_dashboard_agent(choice, target, app_home, execute, antigravity_connection):
     """Recompute the chosen client and verify the exact selection against its capabilities."""
     if not isinstance(choice, dict) or set(choice) != {"option", "model", "effort", "bypass_permissions"}:
         raise ValueError("Missing launch choice")
@@ -290,7 +322,7 @@ def select_dashboard_agent(choice, target, app_home, execute):
         except SetupRequired:
             continue
         if current_option == option:
-            offer, connection = dashboard_offer(agent, current_option, target, execute)
+            offer, connection, variants = dashboard_offer(agent, current_option, target, execute, antigravity_connection)
             break
     else:
         raise ValueError("The offered executable changed")
@@ -308,6 +340,8 @@ def select_dashboard_agent(choice, target, app_home, execute):
         raise ValueError("The selected model does not offer this effort")
     if bypass and not offer["permission_bypass"]["available"]:
         raise ValueError("This client does not offer a permission bypass")
+    if effort is not None and model in variants:
+        model, effort = variants[model][effort], None
     agent.update(id="peer-" + target["attempt"], model=model, thinking=effort, yolo=bypass)
     validate({
         "space": target["space"], "root": target["root"], "swarm": target["channel"][1:],

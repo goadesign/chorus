@@ -1203,11 +1203,13 @@ type UnavailableClientResponseBody struct {
 	Client string `form:"client" json:"client" xml:"client"`
 	// Name Herdr shows for this client.
 	Name string `form:"name" json:"name" xml:"name"`
-	// What setup is missing. connection_required: the client has no Chorus
-	// connection to this server; run chorus setup --global. program_unsupported:
-	// Herdr starts this client with a shell function, an alias or a command Add
-	// agent cannot run; point the client's run entry in Herdr's programs.json at a
-	// program. programs_invalid: Herdr's programs.json cannot be read.
+	// What setup is missing. connection_required: configure the client's Chorus
+	// connection to this server. configuration_conflict: Antigravity's global
+	// Chorus connection cannot be used. workspace_configuration_conflict: this
+	// checkout has a competing Antigravity Chorus entry or unreadable
+	// configuration. program_unsupported: point the client's run entry in Herdr's
+	// programs.json at a program Add agent can run. programs_invalid: Herdr's
+	// programs.json cannot be read.
 	Reason string `form:"reason" json:"reason" xml:"reason"`
 }
 

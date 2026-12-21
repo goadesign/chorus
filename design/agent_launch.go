@@ -21,7 +21,7 @@ var AgentClient = Type("AgentClient", func() {
 		Pattern(`^[a-z2-7]{26}$`)
 	})
 	Attribute("client", String, "Client family. It decides which launch flags carry the model, effort and permission choices.", func() {
-		Enum("codex", "claude", "cursor")
+		Enum("codex", "claude", "cursor", "antigravity")
 	})
 	Attribute("name", String, "Name Herdr shows for this client, such as Codex.", func() {
 		MinLength(1)
@@ -77,13 +77,13 @@ var PermissionBypass = Type("PermissionBypass", func() {
 var UnavailableClient = Type("UnavailableClient", func() {
 	Description("An installed client that cannot start in this checkout until the person changes its setup.")
 	Attribute("client", String, "Client family.", func() {
-		Enum("codex", "claude", "cursor")
+		Enum("codex", "claude", "cursor", "antigravity")
 	})
 	Attribute("name", String, "Name Herdr shows for this client.", func() {
 		MinLength(1)
 	})
-	Attribute("reason", String, "What setup is missing. connection_required: the client has no Chorus connection to this server; run chorus setup --global. program_unsupported: Herdr starts this client with a shell function, an alias or a command Add agent cannot run; point the client's run entry in Herdr's programs.json at a program. programs_invalid: Herdr's programs.json cannot be read.", func() {
-		Enum("connection_required", "program_unsupported", "programs_invalid")
+	Attribute("reason", String, "What setup is missing. connection_required: configure the client's Chorus connection to this server. configuration_conflict: Antigravity's global Chorus connection cannot be used. workspace_configuration_conflict: this checkout has a competing Antigravity Chorus entry or unreadable configuration. program_unsupported: point the client's run entry in Herdr's programs.json at a program Add agent can run. programs_invalid: Herdr's programs.json cannot be read.", func() {
+		Enum("connection_required", "configuration_conflict", "workspace_configuration_conflict", "program_unsupported", "programs_invalid")
 	})
 	Required("client", "name", "reason")
 })

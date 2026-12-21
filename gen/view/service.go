@@ -941,11 +941,13 @@ type UnavailableClient struct {
 	Client string
 	// Name Herdr shows for this client.
 	Name string
-	// What setup is missing. connection_required: the client has no Chorus
-	// connection to this server; run chorus setup --global. program_unsupported:
-	// Herdr starts this client with a shell function, an alias or a command Add
-	// agent cannot run; point the client's run entry in Herdr's programs.json at a
-	// program. programs_invalid: Herdr's programs.json cannot be read.
+	// What setup is missing. connection_required: configure the client's Chorus
+	// connection to this server. configuration_conflict: Antigravity's global
+	// Chorus connection cannot be used. workspace_configuration_conflict: this
+	// checkout has a competing Antigravity Chorus entry or unreadable
+	// configuration. program_unsupported: point the client's run entry in Herdr's
+	// programs.json at a program Add agent can run. programs_invalid: Herdr's
+	// programs.json cannot be read.
 	Reason string
 }
 
@@ -1314,8 +1316,8 @@ func validatejsonAgentClientTransport(value *jsonAgentClientTransport) (err erro
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.option", *value.Option, "^[a-z2-7]{26}$"))
 	}
 	if value.Client != nil {
-		if !(*value.Client == "codex" || *value.Client == "claude" || *value.Client == "cursor") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.client", *value.Client, []any{"codex", "claude", "cursor"}))
+		if !(*value.Client == "codex" || *value.Client == "claude" || *value.Client == "cursor" || *value.Client == "antigravity") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.client", *value.Client, []any{"codex", "claude", "cursor", "antigravity"}))
 		}
 	}
 	if value.Name != nil {
@@ -2970,11 +2972,13 @@ type jsonUnavailableClientTransport struct {
 	Client *string `json:"client"`
 	// Name Herdr shows for this client.
 	Name *string `json:"name"`
-	// What setup is missing. connection_required: the client has no Chorus
-	// connection to this server; run chorus setup --global. program_unsupported:
-	// Herdr starts this client with a shell function, an alias or a command Add
-	// agent cannot run; point the client's run entry in Herdr's programs.json at a
-	// program. programs_invalid: Herdr's programs.json cannot be read.
+	// What setup is missing. connection_required: configure the client's Chorus
+	// connection to this server. configuration_conflict: Antigravity's global
+	// Chorus connection cannot be used. workspace_configuration_conflict: this
+	// checkout has a competing Antigravity Chorus entry or unreadable
+	// configuration. program_unsupported: point the client's run entry in Herdr's
+	// programs.json at a program Add agent can run. programs_invalid: Herdr's
+	// programs.json cannot be read.
 	Reason *string `json:"reason"`
 }
 
@@ -2993,8 +2997,8 @@ func validatejsonUnavailableClientTransport(value *jsonUnavailableClientTranspor
 		err = goa.MergeErrors(err, goa.MissingFieldError("reason", "body"))
 	}
 	if value.Client != nil {
-		if !(*value.Client == "codex" || *value.Client == "claude" || *value.Client == "cursor") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.client", *value.Client, []any{"codex", "claude", "cursor"}))
+		if !(*value.Client == "codex" || *value.Client == "claude" || *value.Client == "cursor" || *value.Client == "antigravity") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.client", *value.Client, []any{"codex", "claude", "cursor", "antigravity"}))
 		}
 	}
 	if value.Name != nil {
@@ -3003,8 +3007,8 @@ func validatejsonUnavailableClientTransport(value *jsonUnavailableClientTranspor
 		}
 	}
 	if value.Reason != nil {
-		if !(*value.Reason == "connection_required" || *value.Reason == "program_unsupported" || *value.Reason == "programs_invalid") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *value.Reason, []any{"connection_required", "program_unsupported", "programs_invalid"}))
+		if !(*value.Reason == "connection_required" || *value.Reason == "configuration_conflict" || *value.Reason == "workspace_configuration_conflict" || *value.Reason == "program_unsupported" || *value.Reason == "programs_invalid") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *value.Reason, []any{"connection_required", "configuration_conflict", "workspace_configuration_conflict", "program_unsupported", "programs_invalid"}))
 		}
 	}
 	return err
@@ -3094,8 +3098,8 @@ func validateAgentClientOriginal(value *AgentClient) (err error) {
 		err = goa.MergeErrors(err, goa.MissingFieldError("permission_bypass", "value"))
 	}
 	err = goa.MergeErrors(err, goa.ValidatePattern("value.option", value.Option, "^[a-z2-7]{26}$"))
-	if !(value.Client == "codex" || value.Client == "claude" || value.Client == "cursor") {
-		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.client", value.Client, []any{"codex", "claude", "cursor"}))
+	if !(value.Client == "codex" || value.Client == "claude" || value.Client == "cursor" || value.Client == "antigravity") {
+		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.client", value.Client, []any{"codex", "claude", "cursor", "antigravity"}))
 	}
 	if utf8.RuneCountInString(value.Name) < 1 {
 		err = goa.MergeErrors(err, goa.InvalidLengthError("value.name", value.Name, utf8.RuneCountInString(value.Name), 1, true))
@@ -3241,14 +3245,14 @@ func validateAgentStartOptionsOriginal(value *AgentStartOptions) (err error) {
 
 // validateUnavailableClientOriginal checks the original typed value before JSON conversion.
 func validateUnavailableClientOriginal(value *UnavailableClient) (err error) {
-	if !(value.Client == "codex" || value.Client == "claude" || value.Client == "cursor") {
-		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.client", value.Client, []any{"codex", "claude", "cursor"}))
+	if !(value.Client == "codex" || value.Client == "claude" || value.Client == "cursor" || value.Client == "antigravity") {
+		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.client", value.Client, []any{"codex", "claude", "cursor", "antigravity"}))
 	}
 	if utf8.RuneCountInString(value.Name) < 1 {
 		err = goa.MergeErrors(err, goa.InvalidLengthError("value.name", value.Name, utf8.RuneCountInString(value.Name), 1, true))
 	}
-	if !(value.Reason == "connection_required" || value.Reason == "program_unsupported" || value.Reason == "programs_invalid") {
-		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.reason", value.Reason, []any{"connection_required", "program_unsupported", "programs_invalid"}))
+	if !(value.Reason == "connection_required" || value.Reason == "configuration_conflict" || value.Reason == "workspace_configuration_conflict" || value.Reason == "program_unsupported" || value.Reason == "programs_invalid") {
+		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.reason", value.Reason, []any{"connection_required", "configuration_conflict", "workspace_configuration_conflict", "program_unsupported", "programs_invalid"}))
 	}
 	return err
 }
@@ -10405,7 +10409,7 @@ func validateAgentStartOptionsJSONValue4(path string, value any, description str
 		case "reason":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "What setup is missing. connection_required: the client has no Chorus connection to this server; run chorus setup --global. program_unsupported: Herdr starts this client with a shell function, an alias or a command Add agent cannot run; point the client's run entry in Herdr's programs.json at a program. programs_invalid: Herdr's programs.json cannot be read.",
+				typed[key], "What setup is missing. connection_required: configure the client's Chorus connection to this server. configuration_conflict: Antigravity's global Chorus connection cannot be used. workspace_configuration_conflict: this checkout has a competing Antigravity Chorus entry or unreadable configuration. program_unsupported: point the client's run entry in Herdr's programs.json at a program Add agent can run. programs_invalid: Herdr's programs.json cannot be read.",
 			); err != nil {
 				return err
 			}
