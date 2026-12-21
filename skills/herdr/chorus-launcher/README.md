@@ -57,6 +57,8 @@ overrides in Herdr's `programs.json`. If a command is available only as a shell
 function, point the Herdr entry at the client executable or an executable
 wrapper that replaces itself with the client. If the command or destination
 changes while the picker is open, reopen **Add agent** to check the new options.
+If the Codex command already includes a permission-bypass flag, remove that flag
+from the Herdr entry and choose permissions in Chorus.
 For other clients, start a terminal in Herdr and join using the Chorus skill.
 
 The agent appears in the channel roster once it joins. If you

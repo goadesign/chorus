@@ -1,5 +1,6 @@
-"""Start one ordinary peer from the channel-scoped Herdr chooser."""
+"""Discover and start one ordinary peer from a Chorus channel."""
 
+import base64
 import hashlib
 import http.client
 import ipaddress
@@ -12,7 +13,10 @@ import sys
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from launch import agent_command, app_command, client_argv, launch_model_instruction, validate
+from launch import (
+    CLIENTS, agent_command, app_command, client_argv, discover, launch_model_instruction, model_choices,
+    model_rows, validate,
+)
 
 
 # Herdr documents these commands in its programs.json guide. Add agent uses
@@ -22,10 +26,32 @@ PEER_PROGRAM_DEFAULTS = {
     "claude": ("Claude Code", ("claude",)),
     "cursor": ("Cursor", ("agent",)),
 }
+TERMINAL_ADDRESS = re.compile(r"t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}")
 
 
 class SetupRequired(ValueError):
     """An installed client has a known, user-facing setup step."""
+
+
+class ProgramNotInstalled(SetupRequired):
+    """The selected client's command was not found in the checkout."""
+
+
+class ClientUnavailable(Exception):
+    """A supported client cannot be offered for one of the dashboard setup reasons."""
+
+
+class TargetChanged(RuntimeError):
+    """The saved channel or local team no longer matches the target."""
+
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
+def refused(reason):
+    """Return a definitive refusal before Herdr could have opened a terminal."""
+    return {"refused": {"reason": reason}}
 
 
 def load_programs(app_home):
@@ -63,6 +89,12 @@ def peer_program(programs, key):
         raise SetupRequired(guidance) from None
     if program["run"][0].startswith("-") or any(ord(char) < 32 for part in program["run"] for char in part):
         raise SetupRequired(guidance)
+    if key != "codex" and len(program["run"]) != 1:
+        raise SetupRequired(guidance)
+    if key == "codex":
+        bypass_flags = {CLIENTS[key]["yolo"], "--yolo"}
+        if any(arg.partition("=")[0] in bypass_flags for arg in program["run"][1:]):
+            raise SetupRequired(f"Remove the fixed permission bypass from the {name} command and choose it in Chorus.")
     return program
 
 
@@ -75,7 +107,8 @@ def resolve_peer_program(program, root, execute):
         case "$(builtin whence -w -- "$2")" in
             (*": command") builtin printf '\0command\0%s\0' "$(builtin whence -p -- "$2")" ;;
             (*": function") builtin printf '\0function\0\0' ;;
-            (*) builtin printf '\0unavailable\0\0' ;;
+            (*": none") builtin printf '\0missing\0\0' ;;
+            (*) builtin printf '\0unsupported\0\0' ;;
         esac
     """
     guidance = f"Set {program['name']} to an installed executable in Herdr, then reopen Add agent."
@@ -84,6 +117,8 @@ def resolve_peer_program(program, root, execute):
         kind, path, tail = shell_output.rsplit("\0", 3)[1:]
     except (OSError, ValueError, RuntimeError, TimeoutError, subprocess.SubprocessError):
         raise SetupRequired(guidance) from None
+    if kind == "missing":
+        raise ProgramNotInstalled(guidance)
     if kind == "function":
         raise SetupRequired(
             f"Set {program['name']} to the client executable or an executable wrapper in Herdr, then reopen Add agent."
@@ -103,8 +138,234 @@ def resolve_peer_program(program, root, execute):
     # The resolved file is part of the offer so retargeting a shim invalidates it.
     facts = [program["key"], program["run"], str(executable), str(resolved),
              identity.st_dev, identity.st_ino, identity.st_size, identity.st_mtime_ns]
-    option = hashlib.sha256(json.dumps(facts).encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(json.dumps(facts).encode("utf-8")).digest()
+    option = base64.b32encode(digest[:16]).decode("ascii").rstrip("=").lower()
     return {**program, "run": [str(executable), *program["run"][1:]]}, option
+
+
+def dashboard_options(request, app, core, app_home, execute):
+    """Return available clients and setup reasons from the selected team's checkout."""
+    if not isinstance(request, dict) or set(request) != {"target"}:
+        return refused("team_changed")
+    try:
+        target = request["target"]
+        inspect_target(target, app, core)
+    except TargetChanged as error:
+        return refused(error.reason)
+    except (KeyError, TypeError, ValueError):
+        return refused("team_changed")
+    except (OSError, RuntimeError, TimeoutError, subprocess.SubprocessError):
+        return refused("herdr_unavailable")
+    clients = []
+    unavailable = []
+    try:
+        programs = load_programs(app_home)
+    except SetupRequired:
+        unavailable = [
+            {"client": key, "name": name, "reason": "programs_invalid"}
+            for key, (name, _) in PEER_PROGRAM_DEFAULTS.items()
+        ]
+        return {"options": {"clients": clients, "unavailable": unavailable}}
+    for key, (name, _) in PEER_PROGRAM_DEFAULTS.items():
+        try:
+            program = peer_program(programs, key)
+        except SetupRequired:
+            unavailable.append({"client": key, "name": name, "reason": "program_unsupported"})
+            continue
+        try:
+            agent, option = resolve_peer_program(program, Path(target["root"]), execute)
+            offer, _ = dashboard_offer(agent, option, target, execute)
+        except ProgramNotInstalled:
+            continue
+        except SetupRequired:
+            unavailable.append({"client": key, "name": program["name"], "reason": "program_unsupported"})
+        except ClientUnavailable as error:
+            unavailable.append({"client": key, "name": program["name"], "reason": str(error)})
+        else:
+            clients.append(offer)
+    return {"options": {"clients": clients, "unavailable": unavailable}}
+
+
+def dashboard_offer(agent, option, target, execute):
+    """Check the connection and derive choices supported by this exact executable."""
+    def client_command(argv):
+        return execute(checkout_command(argv, target["root"]))
+
+    try:
+        connection, may_ask_approval = connection_options(agent, target, client_command)
+    except (OSError, ValueError, RuntimeError, TimeoutError, subprocess.SubprocessError):
+        raise ClientUnavailable("connection_required") from None
+    try:
+        details = discover(agent, client_command, catalog=dashboard_model_choices)
+    except (OSError, ValueError, RuntimeError, TimeoutError, subprocess.SubprocessError):
+        raise ClientUnavailable("program_unsupported") from None
+    key = agent["key"]
+    custom = details["model_supported"]
+    default_efforts = details["efforts"] if key == "claude" else []
+    models = []
+    for model in details["models"]:
+        efforts = model.get("efforts", []) if key == "codex" and details["thinking_supported"] else default_efforts
+        models.append({"id": model["id"], "name": model["name"], "efforts": efforts})
+    model_list = "not_supported"
+    if custom:
+        model_list = "failed" if details["error"] else "listed"
+    return {
+        "client": key,
+        "name": agent["name"],
+        "option": option,
+        "model_list": model_list,
+        "models": models,
+        "default_model": {"efforts": default_efforts},
+        "custom_model": {"allowed": custom, "efforts": default_efforts if custom else []},
+        "permission_bypass": {"available": bool(details["yolo_flag"]), "effect": CLIENTS[key]["yolo_effect"]},
+        "may_ask_approval": may_ask_approval,
+    }, connection
+
+
+def dashboard_model_choices(key, output, efforts):
+    """Keep Cursor variants as exact choices without a separate effort picker."""
+    if key == "cursor":
+        return [{"id": model, "name": name} for model, name in model_rows(key, output)]
+    return model_choices(key, output, efforts)
+
+
+def checkout_command(argv, root):
+    """Enter the verified checkout and preserve the shell's process ID on exec."""
+    script = r'\builtin cd -- "$1" || \builtin exit; \builtin shift; \builtin exec "$@"'
+    return ["/bin/zsh", "-lic", script, "/bin/zsh", root, *argv]
+
+
+def dashboard_start(request, app, core, app_home, directory, execute):
+    """Recheck and launch the choice from the request that consumed the server offer."""
+    if not isinstance(request, dict) or set(request) != {"target", "choice"}:
+        return refused("option_changed")
+    try:
+        target, choice = request["target"], request["choice"]
+        tab, anchor = inspect_target(target, app, core)
+    except TargetChanged as error:
+        return refused(error.reason)
+    except (KeyError, TypeError, ValueError):
+        return refused("team_changed")
+    except (OSError, RuntimeError, TimeoutError, subprocess.SubprocessError):
+        return refused("herdr_unavailable")
+
+    handle = "peer-" + target["attempt"]
+    pending = directory / f"{handle}.starting"
+    claimed = pending.exists()
+    try:
+        previous = attempt_terminal(target, tab, core)
+    except (KeyError, TypeError, OSError, ValueError, RuntimeError, TimeoutError, subprocess.SubprocessError):
+        return {"uncertain": {}} if claimed else refused("herdr_unavailable")
+    if previous is not None or claimed:
+        if previous is not None and "running" in previous:
+            return previous
+        return {"uncertain": {}}
+    try:
+        agent, connection = select_dashboard_agent(choice, target, app_home, execute)
+    except (ClientUnavailable, ValueError):
+        return refused("option_changed")
+    try:
+        result = split_peer(target, agent, connection, anchor, app, pending)
+        terminal = result["terminal"]
+        if not TERMINAL_ADDRESS.fullmatch(terminal):
+            return {"uncertain": {}}
+    except (KeyError, TypeError, OSError, ValueError, RuntimeError, TimeoutError, subprocess.SubprocessError):
+        return {"uncertain": {}}
+    return {"running": {"terminal": terminal}}
+
+
+def select_dashboard_agent(choice, target, app_home, execute):
+    """Recompute the chosen client and verify the exact selection against its capabilities."""
+    if not isinstance(choice, dict) or set(choice) != {"option", "model", "effort", "bypass_permissions"}:
+        raise ValueError("Missing launch choice")
+    option = choice["option"]
+    bypass = choice["bypass_permissions"]
+    if not isinstance(option, str) or not re.fullmatch(r"[a-z2-7]{26}", option) or not isinstance(bypass, bool):
+        raise ValueError("Invalid launch choice")
+    programs = load_programs(app_home)
+    for key in PEER_PROGRAM_DEFAULTS:
+        try:
+            program = peer_program(programs, key)
+            agent, current_option = resolve_peer_program(program, Path(target["root"]), execute)
+        except SetupRequired:
+            continue
+        if current_option == option:
+            offer, connection = dashboard_offer(agent, current_option, target, execute)
+            break
+    else:
+        raise ValueError("The offered executable changed")
+
+    model = chosen_value(choice["model"], "exact")
+    available = offer["default_model"]
+    if model is not None:
+        available = next((item for item in offer["models"] if item["id"] == model), None)
+        if available is None:
+            available = offer["custom_model"]
+            if not available["allowed"]:
+                raise ValueError("This client does not accept a custom model")
+    effort = chosen_value(choice["effort"], "level")
+    if effort is not None and effort not in available["efforts"]:
+        raise ValueError("The selected model does not offer this effort")
+    if bypass and not offer["permission_bypass"]["available"]:
+        raise ValueError("This client does not offer a permission bypass")
+    agent.update(id="peer-" + target["attempt"], model=model, thinking=effort, yolo=bypass)
+    validate({
+        "space": target["space"], "root": target["root"], "swarm": target["channel"][1:],
+        "agents": [agent],
+    })
+    return agent, connection
+
+
+def chosen_value(choice, kind):
+    """Decode the required explicit default or exact model or effort choice."""
+    if isinstance(choice, dict) and set(choice) == {"kind", "value"}:
+        if choice["kind"] == "client_default" and choice["value"] == {}:
+            return None
+        if choice["kind"] == kind and isinstance(choice["value"], str) and choice["value"]:
+            return choice["value"]
+    raise ValueError("Invalid model or effort choice")
+
+
+def dashboard_start_status(request, app, core):
+    """Report a verified terminal in the chosen team, or leave the start uncertain."""
+    if not isinstance(request, dict) or set(request) != {"target"}:
+        return {"uncertain": {}}
+    try:
+        target = request["target"]
+        tab, _ = inspect_target(target, app, core)
+        observed = attempt_terminal(target, tab, core)
+    except (KeyError, TypeError, OSError, ValueError, RuntimeError, TimeoutError, subprocess.SubprocessError):
+        observed = None
+    return observed if observed is not None else {"uncertain": {}}
+
+
+def attempt_terminal(target, tab, core):
+    """Check the exact attempt's terminal, distinguishing absence from mismatched evidence."""
+    handle = "peer-" + target["attempt"]
+    rows = core(["ls", "--all", "--json", "--label", f"chorus.row={handle}"])["terminals"]
+    if not rows:
+        return None
+    if len(rows) != 1:
+        return {"uncertain": {}}
+    address = rows[0]["address"]
+    if not TERMINAL_ADDRESS.fullmatch(address) or not any(terminal["terminal"] == address for terminal in tab["terminals"]):
+        return {"uncertain": {}}
+    terminal = core(["get", address, "--json"])
+    expected = {
+        "chorus.project": target["root"],
+        "chorus.swarm": target["swarm"],
+        "chorus.handle": handle,
+        "chorus.row": handle,
+    }
+    labels = terminal.get("labels", {})
+    if any(labels.get(key) != value for key, value in expected.items()):
+        return {"uncertain": {}}
+    state = terminal.get("state")
+    if state == "live":
+        return {"running": {"terminal": address}}
+    if state == "finished":
+        return {"ended": {"terminal": address}}
+    return {"uncertain": {}}
 
 
 def inspect_target(target, app, core):
@@ -127,7 +388,7 @@ def inspect_target(target, app, core):
         or not re.fullmatch(r"[1-9][0-9]*:[a-f0-9]{64}", target["process"])
         or not re.fullmatch(r"[a-f0-9]{64}", target["team"])
         or not re.fullmatch(r"[a-z2-7]{26}", target["attempt"])
-        or not re.fullmatch(r"t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}", target["terminal"])
+        or not TERMINAL_ADDRESS.fullmatch(target["terminal"])
     ):
         raise ValueError("The selected channel or Herdr team is invalid. Reopen Add agent in Chorus.")
     verify_subscription(target)
@@ -136,7 +397,7 @@ def inspect_target(target, app, core):
     tab = next((t for t in space["tabs"] if t["id"] == target["tab"]), None) if space else None
     anchor = next((p for p in tab["terminals"] if p["terminal"] == target["terminal"]), None) if tab else None
     if anchor is None:
-        raise RuntimeError("The selected local team tab moved or closed. Reopen Add agent in Chorus.")
+        raise TargetChanged("team_changed", "The selected local team tab moved or closed. Reopen Add agent in Chorus.")
     terminal = core(["get", target["terminal"], "--json"])
     labels = terminal.get("labels", {})
     if (
@@ -147,7 +408,7 @@ def inspect_target(target, app, core):
         or (labels.get("chorus.project") or terminal.get("cwd")) != target["root"]
         or not Path(target["root"]).is_dir()
     ):
-        raise RuntimeError("The selected agent's local checkout changed. Reopen Add agent in Chorus.")
+        raise TargetChanged("team_changed", "The selected agent's local checkout changed. Reopen Add agent in Chorus.")
     return tab, anchor
 
 
@@ -173,37 +434,18 @@ def verify_subscription(target):
                      headers={"Accept": "application/json"})
         reply = conn.getresponse()
         if reply.status in (404, 409):
-            raise RuntimeError("The selected channel closed. Reopen Add agent in the current channel.")
+            raise TargetChanged("channel_changed", "The selected channel closed. Reopen Add agent in the current channel.")
         if reply.status != 200:
             raise RuntimeError("Chorus could not verify this channel's local team. Reopen Add agent in Chorus.")
         selection = json.load(reply)
-        if selection["generation"] != target["generation"] or not any(
+        if selection["generation"] != target["generation"]:
+            raise TargetChanged("channel_changed", "The selected channel changed. Reopen Add agent in the current channel.")
+        if not any(
             team["id"] == target["team"] and team["folder"] == target["root"] for team in selection["teams"]
         ):
-            raise RuntimeError("This Herdr team is no longer available in the channel. Reopen Add agent in Chorus.")
+            raise TargetChanged("team_changed", "This Herdr team is no longer available in the channel. Reopen Add agent in Chorus.")
     finally:
         conn.close()
-
-
-def inspect_clients(request, app, core):
-    """Report installed clients that can keep their local Chorus connection."""
-    target = request["target"]
-    inspect_target(target, app, core)
-    eligible, blocked, approval = [], [], []
-    for agent in request["agents"]:
-        if agent["key"] not in PEER_PROGRAM_DEFAULTS:
-            continue
-        try:
-            _, may_require_approval = connection_options(agent, target)
-        except SetupRequired as error:
-            blocked.append(str(error))
-        except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
-            blocked.append(connection_help(agent))
-        else:
-            eligible.append(agent["key"])
-            if may_require_approval:
-                approval.append(agent["key"])
-    return {"eligible": eligible, "blocked": blocked, "approval": approval}
 
 
 def connection_help(agent):
@@ -214,7 +456,7 @@ def connection_help(agent):
     )
 
 
-def connection_options(agent, target):
+def connection_options(agent, target, execute_client):
     """Return launch arguments and whether the client may ask for project approval."""
     agent_command(agent)
     client = agent["key"]
@@ -223,14 +465,8 @@ def connection_options(agent, target):
     root = Path(target["root"])
     error = connection_help(agent)
     if client == "codex":
-        result = subprocess.run(
-            [*agent["run"], "mcp", "get", "chorus", "--json"], cwd=root,
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=6,
-        )
-        if result.returncode:
-            raise ValueError(error)
         try:
-            resolved = json.loads(result.stdout)
+            resolved = json.loads(execute_client([*agent["run"], "mcp", "get", "chorus", "--json"]))
         except ValueError:
             raise ValueError(error) from None
         if not isinstance(resolved, dict) or not isinstance(resolved.get("transport"), dict):
@@ -374,33 +610,9 @@ def same_chorus_endpoint(url, origin):
             and not (actual.username or actual.password or actual.query or actual.fragment))
 
 
-def start(request, app, core, directory):
-    """Start one peer in the verified existing tab and remember an uncertain attempt."""
-    if not isinstance(request, dict) or set(request) != {"target", "agent"}:
-        raise ValueError("Select one installed agent in Herdr.")
-    target, candidate = request["target"], request["agent"]
-    tab, anchor = inspect_target(target, app, core)
-    handle = "peer-" + target["attempt"]
-    agent = {**candidate, "id": handle}
-    # Team launches use a swarm name as their new channel name. Reuse their
-    # client validation with the existing channel name, which has that length.
-    validate({"space": target["space"], "root": target["root"], "swarm": target["channel"][1:], "agents": [agent]})
-    pending = directory / f"{handle}.starting"
-    # The child removes the attempt file only after labeling its terminal.
-    # Check the file before the inventory so a completing child cannot
-    # disappear from both checks.
-    uncertain = pending.exists()
-    existing = core(["ls", "--all", "--json", "--label", f"chorus.row={handle}"])["terminals"]
-    if existing:
-        if len(existing) != 1 or not any(row["terminal"] == existing[0]["address"] for row in tab["terminals"]):
-            raise RuntimeError("Herdr could not verify the agent from the earlier start. Check the team tab.")
-        if existing[0]["state"] != "live":
-            raise RuntimeError("The earlier terminal finished. Check its output in the team tab before trying again.")
-        return {"terminal": existing[0]["address"], "handle": handle}
-    if uncertain:
-        raise RuntimeError("Herdr could not confirm the earlier start. Check the team tab before starting another agent.")
-    options, _ = connection_options(agent, target)
-
+def split_peer(target, agent, connection, anchor, app, pending):
+    """Claim the attempt before opening a terminal that will label and join itself."""
+    handle = agent["id"]
     # The desktop split cannot set labels at creation. Give the terminal
     # process a short entry point that claims its own address before it
     # executes the agent, so even an immediate join gets the right binding.
@@ -411,8 +623,8 @@ def start(request, app, core, directory):
         "chorus.options=" + json.dumps({key: agent[key] for key in ("model", "thinking", "yolo")}),
     ]
     client = client_argv(agent, peer_prompt(target, agent, handle))
-    if options:
-        client = [*client[:-1], *options, "--", client[-1]]
+    if connection:
+        client = [*client[:-1], *connection, "--", client[-1]]
     argv = [
         sys.executable, "-B", str(Path(__file__).resolve()), str(pending), json.dumps(labels),
         target["origin"], target["swarm"], target["channel"], target["generation"], handle, *client,
@@ -426,15 +638,14 @@ def start(request, app, core, directory):
     # whether the split succeeded. Keep the attempt and leave every pane alone.
     # Replace the starting shell so the proof covers the terminal's root
     # process, which is preserved again when Python executes the client.
-    command = ["/bin/zsh", "-lic", 'cd -- "$1" || exit; shift; exec "$@"', "/bin/zsh", target["root"], *argv]
-    result = app_command(app, "pane.split", pane=anchor["pane"], direction="right", argv=command)
-    return {"terminal": result["terminal"], "handle": handle}
+    command = checkout_command(argv, target["root"])
+    return app_command(app, "pane.split", pane=anchor["pane"], direction="right", argv=command)
 
 
 def run_peer(pending, labels, origin, swarm, channel, generation, handle, argv):
     """Prepare the confirmed first join before this terminal executes the client."""
     terminal = os.environ.get("HC_TERMINAL_ID", "")
-    if not re.fullmatch(r"t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}", terminal):
+    if not TERMINAL_ADDRESS.fullmatch(terminal):
         raise RuntimeError("Herdr did not identify the new local terminal. The agent was not started.")
     subprocess.run(
         ["herdr-core", "label", terminal, *labels],
