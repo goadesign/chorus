@@ -124,8 +124,8 @@ func runCodexWatch(
 }
 
 // retryClaim waits before retrying an eligible claim failure. A temporary
-// terminal lookup failure can recover until the requested watch ends. It
-// does not start or extend the shorter transport and lease retry window.
+// terminal lookup failure can recover until the requested watch ends. Its
+// reply proves the daemon is reachable and ends the previous interruption.
 func (r *watchReconnect) retryClaim(ctx context.Context, deadline time.Time, err error) bool {
 	if watchLeaseLost(err) || watchInUse(err) {
 		return r.wait(ctx, deadline, err)
@@ -135,6 +135,7 @@ func (r *watchReconnect) retryClaim(ctx context.Context, deadline time.Time, err
 		if serviceErr.Name != "watch_owner_unavailable" || !serviceErr.Temporary {
 			return false
 		}
+		*r = watchReconnect{}
 		select {
 		case <-ctx.Done():
 			return false

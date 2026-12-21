@@ -72,11 +72,11 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 			repeatLast:      true,
 		},
 		{
-			name:            "an ownership timeout does not extend a daemon outage",
-			replies:         []reply{daemonUnavailable, ownerUnavailable, daemonUnavailable},
+			name:            "an ownership timeout ends the preceding daemon outage",
+			replies:         []reply{daemonUnavailable, ownerUnavailable, daemonUnavailable, grant},
 			queueExit:       "0",
 			reconnectWindow: 500 * time.Millisecond,
-			wantError:       "Use Chorus read",
+			wantQueue:       true,
 		},
 		{
 			name: "daemon fault", replies: []reply{{status: http.StatusInternalServerError}},

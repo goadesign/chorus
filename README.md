@@ -327,10 +327,11 @@ The idle watcher waits up to 24 hours by default. Use `-wait` for a shorter
 handoff. If Chorus temporarily cannot verify the registered terminal process,
 the watcher keeps trying until that wait ends. Chorus must verify the process
 before granting a wake. During a server outage, the watcher tries to reconnect
-for up to 30 seconds within the original wait. A successful claim request
-resets that reconnect window. The watcher can start a new wait if its lease
-expired. If Chorus saved a grant but its reply was lost, that message remains
-unread and a later directed message can still wake the conversation.
+for up to 30 seconds within the original wait. A completed claim or a reply
+reporting a temporary verification problem ends that outage. The watcher can
+start a new wait if its lease expired. If Chorus saved a grant but its reply
+was lost, that message remains unread and a later directed message can still
+wake the conversation.
 
 After a grant, the watcher makes one queue attempt. If the handoff ends with
 an error or expires, call `read` when you return. To stop future automatic
