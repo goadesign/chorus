@@ -21,9 +21,21 @@ type Client struct {
 	// endpoint.
 	HerdrTeamsDoer goahttp.Doer
 
-	// OpenAgentChooser Doer is the HTTP client used to make requests to the
-	// open_agent_chooser endpoint.
-	OpenAgentChooserDoer goahttp.Doer
+	// AgentStartOptions Doer is the HTTP client used to make requests to the
+	// agent_start_options endpoint.
+	AgentStartOptionsDoer goahttp.Doer
+
+	// StartAgent Doer is the HTTP client used to make requests to the start_agent
+	// endpoint.
+	StartAgentDoer goahttp.Doer
+
+	// AgentStart Doer is the HTTP client used to make requests to the agent_start
+	// endpoint.
+	AgentStartDoer goahttp.Doer
+
+	// ShowAgentStart Doer is the HTTP client used to make requests to the
+	// show_agent_start endpoint.
+	ShowAgentStartDoer goahttp.Doer
 
 	// PrepareAgentJoin Doer is the HTTP client used to make requests to the
 	// prepare_agent_join endpoint.
@@ -105,7 +117,10 @@ func NewClient(
 	}
 	return &Client{
 		HerdrTeamsDoer:                 doer,
-		OpenAgentChooserDoer:           doer,
+		AgentStartOptionsDoer:          doer,
+		StartAgentDoer:                 doer,
+		AgentStartDoer:                 doer,
+		ShowAgentStartDoer:             doer,
 		PrepareAgentJoinDoer:           doer,
 		CloseChannelDoer:               doer,
 		CancelChannelCloseDoer:         doer,
@@ -152,15 +167,15 @@ func (c *Client) HerdrTeams() goa.Endpoint {
 	}
 }
 
-// OpenAgentChooser returns an endpoint that makes HTTP requests to the view
-// service open_agent_chooser server.
-func (c *Client) OpenAgentChooser() goa.Endpoint {
+// AgentStartOptions returns an endpoint that makes HTTP requests to the view
+// service agent_start_options server.
+func (c *Client) AgentStartOptions() goa.Endpoint {
 	var (
-		encodeRequest  = EncodeOpenAgentChooserRequest(c.encoder)
-		decodeResponse = DecodeOpenAgentChooserResponse(c.decoder, c.RestoreResponseBody)
+		encodeRequest  = EncodeAgentStartOptionsRequest(c.encoder)
+		decodeResponse = DecodeAgentStartOptionsResponse(c.decoder, c.RestoreResponseBody)
 	)
 	return func(ctx context.Context, v any) (any, error) {
-		req, err := c.BuildOpenAgentChooserRequest(ctx, v)
+		req, err := c.BuildAgentStartOptionsRequest(ctx, v)
 		if err != nil {
 			return nil, err
 		}
@@ -168,9 +183,81 @@ func (c *Client) OpenAgentChooser() goa.Endpoint {
 		if err != nil {
 			return nil, err
 		}
-		resp, err := c.OpenAgentChooserDoer.Do(req)
+		resp, err := c.AgentStartOptionsDoer.Do(req)
 		if err != nil {
-			return nil, goahttp.ErrRequestError("view", "open_agent_chooser", err)
+			return nil, goahttp.ErrRequestError("view", "agent_start_options", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// StartAgent returns an endpoint that makes HTTP requests to the view service
+// start_agent server.
+func (c *Client) StartAgent() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeStartAgentRequest(c.encoder)
+		decodeResponse = DecodeStartAgentResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildStartAgentRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.StartAgentDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("view", "start_agent", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// AgentStart returns an endpoint that makes HTTP requests to the view service
+// agent_start server.
+func (c *Client) AgentStart() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeAgentStartRequest(c.encoder)
+		decodeResponse = DecodeAgentStartResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildAgentStartRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.AgentStartDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("view", "agent_start", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// ShowAgentStart returns an endpoint that makes HTTP requests to the view
+// service show_agent_start server.
+func (c *Client) ShowAgentStart() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeShowAgentStartRequest(c.encoder)
+		decodeResponse = DecodeShowAgentStartResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildShowAgentStartRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.ShowAgentStartDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("view", "show_agent_start", err)
 		}
 		return decodeResponse(resp)
 	}

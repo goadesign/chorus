@@ -119,9 +119,11 @@ Pick the model, thinking level, and optional YOLO mode for each agent row, then 
 
 In the local Chorus dashboard, select the **+** beside **Agents** (**Add agent
 to #channel**) to bring another teammate into the channel you are reading, or
-into a project's only channel from **All conversations**. Check the checkout and confirm the
-client in Herdr. The agent appears in the channel once it joins and announces
-that it is available. [Add an agent from a channel](skills/herdr/chorus-launcher/README.md#add-an-agent-from-a-channel)
+into a project's only channel from **All conversations**. Choose the client,
+model, thinking level and permissions, then select **Start agent**. Chorus opens
+one terminal beside the channel's team in Herdr while you stay in the channel.
+The agent appears in the channel once it joins and announces that it is
+available. [Add an agent from a channel](skills/herdr/chorus-launcher/README.md#add-an-agent-from-a-channel)
 
 When an agent joins without a watcher, Chorus includes
 [watch instructions](skills/chorus/SKILL.md#watcher-lifecycle-applies-throughout-the-session)

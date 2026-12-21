@@ -14,6 +14,205 @@ import (
 	goa "goa.design/goa/v3/pkg"
 )
 
+// AgentStartState holds exactly one of its branch values.
+type AgentStartState struct {
+	kind      AgentStartStateKind
+	running   *LaunchedTerminal
+	ended     *LaunchedTerminal
+	uncertain *UnconfirmedStart
+}
+
+// AgentStartStateKind records which AgentStartState branch is selected.
+type AgentStartStateKind string
+
+const (
+	// AgentStartStateKindRunning identifies the running branch.
+	AgentStartStateKindRunning AgentStartStateKind = "running"
+	// AgentStartStateKindEnded identifies the ended branch.
+	AgentStartStateKindEnded AgentStartStateKind = "ended"
+	// AgentStartStateKindUncertain identifies the uncertain branch.
+	AgentStartStateKindUncertain AgentStartStateKind = "uncertain"
+)
+
+// Kind returns the selected branch.
+func (u AgentStartState) Kind() AgentStartStateKind {
+	return u.kind
+}
+
+// NewAgentStartStateRunning constructs AgentStartState with the running branch set.
+func NewAgentStartStateRunning(v *LaunchedTerminal) AgentStartState {
+	return AgentStartState{
+		kind:    AgentStartStateKindRunning,
+		running: v,
+	}
+}
+
+// AsRunning returns the value when the running branch is selected.
+func (u AgentStartState) AsRunning() (_ *LaunchedTerminal, ok bool) {
+	if u.kind != AgentStartStateKindRunning {
+		return
+	}
+	return u.running, true
+}
+
+// SetRunning selects the running branch and stores v.
+func (u *AgentStartState) SetRunning(v *LaunchedTerminal) {
+	*u = AgentStartState{
+		kind:    AgentStartStateKindRunning,
+		running: v,
+	}
+}
+
+// NewAgentStartStateEnded constructs AgentStartState with the ended branch set.
+func NewAgentStartStateEnded(v *LaunchedTerminal) AgentStartState {
+	return AgentStartState{
+		kind:  AgentStartStateKindEnded,
+		ended: v,
+	}
+}
+
+// AsEnded returns the value when the ended branch is selected.
+func (u AgentStartState) AsEnded() (_ *LaunchedTerminal, ok bool) {
+	if u.kind != AgentStartStateKindEnded {
+		return
+	}
+	return u.ended, true
+}
+
+// SetEnded selects the ended branch and stores v.
+func (u *AgentStartState) SetEnded(v *LaunchedTerminal) {
+	*u = AgentStartState{
+		kind:  AgentStartStateKindEnded,
+		ended: v,
+	}
+}
+
+// NewAgentStartStateUncertain constructs AgentStartState with the uncertain branch set.
+func NewAgentStartStateUncertain(v *UnconfirmedStart) AgentStartState {
+	return AgentStartState{
+		kind:      AgentStartStateKindUncertain,
+		uncertain: v,
+	}
+}
+
+// AsUncertain returns the value when the uncertain branch is selected.
+func (u AgentStartState) AsUncertain() (_ *UnconfirmedStart, ok bool) {
+	if u.kind != AgentStartStateKindUncertain {
+		return
+	}
+	return u.uncertain, true
+}
+
+// SetUncertain selects the uncertain branch and stores v.
+func (u *AgentStartState) SetUncertain(v *UnconfirmedStart) {
+	*u = AgentStartState{
+		kind:      AgentStartStateKindUncertain,
+		uncertain: v,
+	}
+}
+
+// Validate ensures exactly one valid branch is selected.
+func (u AgentStartState) Validate() error {
+	_, err := u.Value()
+	return err
+}
+
+// Value returns the selected branch value, or the same selection error as Validate.
+// Go templates can read this method directly; an invalid selection stops execution.
+func (u AgentStartState) Value() (any, error) {
+	switch u.kind {
+	case "":
+		return nil, goa.InvalidEnumValueError("kind", "", []any{
+			string(AgentStartStateKindRunning),
+			string(AgentStartStateKindEnded),
+			string(AgentStartStateKindUncertain),
+		})
+	case AgentStartStateKindRunning:
+		if u.running == nil {
+			return nil, goa.MissingFieldError("value", "AgentStartState")
+		}
+		return u.running, nil
+	case AgentStartStateKindEnded:
+		if u.ended == nil {
+			return nil, goa.MissingFieldError("value", "AgentStartState")
+		}
+		return u.ended, nil
+	case AgentStartStateKindUncertain:
+		if u.uncertain == nil {
+			return nil, goa.MissingFieldError("value", "AgentStartState")
+		}
+		return u.uncertain, nil
+	default:
+		return nil, goa.InvalidEnumValueError("kind", u.kind, []any{
+			string(AgentStartStateKindRunning),
+			string(AgentStartStateKindEnded),
+			string(AgentStartStateKindUncertain),
+		})
+	}
+}
+
+// MarshalJSON marshals the union into the canonical {type,value} JSON shape.
+func (u AgentStartState) MarshalJSON() ([]byte, error) {
+	value, err := u.Value()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{
+		Type:  string(u.kind),
+		Value: value,
+	})
+}
+
+// UnmarshalJSON unmarshals the union from the canonical {type,value} JSON shape.
+func (u *AgentStartState) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "AgentStartState")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(AgentStartStateKindRunning):
+		var v *LaunchedTerminal
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetRunning(v)
+	case string(AgentStartStateKindEnded):
+		var v *LaunchedTerminal
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetEnded(v)
+	case string(AgentStartStateKindUncertain):
+		var v *UnconfirmedStart
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetUncertain(v)
+	default:
+		if raw.Type == "" {
+			return goa.MissingFieldError("kind", "AgentStartState")
+		}
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{
+			string(AgentStartStateKindRunning),
+			string(AgentStartStateKindEnded),
+			string(AgentStartStateKindUncertain),
+		})
+	}
+	return nil
+}
+
 // ChannelPhase holds exactly one of its branch values.
 type ChannelPhase struct {
 	kind     ChannelPhaseKind
@@ -213,6 +412,161 @@ func (u *ChannelPhase) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// EffortChoice holds exactly one of its branch values.
+type EffortChoice struct {
+	kind          EffortChoiceKind
+	level         EffortChoiceBranchLevel
+	clientDefault *ClientDefault
+}
+
+// EffortChoiceKind records which EffortChoice branch is selected.
+type EffortChoiceKind string
+
+const (
+	// EffortChoiceKindLevel identifies the level branch.
+	EffortChoiceKindLevel EffortChoiceKind = "level"
+	// EffortChoiceKindClientDefault identifies the client_default branch.
+	EffortChoiceKindClientDefault EffortChoiceKind = "client_default"
+)
+
+// Kind returns the selected branch.
+func (u EffortChoice) Kind() EffortChoiceKind {
+	return u.kind
+}
+
+// NewEffortChoiceLevel constructs EffortChoice with the level branch set.
+func NewEffortChoiceLevel(v EffortChoiceBranchLevel) EffortChoice {
+	return EffortChoice{
+		kind:  EffortChoiceKindLevel,
+		level: v,
+	}
+}
+
+// AsLevel returns the value when the level branch is selected.
+func (u EffortChoice) AsLevel() (_ EffortChoiceBranchLevel, ok bool) {
+	if u.kind != EffortChoiceKindLevel {
+		return
+	}
+	return u.level, true
+}
+
+// SetLevel selects the level branch and stores v.
+func (u *EffortChoice) SetLevel(v EffortChoiceBranchLevel) {
+	*u = EffortChoice{
+		kind:  EffortChoiceKindLevel,
+		level: v,
+	}
+}
+
+// NewEffortChoiceClientDefault constructs EffortChoice with the client_default branch set.
+func NewEffortChoiceClientDefault(v *ClientDefault) EffortChoice {
+	return EffortChoice{
+		kind:          EffortChoiceKindClientDefault,
+		clientDefault: v,
+	}
+}
+
+// AsClientDefault returns the value when the client_default branch is selected.
+func (u EffortChoice) AsClientDefault() (_ *ClientDefault, ok bool) {
+	if u.kind != EffortChoiceKindClientDefault {
+		return
+	}
+	return u.clientDefault, true
+}
+
+// SetClientDefault selects the client_default branch and stores v.
+func (u *EffortChoice) SetClientDefault(v *ClientDefault) {
+	*u = EffortChoice{
+		kind:          EffortChoiceKindClientDefault,
+		clientDefault: v,
+	}
+}
+
+// Validate ensures exactly one valid branch is selected.
+func (u EffortChoice) Validate() error {
+	_, err := u.Value()
+	return err
+}
+
+// Value returns the selected branch value, or the same selection error as Validate.
+// Go templates can read this method directly; an invalid selection stops execution.
+func (u EffortChoice) Value() (any, error) {
+	switch u.kind {
+	case "":
+		return nil, goa.InvalidEnumValueError("kind", "", []any{
+			string(EffortChoiceKindLevel),
+			string(EffortChoiceKindClientDefault),
+		})
+	case EffortChoiceKindLevel:
+		return u.level, nil
+	case EffortChoiceKindClientDefault:
+		if u.clientDefault == nil {
+			return nil, goa.MissingFieldError("value", "EffortChoice")
+		}
+		return u.clientDefault, nil
+	default:
+		return nil, goa.InvalidEnumValueError("kind", u.kind, []any{
+			string(EffortChoiceKindLevel),
+			string(EffortChoiceKindClientDefault),
+		})
+	}
+}
+
+// MarshalJSON marshals the union into the canonical {type,value} JSON shape.
+func (u EffortChoice) MarshalJSON() ([]byte, error) {
+	value, err := u.Value()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{
+		Type:  string(u.kind),
+		Value: value,
+	})
+}
+
+// UnmarshalJSON unmarshals the union from the canonical {type,value} JSON shape.
+func (u *EffortChoice) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "EffortChoice")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(EffortChoiceKindLevel):
+		var v EffortChoiceBranchLevel
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetLevel(v)
+	case string(EffortChoiceKindClientDefault):
+		var v *ClientDefault
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetClientDefault(v)
+	default:
+		if raw.Type == "" {
+			return goa.MissingFieldError("kind", "EffortChoice")
+		}
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{
+			string(EffortChoiceKindLevel),
+			string(EffortChoiceKindClientDefault),
+		})
+	}
+	return nil
+}
+
 // Event holds exactly one of its branch values.
 type Event struct {
 	kind   EventKind
@@ -366,6 +720,161 @@ func (u *Event) UnmarshalJSON(data []byte) error {
 		return goa.InvalidEnumValueError("kind", raw.Type, []any{
 			string(EventKindSize),
 			string(EventKindOutput),
+		})
+	}
+	return nil
+}
+
+// ModelChoice holds exactly one of its branch values.
+type ModelChoice struct {
+	kind          ModelChoiceKind
+	exact         ModelChoiceBranchExact
+	clientDefault *ClientDefault
+}
+
+// ModelChoiceKind records which ModelChoice branch is selected.
+type ModelChoiceKind string
+
+const (
+	// ModelChoiceKindExact identifies the exact branch.
+	ModelChoiceKindExact ModelChoiceKind = "exact"
+	// ModelChoiceKindClientDefault identifies the client_default branch.
+	ModelChoiceKindClientDefault ModelChoiceKind = "client_default"
+)
+
+// Kind returns the selected branch.
+func (u ModelChoice) Kind() ModelChoiceKind {
+	return u.kind
+}
+
+// NewModelChoiceExact constructs ModelChoice with the exact branch set.
+func NewModelChoiceExact(v ModelChoiceBranchExact) ModelChoice {
+	return ModelChoice{
+		kind:  ModelChoiceKindExact,
+		exact: v,
+	}
+}
+
+// AsExact returns the value when the exact branch is selected.
+func (u ModelChoice) AsExact() (_ ModelChoiceBranchExact, ok bool) {
+	if u.kind != ModelChoiceKindExact {
+		return
+	}
+	return u.exact, true
+}
+
+// SetExact selects the exact branch and stores v.
+func (u *ModelChoice) SetExact(v ModelChoiceBranchExact) {
+	*u = ModelChoice{
+		kind:  ModelChoiceKindExact,
+		exact: v,
+	}
+}
+
+// NewModelChoiceClientDefault constructs ModelChoice with the client_default branch set.
+func NewModelChoiceClientDefault(v *ClientDefault) ModelChoice {
+	return ModelChoice{
+		kind:          ModelChoiceKindClientDefault,
+		clientDefault: v,
+	}
+}
+
+// AsClientDefault returns the value when the client_default branch is selected.
+func (u ModelChoice) AsClientDefault() (_ *ClientDefault, ok bool) {
+	if u.kind != ModelChoiceKindClientDefault {
+		return
+	}
+	return u.clientDefault, true
+}
+
+// SetClientDefault selects the client_default branch and stores v.
+func (u *ModelChoice) SetClientDefault(v *ClientDefault) {
+	*u = ModelChoice{
+		kind:          ModelChoiceKindClientDefault,
+		clientDefault: v,
+	}
+}
+
+// Validate ensures exactly one valid branch is selected.
+func (u ModelChoice) Validate() error {
+	_, err := u.Value()
+	return err
+}
+
+// Value returns the selected branch value, or the same selection error as Validate.
+// Go templates can read this method directly; an invalid selection stops execution.
+func (u ModelChoice) Value() (any, error) {
+	switch u.kind {
+	case "":
+		return nil, goa.InvalidEnumValueError("kind", "", []any{
+			string(ModelChoiceKindExact),
+			string(ModelChoiceKindClientDefault),
+		})
+	case ModelChoiceKindExact:
+		return u.exact, nil
+	case ModelChoiceKindClientDefault:
+		if u.clientDefault == nil {
+			return nil, goa.MissingFieldError("value", "ModelChoice")
+		}
+		return u.clientDefault, nil
+	default:
+		return nil, goa.InvalidEnumValueError("kind", u.kind, []any{
+			string(ModelChoiceKindExact),
+			string(ModelChoiceKindClientDefault),
+		})
+	}
+}
+
+// MarshalJSON marshals the union into the canonical {type,value} JSON shape.
+func (u ModelChoice) MarshalJSON() ([]byte, error) {
+	value, err := u.Value()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{
+		Type:  string(u.kind),
+		Value: value,
+	})
+}
+
+// UnmarshalJSON unmarshals the union from the canonical {type,value} JSON shape.
+func (u *ModelChoice) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "ModelChoice")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(ModelChoiceKindExact):
+		var v ModelChoiceBranchExact
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetExact(v)
+	case string(ModelChoiceKindClientDefault):
+		var v *ClientDefault
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetClientDefault(v)
+	default:
+		if raw.Type == "" {
+			return goa.MissingFieldError("kind", "ModelChoice")
+		}
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{
+			string(ModelChoiceKindExact),
+			string(ModelChoiceKindClientDefault),
 		})
 	}
 	return nil

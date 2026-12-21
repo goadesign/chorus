@@ -169,31 +169,31 @@ func DecodeHerdrTeamsResponse(decoder func(*http.Response) goahttp.Decoder, rest
 	}
 }
 
-// BuildOpenAgentChooserRequest instantiates a HTTP request object with method
-// and path set to call the "view" service "open_agent_chooser" endpoint
-func (c *Client) BuildOpenAgentChooserRequest(ctx context.Context, v any) (*http.Request, error) {
+// BuildAgentStartOptionsRequest instantiates a HTTP request object with method
+// and path set to call the "view" service "agent_start_options" endpoint
+func (c *Client) BuildAgentStartOptionsRequest(ctx context.Context, v any) (*http.Request, error) {
 	var (
 		swarm   string
 		channel string
 	)
 	{
-		p, ok := v.(*view.OpenAgentChooserPayload)
+		p, ok := v.(*view.AgentStartOptionsPayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "open_agent_chooser", "*view.OpenAgentChooserPayload", v)
+			return nil, goahttp.ErrInvalidType("view", "agent_start_options", "*view.AgentStartOptionsPayload", v)
 		}
 		swarm = p.Swarm
 		channel = p.Channel
 	}
 
-	rawPath := fmt.Sprintf("/swarms/%v/channels/%v/agent-chooser", url.PathEscape(fmt.Sprint(swarm)), url.PathEscape(fmt.Sprint(channel)))
-	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: OpenAgentChooserViewPath(swarm, channel), RawPath: rawPath}
+	rawPath := fmt.Sprintf("/swarms/%v/channels/%v/agent-start-options", url.PathEscape(fmt.Sprint(swarm)), url.PathEscape(fmt.Sprint(channel)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: AgentStartOptionsViewPath(swarm, channel), RawPath: rawPath}
 	if prefix := path.Join("/", c.BasePath); prefix != "/" {
 		u.Path = prefix + u.Path
 		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
 	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
-		return nil, goahttp.ErrInvalidURL("view", "open_agent_chooser", u.String(), err)
+		return nil, goahttp.ErrInvalidURL("view", "agent_start_options", u.String(), err)
 	}
 	if ctx != nil {
 		req = req.WithContext(ctx)
@@ -202,38 +202,38 @@ func (c *Client) BuildOpenAgentChooserRequest(ctx context.Context, v any) (*http
 	return req, nil
 }
 
-// EncodeOpenAgentChooserRequest returns an encoder for requests sent to the
-// view open_agent_chooser server.
-func EncodeOpenAgentChooserRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+// EncodeAgentStartOptionsRequest returns an encoder for requests sent to the
+// view agent_start_options server.
+func EncodeAgentStartOptionsRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.OpenAgentChooserPayload)
+		p, ok := v.(*view.AgentStartOptionsPayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "open_agent_chooser", "*view.OpenAgentChooserPayload", v)
+			return goahttp.ErrInvalidType("view", "agent_start_options", "*view.AgentStartOptionsPayload", v)
 		}
-		body := NewOpenAgentChooserRequestBody(p)
+		body := NewAgentStartOptionsRequestBody(p)
 		if err := encoder(req).Encode(&body); err != nil {
-			return goahttp.ErrEncodingError("view", "open_agent_chooser", err)
+			return goahttp.ErrEncodingError("view", "agent_start_options", err)
 		}
 		return nil
 	}
 }
 
-// DecodeOpenAgentChooserResponse returns a decoder for responses returned by
-// the view open_agent_chooser endpoint. restoreBody controls whether the
+// DecodeAgentStartOptionsResponse returns a decoder for responses returned by
+// the view agent_start_options endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
-// DecodeOpenAgentChooserResponse may return the following errors:
+// DecodeAgentStartOptionsResponse may return the following errors:
 //   - "not_found" (type *goa.ServiceError): http.StatusNotFound
 //   - "conflict" (type *goa.ServiceError): http.StatusConflict
 //   - "unavailable" (type *goa.ServiceError): http.StatusServiceUnavailable
 //   - error: internal error
-func DecodeOpenAgentChooserResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+func DecodeAgentStartOptionsResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
 			b, readErr := io.ReadAll(responseBody)
 			closeErr := responseBody.Close()
 			if err := errors.Join(readErr, closeErr); err != nil {
-				return nil, goahttp.ErrDecodingError("view", "open_agent_chooser", err)
+				return nil, goahttp.ErrDecodingError("view", "agent_start_options", err)
 			}
 			resp.Body = io.NopCloser(bytes.NewBuffer(b))
 			defer func() {
@@ -242,7 +242,503 @@ func DecodeOpenAgentChooserResponse(decoder func(*http.Response) goahttp.Decoder
 		} else {
 			defer func() {
 				if err := responseBody.Close(); err != nil {
-					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("view", "open_agent_chooser", err))
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("view", "agent_start_options", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body AgentStartOptionsResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "agent_start_options", err)
+			}
+			err = ValidateAgentStartOptionsResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "agent_start_options", err)
+			}
+			res := NewAgentStartOptionsAgentStartOptionsOK(&body)
+			return res, nil
+		case http.StatusNotFound:
+			var (
+				body AgentStartOptionsNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "agent_start_options", err)
+			}
+			err = ValidateAgentStartOptionsNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "agent_start_options", err)
+			}
+			return nil, NewAgentStartOptionsNotFound(&body)
+		case http.StatusConflict:
+			var (
+				body AgentStartOptionsConflictResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "agent_start_options", err)
+			}
+			err = ValidateAgentStartOptionsConflictResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "agent_start_options", err)
+			}
+			return nil, NewAgentStartOptionsConflict(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body AgentStartOptionsUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "agent_start_options", err)
+			}
+			err = ValidateAgentStartOptionsUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "agent_start_options", err)
+			}
+			return nil, NewAgentStartOptionsUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "agent_start_options", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("view", "agent_start_options", resp.StatusCode, string(body))
+		}
+	}
+}
+
+// BuildStartAgentRequest instantiates a HTTP request object with method and
+// path set to call the "view" service "start_agent" endpoint
+func (c *Client) BuildStartAgentRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		swarm   string
+		channel string
+		attempt string
+	)
+	{
+		p, ok := v.(*view.StartAgentPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("view", "start_agent", "*view.StartAgentPayload", v)
+		}
+		swarm = p.Swarm
+		channel = p.Channel
+		attempt = p.Attempt
+	}
+
+	rawPath := fmt.Sprintf("/swarms/%v/channels/%v/agent-starts/%v", url.PathEscape(fmt.Sprint(swarm)), url.PathEscape(fmt.Sprint(channel)), url.PathEscape(fmt.Sprint(attempt)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: StartAgentViewPath(swarm, channel, attempt), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("POST", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("view", "start_agent", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeStartAgentRequest returns an encoder for requests sent to the view
+// start_agent server.
+func EncodeStartAgentRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*view.StartAgentPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("view", "start_agent", "*view.StartAgentPayload", v)
+		}
+		body := NewStartAgentRequestBody(p)
+		if err := encoder(req).Encode(&body); err != nil {
+			return goahttp.ErrEncodingError("view", "start_agent", err)
+		}
+		return nil
+	}
+}
+
+// DecodeStartAgentResponse returns a decoder for responses returned by the
+// view start_agent endpoint. restoreBody controls whether the response body
+// should be restored after having been read.
+// DecodeStartAgentResponse may return the following errors:
+//   - "not_found" (type *goa.ServiceError): http.StatusNotFound
+//   - "conflict" (type *goa.ServiceError): http.StatusConflict
+//   - "option_changed" (type *goa.ServiceError): http.StatusConflict
+//   - "offer_used" (type *goa.ServiceError): http.StatusConflict
+//   - "busy" (type *goa.ServiceError): http.StatusConflict
+//   - "unavailable" (type *goa.ServiceError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeStartAgentResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("view", "start_agent", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("view", "start_agent", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body StartAgentResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "start_agent", err)
+			}
+			err = ValidateStartAgentResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "start_agent", err)
+			}
+			res := NewStartAgentAgentStartOK(&body)
+			return res, nil
+		case http.StatusNotFound:
+			var (
+				body StartAgentNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "start_agent", err)
+			}
+			err = ValidateStartAgentNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "start_agent", err)
+			}
+			return nil, NewStartAgentNotFound(&body)
+		case http.StatusConflict:
+			en := resp.Header.Get("goa-error")
+			switch en {
+			case "conflict":
+				var (
+					body StartAgentConflictResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "start_agent", err)
+				}
+				err = ValidateStartAgentConflictResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("view", "start_agent", err)
+				}
+				return nil, NewStartAgentConflict(&body)
+			case "option_changed":
+				var (
+					body StartAgentOptionChangedResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "start_agent", err)
+				}
+				err = ValidateStartAgentOptionChangedResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("view", "start_agent", err)
+				}
+				return nil, NewStartAgentOptionChanged(&body)
+			case "offer_used":
+				var (
+					body StartAgentOfferUsedResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "start_agent", err)
+				}
+				err = ValidateStartAgentOfferUsedResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("view", "start_agent", err)
+				}
+				return nil, NewStartAgentOfferUsed(&body)
+			case "busy":
+				var (
+					body StartAgentBusyResponseBody
+					err  error
+				)
+				err = decoder(resp).Decode(&body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "start_agent", err)
+				}
+				err = ValidateStartAgentBusyResponseBody(&body)
+				if err != nil {
+					return nil, goahttp.ErrValidationError("view", "start_agent", err)
+				}
+				return nil, NewStartAgentBusy(&body)
+			default:
+				body, err := io.ReadAll(resp.Body)
+				if err != nil {
+					return nil, goahttp.ErrDecodingError("view", "start_agent", err)
+				}
+				return nil, goahttp.ErrInvalidResponse("view", "start_agent", resp.StatusCode, string(body))
+			}
+		case http.StatusServiceUnavailable:
+			var (
+				body StartAgentUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "start_agent", err)
+			}
+			err = ValidateStartAgentUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "start_agent", err)
+			}
+			return nil, NewStartAgentUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "start_agent", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("view", "start_agent", resp.StatusCode, string(body))
+		}
+	}
+}
+
+// BuildAgentStartRequest instantiates a HTTP request object with method and
+// path set to call the "view" service "agent_start" endpoint
+func (c *Client) BuildAgentStartRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		swarm   string
+		channel string
+		attempt string
+	)
+	{
+		p, ok := v.(*view.AgentStartPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("view", "agent_start", "*view.AgentStartPayload", v)
+		}
+		swarm = p.Swarm
+		channel = p.Channel
+		attempt = p.Attempt
+	}
+
+	rawPath := fmt.Sprintf("/swarms/%v/channels/%v/agent-starts/%v", url.PathEscape(fmt.Sprint(swarm)), url.PathEscape(fmt.Sprint(channel)), url.PathEscape(fmt.Sprint(attempt)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: AgentStartViewPath(swarm, channel, attempt), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("GET", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("view", "agent_start", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeAgentStartRequest returns an encoder for requests sent to the view
+// agent_start server.
+func EncodeAgentStartRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*view.AgentStartPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("view", "agent_start", "*view.AgentStartPayload", v)
+		}
+		values := req.URL.Query()
+		values.Add("generation", p.Generation)
+		values.Add("team", p.Team)
+		req.URL.RawQuery = values.Encode()
+		return nil
+	}
+}
+
+// DecodeAgentStartResponse returns a decoder for responses returned by the
+// view agent_start endpoint. restoreBody controls whether the response body
+// should be restored after having been read.
+// DecodeAgentStartResponse may return the following errors:
+//   - "not_found" (type *goa.ServiceError): http.StatusNotFound
+//   - "conflict" (type *goa.ServiceError): http.StatusConflict
+//   - "unavailable" (type *goa.ServiceError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeAgentStartResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("view", "agent_start", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("view", "agent_start", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body AgentStartResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "agent_start", err)
+			}
+			err = ValidateAgentStartResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "agent_start", err)
+			}
+			res := NewAgentStartAgentStartOK(&body)
+			return res, nil
+		case http.StatusNotFound:
+			var (
+				body AgentStartNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "agent_start", err)
+			}
+			err = ValidateAgentStartNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "agent_start", err)
+			}
+			return nil, NewAgentStartNotFound(&body)
+		case http.StatusConflict:
+			var (
+				body AgentStartConflictResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "agent_start", err)
+			}
+			err = ValidateAgentStartConflictResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "agent_start", err)
+			}
+			return nil, NewAgentStartConflict(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body AgentStartUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "agent_start", err)
+			}
+			err = ValidateAgentStartUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("view", "agent_start", err)
+			}
+			return nil, NewAgentStartUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("view", "agent_start", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("view", "agent_start", resp.StatusCode, string(body))
+		}
+	}
+}
+
+// BuildShowAgentStartRequest instantiates a HTTP request object with method
+// and path set to call the "view" service "show_agent_start" endpoint
+func (c *Client) BuildShowAgentStartRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		swarm   string
+		channel string
+		attempt string
+	)
+	{
+		p, ok := v.(*view.ShowAgentStartPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("view", "show_agent_start", "*view.ShowAgentStartPayload", v)
+		}
+		swarm = p.Swarm
+		channel = p.Channel
+		attempt = p.Attempt
+	}
+
+	rawPath := fmt.Sprintf("/swarms/%v/channels/%v/agent-starts/%v/show", url.PathEscape(fmt.Sprint(swarm)), url.PathEscape(fmt.Sprint(channel)), url.PathEscape(fmt.Sprint(attempt)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ShowAgentStartViewPath(swarm, channel, attempt), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("POST", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("view", "show_agent_start", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeShowAgentStartRequest returns an encoder for requests sent to the view
+// show_agent_start server.
+func EncodeShowAgentStartRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*view.ShowAgentStartPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("view", "show_agent_start", "*view.ShowAgentStartPayload", v)
+		}
+		body := NewShowAgentStartRequestBody(p)
+		if err := encoder(req).Encode(&body); err != nil {
+			return goahttp.ErrEncodingError("view", "show_agent_start", err)
+		}
+		return nil
+	}
+}
+
+// DecodeShowAgentStartResponse returns a decoder for responses returned by the
+// view show_agent_start endpoint. restoreBody controls whether the response
+// body should be restored after having been read.
+// DecodeShowAgentStartResponse may return the following errors:
+//   - "not_found" (type *goa.ServiceError): http.StatusNotFound
+//   - "conflict" (type *goa.ServiceError): http.StatusConflict
+//   - "unavailable" (type *goa.ServiceError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeShowAgentStartResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("view", "show_agent_start", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("view", "show_agent_start", err))
 				}
 			}()
 		}
@@ -251,52 +747,52 @@ func DecodeOpenAgentChooserResponse(decoder func(*http.Response) goahttp.Decoder
 			return nil, nil
 		case http.StatusNotFound:
 			var (
-				body OpenAgentChooserNotFoundResponseBody
+				body ShowAgentStartNotFoundResponseBody
 				err  error
 			)
 			err = decoder(resp).Decode(&body)
 			if err != nil {
-				return nil, goahttp.ErrDecodingError("view", "open_agent_chooser", err)
+				return nil, goahttp.ErrDecodingError("view", "show_agent_start", err)
 			}
-			err = ValidateOpenAgentChooserNotFoundResponseBody(&body)
+			err = ValidateShowAgentStartNotFoundResponseBody(&body)
 			if err != nil {
-				return nil, goahttp.ErrValidationError("view", "open_agent_chooser", err)
+				return nil, goahttp.ErrValidationError("view", "show_agent_start", err)
 			}
-			return nil, NewOpenAgentChooserNotFound(&body)
+			return nil, NewShowAgentStartNotFound(&body)
 		case http.StatusConflict:
 			var (
-				body OpenAgentChooserConflictResponseBody
+				body ShowAgentStartConflictResponseBody
 				err  error
 			)
 			err = decoder(resp).Decode(&body)
 			if err != nil {
-				return nil, goahttp.ErrDecodingError("view", "open_agent_chooser", err)
+				return nil, goahttp.ErrDecodingError("view", "show_agent_start", err)
 			}
-			err = ValidateOpenAgentChooserConflictResponseBody(&body)
+			err = ValidateShowAgentStartConflictResponseBody(&body)
 			if err != nil {
-				return nil, goahttp.ErrValidationError("view", "open_agent_chooser", err)
+				return nil, goahttp.ErrValidationError("view", "show_agent_start", err)
 			}
-			return nil, NewOpenAgentChooserConflict(&body)
+			return nil, NewShowAgentStartConflict(&body)
 		case http.StatusServiceUnavailable:
 			var (
-				body OpenAgentChooserUnavailableResponseBody
+				body ShowAgentStartUnavailableResponseBody
 				err  error
 			)
 			err = decoder(resp).Decode(&body)
 			if err != nil {
-				return nil, goahttp.ErrDecodingError("view", "open_agent_chooser", err)
+				return nil, goahttp.ErrDecodingError("view", "show_agent_start", err)
 			}
-			err = ValidateOpenAgentChooserUnavailableResponseBody(&body)
+			err = ValidateShowAgentStartUnavailableResponseBody(&body)
 			if err != nil {
-				return nil, goahttp.ErrValidationError("view", "open_agent_chooser", err)
+				return nil, goahttp.ErrValidationError("view", "show_agent_start", err)
 			}
-			return nil, NewOpenAgentChooserUnavailable(&body)
+			return nil, NewShowAgentStartUnavailable(&body)
 		default:
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
-				return nil, goahttp.ErrDecodingError("view", "open_agent_chooser", err)
+				return nil, goahttp.ErrDecodingError("view", "show_agent_start", err)
 			}
-			return nil, goahttp.ErrInvalidResponse("view", "open_agent_chooser", resp.StatusCode, string(body))
+			return nil, goahttp.ErrInvalidResponse("view", "show_agent_start", resp.StatusCode, string(body))
 		}
 	}
 }
@@ -1994,6 +2490,133 @@ func unmarshalHerdrTeamResponseBodyToViewHerdrTeam(v *HerdrTeamResponseBody) *vi
 		TabName: *v.TabName,
 		Member:  *v.Member,
 	}
+
+	return res
+}
+
+// unmarshalAgentClientResponseBodyToViewAgentClient builds a value of type
+// *view.AgentClient from a value of type *AgentClientResponseBody.
+func unmarshalAgentClientResponseBodyToViewAgentClient(v *AgentClientResponseBody) *view.AgentClient {
+	res := &view.AgentClient{
+		Option:         *v.Option,
+		Client:         *v.Client,
+		Name:           *v.Name,
+		ModelList:      *v.ModelList,
+		MayAskApproval: *v.MayAskApproval,
+	}
+	res.Models = make([]*view.ClientModel, len(v.Models))
+	for i, val := range v.Models {
+		if val == nil {
+			res.Models[i] = nil
+			continue
+		}
+		res.Models[i] = unmarshalClientModelResponseBodyToViewClientModel(val)
+	}
+	res.DefaultModel = unmarshalDefaultModelResponseBodyToViewDefaultModel(v.DefaultModel)
+	res.CustomModel = unmarshalCustomModelResponseBodyToViewCustomModel(v.CustomModel)
+	res.PermissionBypass = unmarshalPermissionBypassResponseBodyToViewPermissionBypass(v.PermissionBypass)
+
+	return res
+}
+
+// unmarshalClientModelResponseBodyToViewClientModel builds a value of type
+// *view.ClientModel from a value of type *ClientModelResponseBody.
+func unmarshalClientModelResponseBodyToViewClientModel(v *ClientModelResponseBody) *view.ClientModel {
+	res := &view.ClientModel{
+		ID:   *v.ID,
+		Name: *v.Name,
+	}
+	res.Efforts = make([]string, len(v.Efforts))
+	for i, val := range v.Efforts {
+		res.Efforts[i] = val
+	}
+
+	return res
+}
+
+// unmarshalDefaultModelResponseBodyToViewDefaultModel builds a value of type
+// *view.DefaultModel from a value of type *DefaultModelResponseBody.
+func unmarshalDefaultModelResponseBodyToViewDefaultModel(v *DefaultModelResponseBody) *view.DefaultModel {
+	res := &view.DefaultModel{}
+	res.Efforts = make([]string, len(v.Efforts))
+	for i, val := range v.Efforts {
+		res.Efforts[i] = val
+	}
+
+	return res
+}
+
+// unmarshalCustomModelResponseBodyToViewCustomModel builds a value of type
+// *view.CustomModel from a value of type *CustomModelResponseBody.
+func unmarshalCustomModelResponseBodyToViewCustomModel(v *CustomModelResponseBody) *view.CustomModel {
+	res := &view.CustomModel{
+		Allowed: *v.Allowed,
+	}
+	res.Efforts = make([]string, len(v.Efforts))
+	for i, val := range v.Efforts {
+		res.Efforts[i] = val
+	}
+
+	return res
+}
+
+// unmarshalPermissionBypassResponseBodyToViewPermissionBypass builds a value
+// of type *view.PermissionBypass from a value of type
+// *PermissionBypassResponseBody.
+func unmarshalPermissionBypassResponseBodyToViewPermissionBypass(v *PermissionBypassResponseBody) *view.PermissionBypass {
+	res := &view.PermissionBypass{
+		Available: *v.Available,
+		Effect:    *v.Effect,
+	}
+
+	return res
+}
+
+// unmarshalUnavailableClientResponseBodyToViewUnavailableClient builds a value
+// of type *view.UnavailableClient from a value of type
+// *UnavailableClientResponseBody.
+func unmarshalUnavailableClientResponseBodyToViewUnavailableClient(v *UnavailableClientResponseBody) *view.UnavailableClient {
+	res := &view.UnavailableClient{
+		Client: *v.Client,
+		Name:   *v.Name,
+		Reason: *v.Reason,
+	}
+
+	return res
+}
+
+// marshalViewClientDefaultToClientDefaultRequestBody builds a value of type
+// *ClientDefaultRequestBody from a value of type *view.ClientDefault.
+func marshalViewClientDefaultToClientDefaultRequestBody(v *view.ClientDefault) *ClientDefaultRequestBody {
+	res := &ClientDefaultRequestBody{}
+
+	return res
+}
+
+// marshalClientDefaultRequestBodyToViewClientDefault builds a value of type
+// *view.ClientDefault from a value of type *ClientDefaultRequestBody.
+func marshalClientDefaultRequestBodyToViewClientDefault(v *ClientDefaultRequestBody) *view.ClientDefault {
+	res := &view.ClientDefault{}
+
+	return res
+}
+
+// unmarshalLaunchedTerminalResponseBodyToViewLaunchedTerminal builds a value
+// of type *view.LaunchedTerminal from a value of type
+// *LaunchedTerminalResponseBody.
+func unmarshalLaunchedTerminalResponseBodyToViewLaunchedTerminal(v *LaunchedTerminalResponseBody) *view.LaunchedTerminal {
+	res := &view.LaunchedTerminal{
+		Terminal: *v.Terminal,
+	}
+
+	return res
+}
+
+// unmarshalUnconfirmedStartResponseBodyToViewUnconfirmedStart builds a value
+// of type *view.UnconfirmedStart from a value of type
+// *UnconfirmedStartResponseBody.
+func unmarshalUnconfirmedStartResponseBodyToViewUnconfirmedStart(v *UnconfirmedStartResponseBody) *view.UnconfirmedStart {
+	res := &view.UnconfirmedStart{}
 
 	return res
 }

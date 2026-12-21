@@ -81,13 +81,13 @@ paths:
                 - view
             x-goa-streaming-payload:
                 $ref: '#/components/schemas/ObserveTerminalStreamingBody'
-    /swarms/{swarm}/channels/{channel}/agent-chooser:
+    /swarms/{swarm}/channels/{channel}/agent-start-options:
         post:
             tags:
                 - view
-            summary: open_agent_chooser view
-            description: Open the local Herdr chooser for a subscribed team's checkout. Herdr starts an agent only after the person confirms its settings.
-            operationId: view#open_agent_chooser
+            summary: agent_start_options view
+            description: 'Check the selected team again, reserve the new agent''s attempt and handle, and ask each installed client in that checkout which models, efforts and permission flag it offers. Send only when the person picks a team: the check runs the clients'' programs in the checkout''s login shell.'
+            operationId: view#agent_start_options
             parameters:
                 - name: swarm
                   in: path
@@ -96,9 +96,9 @@ paths:
                   schema:
                     type: string
                     description: Swarm containing the channel.
-                    example: I
+                    example: 7V7I
                     pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
-                  example: I
+                  example: 7V7I
                 - name: channel
                   in: path
                   description: Existing channel name without its leading number sign.
@@ -106,19 +106,521 @@ paths:
                   schema:
                     type: string
                     description: Existing channel name without its leading number sign.
-                    example: j1H
+                    example: o
                     pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
-                  example: j1H
+                  example: o
             requestBody:
-                description: Request body for open_agent_chooser.
+                description: Request body for agent_start_options.
                 required: true
                 content:
                     application/json:
                         schema:
-                            $ref: '#/components/schemas/OpenAgentChooserRequestBody'
+                            $ref: '#/components/schemas/AgentStartOptionsRequestBody'
                         example:
-                            generation: "4"
-                            team: 14256b778a993b72dd85b66e55a6f0e51bb372b754bee1a27ca916542c7edb0f
+                            generation: "713"
+                            team: a66546a32d237df6d71d1b7f855726cf625851910a237b92d3d301caa75e2d12
+            responses:
+                "200":
+                    description: OK response.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/AgentStartOptions'
+                            example:
+                                attempt: tvzcpqps73m35r4laizdfyee3m
+                                clients:
+                                    - client: claude
+                                      custom_model:
+                                        allowed: false
+                                        efforts:
+                                            - Provident in odit perspiciatis et asperiores facilis.
+                                            - Delectus aut.
+                                            - Sequi unde quo non ad.
+                                      default_model:
+                                        efforts:
+                                            - Consequuntur odit blanditiis omnis provident iure.
+                                            - Et qui velit ut.
+                                            - Voluptas debitis doloribus.
+                                      may_ask_approval: true
+                                      model_list: not_supported
+                                      models:
+                                        - efforts:
+                                            - Repellat ut iste qui ut sed fugiat.
+                                            - Quo laborum alias.
+                                            - Est neque id omnis.
+                                            - Accusantium odit dolore.
+                                          id: u
+                                          name: k
+                                        - efforts:
+                                            - Repellat ut iste qui ut sed fugiat.
+                                            - Quo laborum alias.
+                                            - Est neque id omnis.
+                                            - Accusantium odit dolore.
+                                          id: u
+                                          name: k
+                                        - efforts:
+                                            - Repellat ut iste qui ut sed fugiat.
+                                            - Quo laborum alias.
+                                            - Est neque id omnis.
+                                            - Accusantium odit dolore.
+                                          id: u
+                                          name: k
+                                        - efforts:
+                                            - Repellat ut iste qui ut sed fugiat.
+                                            - Quo laborum alias.
+                                            - Est neque id omnis.
+                                            - Accusantium odit dolore.
+                                          id: u
+                                          name: k
+                                      name: iv8
+                                      option: qcelfwmn5hi2beghl6atezfcsl
+                                      permission_bypass:
+                                        available: false
+                                        effect: c
+                                    - client: claude
+                                      custom_model:
+                                        allowed: false
+                                        efforts:
+                                            - Provident in odit perspiciatis et asperiores facilis.
+                                            - Delectus aut.
+                                            - Sequi unde quo non ad.
+                                      default_model:
+                                        efforts:
+                                            - Consequuntur odit blanditiis omnis provident iure.
+                                            - Et qui velit ut.
+                                            - Voluptas debitis doloribus.
+                                      may_ask_approval: true
+                                      model_list: not_supported
+                                      models:
+                                        - efforts:
+                                            - Repellat ut iste qui ut sed fugiat.
+                                            - Quo laborum alias.
+                                            - Est neque id omnis.
+                                            - Accusantium odit dolore.
+                                          id: u
+                                          name: k
+                                        - efforts:
+                                            - Repellat ut iste qui ut sed fugiat.
+                                            - Quo laborum alias.
+                                            - Est neque id omnis.
+                                            - Accusantium odit dolore.
+                                          id: u
+                                          name: k
+                                        - efforts:
+                                            - Repellat ut iste qui ut sed fugiat.
+                                            - Quo laborum alias.
+                                            - Est neque id omnis.
+                                            - Accusantium odit dolore.
+                                          id: u
+                                          name: k
+                                        - efforts:
+                                            - Repellat ut iste qui ut sed fugiat.
+                                            - Quo laborum alias.
+                                            - Est neque id omnis.
+                                            - Accusantium odit dolore.
+                                          id: u
+                                          name: k
+                                      name: iv8
+                                      option: qcelfwmn5hi2beghl6atezfcsl
+                                      permission_bypass:
+                                        available: false
+                                        effect: c
+                                    - client: claude
+                                      custom_model:
+                                        allowed: false
+                                        efforts:
+                                            - Provident in odit perspiciatis et asperiores facilis.
+                                            - Delectus aut.
+                                            - Sequi unde quo non ad.
+                                      default_model:
+                                        efforts:
+                                            - Consequuntur odit blanditiis omnis provident iure.
+                                            - Et qui velit ut.
+                                            - Voluptas debitis doloribus.
+                                      may_ask_approval: true
+                                      model_list: not_supported
+                                      models:
+                                        - efforts:
+                                            - Repellat ut iste qui ut sed fugiat.
+                                            - Quo laborum alias.
+                                            - Est neque id omnis.
+                                            - Accusantium odit dolore.
+                                          id: u
+                                          name: k
+                                        - efforts:
+                                            - Repellat ut iste qui ut sed fugiat.
+                                            - Quo laborum alias.
+                                            - Est neque id omnis.
+                                            - Accusantium odit dolore.
+                                          id: u
+                                          name: k
+                                        - efforts:
+                                            - Repellat ut iste qui ut sed fugiat.
+                                            - Quo laborum alias.
+                                            - Est neque id omnis.
+                                            - Accusantium odit dolore.
+                                          id: u
+                                          name: k
+                                        - efforts:
+                                            - Repellat ut iste qui ut sed fugiat.
+                                            - Quo laborum alias.
+                                            - Est neque id omnis.
+                                            - Accusantium odit dolore.
+                                          id: u
+                                          name: k
+                                      name: iv8
+                                      option: qcelfwmn5hi2beghl6atezfcsl
+                                      permission_bypass:
+                                        available: false
+                                        effect: c
+                                handle: peer-xk5sspwsyklsy65cuii4h5ejal
+                                unavailable:
+                                    - client: cursor
+                                      name: 0c
+                                      reason: programs_invalid
+                                    - client: cursor
+                                      name: 0c
+                                      reason: programs_invalid
+                                    - client: cursor
+                                      name: 0c
+                                      reason: programs_invalid
+                "404":
+                    description: 'not_found: The channel is no longer available.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: not_found
+                                temporary: false
+                                timeout: false
+                "409":
+                    description: 'conflict: The channel or the selected Herdr team changed after Add agent opened.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: conflict
+                                temporary: false
+                                timeout: false
+                "503":
+                    description: 'unavailable: The local launcher is unavailable, does not match this Chorus release, or Herdr could not answer.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: unavailable
+                                temporary: false
+                                timeout: false
+    /swarms/{swarm}/channels/{channel}/agent-starts/{attempt}:
+        get:
+            tags:
+                - view
+            summary: agent_start view
+            description: Read what one start produced, for example after its reply was lost or the page reloaded. Chorus checks the team again, finds the terminal labeled for this attempt in the team's tab, and proves the terminal prepared or completed its first join in this channel.
+            operationId: view#agent_start
+            parameters:
+                - name: generation
+                  in: query
+                  description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged in every later Add agent request.
+                  allowEmptyValue: true
+                  required: true
+                  schema:
+                    type: string
+                    description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged in every later Add agent request.
+                    example: "582"
+                    pattern: ^[1-9][0-9]*$
+                  example: "582"
+                - name: team
+                  in: query
+                  description: Identifier of the Herdr team and checkout the person selected, from herdr_teams.
+                  allowEmptyValue: true
+                  required: true
+                  schema:
+                    type: string
+                    description: Identifier of the Herdr team and checkout the person selected, from herdr_teams.
+                    example: d2715437611c458b7145425d30e6a640eb0a5de8273f47631b0965db8a5617f1
+                    pattern: ^[a-f0-9]{64}$
+                  example: d2715437611c458b7145425d30e6a640eb0a5de8273f47631b0965db8a5617f1
+                - name: swarm
+                  in: path
+                  description: Swarm containing the channel.
+                  required: true
+                  schema:
+                    type: string
+                    description: Swarm containing the channel.
+                    example: d5
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                  example: d5
+                - name: channel
+                  in: path
+                  description: Existing channel name without its leading number sign.
+                  required: true
+                  schema:
+                    type: string
+                    description: Existing channel name without its leading number sign.
+                    example: NpT
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                  example: NpT
+                - name: attempt
+                  in: path
+                  description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.
+                  required: true
+                  schema:
+                    type: string
+                    description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.
+                    example: yjothv5hdcmc6pa4w23wau34d5
+                    pattern: ^[a-z2-7]{26}$
+                  example: yjothv5hdcmc6pa4w23wau34d5
+            responses:
+                "200":
+                    description: OK response.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/AgentStart'
+                            example:
+                                state:
+                                    kind: ended
+                                    value:
+                                        terminal: t6
+                "404":
+                    description: 'not_found: The channel is no longer available.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: not_found
+                                temporary: false
+                                timeout: false
+                "409":
+                    description: 'conflict: The channel or the selected Herdr team changed, so this start can no longer be checked here.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: conflict
+                                temporary: false
+                                timeout: false
+                "503":
+                    description: 'unavailable: The local launcher is unavailable or Herdr could not answer.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: unavailable
+                                temporary: false
+                                timeout: false
+        post:
+            tags:
+                - view
+            summary: start_agent view
+            description: 'Start the chosen client beside the selected team. Clicking Start is the person''s confirmation. The first Start of any attempt issued since the channel''s last start uses up that chance to start. Chorus then checks the team, the option and the choices again, and opens one Herdr terminal that joins this channel as the reserved handle. That start continues when the browser disconnects. A Start the browser delivers again, or any later Start for an attempt that already started, only reads what the first one produced, as agent_start does. Never send it again for the same attempt: read agent_start instead.'
+            operationId: view#start_agent
+            parameters:
+                - name: swarm
+                  in: path
+                  description: Swarm containing the channel.
+                  required: true
+                  schema:
+                    type: string
+                    description: Swarm containing the channel.
+                    example: uJ
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                  example: uJ
+                - name: channel
+                  in: path
+                  description: Existing channel name without its leading number sign.
+                  required: true
+                  schema:
+                    type: string
+                    description: Existing channel name without its leading number sign.
+                    example: "N"
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                  example: "N"
+                - name: attempt
+                  in: path
+                  description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.
+                  required: true
+                  schema:
+                    type: string
+                    description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.
+                    example: ehhryibquivgnvfcqu7qk7ra7z
+                    pattern: ^[a-z2-7]{26}$
+                  example: ehhryibquivgnvfcqu7qk7ra7z
+            requestBody:
+                description: Request body for start_agent.
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/StartAgentRequestBody'
+                        example:
+                            bypass_permissions: false
+                            effort:
+                                kind: client_default
+                                value: {}
+                            generation: "883"
+                            model:
+                                kind: exact
+                                value: mvh
+                            option: xkykqhheus633pmn3votqrqxpc
+                            team: 2327abf27bb8f51163546a7345a5e9e34d216be48324e4290fc541f1935d8d7b
+            responses:
+                "200":
+                    description: OK response.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/AgentStart'
+                            example:
+                                state:
+                                    kind: running
+                                    value:
+                                        terminal: t6
+                "404":
+                    description: 'not_found: The channel is no longer available.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: not_found
+                                temporary: false
+                                timeout: false
+                "409":
+                    description: |-
+                        conflict: The channel or the selected Herdr team changed. Nothing was started.
+
+                        option_changed: The chosen client's program, setup or choices changed after the options were read. Nothing was started; read the options again when the person asks.
+
+                        offer_used: Another Add agent dialog in this channel started first. Nothing was started for this attempt; read the options again when the person asks.
+
+                        busy: Another agent or team is starting in Herdr. Nothing was started for this attempt; read the options again when the person asks.
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            examples:
+                                busy:
+                                    value:
+                                        fault: false
+                                        id: 123abc
+                                        message: parameter 'p' must be an integer
+                                        name: busy
+                                        temporary: false
+                                        timeout: false
+                                conflict:
+                                    value:
+                                        fault: false
+                                        id: 123abc
+                                        message: parameter 'p' must be an integer
+                                        name: conflict
+                                        temporary: false
+                                        timeout: false
+                                offer_used:
+                                    value:
+                                        fault: false
+                                        id: 123abc
+                                        message: parameter 'p' must be an integer
+                                        name: offer_used
+                                        temporary: false
+                                        timeout: false
+                                option_changed:
+                                    value:
+                                        fault: false
+                                        id: 123abc
+                                        message: parameter 'p' must be an integer
+                                        name: option_changed
+                                        temporary: false
+                                        timeout: false
+                "503":
+                    description: 'unavailable: The local launcher is unavailable, does not match this Chorus release, or Herdr could not answer before the start. Nothing was started.'
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            example:
+                                fault: false
+                                id: 123abc
+                                message: parameter 'p' must be an integer
+                                name: unavailable
+                                temporary: false
+                                timeout: false
+    /swarms/{swarm}/channels/{channel}/agent-starts/{attempt}/show:
+        post:
+            tags:
+                - view
+            summary: show_agent_start view
+            description: Show this start's live terminal in Herdr, when the person chooses Open in Herdr. Chorus proves the terminal as agent_start does, shows that agent in Herdr as choosing it in Herdr's agent list does, and brings Herdr's window to the front.
+            operationId: view#show_agent_start
+            parameters:
+                - name: swarm
+                  in: path
+                  description: Swarm containing the channel.
+                  required: true
+                  schema:
+                    type: string
+                    description: Swarm containing the channel.
+                    example: BG
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
+                  example: BG
+                - name: channel
+                  in: path
+                  description: Existing channel name without its leading number sign.
+                  required: true
+                  schema:
+                    type: string
+                    description: Existing channel name without its leading number sign.
+                    example: KHNs
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                  example: KHNs
+                - name: attempt
+                  in: path
+                  description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.
+                  required: true
+                  schema:
+                    type: string
+                    description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.
+                    example: 4yygvs6hg4pbaphtwa7uubvsbr
+                    pattern: ^[a-z2-7]{26}$
+                  example: 4yygvs6hg4pbaphtwa7uubvsbr
+            requestBody:
+                description: Request body for show_agent_start.
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/AgentStartOptionsRequestBody'
+                        example:
+                            generation: "8"
+                            team: 468111d95f0a0268b906421ad68997658f4903839b37150f67cf90e87b9f9e83
             responses:
                 "204":
                     description: No Content response.
@@ -136,7 +638,7 @@ paths:
                                 temporary: false
                                 timeout: false
                 "409":
-                    description: 'conflict: The channel or selected local Herdr team changed after Add agent opened.'
+                    description: 'conflict: The channel or team changed, or no live terminal is proven for this start.'
                     content:
                         application/vnd.goa.error:
                             schema:
@@ -149,7 +651,7 @@ paths:
                                 temporary: false
                                 timeout: false
                 "503":
-                    description: 'unavailable: The local chooser could not open.'
+                    description: 'unavailable: The local launcher is unavailable or Herdr could not show the terminal.'
                     content:
                         application/vnd.goa.error:
                             schema:
@@ -492,16 +994,16 @@ paths:
             tags:
                 - view
             summary: herdr_teams view
-            description: List the local Herdr teams that can add an agent to the selected channel. An empty list means the person must first open a subscribed team in Herdr.
+            description: List the local Herdr teams that can add an agent to the selected channel. An empty list means the person must first open a subscribed team in Herdr. Reading teams runs no code in any checkout.
             operationId: view#herdr_teams
             parameters:
                 - name: generation
                   in: query
-                  description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged when opening or confirming the chooser.
+                  description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged in every later Add agent request.
                   allowEmptyValue: true
                   schema:
                     type: string
-                    description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged when opening or confirming the chooser.
+                    description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged in every later Add agent request.
                     example: "3"
                     pattern: ^[1-9][0-9]*$
                   example: "3"
@@ -572,7 +1074,7 @@ paths:
                                 temporary: false
                                 timeout: false
                 "503":
-                    description: 'unavailable: The local chooser is unavailable or Herdr could not report its current teams.'
+                    description: 'unavailable: The local launcher is unavailable or Herdr could not report its current teams.'
                     content:
                         application/vnd.goa.error:
                             schema:
@@ -2364,6 +2866,553 @@ components:
                 - watching_on_this_server
                 - terminal_available
                 - unread_mentions
+        AgentClient:
+            type: object
+            properties:
+                client:
+                    type: string
+                    description: Client family. It decides which launch flags carry the model, effort and permission choices.
+                    example: claude
+                    enum:
+                        - codex
+                        - claude
+                        - cursor
+                custom_model:
+                    $ref: '#/components/schemas/CustomModel'
+                default_model:
+                    $ref: '#/components/schemas/DefaultModel'
+                may_ask_approval:
+                    type: boolean
+                    description: True when the client may ask in its own terminal to approve this project before it joins. It does not mean the client needs a login.
+                    example: true
+                model_list:
+                    type: string
+                    description: 'Whether the program listed its models. listed: models holds them. not_supported: the program has no model option and always uses its configured model. failed: the list could not be read; the client default and an exact model ID remain available.'
+                    example: not_supported
+                    enum:
+                        - listed
+                        - not_supported
+                        - failed
+                models:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ClientModel'
+                    description: Models the program listed, in its order, each with the exact ID the client launches with. Empty unless model_list is listed.
+                    example:
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                name:
+                    type: string
+                    description: Name Herdr shows for this client, such as Codex.
+                    example: iv8
+                    minLength: 1
+                option:
+                    type: string
+                    description: 'Identifies the checked Herdr entry: the client, its command and the program that command resolves to in this checkout. Start refuses this option once any of them changed.'
+                    example: qcelfwmn5hi2beghl6atezfcsl
+                    pattern: ^[a-z2-7]{26}$
+                permission_bypass:
+                    $ref: '#/components/schemas/PermissionBypass'
+            description: An installed coding client that can start beside the selected team, with the model, effort and permission choices its program offers in that checkout.
+            example:
+                client: claude
+                custom_model:
+                    allowed: false
+                    efforts:
+                        - Provident in odit perspiciatis et asperiores facilis.
+                        - Delectus aut.
+                        - Sequi unde quo non ad.
+                default_model:
+                    efforts:
+                        - Consequuntur odit blanditiis omnis provident iure.
+                        - Et qui velit ut.
+                        - Voluptas debitis doloribus.
+                may_ask_approval: true
+                model_list: not_supported
+                models:
+                    - efforts:
+                        - Repellat ut iste qui ut sed fugiat.
+                        - Quo laborum alias.
+                        - Est neque id omnis.
+                        - Accusantium odit dolore.
+                      id: u
+                      name: k
+                    - efforts:
+                        - Repellat ut iste qui ut sed fugiat.
+                        - Quo laborum alias.
+                        - Est neque id omnis.
+                        - Accusantium odit dolore.
+                      id: u
+                      name: k
+                    - efforts:
+                        - Repellat ut iste qui ut sed fugiat.
+                        - Quo laborum alias.
+                        - Est neque id omnis.
+                        - Accusantium odit dolore.
+                      id: u
+                      name: k
+                    - efforts:
+                        - Repellat ut iste qui ut sed fugiat.
+                        - Quo laborum alias.
+                        - Est neque id omnis.
+                        - Accusantium odit dolore.
+                      id: u
+                      name: k
+                name: iv8
+                option: qcelfwmn5hi2beghl6atezfcsl
+                permission_bypass:
+                    available: false
+                    effect: c
+            required:
+                - option
+                - client
+                - name
+                - model_list
+                - models
+                - default_model
+                - custom_model
+                - permission_bypass
+                - may_ask_approval
+        AgentStart:
+            type: object
+            properties:
+                state:
+                    type: object
+                    description: The start's proven state.
+                    example:
+                        kind: running
+                        value:
+                            terminal: t6
+                    anyOf:
+                        - type: object
+                          properties:
+                            kind:
+                                type: string
+                                enum:
+                                    - running
+                            value:
+                                $ref: '#/components/schemas/LaunchedTerminal'
+                          required:
+                            - kind
+                            - value
+                        - type: object
+                          properties:
+                            kind:
+                                type: string
+                                enum:
+                                    - ended
+                            value:
+                                $ref: '#/components/schemas/LaunchedTerminal'
+                          required:
+                            - kind
+                            - value
+                        - type: object
+                          properties:
+                            kind:
+                                type: string
+                                enum:
+                                    - uncertain
+                            value:
+                                $ref: '#/components/schemas/UnconfirmedStart'
+                          required:
+                            - kind
+                            - value
+            description: What Chorus can prove about one start of a new agent.
+            example:
+                state:
+                    kind: running
+                    value:
+                        terminal: t6
+            required:
+                - state
+        AgentStartOptions:
+            type: object
+            properties:
+                attempt:
+                    type: string
+                    description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.
+                    example: tvzcpqps73m35r4laizdfyee3m
+                    pattern: ^[a-z2-7]{26}$
+                clients:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/AgentClient'
+                    description: Installed clients that can start now, at most one per client family, in the order codex, claude, cursor. A client that is not installed is left out.
+                    example:
+                        - client: claude
+                          custom_model:
+                            allowed: false
+                            efforts:
+                                - Provident in odit perspiciatis et asperiores facilis.
+                                - Delectus aut.
+                                - Sequi unde quo non ad.
+                          default_model:
+                            efforts:
+                                - Consequuntur odit blanditiis omnis provident iure.
+                                - Et qui velit ut.
+                                - Voluptas debitis doloribus.
+                          may_ask_approval: true
+                          model_list: not_supported
+                          models:
+                            - efforts:
+                                - Repellat ut iste qui ut sed fugiat.
+                                - Quo laborum alias.
+                                - Est neque id omnis.
+                                - Accusantium odit dolore.
+                              id: u
+                              name: k
+                            - efforts:
+                                - Repellat ut iste qui ut sed fugiat.
+                                - Quo laborum alias.
+                                - Est neque id omnis.
+                                - Accusantium odit dolore.
+                              id: u
+                              name: k
+                            - efforts:
+                                - Repellat ut iste qui ut sed fugiat.
+                                - Quo laborum alias.
+                                - Est neque id omnis.
+                                - Accusantium odit dolore.
+                              id: u
+                              name: k
+                            - efforts:
+                                - Repellat ut iste qui ut sed fugiat.
+                                - Quo laborum alias.
+                                - Est neque id omnis.
+                                - Accusantium odit dolore.
+                              id: u
+                              name: k
+                          name: iv8
+                          option: qcelfwmn5hi2beghl6atezfcsl
+                          permission_bypass:
+                            available: false
+                            effect: c
+                        - client: claude
+                          custom_model:
+                            allowed: false
+                            efforts:
+                                - Provident in odit perspiciatis et asperiores facilis.
+                                - Delectus aut.
+                                - Sequi unde quo non ad.
+                          default_model:
+                            efforts:
+                                - Consequuntur odit blanditiis omnis provident iure.
+                                - Et qui velit ut.
+                                - Voluptas debitis doloribus.
+                          may_ask_approval: true
+                          model_list: not_supported
+                          models:
+                            - efforts:
+                                - Repellat ut iste qui ut sed fugiat.
+                                - Quo laborum alias.
+                                - Est neque id omnis.
+                                - Accusantium odit dolore.
+                              id: u
+                              name: k
+                            - efforts:
+                                - Repellat ut iste qui ut sed fugiat.
+                                - Quo laborum alias.
+                                - Est neque id omnis.
+                                - Accusantium odit dolore.
+                              id: u
+                              name: k
+                            - efforts:
+                                - Repellat ut iste qui ut sed fugiat.
+                                - Quo laborum alias.
+                                - Est neque id omnis.
+                                - Accusantium odit dolore.
+                              id: u
+                              name: k
+                            - efforts:
+                                - Repellat ut iste qui ut sed fugiat.
+                                - Quo laborum alias.
+                                - Est neque id omnis.
+                                - Accusantium odit dolore.
+                              id: u
+                              name: k
+                          name: iv8
+                          option: qcelfwmn5hi2beghl6atezfcsl
+                          permission_bypass:
+                            available: false
+                            effect: c
+                        - client: claude
+                          custom_model:
+                            allowed: false
+                            efforts:
+                                - Provident in odit perspiciatis et asperiores facilis.
+                                - Delectus aut.
+                                - Sequi unde quo non ad.
+                          default_model:
+                            efforts:
+                                - Consequuntur odit blanditiis omnis provident iure.
+                                - Et qui velit ut.
+                                - Voluptas debitis doloribus.
+                          may_ask_approval: true
+                          model_list: not_supported
+                          models:
+                            - efforts:
+                                - Repellat ut iste qui ut sed fugiat.
+                                - Quo laborum alias.
+                                - Est neque id omnis.
+                                - Accusantium odit dolore.
+                              id: u
+                              name: k
+                            - efforts:
+                                - Repellat ut iste qui ut sed fugiat.
+                                - Quo laborum alias.
+                                - Est neque id omnis.
+                                - Accusantium odit dolore.
+                              id: u
+                              name: k
+                            - efforts:
+                                - Repellat ut iste qui ut sed fugiat.
+                                - Quo laborum alias.
+                                - Est neque id omnis.
+                                - Accusantium odit dolore.
+                              id: u
+                              name: k
+                            - efforts:
+                                - Repellat ut iste qui ut sed fugiat.
+                                - Quo laborum alias.
+                                - Est neque id omnis.
+                                - Accusantium odit dolore.
+                              id: u
+                              name: k
+                          name: iv8
+                          option: qcelfwmn5hi2beghl6atezfcsl
+                          permission_bypass:
+                            available: false
+                            effect: c
+                handle:
+                    type: string
+                    description: 'Chorus handle the new agent receives: peer- followed by the attempt.'
+                    example: peer-xk5sspwsyklsy65cuii4h5ejal
+                    pattern: ^peer-[a-z2-7]{26}$
+                unavailable:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/UnavailableClient'
+                    description: Installed clients that need setup first.
+                    example:
+                        - client: cursor
+                          name: 0c
+                          reason: programs_invalid
+                        - client: cursor
+                          name: 0c
+                          reason: programs_invalid
+                        - client: cursor
+                          name: 0c
+                          reason: programs_invalid
+            description: The clients that can start beside the selected team, and the identity reserved for the new agent.
+            example:
+                attempt: tvzcpqps73m35r4laizdfyee3m
+                clients:
+                    - client: claude
+                      custom_model:
+                        allowed: false
+                        efforts:
+                            - Provident in odit perspiciatis et asperiores facilis.
+                            - Delectus aut.
+                            - Sequi unde quo non ad.
+                      default_model:
+                        efforts:
+                            - Consequuntur odit blanditiis omnis provident iure.
+                            - Et qui velit ut.
+                            - Voluptas debitis doloribus.
+                      may_ask_approval: true
+                      model_list: not_supported
+                      models:
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                      name: iv8
+                      option: qcelfwmn5hi2beghl6atezfcsl
+                      permission_bypass:
+                        available: false
+                        effect: c
+                    - client: claude
+                      custom_model:
+                        allowed: false
+                        efforts:
+                            - Provident in odit perspiciatis et asperiores facilis.
+                            - Delectus aut.
+                            - Sequi unde quo non ad.
+                      default_model:
+                        efforts:
+                            - Consequuntur odit blanditiis omnis provident iure.
+                            - Et qui velit ut.
+                            - Voluptas debitis doloribus.
+                      may_ask_approval: true
+                      model_list: not_supported
+                      models:
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                      name: iv8
+                      option: qcelfwmn5hi2beghl6atezfcsl
+                      permission_bypass:
+                        available: false
+                        effect: c
+                    - client: claude
+                      custom_model:
+                        allowed: false
+                        efforts:
+                            - Provident in odit perspiciatis et asperiores facilis.
+                            - Delectus aut.
+                            - Sequi unde quo non ad.
+                      default_model:
+                        efforts:
+                            - Consequuntur odit blanditiis omnis provident iure.
+                            - Et qui velit ut.
+                            - Voluptas debitis doloribus.
+                      may_ask_approval: true
+                      model_list: not_supported
+                      models:
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                        - efforts:
+                            - Repellat ut iste qui ut sed fugiat.
+                            - Quo laborum alias.
+                            - Est neque id omnis.
+                            - Accusantium odit dolore.
+                          id: u
+                          name: k
+                      name: iv8
+                      option: qcelfwmn5hi2beghl6atezfcsl
+                      permission_bypass:
+                        available: false
+                        effect: c
+                handle: peer-xk5sspwsyklsy65cuii4h5ejal
+                unavailable:
+                    - client: cursor
+                      name: 0c
+                      reason: programs_invalid
+                    - client: cursor
+                      name: 0c
+                      reason: programs_invalid
+                    - client: cursor
+                      name: 0c
+                      reason: programs_invalid
+            required:
+                - attempt
+                - handle
+                - clients
+                - unavailable
+        AgentStartOptionsRequestBody:
+            type: object
+            properties:
+                generation:
+                    type: string
+                    description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged in every later Add agent request.
+                    example: "713"
+                    pattern: ^[1-9][0-9]*$
+                team:
+                    type: string
+                    description: Identifier of the Herdr team and checkout the person selected, from herdr_teams.
+                    example: a66546a32d237df6d71d1b7f855726cf625851910a237b92d3d301caa75e2d12
+                    pattern: ^[a-f0-9]{64}$
+            description: Request body for agent_start_options.
+            example:
+                generation: "713"
+                team: a66546a32d237df6d71d1b7f855726cf625851910a237b92d3d301caa75e2d12
+            required:
+                - team
+                - generation
         ArchivedChannel:
             type: object
             properties:
@@ -2884,6 +3933,47 @@ components:
                 granted: true
             required:
                 - granted
+        ClientDefault:
+            type: object
+            description: The client's own configured value, passed to the client by omitting its flag.
+            example: {}
+        ClientModel:
+            type: object
+            properties:
+                efforts:
+                    type: array
+                    items:
+                        type: string
+                        example: Repellat ut iste qui ut sed fugiat.
+                    description: Effort levels offered with this model, in the client's order. Empty when only the client's default effort applies.
+                    example:
+                        - Repellat ut iste qui ut sed fugiat.
+                        - Quo laborum alias.
+                        - Est neque id omnis.
+                        - Accusantium odit dolore.
+                id:
+                    type: string
+                    description: Exact model ID the client launches with, such as gpt-6.1-sol or a Cursor variant such as gpt-6-high.
+                    example: u
+                    minLength: 1
+                name:
+                    type: string
+                    description: Name the client shows for the model.
+                    example: k
+                    minLength: 1
+            description: A model a client listed, with the effort levels it accepts.
+            example:
+                efforts:
+                    - Repellat ut iste qui ut sed fugiat.
+                    - Quo laborum alias.
+                    - Est neque id omnis.
+                    - Accusantium odit dolore.
+                id: u
+                name: k
+            required:
+                - id
+                - name
+                - efforts
         CloseChannelRequestBody:
             type: object
             properties:
@@ -3128,6 +4218,33 @@ components:
                 - oldest_seq
                 - count
                 - unseen
+        CustomModel:
+            type: object
+            properties:
+                allowed:
+                    type: boolean
+                    description: True when the program advertises a model option, so the client checks a typed ID when it starts.
+                    example: false
+                efforts:
+                    type: array
+                    items:
+                        type: string
+                        example: Provident in odit perspiciatis et asperiores facilis.
+                    description: Effort levels allowed with a typed model ID. Empty when only the client's default effort applies.
+                    example:
+                        - Provident in odit perspiciatis et asperiores facilis.
+                        - Delectus aut.
+                        - Sequi unde quo non ad.
+            description: A model ID the person types instead of choosing a listed model.
+            example:
+                allowed: false
+                efforts:
+                    - Provident in odit perspiciatis et asperiores facilis.
+                    - Delectus aut.
+                    - Sequi unde quo non ad.
+            required:
+                - allowed
+                - efforts
         DashboardAttention:
             type: object
             properties:
@@ -3273,6 +4390,27 @@ components:
             required:
                 - seq
                 - anchor
+        DefaultModel:
+            type: object
+            properties:
+                efforts:
+                    type: array
+                    items:
+                        type: string
+                        example: Consequuntur odit blanditiis omnis provident iure.
+                    description: Effort levels allowed with the client's configured model. Empty when only the client's default effort applies.
+                    example:
+                        - Consequuntur odit blanditiis omnis provident iure.
+                        - Et qui velit ut.
+                        - Voluptas debitis doloribus.
+            description: The client's own configured model, which Chorus does not name.
+            example:
+                efforts:
+                    - Consequuntur odit blanditiis omnis provident iure.
+                    - Et qui velit ut.
+                    - Voluptas debitis doloribus.
+            required:
+                - efforts
         Departed:
             type: object
             properties:
@@ -3452,6 +4590,11 @@ components:
                       source: '#review'
             required:
                 - questions
+        EffortChoiceLevel:
+            type: string
+            description: An effort level offered with the chosen model.
+            example: g
+            pattern: ^[a-z0-9][a-z0-9_-]{0,31}$
         Error:
             type: object
             properties:
@@ -3540,7 +4683,7 @@ components:
             properties:
                 generation:
                     type: string
-                    description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged when opening or confirming the chooser.
+                    description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged in every later Add agent request.
                     example: "185"
                     pattern: ^[1-9][0-9]*$
                 teams:
@@ -3769,6 +4912,19 @@ components:
                 - read_seq
                 - behind
                 - messages
+        LaunchedTerminal:
+            type: object
+            properties:
+                terminal:
+                    type: string
+                    description: Herdr terminal address, such as t7.
+                    example: t6
+                    pattern: ^t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}$
+            description: The local Herdr terminal opened for this start, proven by its labels and its first join in the selected channel.
+            example:
+                terminal: t6
+            required:
+                - terminal
         Message:
             type: object
             properties:
@@ -3891,28 +5047,14 @@ components:
             required:
                 - generation
                 - anchor
+        ModelChoiceExact:
+            type: string
+            description: 'Exact model ID: a listed model''s ID, or an ID the person typed when custom_model.allowed is true.'
+            example: 1ia
+            pattern: ^[^\s\x00-\x1f\x7f-](?:[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f])?$
+            maxLength: 200
         ObserveTerminalStreamingBody:
             $ref: '#/components/schemas/TerminalCredit'
-        OpenAgentChooserRequestBody:
-            type: object
-            properties:
-                generation:
-                    type: string
-                    description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged when opening or confirming the chooser.
-                    example: "4"
-                    pattern: ^[1-9][0-9]*$
-                team:
-                    type: string
-                    description: Identifier of the Herdr team and checkout the person selected.
-                    example: 14256b778a993b72dd85b66e55a6f0e51bb372b754bee1a27ca916542c7edb0f
-                    pattern: ^[a-f0-9]{64}$
-            description: Request body for open_agent_chooser.
-            example:
-                generation: "4"
-                team: 14256b778a993b72dd85b66e55a6f0e51bb372b754bee1a27ca916542c7edb0f
-            required:
-                - team
-                - generation
         OpenChannel:
             type: object
             properties:
@@ -3964,6 +5106,25 @@ components:
             example: none
             enum:
                 - none
+        PermissionBypass:
+            type: object
+            properties:
+                available:
+                    type: boolean
+                    description: True when the installed program advertises the flag.
+                    example: false
+                effect:
+                    type: string
+                    description: What the flag does for this client, or why it is unavailable.
+                    example: c
+                    minLength: 1
+            description: A client flag that skips the client's permission prompts.
+            example:
+                available: false
+                effect: c
+            required:
+                - available
+                - effect
         Pin:
             type: object
             properties:
@@ -4151,7 +5312,7 @@ components:
                     pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
                 generation:
                     type: string
-                    description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged when opening or confirming the chooser.
+                    description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged in every later Add agent request.
                     example: "48"
                     pattern: ^[1-9][0-9]*$
             description: Request body for prepare_agent_join.
@@ -4365,12 +5526,111 @@ components:
                       source: '#review'
             required:
                 - conversations
+        StartAgentRequestBody:
+            type: object
+            properties:
+                bypass_permissions:
+                    type: boolean
+                    description: True to start the client with its flag for skipping permission prompts. Chorus supplies no default.
+                    example: false
+                effort:
+                    type: object
+                    description: Effort level the new agent starts with.
+                    example:
+                        kind: client_default
+                        value: {}
+                    anyOf:
+                        - type: object
+                          properties:
+                            kind:
+                                type: string
+                                enum:
+                                    - level
+                            value:
+                                $ref: '#/components/schemas/EffortChoiceLevel'
+                          required:
+                            - kind
+                            - value
+                        - type: object
+                          properties:
+                            kind:
+                                type: string
+                                enum:
+                                    - client_default
+                            value:
+                                $ref: '#/components/schemas/ClientDefault'
+                          required:
+                            - kind
+                            - value
+                generation:
+                    type: string
+                    description: Pulse generation of the selected channel. Omit when first listing teams and return it unchanged in every later Add agent request.
+                    example: "883"
+                    pattern: ^[1-9][0-9]*$
+                model:
+                    type: object
+                    description: Model the new agent starts with.
+                    example:
+                        kind: exact
+                        value: mvh
+                    anyOf:
+                        - type: object
+                          properties:
+                            kind:
+                                type: string
+                                enum:
+                                    - exact
+                            value:
+                                $ref: '#/components/schemas/ModelChoiceExact'
+                          required:
+                            - kind
+                            - value
+                        - type: object
+                          properties:
+                            kind:
+                                type: string
+                                enum:
+                                    - client_default
+                            value:
+                                $ref: '#/components/schemas/ClientDefault'
+                          required:
+                            - kind
+                            - value
+                option:
+                    type: string
+                    description: Option of the chosen client, from agent_start_options.
+                    example: xkykqhheus633pmn3votqrqxpc
+                    pattern: ^[a-z2-7]{26}$
+                team:
+                    type: string
+                    description: Identifier of the Herdr team and checkout the person selected, from herdr_teams.
+                    example: 2327abf27bb8f51163546a7345a5e9e34d216be48324e4290fc541f1935d8d7b
+                    pattern: ^[a-f0-9]{64}$
+            description: Request body for start_agent.
+            example:
+                bypass_permissions: false
+                effort:
+                    kind: client_default
+                    value: {}
+                generation: "883"
+                model:
+                    kind: exact
+                    value: mvh
+                option: xkykqhheus633pmn3votqrqxpc
+                team: 2327abf27bb8f51163546a7345a5e9e34d216be48324e4290fc541f1935d8d7b
+            required:
+                - generation
+                - team
+                - option
+                - model
+                - effort
+                - bypass_permissions
         SwarmView:
             type: object
             properties:
                 agent_launch_available:
                     type: boolean
-                    description: True when this local dashboard can open the Herdr agent chooser. Read the channel's teams when the person chooses Add agent.
+                    description: True when this local dashboard can start agents in local Herdr teams. Read the channel's teams when the person chooses Add agent.
                     example: true
                 agents:
                     type: array
@@ -6101,6 +7361,43 @@ components:
             required:
                 - cols
                 - rows
+        UnavailableClient:
+            type: object
+            properties:
+                client:
+                    type: string
+                    description: Client family.
+                    example: cursor
+                    enum:
+                        - codex
+                        - claude
+                        - cursor
+                name:
+                    type: string
+                    description: Name Herdr shows for this client.
+                    example: 0c
+                    minLength: 1
+                reason:
+                    type: string
+                    description: 'What setup is missing. connection_required: the client has no Chorus connection to this server; run chorus setup --global. program_unsupported: Herdr starts this client with a shell function, an alias or a command Add agent cannot run; point the client''s run entry in Herdr''s programs.json at a program. programs_invalid: Herdr''s programs.json cannot be read.'
+                    example: programs_invalid
+                    enum:
+                        - connection_required
+                        - program_unsupported
+                        - programs_invalid
+            description: An installed client that cannot start in this checkout until the person changes its setup.
+            example:
+                client: cursor
+                name: 0c
+                reason: programs_invalid
+            required:
+                - client
+                - name
+                - reason
+        UnconfirmedStart:
+            type: object
+            description: A start that may have opened a terminal, which Chorus cannot prove yet. Start is never sent again for this attempt.
+            example: {}
         WatchConfirmation:
             type: object
             properties:

@@ -57,7 +57,7 @@ type (
 		watchProcessMatches func(caller, owner string) bool
 		// terminalObservation opens a dedicated connection for each browser pane.
 		terminalObservation func(context.Context) (io.ReadWriteCloser, error)
-		// agentLauncher opens an explicit local chooser for a verified channel team.
+		// agentLauncher starts agents beside a verified channel team in Herdr.
 		agentLauncher AgentLauncher
 		// mu guards swarms and closed.
 		mu sync.Mutex
@@ -223,7 +223,10 @@ func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 	viewSrv.Use(uiBuildStamp)
 	viewSrv.View = localDashboardView(viewSrv.View)
 	viewSrv.HerdrTeams = localAgentLauncher(viewSrv.HerdrTeams)
-	viewSrv.OpenAgentChooser = localAgentLauncher(viewSrv.OpenAgentChooser)
+	viewSrv.AgentStartOptions = localAgentLauncher(viewSrv.AgentStartOptions)
+	viewSrv.StartAgent = localAgentLauncher(viewSrv.StartAgent)
+	viewSrv.AgentStart = localAgentLauncher(viewSrv.AgentStart)
+	viewSrv.ShowAgentStart = localAgentLauncher(viewSrv.ShowAgentStart)
 	viewSrv.PrepareAgentJoin = localAgentLauncher(terminalRequest(viewSrv.PrepareAgentJoin))
 	viewSrv.PostMessage = localDashboardPeer(viewSrv.PostMessage)
 	viewSrv.CloseChannel = localDashboardPeer(viewSrv.CloseChannel)

@@ -20,7 +20,10 @@ import (
 type Server struct {
 	Mounts                     []*MountPoint
 	HerdrTeams                 http.Handler
-	OpenAgentChooser           http.Handler
+	AgentStartOptions          http.Handler
+	StartAgent                 http.Handler
+	AgentStart                 http.Handler
+	ShowAgentStart             http.Handler
 	PrepareAgentJoin           http.Handler
 	CloseChannel               http.Handler
 	CancelChannelClose         http.Handler
@@ -68,7 +71,10 @@ func New(
 	return &Server{
 		Mounts: []*MountPoint{
 			{"HerdrTeams", "GET", "/swarms/{swarm}/channels/{channel}/herdr-teams"},
-			{"OpenAgentChooser", "POST", "/swarms/{swarm}/channels/{channel}/agent-chooser"},
+			{"AgentStartOptions", "POST", "/swarms/{swarm}/channels/{channel}/agent-start-options"},
+			{"StartAgent", "POST", "/swarms/{swarm}/channels/{channel}/agent-starts/{attempt}"},
+			{"AgentStart", "GET", "/swarms/{swarm}/channels/{channel}/agent-starts/{attempt}"},
+			{"ShowAgentStart", "POST", "/swarms/{swarm}/channels/{channel}/agent-starts/{attempt}/show"},
 			{"PrepareAgentJoin", "POST", "/swarms/{swarm}/channels/{channel}/prepare-agent-join"},
 			{"CloseChannel", "POST", "/swarms/{swarm}/channels/{channel}/close"},
 			{"CancelChannelClose", "POST", "/swarms/{swarm}/channels/{channel}/close/{request_id}/cancel"},
@@ -83,7 +89,10 @@ func New(
 			{"ObserveTerminal", "GET", "/swarms/{swarm}/agents/{handle}/terminal"},
 		},
 		HerdrTeams:                 NewHerdrTeamsHandler(e.HerdrTeams, mux, decoder, encoder, errhandler, formatter),
-		OpenAgentChooser:           NewOpenAgentChooserHandler(e.OpenAgentChooser, mux, decoder, encoder, errhandler, formatter),
+		AgentStartOptions:          NewAgentStartOptionsHandler(e.AgentStartOptions, mux, decoder, encoder, errhandler, formatter),
+		StartAgent:                 NewStartAgentHandler(e.StartAgent, mux, decoder, encoder, errhandler, formatter),
+		AgentStart:                 NewAgentStartHandler(e.AgentStart, mux, decoder, encoder, errhandler, formatter),
+		ShowAgentStart:             NewShowAgentStartHandler(e.ShowAgentStart, mux, decoder, encoder, errhandler, formatter),
 		PrepareAgentJoin:           NewPrepareAgentJoinHandler(e.PrepareAgentJoin, mux, decoder, encoder, errhandler, formatter),
 		CloseChannel:               NewCloseChannelHandler(e.CloseChannel, mux, decoder, encoder, errhandler, formatter),
 		CancelChannelClose:         NewCancelChannelCloseHandler(e.CancelChannelClose, mux, decoder, encoder, errhandler, formatter),
@@ -105,7 +114,10 @@ func (s *Server) Service() string { return "view" }
 // Use wraps the server handlers with the given middleware.
 func (s *Server) Use(m func(http.Handler) http.Handler) {
 	s.HerdrTeams = m(s.HerdrTeams)
-	s.OpenAgentChooser = m(s.OpenAgentChooser)
+	s.AgentStartOptions = m(s.AgentStartOptions)
+	s.StartAgent = m(s.StartAgent)
+	s.AgentStart = m(s.AgentStart)
+	s.ShowAgentStart = m(s.ShowAgentStart)
 	s.PrepareAgentJoin = m(s.PrepareAgentJoin)
 	s.CloseChannel = m(s.CloseChannel)
 	s.CancelChannelClose = m(s.CancelChannelClose)
@@ -126,7 +138,10 @@ func (s *Server) MethodNames() []string { return view.MethodNames[:] }
 // Mount configures the mux to serve the view endpoints.
 func Mount(mux goahttp.Muxer, h *Server) {
 	MountHerdrTeamsHandler(mux, h.HerdrTeams)
-	MountOpenAgentChooserHandler(mux, h.OpenAgentChooser)
+	MountAgentStartOptionsHandler(mux, h.AgentStartOptions)
+	MountStartAgentHandler(mux, h.StartAgent)
+	MountAgentStartHandler(mux, h.AgentStart)
+	MountShowAgentStartHandler(mux, h.ShowAgentStart)
 	MountPrepareAgentJoinHandler(mux, h.PrepareAgentJoin)
 	MountCloseChannelHandler(mux, h.CloseChannel)
 	MountCancelChannelCloseHandler(mux, h.CancelChannelClose)
@@ -199,21 +214,21 @@ func NewHerdrTeamsHandler(
 	})
 }
 
-// MountOpenAgentChooserHandler configures the mux to serve the "view" service
-// "open_agent_chooser" endpoint.
-func MountOpenAgentChooserHandler(mux goahttp.Muxer, h http.Handler) {
+// MountAgentStartOptionsHandler configures the mux to serve the "view" service
+// "agent_start_options" endpoint.
+func MountAgentStartOptionsHandler(mux goahttp.Muxer, h http.Handler) {
 	f, ok := h.(http.HandlerFunc)
 	if !ok {
 		f = func(w http.ResponseWriter, r *http.Request) {
 			h.ServeHTTP(w, r)
 		}
 	}
-	mux.Handle("POST", "/swarms/{swarm}/channels/{channel}/agent-chooser", f)
+	mux.Handle("POST", "/swarms/{swarm}/channels/{channel}/agent-start-options", f)
 }
 
-// NewOpenAgentChooserHandler creates a HTTP handler which loads the HTTP
-// request and calls the "view" service "open_agent_chooser" endpoint.
-func NewOpenAgentChooserHandler(
+// NewAgentStartOptionsHandler creates a HTTP handler which loads the HTTP
+// request and calls the "view" service "agent_start_options" endpoint.
+func NewAgentStartOptionsHandler(
 	endpoint goa.Endpoint,
 	mux goahttp.Muxer,
 	decoder func(*http.Request) goahttp.Decoder,
@@ -222,13 +237,172 @@ func NewOpenAgentChooserHandler(
 	formatter func(ctx context.Context, err error) goahttp.Statuser,
 ) http.Handler {
 	var (
-		decodeRequest  = DecodeOpenAgentChooserRequest(mux, decoder)
-		encodeResponse = EncodeOpenAgentChooserResponse(encoder)
-		encodeError    = EncodeOpenAgentChooserError(encoder, formatter)
+		decodeRequest  = DecodeAgentStartOptionsRequest(mux, decoder)
+		encodeResponse = EncodeAgentStartOptionsResponse(encoder)
+		encodeError    = EncodeAgentStartOptionsError(encoder, formatter)
 	)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
-		ctx = context.WithValue(ctx, goa.MethodKey, "open_agent_chooser")
+		ctx = context.WithValue(ctx, goa.MethodKey, "agent_start_options")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "view")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountStartAgentHandler configures the mux to serve the "view" service
+// "start_agent" endpoint.
+func MountStartAgentHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("POST", "/swarms/{swarm}/channels/{channel}/agent-starts/{attempt}", f)
+}
+
+// NewStartAgentHandler creates a HTTP handler which loads the HTTP request and
+// calls the "view" service "start_agent" endpoint.
+func NewStartAgentHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeStartAgentRequest(mux, decoder)
+		encodeResponse = EncodeStartAgentResponse(encoder)
+		encodeError    = EncodeStartAgentError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "start_agent")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "view")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountAgentStartHandler configures the mux to serve the "view" service
+// "agent_start" endpoint.
+func MountAgentStartHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("GET", "/swarms/{swarm}/channels/{channel}/agent-starts/{attempt}", f)
+}
+
+// NewAgentStartHandler creates a HTTP handler which loads the HTTP request and
+// calls the "view" service "agent_start" endpoint.
+func NewAgentStartHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeAgentStartRequest(mux, decoder)
+		encodeResponse = EncodeAgentStartResponse(encoder)
+		encodeError    = EncodeAgentStartError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "agent_start")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "view")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountShowAgentStartHandler configures the mux to serve the "view" service
+// "show_agent_start" endpoint.
+func MountShowAgentStartHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("POST", "/swarms/{swarm}/channels/{channel}/agent-starts/{attempt}/show", f)
+}
+
+// NewShowAgentStartHandler creates a HTTP handler which loads the HTTP request
+// and calls the "view" service "show_agent_start" endpoint.
+func NewShowAgentStartHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeShowAgentStartRequest(mux, decoder)
+		encodeResponse = EncodeShowAgentStartResponse(encoder)
+		encodeError    = EncodeShowAgentStartError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "show_agent_start")
 		ctx = context.WithValue(ctx, goa.ServiceKey, "view")
 		payload, err := decodeRequest(r)
 		if err != nil {

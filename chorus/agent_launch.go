@@ -1,4 +1,5 @@
-// This file binds a local dashboard launch chooser to a channel and Herdr team.
+// This file finds the local Herdr teams a dashboard can start agents beside,
+// and binds a started agent's first join to its channel.
 package chorus
 
 import (
@@ -15,11 +16,27 @@ import (
 )
 
 type (
-	// AgentLauncher finds teams in the local desktop and opens its native chooser.
-	// It never starts an agent on the dashboard's behalf.
+	// AgentLauncher finds teams in the local desktop and starts agents beside
+	// them through the installed Herdr launcher. The daemon's composition root
+	// binds it for a loopback server only.
+	//
+	// Options, Start and Status return an AgentStartRefusal when a check
+	// refused before anything was claimed. Any other error from Options or
+	// Status means the launcher could not answer. Start returns any other
+	// error only when the launcher never ran, so nothing was started; a start
+	// the launcher ran but could not confirm is the uncertain state, not an
+	// error.
 	AgentLauncher interface {
+		// Teams intersects verified terminals with the desktop's live layout.
 		Teams(context.Context, []hcdriver.Terminal) ([]HerdrTeam, error)
-		OpenChooser(context.Context, HerdrTeam, string, ChannelLifetime) error
+		// Options lists the clients target's checkout can start now.
+		Options(context.Context, AgentStartTarget) (AgentStartOffer, error)
+		// Start opens one terminal for target's attempt with choice.
+		Start(context.Context, AgentStartTarget, AgentChoice) (genview.AgentStartState, error)
+		// Status reports the terminal labeled for target's attempt in its tab.
+		Status(context.Context, AgentStartTarget) (genview.AgentStartState, error)
+		// Show shows terminal's agent in the desktop app and raises its window.
+		Show(context.Context, string) error
 	}
 
 	// HerdrTeam describes the exact local space and tab that host a subscribed agent.
@@ -43,7 +60,7 @@ type (
 	}
 )
 
-// WithAgentLauncher enables the local desktop chooser for this daemon.
+// WithAgentLauncher enables Add agent in this daemon's local dashboard.
 func WithAgentLauncher(launcher AgentLauncher) Option {
 	return func(s *Service) {
 		s.agentLauncher = launcher
@@ -75,30 +92,6 @@ func (v *viewService) HerdrTeams(
 		})
 	}
 	return result, nil
-}
-
-// OpenAgentChooser verifies the same team again before opening Herdr.
-func (v *viewService) OpenAgentChooser(ctx context.Context, p *genview.OpenAgentChooserPayload) error {
-	if !v.agentLaunchAvailable() {
-		return genview.MakeUnavailable(errors.New("The local Herdr launcher is unavailable."))
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	channel := ChannelLifetime{Name: "#" + p.Channel, Generation: p.Generation}
-	teams, _, err := v.herdrTeams(ctx, p.Swarm, channel.Name, channel.Generation)
-	if err != nil {
-		return err
-	}
-	for _, team := range teams {
-		if team.ID() != p.Team {
-			continue
-		}
-		if err := v.svc.agentLauncher.OpenChooser(ctx, team, p.Swarm, channel); err != nil {
-			return genview.MakeUnavailable(err)
-		}
-		return nil
-	}
-	return genview.MakeConflict(errors.New("The selected Herdr team changed. Choose a team in this channel again."))
 }
 
 // PrepareAgentJoin accepts the choice only from the new local terminal, while
@@ -233,18 +226,25 @@ func initialChannelClosed(channel string) error {
 }
 
 // localAgentLauncher rejects servers and peers that do not both use loopback.
+// A browser may change launcher state only from this dashboard's own origin:
+// a site allowed with -origins can read the dashboard but cannot start or
+// show agents. A request without an Origin, from a local process, passes.
 func localAgentLauncher(next http.Handler) http.Handler {
 	return localDashboardPeer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		if !localTerminalRequest(r.Context()) {
-			http.Error(w, "forbidden: the agent chooser requires a loopback listener", http.StatusForbidden)
+			http.Error(w, "forbidden: Add agent requires a loopback listener", http.StatusForbidden)
+			return
+		}
+		if origin := r.Header.Get("Origin"); r.Method != http.MethodGet && origin != "" && origin != "http://"+r.Host {
+			http.Error(w, "forbidden: Add agent accepts changes only from this dashboard", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)
 	}))
 }
 
-// agentLaunchAvailable requires both the native chooser and terminal proof.
+// agentLaunchAvailable requires both the local launcher and terminal proof.
 func (v *viewService) agentLaunchAvailable() bool {
 	return v.svc.agentLauncher != nil && v.svc.terminalBindings != nil
 }

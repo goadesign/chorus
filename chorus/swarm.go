@@ -1973,6 +1973,7 @@ func (s *swarmHandle) purgeChannel(ctx context.Context, channel string, snap map
 		headMapKey(channel),
 		seqMapKey(channel),
 		channelCloseKey(channel),
+		launchEpochKey(channel),
 	}
 	channelSuffix := ":" + channel
 	for k := range snap {

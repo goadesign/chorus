@@ -16,7 +16,10 @@ import (
 // Endpoints wraps the "view" service endpoints.
 type Endpoints struct {
 	HerdrTeams                 goa.Endpoint
-	OpenAgentChooser           goa.Endpoint
+	AgentStartOptions          goa.Endpoint
+	StartAgent                 goa.Endpoint
+	AgentStart                 goa.Endpoint
+	ShowAgentStart             goa.Endpoint
 	PrepareAgentJoin           goa.Endpoint
 	CloseChannel               goa.Endpoint
 	CancelChannelClose         goa.Endpoint
@@ -45,7 +48,10 @@ type ObserveTerminalEndpointInput struct {
 func NewEndpoints(s Service) *Endpoints {
 	return &Endpoints{
 		HerdrTeams:                 NewHerdrTeamsEndpoint(s),
-		OpenAgentChooser:           NewOpenAgentChooserEndpoint(s),
+		AgentStartOptions:          NewAgentStartOptionsEndpoint(s),
+		StartAgent:                 NewStartAgentEndpoint(s),
+		AgentStart:                 NewAgentStartEndpoint(s),
+		ShowAgentStart:             NewShowAgentStartEndpoint(s),
 		PrepareAgentJoin:           NewPrepareAgentJoinEndpoint(s),
 		CloseChannel:               NewCloseChannelEndpoint(s),
 		CancelChannelClose:         NewCancelChannelCloseEndpoint(s),
@@ -64,7 +70,10 @@ func NewEndpoints(s Service) *Endpoints {
 // Use applies the given middleware to all the "view" service endpoints.
 func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.HerdrTeams = m(e.HerdrTeams)
-	e.OpenAgentChooser = m(e.OpenAgentChooser)
+	e.AgentStartOptions = m(e.AgentStartOptions)
+	e.StartAgent = m(e.StartAgent)
+	e.AgentStart = m(e.AgentStart)
+	e.ShowAgentStart = m(e.ShowAgentStart)
 	e.PrepareAgentJoin = m(e.PrepareAgentJoin)
 	e.CloseChannel = m(e.CloseChannel)
 	e.CancelChannelClose = m(e.CancelChannelClose)
@@ -88,12 +97,39 @@ func NewHerdrTeamsEndpoint(s Service) goa.Endpoint {
 	}
 }
 
-// NewOpenAgentChooserEndpoint returns an endpoint function that calls the
-// method "open_agent_chooser" of service "view".
-func NewOpenAgentChooserEndpoint(s Service) goa.Endpoint {
+// NewAgentStartOptionsEndpoint returns an endpoint function that calls the
+// method "agent_start_options" of service "view".
+func NewAgentStartOptionsEndpoint(s Service) goa.Endpoint {
 	return func(ctx context.Context, req any) (any, error) {
-		p := req.(*OpenAgentChooserPayload)
-		return nil, s.OpenAgentChooser(ctx, p)
+		p := req.(*AgentStartOptionsPayload)
+		return s.AgentStartOptions(ctx, p)
+	}
+}
+
+// NewStartAgentEndpoint returns an endpoint function that calls the method
+// "start_agent" of service "view".
+func NewStartAgentEndpoint(s Service) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*StartAgentPayload)
+		return s.StartAgent(ctx, p)
+	}
+}
+
+// NewAgentStartEndpoint returns an endpoint function that calls the method
+// "agent_start" of service "view".
+func NewAgentStartEndpoint(s Service) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*AgentStartPayload)
+		return s.AgentStart(ctx, p)
+	}
+}
+
+// NewShowAgentStartEndpoint returns an endpoint function that calls the method
+// "show_agent_start" of service "view".
+func NewShowAgentStartEndpoint(s Service) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*ShowAgentStartPayload)
+		return nil, s.ShowAgentStart(ctx, p)
 	}
 }
 

@@ -1,4 +1,5 @@
-// This file checks that the dashboard opens only a subscribed local team's chooser.
+// This file checks that Add agent offers only a subscribed local team in the
+// current channel, and that a launched agent joins the confirmed channel.
 package chorus_test
 
 import (
@@ -7,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,15 +16,27 @@ import (
 	"github.com/goadesign/chorus/chorus"
 	"github.com/goadesign/chorus/chorus/hcdriver"
 	genviewsrv "github.com/goadesign/chorus/gen/http/view/server"
+	genview "github.com/goadesign/chorus/gen/view"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// launchDesktop records the chooser request without starting a process.
+// launchDesktop stands in for the Herdr launcher. It starts no process and
+// records every target it was asked about.
 type launchDesktop struct {
-	opened  []chorus.HerdrTeam
-	channel chorus.ChannelLifetime
-	swarm   string
+	mu sync.Mutex
+	// offered, started and checked record Options, Start and Status targets.
+	offered, started, checked []chorus.AgentStartTarget
+	// choices records each Start's choice.
+	choices []chorus.AgentChoice
+	// shown records Show's terminals.
+	shown []string
+	// gate, when set, holds every Start until it is closed.
+	gate chan struct{}
+	// startErr, when set, is Start's refusal or failure.
+	startErr error
+	// status is what Status reports; the zero value means uncertain.
+	status genview.AgentStartState
 }
 
 func (d *launchDesktop) Teams(_ context.Context, terms []hcdriver.Terminal) ([]chorus.HerdrTeam, error) {
@@ -37,26 +51,79 @@ func (d *launchDesktop) Teams(_ context.Context, terms []hcdriver.Terminal) ([]c
 	return teams, nil
 }
 
-func (d *launchDesktop) OpenChooser(
-	_ context.Context, team chorus.HerdrTeam, swarm string, channel chorus.ChannelLifetime,
-) error {
-	d.opened = append(d.opened, team)
-	d.swarm, d.channel = swarm, channel
+func (d *launchDesktop) Options(_ context.Context, target chorus.AgentStartTarget) (chorus.AgentStartOffer, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.offered = append(d.offered, target)
+	return chorus.AgentStartOffer{
+		Clients: []*genview.AgentClient{{
+			Option: "r2d2c3pobb4ee5ff6gg7hh2iij", Client: "codex", Name: "Codex", ModelList: "listed",
+			Models:           []*genview.ClientModel{{ID: "gpt-6.1-sol", Name: "GPT-6.1 Sol", Efforts: []string{"high"}}},
+			DefaultModel:     &genview.DefaultModel{Efforts: []string{}},
+			CustomModel:      &genview.CustomModel{Allowed: true, Efforts: []string{}},
+			PermissionBypass: &genview.PermissionBypass{Available: true, Effect: "Runs commands without asking."},
+		}},
+		Unavailable: []*genview.UnavailableClient{},
+	}, nil
+}
+
+func (d *launchDesktop) Start(
+	_ context.Context, target chorus.AgentStartTarget, choice chorus.AgentChoice,
+) (genview.AgentStartState, error) {
+	d.mu.Lock()
+	d.started = append(d.started, target)
+	d.choices = append(d.choices, choice)
+	gate, err := d.gate, d.startErr
+	d.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	if err != nil {
+		return genview.AgentStartState{}, err
+	}
+	return genview.NewAgentStartStateRunning(&genview.LaunchedTerminal{Terminal: "t9"}), nil
+}
+
+func (d *launchDesktop) Status(_ context.Context, target chorus.AgentStartTarget) (genview.AgentStartState, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.checked = append(d.checked, target)
+	if d.status.Kind() == "" {
+		return genview.NewAgentStartStateUncertain(&genview.UnconfirmedStart{}), nil
+	}
+	return d.status, nil
+}
+
+func (d *launchDesktop) Show(_ context.Context, terminal string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.shown = append(d.shown, terminal)
 	return nil
 }
 
-// TestAgentChooserRequiresTheCurrentLocalChannel uses a real dashboard request,
-// real Chorus subscriptions, and a stand-in for the Herdr terminal and app.
-func TestAgentChooserRequiresTheCurrentLocalChannel(t *testing.T) {
+// startCount reports how many Starts reached the launcher.
+func (d *launchDesktop) startCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.started)
+}
+
+// TestAgentStartOptionsRequireTheCurrentLocalChannel uses a real dashboard
+// request, real Chorus subscriptions, and a stand-in for the Herdr terminal
+// and app.
+func TestAgentStartOptionsRequireTheCurrentLocalChannel(t *testing.T) {
 	const swarm = "payments"
 	desk := &launchDesktop{}
 	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{"t1": testAgentTerminal("t1", 11)}}
 	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string {
 		return strings.Repeat("a", 64)
 	})
+	// The dashboard is also readable from an allowed site, which still must
+	// not start agents.
+	const allowedSite = "https://notes.example"
 	c := newTestCluster(t, 2, []chorus.Option{
 		chorus.WithTerminalBindings(bindings), chorus.WithAgentLauncher(desk),
-	})
+	}, allowedSite)
 	server := c.replicas[0].httpServer
 	client := server.Client()
 	client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: "t1"}
@@ -75,10 +142,10 @@ func TestAgentChooserRequiresTheCurrentLocalChannel(t *testing.T) {
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
 		return result
 	}
-	open := func(channel, generation, selection, origin string) int {
+	options := func(channel, generation, selection, origin string) int {
 		t.Helper()
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
-			server.URL+"/swarms/payments/channels/"+channel+"/agent-chooser",
+			server.URL+"/swarms/payments/channels/"+channel+"/agent-start-options",
 			strings.NewReader(`{"team":"`+selection+`","generation":"`+generation+`"}`),
 		)
 		require.NoError(t, err)
@@ -99,36 +166,36 @@ func TestAgentChooserRequiresTheCurrentLocalChannel(t *testing.T) {
 	id := reports.Teams[0].ID
 	spec := getTeams("spec")
 	assert.Empty(t, spec.Teams)
-	assert.Equal(t, http.StatusForbidden, open("reports", reports.Generation, id, "https://elsewhere.example"))
-	assert.Equal(t, http.StatusConflict, open("spec", spec.Generation, id, ""))
-	require.Equal(t, http.StatusNoContent, open("reports", reports.Generation, id, ""))
-	require.Len(t, desk.opened, 1)
-	assert.Equal(t, chorus.ChannelLifetime{Name: "#reports", Generation: reports.Generation}, desk.channel)
-	assert.Equal(t, swarm, desk.swarm)
-	assert.Equal(t, "t1", desk.opened[0].Terminal)
+	assert.Equal(t, http.StatusForbidden, options("reports", reports.Generation, id, allowedSite))
+	assert.Equal(t, http.StatusConflict, options("spec", spec.Generation, id, ""))
+	require.Equal(t, http.StatusOK, options("reports", reports.Generation, id, ""))
+	require.Len(t, desk.offered, 1)
+	assert.Equal(t, chorus.ChannelLifetime{Name: "#reports", Generation: reports.Generation}, desk.offered[0].Channel)
+	assert.Equal(t, swarm, desk.offered[0].Swarm)
+	assert.Equal(t, "t1", desk.offered[0].Team.Terminal)
 	view, _ := getView(t, server.URL, swarm, "", 0, http.StatusOK)
 	require.NotNil(t, view.AgentLaunchAvailable)
 	assert.True(t, *view.AgentLaunchAvailable)
-	assert.Len(t, view.Agents, 2, "an opened chooser does not register a participant")
+	assert.Len(t, view.Agents, 2, "reading options does not register a participant")
 
 	anchor.call("leave", map[string]any{"channels": []string{"#reports"}})
-	assert.Equal(t, http.StatusConflict, open("reports", reports.Generation, id, ""))
+	assert.Equal(t, http.StatusConflict, options("reports", reports.Generation, id, ""))
 	assert.Empty(t, getTeams("reports").Teams)
 
 	peer.call("leave", map[string]any{"channels": []string{"#reports"}})
-	assert.Equal(t, http.StatusNotFound, open("reports", reports.Generation, id, ""))
+	assert.Equal(t, http.StatusNotFound, options("reports", reports.Generation, id, ""))
 	anchor.call("join", map[string]any{"channels": []string{"#reports"}})
-	assert.Equal(t, http.StatusConflict, open("reports", reports.Generation, id, ""))
+	assert.Equal(t, http.StatusConflict, options("reports", reports.Generation, id, ""))
 	stale, err := client.Get(server.URL + "/swarms/payments/channels/reports/herdr-teams?generation=" + reports.Generation)
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusConflict, stale.StatusCode, "an already-open native chooser must detect the replacement")
+	assert.Equal(t, http.StatusConflict, stale.StatusCode, "an already-open dialog must detect the replacement")
 	assert.NoError(t, stale.Body.Close())
 	replacement := getTeams("reports")
 	require.Len(t, replacement.Teams, 1)
 	assert.Equal(t, id, replacement.Teams[0].ID, "the same checkout must not stand in for the old channel")
 	assert.NotEqual(t, reports.Generation, replacement.Generation)
-	assert.Equal(t, http.StatusConflict, open("reports", reports.Generation, id, ""))
-	assert.Len(t, desk.opened, 1)
+	assert.Equal(t, http.StatusConflict, options("reports", reports.Generation, id, ""))
+	assert.Len(t, desk.offered, 1)
 }
 
 // TestLaunchedAgentJoinsTheConfirmedChannel checks the subscription through
@@ -212,7 +279,7 @@ func TestLaunchedAgentJoinsTheConfirmedChannel(t *testing.T) {
 	peer.callExpectingError("join", defaultJoin)
 	replaced.Store(false)
 
-	// A failed subscription write leaves the chooser's first channel in place.
+	// A failed subscription write leaves the prepared first channel in place.
 	failNextRedisCommand(c, "sub:"+handle)
 	peer.callExpectingError("join", defaultJoin)
 	view, _ = getView(t, reopened.URL, swarm, "", 0, http.StatusOK)
@@ -244,7 +311,7 @@ func TestLaunchedAgentJoinsTheConfirmedChannel(t *testing.T) {
 	assert.ElementsMatch(t, []string{"#reports", "#billing"}, view.Agents[1].Channels)
 
 	// Closing and recreating an empty channel must neither redirect the
-	// prepared launch nor accept a delayed Prepare from its original chooser.
+	// prepared launch nor accept a delayed Prepare from its original dialog.
 	guide = c.newAgent(1, swarm, "guide")
 	abandoned := testAgentTerminal("t4", 18)
 	abandoned.Labels = map[string]string{
