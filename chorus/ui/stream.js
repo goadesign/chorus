@@ -940,6 +940,7 @@
       scope,
       revealSelection: Boolean(els.revealSelection),
       repinMapRight: Boolean(els.repinMapRight),
+      smoothBottom: Boolean(els.smoothBottom),
     });
 
     if (state.selectedTarget?.kind === "conversations" && state.overviewGrouped) {
@@ -2773,7 +2774,10 @@
         obsEntry.viewSeqs = seqs;
         const range = viewRange();
         const scroller = obsEntry.scrollerEl;
-        if (moved && (range || !seqs) && mapEl.classList.contains("is-scrollable") && !scroller.classList.contains("is-dragging")) {
+        // A newest-message glide is already driven by the render. Follow a
+        // visible reading position directly so the two panes stay aligned.
+        const follows = range || (!seqs && !obsEntry.smoothLeftActive);
+        if (moved && follows && mapEl.classList.contains("is-scrollable") && !scroller.classList.contains("is-dragging")) {
           const plotW = Number(scroller.dataset.plotWidth) || availPlotW;
           const left = scroller.scrollLeft || 0;
           const maxLeft = mapScrollLimit(scroller);
@@ -2788,13 +2792,9 @@
           desired = Math.max(0, Math.min(maxLeft, desired));
           if (Math.abs(desired - left) > 1) {
             obsEntry.pinnedRight = maxLeft - desired <= 24;
-            const far = Math.abs(desired - left) > plotW / 2;
-            const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
-            if (far && !reducedMotion && typeof scroller.scrollTo === "function") {
-              scroller.scrollTo({ left: desired, behavior: "smooth" });
-            } else {
-              scroller.scrollLeft = desired;
-            }
+            scrollMapHorizontally(obsEntry, desired);
+            placeViewMarks();
+            return;
           }
         }
         obsEntry.syncWindow();
@@ -2951,7 +2951,7 @@
     const maxLeft = mapScrollLimit(obsEntry.scrollerEl);
     if (opts.repinMapRight) {
       obsEntry.pinnedRight = true;
-      scrollMapHorizontally(obsEntry, maxLeft, true);
+      scrollMapHorizontally(obsEntry, maxLeft, opts.smoothBottom);
       return;
     }
     if (opts.revealSelection && selectedKey) {

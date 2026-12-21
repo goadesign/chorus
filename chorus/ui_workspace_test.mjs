@@ -8613,10 +8613,14 @@ test('All conversations renders a bounded chronological feed at 2000-turn scale 
 
   streamEl.scrollTop = 3000;
   const jumpAnimations = [];
-  streamEl.scrollTo = (options) => jumpAnimations.push(options.behavior);
+  const mapScroller = mapEl.querySelector('.map-scroller');
+  mapScroller.scrollLeft = 0;
+  streamEl.scrollTo = (options) => jumpAnimations.push(`stream:${options.behavior}`);
+  mapScroller.scrollTo = (options) => jumpAnimations.push(`timeline:${options.behavior}`);
   await latest.click();
   delete streamEl.scrollTo;
-  assert.deepEqual(jumpAnimations, [], 'Latest jumps across an unmounted range without animating through it');
+  delete mapScroller.scrollTo;
+  assert.deepEqual(jumpAnimations, [], 'Latest jumps across an unmounted range in the stream and timeline together');
   assert.equal(pageEnd(), '@editor:400', 'Latest goes straight to the end from a historical page');
 
   // A reader can also reach the end by paging there. Refresh must not use

@@ -2757,6 +2757,7 @@
       if (state.pinnedToBottom) state.hasNewBelow = false;
       lastStreamScrollTop = streamEl.scrollTop;
       updateJumpLatestButton({ fromScroll: false });
+      scheduleMapFollow();
     },
 
     // jumpToLatest clears the selection and follows new messages again.
@@ -4096,9 +4097,8 @@
     }
     state.lastTailKey = nextTailKey;
 
-    const smoothBottom = shouldPinBottom && !switchedTarget && (
-      tailChanged || Boolean(opts.smoothBottom) || smoothBottomScroll.active
-    );
+    const smoothBottom = shouldPinBottom && !switchedTarget &&
+      (opts.smoothBottom ?? (tailChanged || smoothBottomScroll.active));
     const scrollSnapshot = opts.scrollSnapshot || (!shouldPinBottom && window.ChorusStream?.captureScrollSnapshot
       ? window.ChorusStream.captureScrollSnapshot(streamEl, streamEl)
       : null);
