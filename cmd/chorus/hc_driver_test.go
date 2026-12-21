@@ -46,11 +46,16 @@ esac
 `
 
 // TestHCObservation exercises the installed hc's event stream and binding
-// with a disposable local terminal.
+// with a disposable local terminal. It starts the real hc service, so it runs
+// only when explicitly selected with CHORUS_TEST_REAL_HC=1 (make test-release
+// sets it); with the variable set, a missing hc fails instead of skipping.
 func TestHCObservation(t *testing.T) {
+	if os.Getenv("CHORUS_TEST_REAL_HC") != "1" {
+		t.Skip("TestHCObservation starts the installed hc service; set CHORUS_TEST_REAL_HC=1 to run it deliberately (make test-release does)")
+	}
 	program, err := exec.LookPath("hc")
 	if err != nil {
-		t.Skip("hc is not installed")
+		t.Fatalf("CHORUS_TEST_REAL_HC=1 requires the installed hc on PATH: %v", err)
 	}
 	root := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", root)

@@ -88,6 +88,7 @@ Chorus (`github.com/goadesign/chorus`) is a token-minimal multi-agent coordinati
     go vet ./...
     node --test chorus/ui_*_test.mjs  # dashboard tests; `make lint test` runs all three
     ```
+  - `TestHCObservation` (cmd/chorus/hc_driver_test.go) starts the real installed `hc` service, so ordinary runs skip it by default. Run it deliberately on a disposable machine with `CHORUS_TEST_REAL_HC=1 go test -count=1 -run '^TestHCObservation$' ./cmd/chorus`; explicit `CHORUS_TEST_REAL_HC=1` requires `hc` on PATH and fails without it. `make test-release` sets it only when `hc` is present.
 - **Dashboard message text:** When a person or agent sends Markdown, use `ChorusStream` to render the stored text wherever the dashboard shows it. Use the full renderer in reading areas, the inline preview in compact rows and reply quotes, and plain text for live announcements. Keep an open question's scroll position and keyboard focus during unrelated message updates.
 - **Pull requests, commits, and release notes:**
   - Write standalone plain-English commit messages, PR descriptions, and release notes for a developer unfamiliar with the authoring conversation: lead with the affected capability, the concrete problem and why it matters, and the resulting behavior before implementation details.
