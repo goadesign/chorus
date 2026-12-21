@@ -12,6 +12,7 @@ const streamSource = await readFile(new URL('./ui/stream.js', import.meta.url), 
 const catchUpSource = await readFile(new URL('./ui/catch-up.js', import.meta.url), 'utf8');
 const appSource = await readFile(new URL('./ui/app.js', import.meta.url), 'utf8');
 const agentLaunchSource = await readFile(new URL('./ui/agent-launch.js', import.meta.url), 'utf8');
+const agentPickerSource = await readFile(new URL('./ui/agent-model-picker.js', import.meta.url), 'utf8');
 const channelCloseSource = await readFile(new URL('./ui/channel-close.js', import.meta.url), 'utf8');
 const workspaceHTML = await readFile(new URL('./ui/index.html', import.meta.url), 'utf8');
 
@@ -657,7 +658,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
   }
 
   async function fetch(url, opts = {}) {
-    if (agentLaunchFetch && /\/(?:herdr-teams|agent-chooser)$/.test(url)) {
+    if (agentLaunchFetch && /\/(?:herdr-teams|agent-start-options|agent-starts\/[^/?]+(?:\/show|\?.+)?)$/.test(url)) {
       return agentLaunchFetch(url, opts);
     }
     if (departureFetch && /\/departures(?:\/|$)/.test(url)) {
@@ -826,7 +827,10 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
   vm.runInNewContext(markedSource, context);
   vm.runInNewContext(streamSource, context);
   vm.runInNewContext(catchUpSource, context);
-  if (agentLaunchFetch) vm.runInNewContext(agentLaunchSource, context);
+  if (agentLaunchFetch) {
+    vm.runInNewContext(agentPickerSource, context);
+    vm.runInNewContext(agentLaunchSource, context);
+  }
   vm.runInNewContext(channelCloseSource, context);
   vm.runInNewContext(appSource, context);
 
@@ -842,6 +846,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
   return {
     window,
     document,
+    loadScript: (source) => vm.runInNewContext(source, context),
     byId,
     posted,
     acknowledged,
@@ -1769,7 +1774,181 @@ test('a direct reply sent from the dashboard quotes its original by exact positi
   assert.equal(quote('@nora:2'), null);
 });
 
-test('Add agent opens a chooser for the channel being read and never posts to chat', async () => {
+const launchFixtureView = {
+  swarm: 'work', agents: [], inboxes: [], agent_launch_available: true,
+  channels: [{ name: '#reports', generation: '7', head_seq: 0, positions: [], messages: [] }],
+};
+const launchFixtureRoute = '/swarms/work/channels/reports';
+const launchFixtureTeam = {
+  id: 'target', space: 'Work', folder: '/example/reports', tab_name: 'Review', member: 'reviewer',
+};
+const launchFixtureClient = {
+  option: 'verified-option', client: 'codex', name: 'Codex', model_list: 'listed',
+  default_model: { efforts: ['low', 'high'] }, models: [{ id: 'specific', name: 'Specific model', efforts: ['high'] }],
+  custom_model: { allowed: true, efforts: [] },
+  permission_bypass: { available: true, effect: 'Disables approval prompts and command sandboxing.' },
+  may_ask_approval: false,
+};
+
+function launcherReply(body, status = 200) {
+  return { ok: status >= 200 && status < 300, status, json: async () => body };
+}
+
+function launchHarness(agentLaunchFetch, draftStorage = new Map()) {
+  return createWorkspaceHarness({
+    hash: '#swarm=work&target=%23reports', swarms: ['work'],
+    initialView: launchFixtureView, agentLaunchFetch, draftStorage,
+  });
+}
+
+test('Add agent keeps compatible choices through definitive refusals and reports a roster join', async () => {
+  let discovery = 0;
+  const starts = [];
+  const shows = [];
+  const refusals = [
+    ['busy', /Another launch is in progress/],
+    ['offer_used', /Another Add agent dialog/],
+    ['option_changed', /Client settings changed/],
+  ];
+  const h = launchHarness(async (url, opts) => {
+    if (url.endsWith('/herdr-teams')) return launcherReply({ generation: '7', teams: [launchFixtureTeam] });
+    const payload = JSON.parse(opts.body);
+    if (url.endsWith('/agent-start-options')) {
+      discovery += 1;
+      assert.deepEqual(payload, { generation: '7', team: 'target' });
+      return launcherReply({
+        attempt: 'attempt-' + discovery, handle: 'peer-' + discovery,
+        clients: [{ ...launchFixtureClient, option: 'verified-option-' + discovery }], unavailable: [],
+      });
+    }
+    if (url.endsWith('/show')) {
+      shows.push([url, payload]);
+      return launcherReply(null, 204);
+    }
+    starts.push([url, payload]);
+    const refusal = refusals[starts.length - 1];
+    if (refusal) return launcherReply({ name: refusal[0] }, 409);
+    return launcherReply({ state: { kind: 'running', value: { terminal: 't7' } } });
+  });
+  await h.flush();
+  assert.equal(discovery, 0);
+  await h.byId.get('add-channel-agent').click();
+  await h.flush();
+  const dialog = h.document.body.querySelector('.agent-launch-dialog');
+  assert.equal(starts.length, 0, 'a single known team still requires Start');
+  const permission = () => dialog.querySelector('input[type="checkbox"]');
+  assert.equal(permission().checked, true);
+  assert.match(nodeText(dialog), /Disables approval prompts and command sandboxing/);
+  permission().checked = false;
+  await permission().dispatch('change');
+  await dialog.querySelector('.agent-model-trigger').click();
+  const search = dialog.querySelector('.agent-model-search');
+  search.value = 'specific';
+  await search.dispatch('input');
+  await search.dispatch('keydown', { key: 'Enter' });
+  const effort = dialog.querySelector('.agent-model-effort-trigger');
+  await effort.click();
+  await effort.dispatch('keydown', { key: 'ArrowDown' });
+  await effort.dispatch('keydown', { key: 'Enter' });
+  for (const [i, [, message]] of refusals.entries()) {
+    await dialog.querySelector('.agent-launch-start').click();
+    await h.flush();
+    assert.equal(discovery, i + 1, 'a refusal waits for Check again');
+    assert.equal(dialog.querySelector('.agent-launch-start'), null);
+    assert.match(nodeText(dialog), message);
+    assert.match(nodeText(dialog), /Review/);
+    await dialog.querySelector('.agent-launch-retry').click();
+    await h.flush();
+    assert.equal(discovery, i + 2);
+    assert.equal(permission().checked, false);
+    assert.match(nodeText(dialog.querySelector('.agent-model-trigger')), /Specific model/);
+    assert.equal(nodeText(dialog.querySelector('.agent-model-effort-trigger')), 'High');
+  }
+  await dialog.querySelector('.agent-launch-start').click();
+  await h.flush();
+  assert.deepEqual(starts, [1, 2, 3, 4].map(n => [launchFixtureRoute + '/agent-starts/attempt-' + n, {
+    generation: '7', team: 'target', option: 'verified-option-' + n, bypass_permissions: false,
+    model: { kind: 'exact', value: 'specific' }, effort: { kind: 'level', value: 'high' },
+  }]));
+  const notice = h.document.body.querySelector('.agent-launch-notice');
+  assert.match(nodeText(notice), /Opened in the Review tab/);
+  await notice.querySelector('.agent-launch-show').click();
+  await h.flush();
+  assert.deepEqual(shows, [[launchFixtureRoute + '/agent-starts/attempt-4/show', { generation: '7', team: 'target' }]]);
+  h.pushLiveView({ ...launchFixtureView, agents: [
+    { handle: 'peer-4', channels: ['#reports'], model: 'specific' },
+  ] });
+  await h.flush();
+  assert.match(nodeText(notice), /@peer-4 joined #reports/);
+  assert.equal(notice.querySelector('.agent-launch-show').hidden, true);
+  assert.deepEqual(h.posted, []);
+});
+
+test('an ambiguous Start reply and reload reconcile the same attempt without replaying it', async (t) => {
+  await t.test('a disconnected response', () => assertUncertainStartReply(null));
+  await t.test('an unrecognized conflict', () => assertUncertainStartReply(launcherReply({ name: 'unknown_conflict' }, 409)));
+});
+
+test('a client without permission bypass cannot inherit the fresh Add default', async () => {
+  const h = launchHarness(async (url, opts) => {
+    if (url.endsWith('/herdr-teams')) return launcherReply({ generation: '7', teams: [launchFixtureTeam] });
+    if (url.endsWith('/agent-start-options')) return launcherReply({
+      attempt: 'single', handle: 'peer-single', unavailable: [],
+      clients: [{ ...launchFixtureClient, permission_bypass: { available: false, effect: '' } }],
+    });
+    assert.equal(opts.method, 'POST', 'an ended result does not need another status request');
+    assert.equal(JSON.parse(opts.body).bypass_permissions, false);
+    return launcherReply({ state: { kind: 'ended', value: { terminal: 't7' } } });
+  });
+  await h.flush();
+  await h.byId.get('add-channel-agent').click();
+  const dialog = h.document.body.querySelector('.agent-launch-dialog');
+  assert.equal(dialog.querySelector('.agent-launch-permission').hidden, true);
+  await dialog.querySelector('.agent-launch-start').click();
+  const notice = h.document.body.querySelector('.agent-launch-notice');
+  assert.match(nodeText(notice), /Review tab ended/);
+  assert.equal(notice.querySelector('.agent-launch-show').hidden, true);
+});
+
+async function assertUncertainStartReply(startReply) {
+  const storage = new Map();
+  const calls = [];
+  const fetchLaunch = async (url, opts) => {
+    calls.push([url, opts.method ?? 'GET']);
+    if (url.endsWith('/herdr-teams')) return launcherReply({ generation: '7', teams: [launchFixtureTeam] });
+    if (url.endsWith('/agent-start-options')) return launcherReply({
+      attempt: 'pending', handle: 'peer-pending', clients: [launchFixtureClient], unavailable: [],
+    });
+    if (opts.method === 'POST') {
+      if (startReply === null) throw new TypeError('response lost');
+      return startReply;
+    }
+    return launcherReply({ state: { kind: 'uncertain', value: {} } });
+  };
+  let h = launchHarness(fetchLaunch, storage);
+  await h.flush();
+  await h.byId.get('add-channel-agent').click();
+  await h.flush();
+  await h.document.body.querySelector('.agent-launch-start').click();
+  await h.flush();
+  let notice = h.document.body.querySelector('.agent-launch-notice');
+  assert.match(nodeText(notice), /Could not confirm the start.*Review/);
+  assert.equal(notice.querySelector('.agent-launch-show').hidden, true);
+
+  h = launchHarness(fetchLaunch, storage);
+  await h.flush();
+  await h.byId.get('add-channel-agent').click();
+  await h.flush();
+  notice = h.document.body.querySelector('.agent-launch-notice');
+  assert.match(nodeText(notice), /Could not confirm the start.*Review/);
+  const attempt = launchFixtureRoute + '/agent-starts/pending';
+  assert.equal(calls.filter(([url, method]) => url === attempt && method === 'POST').length, 1);
+  assert.ok(calls.some(([url, method]) => url === attempt + '?generation=7&team=target' && method === 'GET'));
+  assert.equal(calls.filter(([url]) => url.endsWith('/agent-start-options')).length, 1);
+  assert.deepEqual(h.posted, []);
+}
+
+test('Add agent checks only the chosen tab in the channel being read and never posts to chat', async () => {
   const channel = name => ({
     name, head_seq: 1, positions: [],
     messages: [{ seq: 1, sender: 'builder', text: 'Ready.', sent_at_ms: 1000 }],
@@ -1786,10 +1965,10 @@ test('Add agent opens a chooser for the channel being read and never posts to ch
     agentLaunchFetch: async (url, opts) => {
       if (opts.method === 'POST') {
         opened.push([url, JSON.parse(opts.body)]);
-        return { ok: true, status: 204 };
+        return launcherReply({ attempt: 'test', handle: 'peer-test', clients: [launchFixtureClient], unavailable: [] });
       }
       reads.push(url);
-      if (reads.length === 1) return { ok: false, status: 503 };
+      if (reads.length === 1) return launcherReply(null, 503);
       return { ok: true, status: 200, json: async () => ({
         generation: '7',
         teams: [
@@ -1822,19 +2001,19 @@ test('Add agent opens a chooser for the channel being read and never posts to ch
   assert.deepEqual(reads, Array(2).fill('/swarms/work/channels/reports/herdr-teams'));
   assert.equal(dialog.open, true);
   assert.match(nodeText(dialog), /Add agent to #reports/);
-  assert.equal(opened.length, 0, 'opening the team picker does not start a chooser');
+  assert.equal(opened.length, 0, 'opening the team picker does not probe any checkout');
   const choices = () => dialog.querySelectorAll('.agent-launch-target');
   const choiceLabel = choice => [
     nodeText(choice.querySelector('.agent-launch-target-name')),
     nodeText(choice.querySelector('.agent-launch-target-context')),
   ];
   assert.deepEqual(choices().map(choiceLabel), [
-    ['Writing', 'Next to @builder · Work · /example/reports'],
-    ['Review', 'Next to @reviewer · Work · /example/reports'],
-    ['Review', 'Next to @tester · Work · /example/reports'],
-    ['Untitled tab', 'Next to @editor · Work · /example/reports'],
-    ['Review · @reviewer', 'Next to @approver · Work · /example/reports'],
-    ['Untitled tab', 'Next to @analyst · Work · /example/reports'],
+    ['Writing', 'Next to @builder · /example/reports'],
+    ['Review', 'Next to @reviewer · /example/reports'],
+    ['Review', 'Next to @tester · /example/reports'],
+    ['Untitled tab', 'Next to @editor · /example/reports'],
+    ['Review · @reviewer', 'Next to @approver · /example/reports'],
+    ['Untitled tab', 'Next to @analyst · /example/reports'],
   ], 'each title and teammate identify a distinct choice, even when a title resembles another choice');
   const escape = await dialog.dispatch('keydown', { key: 'Escape' });
   assert.equal(escape.propagationStopped, true, 'Escape stays in the open modal');
@@ -1855,9 +2034,9 @@ test('Add agent opens a chooser for the channel being read and never posts to ch
     });
     assert(match, `can identify the tab beside @${member}`);
     await match.click();
-    assert.deepEqual(opened.at(-1), ['/swarms/work/channels/reports/agent-chooser', { team: id, generation: '7' }]);
-    assert.match(nodeText(dialog), /after it joins the channel/);
-    assert.equal(dialog.classList.contains('agent-launch-notice'), true, 'the notice leaves the conversation usable');
+    assert.deepEqual(opened.at(-1), ['/swarms/work/channels/reports/agent-start-options', { team: id, generation: '7' }]);
+    assert.equal(dialog.querySelector('.agent-launch-start').disabled, false);
+    await dialog.dispatch('cancel');
   }
   h.window.ChorusUI.actions.revealMessage('#notes', 1);
   await h.flush();
@@ -1887,7 +2066,7 @@ test('Add agent explains team lookup refusals and a disconnected dashboard', asy
           channels: [{ name: '#reports', head_seq: 0, positions: [], messages: [] }],
         },
         agentLaunchFetch: async (_url, opts) => {
-          assert.notEqual(opts.method, 'POST', 'a failed read cannot request a chooser');
+          assert.notEqual(opts.method, 'POST', 'a failed read cannot probe the checkout');
           if (status === null) throw new TypeError('network unavailable');
           return { ok: false, status, json: async () => ({ message: 'private diagnostic' }) };
         },
@@ -1899,7 +2078,7 @@ test('Add agent explains team lookup refusals and a disconnected dashboard', asy
       const dialog = h.document.body.querySelector('.agent-launch-dialog');
       const retry = dialog.querySelector('.agent-launch-retry');
       assert.equal(dialog.querySelector('[role="status"]').textContent, notice);
-      assert.equal(retry.hidden, status !== null);
+      assert.equal(retry === null, status !== null);
       if (status === null) assert.equal(h.document.activeElement, retry);
       assert.equal(button.disabled, false);
       assert.deepEqual(h.posted, []);
@@ -1969,83 +2148,39 @@ test('a live roster and message update keeps unchanged Reply and Message sender 
   assert.equal(h.document.activeElement, messageSender);
 });
 
-test('a team choice dismissed while Herdr opens the tab keeps focus usable, stays quiet on success and reports failure', async () => {
-  const channel = name => ({
-    name, head_seq: 1, positions: [],
-    messages: [{ seq: 1, sender: 'builder', text: 'Ready.', sent_at_ms: 1000 }],
-  });
-  const held = [];
-  const h = createWorkspaceHarness({
-    hash: '#swarm=work&target=%23reports',
-    swarms: ['work'],
-    handle: 'dana',
-    initialView: {
-      swarm: 'work', agents: [], inboxes: [], agent_launch_available: true,
-      channels: [channel('#reports'), channel('#notes')],
-    },
-    // Herdr answers the chooser request only when the test releases it.
-    agentLaunchFetch: (url, opts) => opts.method === 'POST'
-      ? new Promise(resolve => held.push(resolve))
-      : Promise.resolve({ ok: true, status: 200, json: async () => ({
-        generation: '7',
-        teams: [
-          { id: 'one', space: 'Work', folder: '/example/reports', tab_name: 'Writing', member: 'builder' },
-          { id: 'two', space: 'Work', folder: '/example/reports', tab_name: 'Review', member: 'reviewer' },
-        ],
-      }) }),
+test('closing the dialog during Start preserves focus when a late result arrives', async () => {
+  let finish;
+  let observed = 0;
+  const h = launchHarness(async (url, opts) => {
+    if (url.endsWith('/herdr-teams')) return launcherReply({ generation: '7', teams: [launchFixtureTeam] });
+    if (url.endsWith('/agent-start-options')) return launcherReply({
+      attempt: 'active-start', handle: 'peer-active', clients: [launchFixtureClient], unavailable: [],
+    });
+    assert.equal(opts.method, 'POST');
+    assert.equal(JSON.parse(opts.body).bypass_permissions, true);
+    observed += 1;
+    return new Promise(resolve => { finish = resolve; });
   });
   await h.flush();
-  const button = h.byId.get('add-channel-agent');
-  const message = h.byId.get('send-text');
-  const dialog = () => h.document.body.querySelector('.agent-launch-dialog');
-  // pick chooses the first tab from the sidebar Add agent and returns the
-  // click, which settles only after Herdr answers.
-  const pick = async () => {
-    button.focus();
-    await button.click();
-    await h.flush();
-    assert.equal(dialog().open, true);
-    const picked = dialog().querySelectorAll('.agent-launch-target')[0].click();
-    await h.flush();
-    assert.equal(button.disabled, true, 'Add agent waits for Herdr');
-    return { picked };
-  };
-
-  // Escape before Herdr confirms: Add agent is disabled, so focus goes to
-  // the message box, and the confirmation that follows opens nothing.
-  let { picked } = await pick();
-  await dialog().dispatch('cancel');
+  const add = h.byId.get('add-channel-agent');
+  await add.click();
+  const dialog = h.document.body.querySelector('.agent-launch-dialog');
+  const start = dialog.querySelector('.agent-launch-start');
+  const started = start.click();
   await h.flush();
-  assert.equal(dialog().open, false);
-  assert.equal(h.document.activeElement, message, 'focus skips the disabled Add agent');
-  held.shift()({ ok: true, status: 204 });
-  await picked;
+  await start.click();
+  assert.equal(observed, 1);
+  await dialog.dispatch('cancel');
+  assert.equal(dialog.open, false);
+  assert.equal(h.document.activeElement, add);
+  const composer = h.byId.get('send-text');
+  composer.focus();
+  finish(launcherReply({ state: { kind: 'running', value: { terminal: 't7' } } }));
+  await started;
   await h.flush();
-  assert.equal(dialog().open, false, 'a late confirmation does not reopen the dialog');
-  assert.equal(button.disabled, false);
-  assert.equal(h.document.activeElement, message);
-
-  // Close before Herdr fails: the failure is still reported, as a notice
-  // that leaves focus in the message box. A browser moves focus into a
-  // dialog it shows, so the fake dialog does too.
-  ({ picked } = await pick());
-  await dialog().querySelectorAll('button').find(control => nodeText(control) === 'Close').click();
-  await h.flush();
-  assert.equal(h.document.activeElement, message);
-  const notice = dialog();
-  const show = notice.show.bind(notice);
-  notice.show = () => {
-    show();
-    notice.querySelectorAll('button').find(control => !control.hidden)?.focus();
-  };
-  held.shift()({ ok: false, status: 502 });
-  await picked;
-  await h.flush();
-  assert.equal(notice.open, true, 'the failure stays visible after the choice was dismissed');
-  assert.equal(notice.classList.contains('agent-launch-notice'), true);
-  assert.match(nodeText(notice), /could not confirm that the chooser opened/);
-  assert.equal(button.disabled, false);
-  assert.equal(h.document.activeElement, message, 'the late notice leaves focus where the person moved it');
+  assert.equal(dialog.open, false);
+  assert.equal(h.document.activeElement, composer);
+  assert.match(nodeText(h.document.body.querySelector('.agent-launch-notice')), /Opened in the Review tab/);
   assert.deepEqual(h.posted, []);
 });
 
@@ -2076,7 +2211,7 @@ test('on a phone, More adds an agent to the channel being read, where the drawer
     agentLaunchFetch: async (url, opts) => {
       if (opts.method === 'POST') {
         opened.push([url, JSON.parse(opts.body)]);
-        return { ok: true, status: 204 };
+        return launcherReply({ attempt: 'test', handle: 'peer-test', clients: [launchFixtureClient], unavailable: [] });
       }
       reads.push(url);
       return { ok: true, status: 200, json: async () => ({
@@ -2196,7 +2331,7 @@ test('on a phone, More adds an agent to the channel being read, where the drawer
   await chooseAdd();
   assert.equal(reads.at(-1), '/swarms/notes/channels/notes/herdr-teams');
   await dialog().querySelectorAll('.agent-launch-target')[1].click();
-  assert.deepEqual(opened, [['/swarms/notes/channels/notes/agent-chooser', { team: 'two', generation: '3' }]]);
+  assert.deepEqual(opened, [['/swarms/notes/channels/notes/agent-start-options', { team: 'two', generation: '3' }]]);
 
   // With two channels, All conversations offers it in neither place.
   await actions.selectTarget({ kind: 'conversations' });
@@ -2216,6 +2351,96 @@ test('on a phone, More adds an agent to the channel being read, where the drawer
   await openMore();
   assert.deepEqual(items().slice(-2), ['Add agent', 'Close channel…']);
   assert.deepEqual(h.posted, []);
+});
+
+// Mount the local picker with display data only. The workspace and its drafts
+// still belong to the surrounding dashboard.
+function mountAgentModelPicker() {
+  const h = createWorkspaceHarness();
+  h.loadScript(agentPickerSource);
+  const host = h.document.createElement('div');
+  h.document.body.append(host);
+  const choices = [];
+  h.window.ChorusAgentModelPicker.mount(host, [
+    {
+      id: 'first', label: 'First client', customModel: { allowed: true, efforts: ['high'] },
+      defaultEfforts: ['low', 'high'],
+      models: [
+        { id: 'regular-v2', label: 'Regular', efforts: ['low', 'high'] },
+        { id: 'fast-v3', label: 'Fast', efforts: ['low'] },
+      ],
+    },
+    {
+      id: 'second', label: 'Second client', customModel: { allowed: false, efforts: [] },
+      defaultEfforts: ['low'],
+      models: [{ id: 'review-high', label: 'Review · high', efforts: [] }],
+    },
+  ], (choice) => choices.push(choice && { ...choice }));
+  return { h, host, choices };
+}
+
+test('the agent model picker finds exact variants by keyboard and restores focus', async () => {
+  const { h, host, choices } = mountAgentModelPicker();
+  const trigger = host.querySelector('.agent-model-trigger');
+  const search = host.querySelector('[role="combobox"]');
+  await trigger.click();
+  assert.equal(h.document.activeElement, search);
+  assert.equal(host.querySelectorAll('[role="group"]').length, 2);
+  assert.equal(host.querySelector('[aria-selected="true"]').textContent, 'Default model');
+  search.value = 'second review-high';
+  await search.dispatch('input');
+  assert.equal(host.querySelectorAll('[role="option"]').length, 1);
+  await search.dispatch('keydown', { key: 'Enter', isComposing: true });
+  assert.equal(choices.length, 1);
+  await search.dispatch('keydown', { key: 'Enter' });
+  assert.deepEqual(choices.at(-1), { client: 'second', model: 'review-high', effort: null });
+  assert.equal(host.querySelector('.agent-model-effort').hidden, true);
+  assert.equal(h.document.activeElement, trigger);
+
+  await trigger.click();
+  search.value = 'missing';
+  await search.dispatch('input');
+  assert.equal(host.querySelector('[role="status"]').textContent, 'No matching clients or models.');
+  assert.equal(search.getAttribute('aria-activedescendant'), null);
+  const escape = await search.dispatch('keydown', { key: 'Escape' });
+  assert.equal(escape.propagationStopped, true);
+  assert.equal(h.document.activeElement, trigger);
+});
+
+test('the agent model picker retains an effort only for a compatible model on the same client', async () => {
+  const { h, host, choices } = mountAgentModelPicker();
+  const trigger = host.querySelector('.agent-model-trigger');
+  const search = host.querySelector('[role="combobox"]');
+  const effort = host.querySelector('.agent-model-effort-trigger');
+  async function pick(query) {
+    await trigger.click();
+    search.value = query;
+    await search.dispatch('input');
+    await search.dispatch('keydown', { key: 'Enter' });
+  }
+  await effort.click();
+  await effort.dispatch('keydown', { key: 'ArrowDown' });
+  await effort.dispatch('keydown', { key: 'ArrowDown' });
+  await effort.dispatch('keydown', { key: 'Enter' });
+  assert.deepEqual(choices.at(-1), { client: 'first', model: null, effort: 'high' });
+  assert.equal(h.document.activeElement, effort);
+  await pick('regular');
+  assert.deepEqual(choices.at(-1), { client: 'first', model: 'regular-v2', effort: 'high' });
+  await pick('fast');
+  assert.deepEqual(choices.at(-1), { client: 'first', model: 'fast-v3', effort: null });
+  await effort.click();
+  await effort.dispatch('keydown', { key: 'ArrowDown' });
+  await effort.dispatch('keydown', { key: ' ' });
+  await pick('second default');
+  assert.deepEqual(choices.at(-1), { client: 'second', model: null, effort: null });
+  await pick('custom');
+  assert.equal(choices.at(-1), null);
+  const custom = host.querySelector('.agent-model-custom input');
+  assert.equal(h.document.activeElement, custom);
+  assert.equal(host.querySelector('.agent-model-effort').hidden, false);
+  custom.value = 'provider/Model-v7';
+  await custom.dispatch('input');
+  assert.deepEqual(choices.at(-1), { client: 'first', model: 'provider/Model-v7', effort: null });
 });
 
 // refundsProject is project billing: its own channel #billing, which never
