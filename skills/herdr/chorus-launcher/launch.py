@@ -314,26 +314,30 @@ def model_choices(key: str, output: str, efforts: list[str] | None = None) -> li
     raw = model_rows(key, output)
     if key == "antigravity" and efforts:
         grouped = {}
+        family_by_variant = {}
+        labels = dict(raw)
         for model, name in raw:
             matched = next((e for e in efforts if model.endswith(f"-{e}") and re.search(rf"\s+\({re.escape(e)}\)$", name, re.I)), None)
             if matched:
                 base = model[:-len(matched) - 1]
                 base_name = re.sub(rf"\s+\({re.escape(matched)}\)$", "", name, flags=re.I)
-                entry = grouped.setdefault(base, {"id": base, "name": base_name, "levels": set()})
-                entry["levels"].add(matched)
+                entry = grouped.setdefault(base, {"name": labels.get(base, base_name), "variants": {}})
+                entry["variants"][matched] = model
+                family_by_variant[model] = base
         emitted = set()
         models = []
         for model, name in raw:
-            matched = next((e for e in efforts if model.endswith(f"-{e}") and re.search(rf"\s+\({re.escape(e)}\)$", name, re.I)), None)
-            base = model[:-len(matched) - 1] if matched else None
-            if base and len(grouped[base]["levels"]) >= 2:
+            base = family_by_variant.get(model, model)
+            family = grouped.get(base)
+            if family and len(family["variants"]) >= 2:
                 if base in emitted:
                     continue
                 emitted.add(base)
                 models.append({
                     "id": base,
-                    "name": grouped[base]["name"],
-                    "efforts": [e for e in efforts if e in grouped[base]["levels"]],
+                    "name": family["name"],
+                    "efforts": [e for e in efforts if e in family["variants"]],
+                    "variants": family["variants"],
                 })
             else:
                 models.append({"id": model, "name": name})

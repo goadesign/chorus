@@ -1882,7 +1882,36 @@ func marshalViewUnavailableClientToUnavailableClientResponseBody(v *view.Unavail
 	res := &UnavailableClientResponseBody{
 		Client: v.Client,
 		Name:   v.Name,
-		Reason: v.Reason,
+	}
+	if v.Problem.Kind() != "" {
+		switch string(v.Problem.Kind()) {
+		case "issue":
+			actual, _ := v.Problem.AsIssue()
+			obj := string(actual)
+
+			u := res.Problem
+			u.SetIssue((string)(obj))
+			res.Problem = u
+		case "setup":
+			actual, _ := v.Problem.AsSetup()
+			var obj *ClientSetupStepResponseBody
+			if actual != nil {
+				obj = marshalViewClientSetupStepToClientSetupStepResponseBody(actual)
+			}
+			u := res.Problem
+			u.SetSetup((*ClientSetupStepResponseBody)(obj))
+			res.Problem = u
+		}
+	}
+
+	return res
+}
+
+// marshalViewClientSetupStepToClientSetupStepResponseBody builds a value of
+// type *ClientSetupStepResponseBody from a value of type *view.ClientSetupStep.
+func marshalViewClientSetupStepToClientSetupStepResponseBody(v *view.ClientSetupStep) *ClientSetupStepResponseBody {
+	res := &ClientSetupStepResponseBody{
+		Command: v.Command,
 	}
 
 	return res

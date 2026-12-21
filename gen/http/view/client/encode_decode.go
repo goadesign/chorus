@@ -2579,7 +2579,34 @@ func unmarshalUnavailableClientResponseBodyToViewUnavailableClient(v *Unavailabl
 	res := &view.UnavailableClient{
 		Client: *v.Client,
 		Name:   *v.Name,
-		Reason: *v.Reason,
+	}
+	switch string(v.Problem.Kind()) {
+	case "issue":
+		actual, _ := v.Problem.AsIssue()
+		obj := view.ClientLaunchProblemBranchIssue(actual)
+
+		u := res.Problem
+		u.SetIssue((view.ClientLaunchProblemBranchIssue)(obj))
+		res.Problem = u
+	case "setup":
+		actual, _ := v.Problem.AsSetup()
+		var obj *view.ClientSetupStep
+		if actual != nil {
+			obj = unmarshalClientSetupStepResponseBodyToViewClientSetupStep(actual)
+		}
+		u := res.Problem
+		u.SetSetup((*view.ClientSetupStep)(obj))
+		res.Problem = u
+	}
+
+	return res
+}
+
+// unmarshalClientSetupStepResponseBodyToViewClientSetupStep builds a value of
+// type *view.ClientSetupStep from a value of type *ClientSetupStepResponseBody.
+func unmarshalClientSetupStepResponseBodyToViewClientSetupStep(v *ClientSetupStepResponseBody) *view.ClientSetupStep {
+	res := &view.ClientSetupStep{
+		Command: *v.Command,
 	}
 
 	return res

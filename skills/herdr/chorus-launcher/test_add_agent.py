@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Event
 from unittest.mock import Mock, patch
 
 import add_agent
@@ -171,6 +172,8 @@ class AddPeerTest(unittest.TestCase):
     def test_dashboard_offers_exact_model_choices_and_verified_permissions(self):
         def resolve(program, root, execute):
             self.assertEqual(root, self.folder)
+            if program["key"] == "antigravity":
+                raise add_agent.ProgramNotInstalled(program["key"])
             return {**program, "run": [str(root / program["key"]), *program["run"][1:]]}, program["key"][:2] * 13
 
         def execute(argv):
@@ -192,7 +195,8 @@ class AddPeerTest(unittest.TestCase):
             self.fail(f"Unexpected discovery command: {argv}")
 
         with patch.object(add_agent, "resolve_peer_program", side_effect=resolve):
-            result = add_agent.dashboard_options({"target": self.target}, self.app, self.core, self.folder, execute)
+            request = {"target": self.target, "antigravity_connection": "setup_required"}
+            result = add_agent.dashboard_options(request, self.app, self.core, self.folder, execute)
         self.assertEqual(result["options"]["unavailable"], [])
         codex, claude, cursor = result["options"]["clients"]
         self.assertEqual([codex["client"], claude["client"], cursor["client"]], ["codex", "claude", "cursor"])
@@ -215,12 +219,91 @@ class AddPeerTest(unittest.TestCase):
 
         self.connection.side_effect = check_connection
         with patch.object(add_agent, "resolve_peer_program", side_effect=resolve):
-            result = add_agent.dashboard_options({"target": self.target}, self.app, self.core, self.folder, execute)
+            result = add_agent.dashboard_options(request, self.app, self.core, self.folder, execute)
         self.assertEqual([client["client"] for client in result["options"]["clients"]], ["codex", "cursor"])
         self.assertEqual(result["options"]["unavailable"], [
-            {"client": "claude", "name": "Claude Code", "reason": "connection_required"},
+            {"client": "claude", "name": "Claude Code",
+             "problem": {"kind": "issue", "value": "connection_required"}},
         ])
         self.assertEqual(self.starts, [])
+
+    def test_antigravity_uses_its_verified_connection_and_exact_listed_variants(self):
+        def resolve(program, root, execute):
+            if program["key"] != "antigravity":
+                raise add_agent.ProgramNotInstalled(program["key"])
+            return {**program, "run": [str(root / "agy")]}, "a" * 26
+
+        def execute(argv):
+            if argv[-1] == "--help":
+                return "--model <id>\n--effort <level> (choices: low, high)"
+            self.assertEqual(argv[-1], "models")
+            return ("neon-high\tNeon (High)\nneon-low\tNeon (Low)\n"
+                    "carbon-high\tCarbon (High)\ncarbon-low\tCarbon (Low)\ncarbon\tCarbon\n"
+                    "orchestrator\tOrchestrator\n")
+
+        with patch.object(add_agent, "resolve_peer_program", side_effect=resolve):
+            for state, reason in [
+                ("setup_required", "connection_required"),
+                ("conflict", "configuration_conflict"),
+                ("workspace_conflict", "workspace_configuration_conflict"),
+            ]:
+                request = {"target": self.target, "antigravity_connection": state}
+                result = add_agent.dashboard_options(request, self.app, self.core, self.folder,
+                                                     lambda _: self.fail("probed an unavailable connection"))
+                self.assertEqual(result["options"], {"clients": [], "unavailable": [{
+                    "client": "antigravity", "name": "Antigravity",
+                    "problem": {"kind": "issue", "value": reason},
+                }]})
+            request = {"target": self.target, "antigravity_connection": "ready"}
+            result = add_agent.dashboard_options(request, self.app, self.core, self.folder, execute)
+            self.assertEqual(result["options"]["unavailable"], [])
+            [client] = result["options"]["clients"]
+            self.assertEqual(client["models"], [
+                {"id": "neon-high", "name": "Neon", "efforts": ["low", "high"]},
+                {"id": "carbon", "name": "Carbon", "efforts": ["low", "high"]},
+                {"id": "orchestrator", "name": "Orchestrator", "efforts": []},
+            ])
+            for model, effort, expected in [
+                ("neon-high", {"kind": "level", "value": "low"}, "neon-low"),
+                ("neon-high", {"kind": "client_default", "value": {}}, "neon-high"),
+                ("carbon", {"kind": "level", "value": "high"}, "carbon-high"),
+                ("orchestrator", {"kind": "client_default", "value": {}}, "orchestrator"),
+            ]:
+                choice = {"option": "a" * 26, "model": {"kind": "exact", "value": model},
+                          "effort": effort, "bypass_permissions": False}
+                agent, connection = add_agent.select_dashboard_agent(choice, self.target, self.folder, execute, "ready")
+                self.assertEqual(agent["model"], expected)
+                self.assertIsNone(agent["thinking"])
+                self.assertEqual(connection, [])
+        self.connection.assert_not_called()
+
+    def test_slow_antigravity_catalog_does_not_delay_other_client_probes(self):
+        codex_catalog = Event()
+        agy_catalog = Event()
+
+        def resolve(program, root, execute):
+            key = program["key"]
+            if key not in {"codex", "antigravity"}:
+                raise add_agent.ProgramNotInstalled(key)
+            return {**program, "run": [str(root / key)]}, key[:2] * 13
+
+        def execute(argv):
+            if argv[-1] == "--help":
+                return "--model <id>"
+            if Path(argv[5]).name == "codex":
+                codex_catalog.set()
+                self.assertTrue(agy_catalog.wait(2), "Antigravity discovery waits for Codex")
+                return '{"models":[]}'
+            agy_catalog.set()
+            self.assertTrue(codex_catalog.wait(2), "Codex discovery waits for Antigravity")
+            raise subprocess.TimeoutExpired(argv, 20)
+
+        request = {"target": self.target, "antigravity_connection": "ready"}
+        with patch.object(add_agent, "resolve_peer_program", side_effect=resolve):
+            result = add_agent.dashboard_options(request, self.app, self.core, self.folder, execute)
+        self.assertEqual([(client["client"], client["model_list"]) for client in result["options"]["clients"]],
+                         [("codex", "listed"), ("antigravity", "failed")])
+        self.assertEqual(result["options"]["unavailable"], [])
 
     def dashboard_start(self, **choice):
         """Use one verified Codex executable and a local fake model catalog."""
@@ -238,7 +321,7 @@ class AddPeerTest(unittest.TestCase):
                 "supported_reasoning_levels": [{"effort": "high"}],
             }]})
 
-        request = {"target": self.target, "choice": {
+        request = {"target": self.target, "antigravity_connection": "setup_required", "choice": {
             "option": "a" * 26,
             "model": {"kind": "exact", "value": "gpt-6.2-sol"},
             "effort": {"kind": "level", "value": "high"},

@@ -88,7 +88,7 @@
       if (selection) customInput.value = previous.model;
     }
     selection ??= (previousGroup ?? groups[0])[0];
-    let effort = selection.efforts.includes(previous?.effort) ? previous.effort : null;
+    let effort = selection.efforts.includes(previous?.effort) ? previous.effort : selection.initialEffort ?? null;
 
     function publish() {
       const model = selection.custom ? customInput.value.trim() : selection.id;
@@ -133,7 +133,7 @@
     }
 
     function choose(option) {
-      if (selection.client !== option.client || !option.efforts.includes(effort)) effort = null;
+      if (selection.client !== option.client || !option.efforts.includes(effort)) effort = option.initialEffort ?? null;
       if (selection !== option) customInput.value = "";
       selection = option;
       close(false);
@@ -171,7 +171,8 @@
     function renderOptions(preferSelection) {
       const model = menu === "model";
       const terms = model ? search.value.toLowerCase().trim().split(/\s+/).filter(Boolean) : [];
-      const sections = model ? groups : [[null, ...selection.efforts].map((id) => ({ id, label: effortLabel(id) }))];
+      const levels = selection.initialEffort ? selection.efforts : [null, ...selection.efforts];
+      const sections = model ? groups : [levels.map((id) => ({ id, label: effortLabel(id) }))];
       visible = [];
       active = -1;
       list.replaceChildren();

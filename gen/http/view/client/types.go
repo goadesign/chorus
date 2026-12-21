@@ -156,7 +156,8 @@ type AgentStartOptionsResponseBody struct {
 	// Chorus handle the new agent receives: peer- followed by the attempt.
 	Handle *string `form:"handle,omitempty" json:"handle,omitempty" xml:"handle,omitempty"`
 	// Installed clients that can start now, at most one per client family, in the
-	// order codex, claude, cursor. A client that is not installed is left out.
+	// order codex, claude, cursor, antigravity. A client that is not installed is
+	// left out.
 	Clients []*AgentClientResponseBody `form:"clients,omitempty" json:"clients,omitempty" xml:"clients,omitempty"`
 	// Installed clients that need setup first.
 	Unavailable []*UnavailableClientResponseBody `form:"unavailable,omitempty" json:"unavailable,omitempty" xml:"unavailable,omitempty"`
@@ -1203,12 +1204,14 @@ type UnavailableClientResponseBody struct {
 	Client *string `form:"client,omitempty" json:"client,omitempty" xml:"client,omitempty"`
 	// Name Herdr shows for this client.
 	Name *string `form:"name,omitempty" json:"name,omitempty" xml:"name,omitempty"`
-	// What setup is missing. connection_required: the client has no Chorus
-	// connection to this server; run chorus setup --global. program_unsupported:
-	// Herdr starts this client with a shell function, an alias or a command Add
-	// agent cannot run; point the client's run entry in Herdr's programs.json at a
-	// program. programs_invalid: Herdr's programs.json cannot be read.
-	Reason *string `form:"reason,omitempty" json:"reason,omitempty" xml:"reason,omitempty"`
+	// What the local user must resolve before starting this client.
+	Problem *ClientLaunchProblemResponseBody `form:"problem,omitempty" json:"problem,omitempty" xml:"problem,omitempty"`
+}
+
+// ClientSetupStepResponseBody is used to define fields on response body types.
+type ClientSetupStepResponseBody struct {
+	// Command with the running Chorus daemon's executable and address.
+	Command *string `form:"command,omitempty" json:"command,omitempty" xml:"command,omitempty"`
 }
 
 // LaunchedTerminalResponseBody is used to define fields on response body types.
@@ -2024,6 +2027,161 @@ func (u *ChannelPhaseResponseBody) UnmarshalJSON(data []byte) error {
 			string(ChannelPhaseResponseBodyKindOpen),
 			string(ChannelPhaseResponseBodyKindClosing),
 			string(ChannelPhaseResponseBodyKindArchived),
+		})
+	}
+	return nil
+}
+
+// ClientLaunchProblemResponseBody holds exactly one of its branch values.
+type ClientLaunchProblemResponseBody struct {
+	kind  ClientLaunchProblemResponseBodyKind
+	issue string
+	setup *ClientSetupStepResponseBody
+}
+
+// ClientLaunchProblemResponseBodyKind records which ClientLaunchProblemResponseBody branch is selected.
+type ClientLaunchProblemResponseBodyKind string
+
+const (
+	// ClientLaunchProblemResponseBodyKindIssue identifies the issue branch.
+	ClientLaunchProblemResponseBodyKindIssue ClientLaunchProblemResponseBodyKind = "issue"
+	// ClientLaunchProblemResponseBodyKindSetup identifies the setup branch.
+	ClientLaunchProblemResponseBodyKindSetup ClientLaunchProblemResponseBodyKind = "setup"
+)
+
+// Kind returns the selected branch.
+func (u ClientLaunchProblemResponseBody) Kind() ClientLaunchProblemResponseBodyKind {
+	return u.kind
+}
+
+// NewClientLaunchProblemResponseBodyIssue constructs ClientLaunchProblemResponseBody with the issue branch set.
+func NewClientLaunchProblemResponseBodyIssue(v string) ClientLaunchProblemResponseBody {
+	return ClientLaunchProblemResponseBody{
+		kind:  ClientLaunchProblemResponseBodyKindIssue,
+		issue: v,
+	}
+}
+
+// AsIssue returns the value when the issue branch is selected.
+func (u ClientLaunchProblemResponseBody) AsIssue() (_ string, ok bool) {
+	if u.kind != ClientLaunchProblemResponseBodyKindIssue {
+		return
+	}
+	return u.issue, true
+}
+
+// SetIssue selects the issue branch and stores v.
+func (u *ClientLaunchProblemResponseBody) SetIssue(v string) {
+	*u = ClientLaunchProblemResponseBody{
+		kind:  ClientLaunchProblemResponseBodyKindIssue,
+		issue: v,
+	}
+}
+
+// NewClientLaunchProblemResponseBodySetup constructs ClientLaunchProblemResponseBody with the setup branch set.
+func NewClientLaunchProblemResponseBodySetup(v *ClientSetupStepResponseBody) ClientLaunchProblemResponseBody {
+	return ClientLaunchProblemResponseBody{
+		kind:  ClientLaunchProblemResponseBodyKindSetup,
+		setup: v,
+	}
+}
+
+// AsSetup returns the value when the setup branch is selected.
+func (u ClientLaunchProblemResponseBody) AsSetup() (_ *ClientSetupStepResponseBody, ok bool) {
+	if u.kind != ClientLaunchProblemResponseBodyKindSetup {
+		return
+	}
+	return u.setup, true
+}
+
+// SetSetup selects the setup branch and stores v.
+func (u *ClientLaunchProblemResponseBody) SetSetup(v *ClientSetupStepResponseBody) {
+	*u = ClientLaunchProblemResponseBody{
+		kind:  ClientLaunchProblemResponseBodyKindSetup,
+		setup: v,
+	}
+}
+
+// Validate ensures exactly one valid branch is selected.
+func (u ClientLaunchProblemResponseBody) Validate() error {
+	_, err := u.Value()
+	return err
+}
+
+// Value returns the selected branch value, or the same selection error as Validate.
+// Go templates can read this method directly; an invalid selection stops execution.
+func (u ClientLaunchProblemResponseBody) Value() (any, error) {
+	switch u.kind {
+	case "":
+		return nil, goa.InvalidEnumValueError("kind", "", []any{
+			string(ClientLaunchProblemResponseBodyKindIssue),
+			string(ClientLaunchProblemResponseBodyKindSetup),
+		})
+	case ClientLaunchProblemResponseBodyKindIssue:
+		return u.issue, nil
+	case ClientLaunchProblemResponseBodyKindSetup:
+		if u.setup == nil {
+			return nil, goa.MissingFieldError("value", "ClientLaunchProblemResponseBody")
+		}
+		return u.setup, nil
+	default:
+		return nil, goa.InvalidEnumValueError("kind", u.kind, []any{
+			string(ClientLaunchProblemResponseBodyKindIssue),
+			string(ClientLaunchProblemResponseBodyKindSetup),
+		})
+	}
+}
+
+// MarshalJSON marshals the union into the canonical {type,value} JSON shape.
+func (u ClientLaunchProblemResponseBody) MarshalJSON() ([]byte, error) {
+	value, err := u.Value()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Type  string `json:"kind"`
+		Value any    `json:"value"`
+	}{
+		Type:  string(u.kind),
+		Value: value,
+	})
+}
+
+// UnmarshalJSON unmarshals the union from the canonical {type,value} JSON shape.
+func (u *ClientLaunchProblemResponseBody) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type  string          `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if len(raw.Value) == 0 {
+		return goa.MissingFieldError("value", "ClientLaunchProblemResponseBody")
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Value), []byte("null")) {
+		return goa.InvalidFieldTypeError("value", nil, "non-null JSON value")
+	}
+	switch raw.Type {
+	case string(ClientLaunchProblemResponseBodyKindIssue):
+		var v string
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetIssue(v)
+	case string(ClientLaunchProblemResponseBodyKindSetup):
+		var v *ClientSetupStepResponseBody
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetSetup(v)
+	default:
+		if raw.Type == "" {
+			return goa.MissingFieldError("kind", "ClientLaunchProblemResponseBody")
+		}
+		return goa.InvalidEnumValueError("kind", raw.Type, []any{
+			string(ClientLaunchProblemResponseBodyKindIssue),
+			string(ClientLaunchProblemResponseBodyKindSetup),
 		})
 	}
 	return nil
@@ -5303,8 +5461,8 @@ func ValidateAgentClientResponseBody(body *AgentClientResponseBody) (err error) 
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.option", *body.Option, "^[a-z2-7]{26}$"))
 	}
 	if body.Client != nil {
-		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.client", *body.Client, []any{"codex", "claude", "cursor"}))
+		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor" || *body.Client == "antigravity") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.client", *body.Client, []any{"codex", "claude", "cursor", "antigravity"}))
 		}
 	}
 	if body.Name != nil {
@@ -5376,8 +5534,8 @@ func validateAgentClientResponseBody(body *AgentClientResponseBody, path string)
 		err = goa.MergeErrors(err, goa.ValidatePattern(path+".option", *body.Option, "^[a-z2-7]{26}$"))
 	}
 	if body.Client != nil {
-		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".client", *body.Client, []any{"codex", "claude", "cursor"}))
+		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor" || *body.Client == "antigravity") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".client", *body.Client, []any{"codex", "claude", "cursor", "antigravity"}))
 		}
 	}
 	if body.Name != nil {
@@ -5567,12 +5725,12 @@ func ValidateUnavailableClientResponseBody(body *UnavailableClientResponseBody) 
 	if body.Name == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("name", "body"))
 	}
-	if body.Reason == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("reason", "body"))
+	if body.Problem == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("problem", "body"))
 	}
 	if body.Client != nil {
-		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.client", *body.Client, []any{"codex", "claude", "cursor"}))
+		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor" || *body.Client == "antigravity") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.client", *body.Client, []any{"codex", "claude", "cursor", "antigravity"}))
 		}
 	}
 	if body.Name != nil {
@@ -5580,10 +5738,27 @@ func ValidateUnavailableClientResponseBody(body *UnavailableClientResponseBody) 
 			err = goa.MergeErrors(err, goa.InvalidLengthError("body.name", *body.Name, utf8.RuneCountInString(*body.Name), 1, true))
 		}
 	}
-	if body.Reason != nil {
-		if !(*body.Reason == "connection_required" || *body.Reason == "program_unsupported" || *body.Reason == "programs_invalid") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *body.Reason, []any{"connection_required", "program_unsupported", "programs_invalid"}))
+	if body.Problem != nil {
+
+		if err2 := body.Problem.Validate(); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		} else {
+			switch string(body.Problem.Kind()) {
+			case "issue":
+				actual, _ := body.Problem.AsIssue()
+				if !(actual == "connection_required" || actual == "configuration_conflict" || actual == "workspace_configuration_conflict" || actual == "program_unsupported" || actual == "programs_invalid") {
+					err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.problem.value", actual, []any{"connection_required", "configuration_conflict", "workspace_configuration_conflict", "program_unsupported", "programs_invalid"}))
+				}
+			case "setup":
+				actual, _ := body.Problem.AsSetup()
+				if actual != nil {
+					if err2 := validateClientSetupStepResponseBody(actual, "body.problem.value"); err2 != nil {
+						err = goa.MergeErrors(err, err2)
+					}
+				}
+			}
 		}
+
 	}
 	return
 }
@@ -5597,12 +5772,12 @@ func validateUnavailableClientResponseBody(body *UnavailableClientResponseBody, 
 	if body.Name == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("name", path))
 	}
-	if body.Reason == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("reason", path))
+	if body.Problem == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("problem", path))
 	}
 	if body.Client != nil {
-		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".client", *body.Client, []any{"codex", "claude", "cursor"}))
+		if !(*body.Client == "codex" || *body.Client == "claude" || *body.Client == "cursor" || *body.Client == "antigravity") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".client", *body.Client, []any{"codex", "claude", "cursor", "antigravity"}))
 		}
 	}
 	if body.Name != nil {
@@ -5610,9 +5785,54 @@ func validateUnavailableClientResponseBody(body *UnavailableClientResponseBody, 
 			err = goa.MergeErrors(err, goa.InvalidLengthError(path+".name", *body.Name, utf8.RuneCountInString(*body.Name), 1, true))
 		}
 	}
-	if body.Reason != nil {
-		if !(*body.Reason == "connection_required" || *body.Reason == "program_unsupported" || *body.Reason == "programs_invalid") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".reason", *body.Reason, []any{"connection_required", "program_unsupported", "programs_invalid"}))
+	if body.Problem != nil {
+
+		if err2 := body.Problem.Validate(); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		} else {
+			switch string(body.Problem.Kind()) {
+			case "issue":
+				actual, _ := body.Problem.AsIssue()
+				if !(actual == "connection_required" || actual == "configuration_conflict" || actual == "workspace_configuration_conflict" || actual == "program_unsupported" || actual == "programs_invalid") {
+					err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".problem.value", actual, []any{"connection_required", "configuration_conflict", "workspace_configuration_conflict", "program_unsupported", "programs_invalid"}))
+				}
+			case "setup":
+				actual, _ := body.Problem.AsSetup()
+				if actual != nil {
+					if err2 := validateClientSetupStepResponseBody(actual, path+".problem.value"); err2 != nil {
+						err = goa.MergeErrors(err, err2)
+					}
+				}
+			}
+		}
+
+	}
+	return
+}
+
+// ValidateClientSetupStepResponseBody runs the validations defined on
+// ClientSetupStep
+func ValidateClientSetupStepResponseBody(body *ClientSetupStepResponseBody) (err error) {
+	if body.Command == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("command", "body"))
+	}
+	if body.Command != nil {
+		if utf8.RuneCountInString(*body.Command) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.command", *body.Command, utf8.RuneCountInString(*body.Command), 1, true))
+		}
+	}
+	return
+}
+
+// validateClientSetupStepResponseBody checks ClientSetupStep and reports
+// errors using the path supplied by its caller
+func validateClientSetupStepResponseBody(body *ClientSetupStepResponseBody, path string) (err error) {
+	if body.Command == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("command", path))
+	}
+	if body.Command != nil {
+		if utf8.RuneCountInString(*body.Command) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError(path+".command", *body.Command, utf8.RuneCountInString(*body.Command), 1, true))
 		}
 	}
 	return

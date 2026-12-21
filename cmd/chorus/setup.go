@@ -67,6 +67,8 @@ type (
 		// keepExisting protects the checkout's explicit Claude connection
 		// when project setup installs its default connection.
 		keepExisting bool
+		// replaceExisting limits ordinary setup to entries it owns.
+		replaceExisting func(any) bool
 	}
 )
 
@@ -87,12 +89,14 @@ const (
 // setup also installs the launcher when Herdr is detected.
 func runSetup(args []string, out io.Writer) error {
 	var (
-		addr   string
-		global bool
+		addr        string
+		global      bool
+		antigravity bool
 	)
 	fs := flag.NewFlagSet("chorus setup", flag.ContinueOnError)
 	fs.StringVar(&addr, "addr", defaultListenAddr, "Chorus HTTP listen address")
 	fs.BoolVar(&global, "global", false, "Register coding agents globally and install the Chorus launcher for Herdr")
+	fs.BoolVar(&antigravity, "antigravity", false, "Connect only Antigravity to this local Chorus dashboard")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -109,6 +113,16 @@ func runSetup(args []string, out io.Writer) error {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("resolve home directory: %w", err)
+	}
+	if antigravity {
+		if global || fs.NArg() != 0 {
+			return errors.New("use chorus setup -antigravity with only the optional -addr")
+		}
+		executable, err := os.Executable()
+		if err != nil {
+			return fmt.Errorf("resolve the Chorus executable: %w", err)
+		}
+		return setupAntigravityRelay(homeDir, cwd, baseURL, serviceExecutable(executable), out)
 	}
 
 	updated, err := setupMCPConfigs(cwd, homeDir, mcpURL, global)
@@ -179,11 +193,12 @@ func setupMCPConfigs(cwd, homeDir, mcpURL string, global bool) ([]string, error)
 			cursorEntry["headers"] = map[string]string{chorus.TerminalHeader: "${env:" + terminalIDEnv + "}"}
 		}
 		candidates := []struct {
-			parentDir  string
-			config     string
-			serversKey string
-			entry      map[string]any
-			skill      string
+			parentDir       string
+			config          string
+			serversKey      string
+			entry           map[string]any
+			skill           string
+			replaceExisting func(any) bool
 		}{
 			{
 				parentDir:  filepath.Join(homeDir, ".cursor"),
@@ -193,11 +208,12 @@ func setupMCPConfigs(cwd, homeDir, mcpURL string, global bool) ([]string, error)
 				skill:      filepath.Join(homeDir, ".cursor", "skills", "chorus", "SKILL.md"),
 			},
 			{
-				parentDir:  filepath.Join(homeDir, ".gemini", "config"),
-				config:     filepath.Join(homeDir, ".gemini", "config", "mcp_config.json"),
-				serversKey: "mcpServers",
-				entry:      map[string]any{"url": mcpURL},
-				skill:      filepath.Join(homeDir, ".gemini", "config", "skills", "chorus", "SKILL.md"),
+				parentDir:       filepath.Join(homeDir, ".gemini", "config"),
+				config:          antigravityConfigPath(homeDir),
+				serversKey:      "mcpServers",
+				entry:           map[string]any{"url": mcpURL},
+				skill:           filepath.Join(homeDir, ".gemini", "config", "skills", "chorus", "SKILL.md"),
+				replaceExisting: func(entry any) bool { return managedAntigravityURL(entry) != "" },
 			},
 			{
 				parentDir:  filepath.Join(homeDir, ".codeium", "windsurf"),
@@ -210,9 +226,10 @@ func setupMCPConfigs(cwd, homeDir, mcpURL string, global bool) ([]string, error)
 		for _, c := range candidates {
 			if info, err := os.Stat(c.parentDir); err == nil && info.IsDir() {
 				jsonTargets = append(jsonTargets, jsonMCPTarget{
-					path:       c.config,
-					serversKey: c.serversKey,
-					entry:      c.entry,
+					path:            c.config,
+					serversKey:      c.serversKey,
+					entry:           c.entry,
+					replaceExisting: c.replaceExisting,
 				})
 				skillTargets = append(skillTargets, c.skill)
 			}
@@ -641,8 +658,10 @@ func mergeJSONMCPConfigFile(target jsonMCPTarget) (bool, error) {
 			return false, fmt.Errorf("%s: %s must be a JSON object", path, serversKey)
 		}
 	}
-	if _, exists := servers["chorus"]; exists && target.keepExisting {
-		return false, nil
+	if existing, exists := servers["chorus"]; exists {
+		if target.keepExisting || (target.replaceExisting != nil && !target.replaceExisting(existing)) {
+			return false, nil
+		}
 	}
 	servers["chorus"] = target.entry
 	root[serversKey] = servers

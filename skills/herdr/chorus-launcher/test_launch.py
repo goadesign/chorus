@@ -404,7 +404,8 @@ class LaunchTests(unittest.TestCase):
         agy_info = launch.discover({"key": "antigravity", "name": "Antigravity", "run": ["agy"]},
                                    lambda argv: agy_help if argv[-1] == "--help" else agy_tsv)
         self.assertEqual(agy_info["models"], [
-            {"id": "gemini-4-argon", "name": "Gemini 4 Argon", "efforts": ["medium", "high"]},
+            {"id": "gemini-4-argon", "name": "Gemini 4 Argon", "efforts": ["medium", "high"],
+             "variants": {"medium": "gemini-4-argon-medium", "high": "gemini-4-argon-high"}},
             {"id": "gpt-oss-120b-medium", "name": "GPT-OSS 120B (Medium)"},
             {"id": "one", "name": "One"},
         ])

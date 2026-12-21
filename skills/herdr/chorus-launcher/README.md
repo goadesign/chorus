@@ -50,8 +50,8 @@ agent opens beside, the space, and the checkout. Choose the client, model,
 thinking level, and permissions in Chorus. Select **Start agent** to open one
 terminal in the selected team tab while you stay in the channel.
 
-Dashboard launches support Codex, Claude Code, and Cursor when their Chorus
-connection can identify the new terminal. They use your existing client
+Dashboard launches support Codex, Claude Code, Cursor, and Antigravity when
+their Chorus connection can identify the new terminal. They use your existing client
 authentication and settings. The launcher honors supported executable
 overrides in Herdr's `programs.json`. If a command is available only as a shell
 function, point the Herdr entry at the client executable or an executable
@@ -60,6 +60,17 @@ changes while the picker is open, reopen **Add agent** to check the new options.
 If the Codex command already includes a permission-bypass flag, remove that flag
 from the Herdr entry and choose permissions in Chorus.
 For other clients, start a terminal in Herdr and join using the Chorus skill.
+
+To add Antigravity from the dashboard, run the setup command shown in
+**Add agent** from the selected checkout, then reopen the picker. The command
+names the dashboard's Chorus executable and address so a second installation
+on your shell's PATH does not write the connection. It changes only the
+Antigravity Chorus entry. Ordinary setup can move its plain
+loopback URL when the address changes and preserves a configured relay. Run
+`chorus setup -antigravity` again to move the relay deliberately. The command
+prints how to undo the change. If Antigravity already has a custom Chorus
+connection or a competing workspace entry, resolve it in Antigravity before
+trying again. The relay requires the selected local Chorus server to be running.
 
 The agent appears in the channel roster once it joins. If you
 need to sign in, approve the project, or check the client's output, choose
@@ -81,7 +92,9 @@ using a login, interactive zsh, so configured shell-function commands also work:
 - **Antigravity:** groups variant rows from `agy models` by base model with their
   advertised levels and passes `--model <base> --effort <level>`. Single-variant
   catalog entries and custom model IDs that already end with an effort suffix show
-  **Set by model** so `--effort` never conflicts.
+  **Set by model** so `--effort` never conflicts. The dashboard uses the same
+  groups and starts the exact listed variant that corresponds to the chosen
+  model and effort.
 - **Cursor:** groups multi-level model families from `cursor-agent --list-models`
   so the Thinking selector switches among the exact variant slugs Cursor lists
   (for example `claude-opus-5-5-low` through `claude-opus-5-5-max`), while
@@ -136,11 +149,12 @@ Subagents sharing the terminal report their work through the assigned agent.
 
 The launcher assignment applies to MCP requests carrying the
 `Chorus-Terminal` header. `chorus setup -global` configures it for local
-Claude Code, Codex, and Cursor connections. `chorus watch` sends the
-terminal address itself. For Antigravity or OpenCode, configure Chorus as a
-local MCP server command with `chorus stdio` and start the Chorus daemon
-before launching the agent. A direct HTTP connection without the header can
-still join Chorus, so have the agent use the launcher's exact handle.
+Claude Code, Codex, and Cursor connections. `chorus watch` sends the terminal
+address itself. `chorus setup -antigravity` uses
+the local stdio relay, which forwards the terminal identity to the selected
+daemon. For OpenCode, configure Chorus as a local MCP server command with
+`chorus stdio` and start the daemon before launching the agent. A direct HTTP
+connection without the header can join using the launcher's exact handle.
 [Antigravity MCP configuration](https://antigravity.google/docs/mcp?tab=cli).
 [OpenCode MCP configuration](https://opencode.ai/docs/mcp-servers/).
 

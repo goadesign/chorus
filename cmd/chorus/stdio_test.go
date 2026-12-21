@@ -103,7 +103,8 @@ func TestRunStdioRelaysHTTPAndEmbedded(t *testing.T) {
 		}, "\n")
 
 		var out bytes.Buffer
-		require.NoError(t, runStdio([]string{"-addr", srv.Listener.Addr().String()}, strings.NewReader(input), &out))
+		require.NoError(t, runStdio([]string{"-addr", srv.Listener.Addr().String(), "-require-server"},
+			strings.NewReader(input), &out))
 
 		responses := parseStdioResponses(t, out.String())
 		// 9 requests (ids 1..8 + malformed JSON parse error); both notifications emit nothing.
@@ -292,6 +293,23 @@ func TestRunStdioRelaysHTTPAndEmbedded(t *testing.T) {
 		assert.Contains(t, string(responses["11"].Result), `"name":"join"`)
 		assert.Contains(t, string(responses["12"].Result), "@solo")
 	})
+
+	for name, handler := range map[string]http.Handler{
+		"unavailable daemon": http.NotFoundHandler(),
+		"unrelated local server": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}),
+	} {
+		t.Run(name+" never falls back even with available Redis", func(t *testing.T) {
+			srv := httptest.NewServer(handler)
+			defer srv.Close()
+			var out bytes.Buffer
+			err := runStdio([]string{"-addr", srv.Listener.Addr().String(), "-redis-addr", redisAddr,
+				"-require-server"}, strings.NewReader(""), &out)
+			assert.ErrorContains(t, err, "required Chorus daemon is unavailable")
+			assert.Empty(t, out.String())
+		})
+	}
 
 	// 4. Bare runStdio resolves a valid saved -addr from ~/.chorus/chorus.args.
 	t.Run("saved address resolution", func(t *testing.T) {
