@@ -2244,6 +2244,14 @@ func (s *swarmHandle) appendUnderSemaphore(
 		return nil, err
 	}
 	seq := event.Seq
+	// Publishing a message to an inbox also publishes every message stored
+	// there before it, so the saved answers are matched to the stored replies
+	// that remain, after this append and before the head moves.
+	if !channel {
+		if err := s.saveUnpublishedAnswers(ctx, target, event); err != nil {
+			return nil, err
+		}
+	}
 
 	if pin && channel {
 		if _, err := s.state.Set(ctx, pinMapKey(target), string(payload)); err != nil {

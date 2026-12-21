@@ -2301,6 +2301,18 @@ func marshalViewDashboardAttentionToDashboardAttentionResponseBody(v *view.Dashb
 	} else {
 		res.DismissedQuestions = []*QuestionPositionResponseBody{}
 	}
+	if v.AnsweredQuestions != nil {
+		res.AnsweredQuestions = make([]*MessagePositionResponseBody, len(v.AnsweredQuestions))
+		for i, val := range v.AnsweredQuestions {
+			if val == nil {
+				res.AnsweredQuestions[i] = nil
+				continue
+			}
+			res.AnsweredQuestions[i] = marshalViewMessagePositionToMessagePositionResponseBody(val)
+		}
+	} else {
+		res.AnsweredQuestions = []*MessagePositionResponseBody{}
+	}
 
 	return res
 }

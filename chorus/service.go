@@ -107,6 +107,19 @@ var (
 
 // New constructs a Chorus Service backed by rdb. Callers should invoke Close
 // when shutting down to release active Pulse replicated map subscriptions.
+//
+// In this release, New first saves the answers of exact dashboard replies
+// that an earlier release published, so their questions stay answered once
+// the replies are trimmed or expire. It does so in every swarm that a binding
+// or a retained channel closure names. A swarm that nothing names is
+// converted when this Service first opens it for a later join or post, for
+// the replies still retained then. Construct the Service before serving any
+// request, and stop servers of the earlier release first. The step reads
+// each inbox's retained messages once, and the person's own inbox once more
+// for its questions, so it takes as long as their number needs. It fails
+// when Redis cannot be read or another server keeps an inbox's send lease
+// for more than 30 seconds; New then returns the error and no Service, and a
+// later New completes the step.
 func New(rdb *redis.Client, opts ...Option) (*Service, error) {
 	if rdb == nil {
 		return nil, errors.New("chorus: redis client is required")
@@ -139,6 +152,11 @@ func New(rdb *redis.Client, opts ...Option) (*Service, error) {
 	}
 	if svc.terminalObservation != nil && svc.terminalBindings == nil {
 		return nil, errors.New("chorus: terminal observation requires Herdr bindings")
+	}
+	// New has no caller context: the step's only wait, for an inbox's send
+	// lease, carries its own bound.
+	if err := svc.saveEarlierAnswers(context.Background()); err != nil {
+		return nil, fmt.Errorf("chorus: save the answers of earlier dashboard replies: %w", err)
 	}
 	return svc, nil
 }
@@ -545,6 +563,14 @@ func finishSpan(span trace.Span, err error) {
 
 // swarm returns the active swarmHandle for name, joining its Pulse replicated
 // map on first access.
+//
+// In this release, the first access in this process also saves the answers
+// of earlier dashboard replies in the swarm (see saveSwarmEarlierAnswers)
+// before any request uses the handle, then refreshes the handle's copy of the
+// swarm state once, so the first view lists every answer saved by then. When
+// that fails, swarm returns the error and keeps nothing open, and the next
+// access tries again. Two first accesses at once, in this process or on two
+// servers, both run it; the second saves nothing new.
 func (s *Service) swarm(ctx context.Context, name string) (*swarmHandle, error) {
 	s.mu.Lock()
 	if s.closed {
@@ -563,6 +589,21 @@ func (s *Service) swarm(ctx context.Context, name string) (*swarmHandle, error) 
 	)
 	if err != nil {
 		return nil, fmt.Errorf("open swarm %q: %w", name, err)
+	}
+	err = s.saveSwarmEarlierAnswers(ctx, created)
+	if err == nil {
+		// The dashboard view reads the copy without refreshing it, and an
+		// answer saved here or by another server reaches the copy only with
+		// its update message. Another server's answer can be for a reply that
+		// expired before this pass read its inbox, so the refresh does not
+		// depend on what this pass found.
+		if err = created.state.Sync(ctx); err != nil {
+			err = fmt.Errorf("sync swarm state after saving answers: %w", err)
+		}
+	}
+	if err != nil {
+		created.close()
+		return nil, fmt.Errorf("open swarm %q: save the answers of earlier dashboard replies: %w", name, err)
 	}
 
 	s.mu.Lock()
@@ -596,27 +637,41 @@ func (s *Service) openSwarms() []*swarmHandle {
 // registered. It reads those handles' committed presence and model fields
 // without opening or refreshing the swarm's replica.
 func (s *Service) swarmHasRegisteredAgent(ctx context.Context, name string, agents []string) (bool, error) {
-	// Read each bound handle's presence and model from the same committed
-	// map without opening a replica or reloading unrelated state.
+	_, registered, err := s.committedRegistrations(ctx, name, agents)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(agents, registered), nil
+}
+
+// committedRegistrations reads each of agents' record and model from swarm
+// name's committed map, in one Redis call, without opening a replica or
+// reloading unrelated state. It returns them by map key, with registered,
+// which decides from them, as parseRegisteredRecord does for the swarm's own
+// copy, whether an agent is registered there. Only a handle already open in
+// this process can hold an agent's active watch.
+func (s *Service) committedRegistrations(
+	ctx context.Context, name string, agents []string,
+) (state map[string]string, registered func(agent string) bool, err error) {
 	fields := make([]string, 0, len(agents)*2)
 	for _, agent := range agents {
 		fields = append(fields, agentMapKey(agent), modelMapKey(agent))
 	}
-	state, err := rmap.ReadFields(ctx, swarmStateMapName(name), s.rdb, fields...)
+	state, err = rmap.ReadFields(ctx, swarmStateMapName(name), s.rdb, fields...)
 	if err != nil {
-		return false, fmt.Errorf("read swarm %q registrations: %w", name, err)
+		return nil, nil, fmt.Errorf("read swarm %q registrations: %w", name, err)
 	}
 
 	s.mu.Lock()
 	sw := s.swarms[name]
 	s.mu.Unlock()
 	now := s.clock()
-	return slices.ContainsFunc(agents, func(agent string) bool {
+	return state, func(agent string) bool {
 		model := state[modelMapKey(agent)]
 		watching := sw != nil && isHTTPParticipant(model) && sw.hasActiveWatch(agent)
 		_, registered := parseRegisteredRecord(now, s.onlineWindow, state[agentMapKey(agent)], model, watching, false)
 		return registered
-	}), nil
+	}, nil
 }
 
 // checkAgentSwarmAvailable verifies that agent is not registered in a
@@ -624,24 +679,22 @@ func (s *Service) swarmHasRegisteredAgent(ctx context.Context, name string, agen
 // is still registered (see parseRegisteredRecord), so its handle moves to
 // another swarm only after it leaves or the swarm forgets it: a stale client
 // of the earlier session can then never find its calls answered by another
-// swarm while the earlier registration is kept.
+// swarm while the earlier registration is kept. The other swarm is read, not
+// opened (see committedRegistrations), so a handle moving out of a swarm
+// neither keeps that swarm open nor waits for its first open.
 func (s *Service) checkAgentSwarmAvailable(
 	ctx context.Context, agent, swarmName, boundSwarm string,
 ) (*swarmHandle, error) {
 	if boundSwarm != "" && boundSwarm != swarmName {
-		other, err := s.swarm(ctx, boundSwarm)
+		state, registered, err := s.committedRegistrations(ctx, boundSwarm, []string{agent})
 		if err != nil {
 			return nil, err
 		}
-		if err := other.state.Sync(ctx); err != nil {
-			return nil, fmt.Errorf("sync swarm %q for %q: %w", boundSwarm, agent, err)
-		}
-		raw, _ := other.state.Get(agentMapKey(agent))
-		record, _ := parseAgentRecord(raw)
-		if record.InitialChannel != nil || other.isRegistered(agent) {
+		record, _ := parseAgentRecord(state[agentMapKey(agent)])
+		if record.InitialChannel != nil || registered(agent) {
 			return nil, fmt.Errorf(
 				"%w: agent %q is already registered in swarm %q; choose a distinct handle or leave %q first",
-				errHandleInUse, agent, other.name, other.name,
+				errHandleInUse, agent, boundSwarm, boundSwarm,
 			)
 		}
 	}

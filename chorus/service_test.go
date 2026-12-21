@@ -431,7 +431,9 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 }
 
 // TestHealthzAndPing verifies that Service.Ping and GET /healthz report 200 OK
-// when Redis is healthy and 503 Service Unavailable when Redis is unreachable or closed.
+// when Redis is healthy and 503 Service Unavailable when the service is closed
+// or its Redis connection is lost, and that New refuses to build a service
+// while Redis is unreachable, since it reads Redis before it serves.
 func TestHealthzAndPing(t *testing.T) {
 	// 1. Healthy service backed by shared test Redis.
 	rdb := redis.NewClient(&redis.Options{Addr: sharedRedisAddr})
@@ -474,27 +476,39 @@ func TestHealthzAndPing(t *testing.T) {
 		t.Fatalf("expected 503 from /healthz on closed service, got %d", respClosed.StatusCode)
 	}
 
-	// 3. Service with unreachable Redis returns 503.
+	// 3. A service whose Redis connection is lost after New returns 503.
+	lostRDB := redis.NewClient(&redis.Options{Addr: sharedRedisAddr})
+	lostSvc, err := chorus.New(lostRDB)
+	if err != nil {
+		t.Fatalf("chorus.New: %v", err)
+	}
+	defer func() { _ = lostSvc.Close() }()
+	lostSrv := httptest.NewServer(chorus.NewHTTPHandler(lostSvc))
+	defer lostSrv.Close()
+	if err := lostRDB.Close(); err != nil {
+		t.Fatalf("close the service's Redis client: %v", err)
+	}
+	if err := lostSvc.Ping(context.Background()); err == nil {
+		t.Fatal("expected lostSvc.Ping to fail once its Redis connection is lost")
+	}
+	respLost, err := lostSrv.Client().Get(lostSrv.URL + "/healthz")
+	if err != nil {
+		t.Fatalf("GET /healthz failed after the Redis connection was lost: %v", err)
+	}
+	_ = respLost.Body.Close()
+	if respLost.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 from /healthz after the Redis connection was lost, got %d", respLost.StatusCode)
+	}
+
+	// 4. New refuses to build a service while Redis is unreachable.
 	deadRDB := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
 	defer func() { _ = deadRDB.Close() }()
 	deadSvc, err := chorus.New(deadRDB)
-	if err != nil {
-		t.Fatalf("chorus.New with dead Redis: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "connection refused") {
+		t.Fatalf("expected chorus.New to fail on unreachable Redis, got %v", err)
 	}
-	defer func() { _ = deadSvc.Close() }()
-	deadSrv := httptest.NewServer(chorus.NewHTTPHandler(deadSvc))
-	defer deadSrv.Close()
-
-	if err := deadSvc.Ping(context.Background()); err == nil {
-		t.Fatal("expected deadSvc.Ping to fail on unreachable Redis")
-	}
-	respDead, err := deadSrv.Client().Get(deadSrv.URL + "/healthz")
-	if err != nil {
-		t.Fatalf("GET /healthz failed on unreachable Redis: %v", err)
-	}
-	_ = respDead.Body.Close()
-	if respDead.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("expected 503 from /healthz on unreachable Redis, got %d", respDead.StatusCode)
+	if deadSvc != nil {
+		t.Fatal("expected no service from chorus.New on unreachable Redis")
 	}
 }
 

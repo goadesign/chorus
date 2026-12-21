@@ -1734,6 +1734,15 @@ paths:
                                       wake_problem: no_wake_route
                                       watching_on_this_server: true
                                 attention:
+                                    answered_questions:
+                                        - anchor: 9-0
+                                          generation: "1"
+                                        - anchor: 9-0
+                                          generation: "1"
+                                        - anchor: 9-0
+                                          generation: "1"
+                                        - anchor: 9-0
+                                          generation: "1"
                                     conversations:
                                         - count: 2
                                           oldest_seq: 12
@@ -3543,7 +3552,7 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/Message'
-                    description: Every retained message, oldest first. Older messages may have been trimmed.
+                    description: Every retained message numbered no later than head_seq, oldest first. Older messages may have been trimmed.
                     example:
                         - channel: '#h'
                           channel_close:
@@ -4293,6 +4302,20 @@ components:
         DashboardAttention:
             type: object
             properties:
+                answered_questions:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/MessagePosition'
+                    description: Direct questions in this viewer's own incoming inbox that the viewer answered with a published exact reply, listed while each question is retained and published. A question stays answered after its reply leaves the asker's inbox.
+                    example:
+                        - anchor: 9-0
+                          generation: "1"
+                        - anchor: 9-0
+                          generation: "1"
+                        - anchor: 9-0
+                          generation: "1"
+                        - anchor: 9-0
+                          generation: "1"
                 conversations:
                     type: array
                     items:
@@ -4359,6 +4382,15 @@ components:
                     description: Handle of the person who requested these counts.
                     example: you
             example:
+                answered_questions:
+                    - anchor: 9-0
+                      generation: "1"
+                    - anchor: 9-0
+                      generation: "1"
+                    - anchor: 9-0
+                      generation: "1"
+                    - anchor: 9-0
+                      generation: "1"
                 conversations:
                     - count: 2
                       oldest_seq: 12
@@ -4415,6 +4447,7 @@ components:
                 - viewer
                 - conversations
                 - dismissed_questions
+                - answered_questions
         DashboardMessage:
             type: object
             properties:
@@ -4783,7 +4816,7 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/Message'
-                    description: Every retained message, oldest first. Older messages may have been trimmed.
+                    description: Every retained message numbered no later than head_seq, oldest first. Older messages may have been trimmed.
                     example:
                         - channel: '#h'
                           channel_close:
@@ -6519,6 +6552,15 @@ components:
                       wake_problem: no_wake_route
                       watching_on_this_server: true
                 attention:
+                    answered_questions:
+                        - anchor: 9-0
+                          generation: "1"
+                        - anchor: 9-0
+                          generation: "1"
+                        - anchor: 9-0
+                          generation: "1"
+                        - anchor: 9-0
+                          generation: "1"
                     conversations:
                         - count: 2
                           oldest_seq: 12

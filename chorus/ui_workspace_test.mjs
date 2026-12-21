@@ -4653,6 +4653,18 @@ test('a delayed direct answer addresses only the selected question', async () =>
   });
   const reopened = h.window.ChorusStream.computeAttention(reloaded, 'dana');
   assert.deepEqual([...reopened.unansweredKeys].sort(), ['@dana:5', '@dana:6']);
+
+  // Retention can drop the reply from codex's inbox while the question stays
+  // in dana's. The answer the server saved keeps the question answered.
+  const rotated = structuredClone(reloaded);
+  const codexInbox = rotated.inboxes.find(ib => ib.recipient === 'codex');
+  codexInbox.messages = codexInbox.messages.filter(m => m.standalone);
+  rotated.attention = { viewer: 'dana', conversations: [], dismissed_questions: [], answered_questions: [] };
+  assert.deepEqual([...h.window.ChorusStream.computeAttention(rotated, 'dana').unansweredKeys].sort(),
+    ['@dana:4', '@dana:5', '@dana:6'], 'without the saved answer the reply is the only evidence');
+  rotated.attention.answered_questions = [position];
+  assert.deepEqual([...h.window.ChorusStream.computeAttention(rotated, 'dana').unansweredKeys].sort(),
+    ['@dana:5', '@dana:6']);
   h.window.ChorusUI.state.pollAbort?.abort();
 });
 

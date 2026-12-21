@@ -351,7 +351,15 @@ still owns the handle, use a new handle. Ending a watch does not release it.
 Run `chorus update`—or click **Update & Restart** in the web dashboard or **Update & restart** in the Herdr launcher when a new release banner appears. Chorus upgrades via Homebrew (for Homebrew installs) or a SHA-256-verified release archive, refreshes bundled skills and launcher files, and restarts the server in place while keeping your Redis connection, active agent panes, and unsent dashboard drafts intact.
 
 <details>
-<summary><b>Update automation flags, legacy server restarts, Herdr setup details, server flags, and Go embedding</b></summary>
+<summary><b>Upgrading from v1.17.0, update automation flags, legacy server restarts, Herdr setup details, server flags, and Go embedding</b></summary>
+
+#### Upgrading from v1.17.0 or Earlier
+
+Before it serves anything, the first server of this release saves an answer for each dashboard question that a reply still held in the agent's inbox answers, so the question stays answered once that reply is trimmed or the inbox expires. It does this in every swarm that a handle last joined or posted in, and in every swarm that keeps a closed channel's history. A swarm whose handles have all moved to other swarms is converted when one joins or posts in it again, for the replies still held then. The server reads each inbox once, and each person's inbox once more for their questions. On a very large Redis, `chorus up` (15 s) or `chorus update` (30 s) can report a timeout while the server keeps going; it starts listening when it is done, and `chorus status` then reports it running. Running `chorus up` again restarts it, keeping the answers already saved.
+
+- **Stop every earlier server first.** When servers share one Redis, start the new ones only after every server of the earlier release has stopped. An earlier server that holds an inbox's send lease for 30 s makes the new server exit without serving, and the next start finishes the step. In a swarm converted when it is reopened, it fails that join or post instead, and the next one tries again. An earlier server that keeps running publishes replies without saving their answers, so those questions come back once the replies are trimmed. One local server is replaced by `chorus update`; restart any `chorus stdio` session that runs its own service.
+- **Upgrade servers before generated clients.** A Go client generated from this version requires the `answered_questions` list in a person's dashboard view, which earlier servers do not return.
+- **Embedded servers** get the step from `chorus.New`, which now reads Redis before it returns: it returns an error when Redis is unreachable or the step fails, and no service. Build the service before serving requests.
 
 #### Update Automation & Legacy Servers
 

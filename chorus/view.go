@@ -236,6 +236,11 @@ func (v *viewService) postMessage(
 		if err != nil {
 			return nil, err
 		}
+		// The send saves this reply's answer; answers whose questions
+		// have ended are removed first.
+		if err := sw.pruneDashboardAnswers(ctx, p.Sender); err != nil {
+			return nil, err
+		}
 		parent = nil
 		if original != nil {
 			leaseCtx, unlock, association, _, err := sw.lockDirectChannel(ctx, original.Name, original.Generation, false)
@@ -319,6 +324,7 @@ func emptyView(swarm string, viewer *string) (*genview.SwarmView, error) {
 	if viewer != nil && !strings.EqualFold(*viewer, "all") {
 		res.Attention = &genview.DashboardAttention{
 			Viewer: *viewer, Conversations: []*genview.ConversationAttention{}, DismissedQuestions: []*genview.QuestionPosition{},
+			AnsweredQuestions: []*genview.MessagePosition{},
 		}
 	}
 	etag, err := viewETag(res)
@@ -500,6 +506,7 @@ func (v *viewService) build(
 	if viewer != nil && !strings.EqualFold(*viewer, "all") && !sw.dashboardViewerClaimed(snap, *viewer, now, bindings) {
 		attention = &genview.DashboardAttention{
 			Viewer: *viewer, Conversations: []*genview.ConversationAttention{}, DismissedQuestions: []*genview.QuestionPosition{},
+			AnsweredQuestions: []*genview.MessagePosition{},
 		}
 	}
 
@@ -610,6 +617,7 @@ func (v *viewService) build(
 		if err != nil {
 			return nil, err
 		}
+		msgs = publishedMessages(msgs, parseSeq(snap[headMapKey(name)]))
 		lifetime := ChannelLifetime{Name: name, Generation: generation}
 		channel := viewChannel(snap, subsByAgent, lifetime, topic, msgs, undecoded, requested[name])
 		var remaining []*genview.ChannelClosingMember
@@ -624,7 +632,7 @@ func (v *viewService) build(
 			if conversation != nil {
 				attention.Conversations = append(attention.Conversations, conversation)
 			}
-			appendQuestionDismissals(attention, snap, name, generation, channel.HeadSeq, msgs)
+			appendQuestionDismissals(attention, snap, name, generation, msgs)
 		}
 	}
 	slices.SortFunc(channels, func(a, b *genview.Channel) int { return strings.Compare(a.Name, b.Name) })
@@ -660,6 +668,8 @@ func (v *viewService) build(
 		if err != nil {
 			return nil, err
 		}
+		head := parseSeq(snap[headMapKey(target)])
+		stored = publishedMessages(stored, head)
 		if len(stored) == 0 {
 			continue
 		}
@@ -669,11 +679,11 @@ func (v *viewService) build(
 				msgs[i].Channel = &channel
 			}
 		}
-		head := parseSeq(snap[headMapKey(target)])
 		if attention != nil && r == attention.Viewer {
 			attention.Conversations = appendInboxAttention(
-				ctx, snap, attention.Conversations, r, target, events[0].StreamGeneration(), head, stored)
-			appendQuestionDismissals(attention, snap, target, generation, head, stored)
+				ctx, snap, attention.Conversations, r, target, events[0].StreamGeneration(), stored)
+			appendQuestionDismissals(attention, snap, target, generation, stored)
+			appendAnsweredQuestions(ctx, attention, snap, generation, stored)
 		}
 		read := parseSeq(snap[cursorMapKey(r, target)])
 		inboxes = append(inboxes, &genview.Inbox{
@@ -812,10 +822,17 @@ func viewBacklog(backlog mentionBacklog) (unread int, oldestMs *int64) {
 	return backlog.count, &backlog.oldestMs
 }
 
+// publishedMessages keeps the messages of one channel or inbox numbered no
+// later than head, the target's latest published sequence number, as read
+// does. A message stored by a send whose publication failed stays out of the
+// view, and so cannot answer a question, until a later message publishes past
+// it.
+func publishedMessages(msgs []storedMessage, head int) []storedMessage {
+	return slices.DeleteFunc(msgs, func(m storedMessage) bool { return m.Seq > head })
+}
+
 // viewMessages projects the retained messages of one channel or inbox, oldest
-// first. A send stores its message before it advances head, so a snapshot
-// taken during a send can list a message whose seq is above head_seq; the
-// next snapshot, taken when head is written, is consistent again.
+// first. Callers pass only published messages (publishedMessages).
 func viewMessages(stored []storedMessage) []*genview.Message {
 	msgs := make([]*genview.Message, 0, len(stored))
 	for _, m := range stored {

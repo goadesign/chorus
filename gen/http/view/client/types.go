@@ -1341,7 +1341,8 @@ type ChannelResponseBody struct {
 	HeadSeq *int `form:"head_seq,omitempty" json:"head_seq,omitempty" xml:"head_seq,omitempty"`
 	// Read position of every subscribed member, sorted by handle.
 	Positions []*PositionResponseBody `form:"positions,omitempty" json:"positions,omitempty" xml:"positions,omitempty"`
-	// Every retained message, oldest first. Older messages may have been trimmed.
+	// Every retained message numbered no later than head_seq, oldest first. Older
+	// messages may have been trimmed.
 	Messages []*MessageResponseBody `form:"messages,omitempty" json:"messages,omitempty" xml:"messages,omitempty"`
 	// Number of stored entries of this channel that could not be decoded. They are
 	// missing from messages and have no sequence number; the dashboard says how
@@ -1524,7 +1525,8 @@ type InboxResponseBody struct {
 	ReadSeq *int `form:"read_seq,omitempty" json:"read_seq,omitempty" xml:"read_seq,omitempty"`
 	// head_seq minus read_seq: messages since the recipient last read its inbox.
 	Behind *int `form:"behind,omitempty" json:"behind,omitempty" xml:"behind,omitempty"`
-	// Every retained message, oldest first. Older messages may have been trimmed.
+	// Every retained message numbered no later than head_seq, oldest first. Older
+	// messages may have been trimmed.
 	Messages []*MessageResponseBody `form:"messages,omitempty" json:"messages,omitempty" xml:"messages,omitempty"`
 }
 
@@ -1537,6 +1539,11 @@ type DashboardAttentionResponseBody struct {
 	Conversations []*ConversationAttentionResponseBody `form:"conversations,omitempty" json:"conversations,omitempty" xml:"conversations,omitempty"`
 	// Retained questions this viewer dismissed, grouped by original message source.
 	DismissedQuestions []*QuestionPositionResponseBody `form:"dismissed_questions,omitempty" json:"dismissed_questions,omitempty" xml:"dismissed_questions,omitempty"`
+	// Direct questions in this viewer's own incoming inbox that the viewer
+	// answered with a published exact reply, listed while each question is
+	// retained and published. A question stays answered after its reply leaves the
+	// asker's inbox.
+	AnsweredQuestions []*MessagePositionResponseBody `form:"answered_questions,omitempty" json:"answered_questions,omitempty" xml:"answered_questions,omitempty"`
 }
 
 // ConversationAttentionResponseBody is used to define fields on response body
@@ -6836,6 +6843,9 @@ func ValidateDashboardAttentionResponseBody(body *DashboardAttentionResponseBody
 	if body.DismissedQuestions == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("dismissed_questions", "body"))
 	}
+	if body.AnsweredQuestions == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("answered_questions", "body"))
+	}
 	for _, e := range body.Conversations {
 		if e != nil {
 			if err2 := validateConversationAttentionResponseBody(e, "body.conversations[*]"); err2 != nil {
@@ -6846,6 +6856,13 @@ func ValidateDashboardAttentionResponseBody(body *DashboardAttentionResponseBody
 	for _, e := range body.DismissedQuestions {
 		if e != nil {
 			if err2 := validateQuestionPositionResponseBody(e, "body.dismissed_questions[*]"); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	for _, e := range body.AnsweredQuestions {
+		if e != nil {
+			if err2 := validateMessagePositionResponseBody(e, "body.answered_questions[*]"); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
 		}
@@ -6865,6 +6882,9 @@ func validateDashboardAttentionResponseBody(body *DashboardAttentionResponseBody
 	if body.DismissedQuestions == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("dismissed_questions", path))
 	}
+	if body.AnsweredQuestions == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("answered_questions", path))
+	}
 	for _, e := range body.Conversations {
 		if e != nil {
 			if err2 := validateConversationAttentionResponseBody(e, path+".conversations[*]"); err2 != nil {
@@ -6875,6 +6895,13 @@ func validateDashboardAttentionResponseBody(body *DashboardAttentionResponseBody
 	for _, e := range body.DismissedQuestions {
 		if e != nil {
 			if err2 := validateQuestionPositionResponseBody(e, path+".dismissed_questions[*]"); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	for _, e := range body.AnsweredQuestions {
+		if e != nil {
+			if err2 := validateMessagePositionResponseBody(e, path+".answered_questions[*]"); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
 		}

@@ -547,7 +547,7 @@ var Channel = Type("Channel", func() {
 		Example(14)
 	})
 	Attribute("positions", ArrayOf(Position), "Read position of every subscribed member, sorted by handle.")
-	Attribute("messages", ArrayOf(MessageType), "Every retained message, oldest first. Older messages may have been trimmed.")
+	Attribute("messages", ArrayOf(MessageType), "Every retained message numbered no later than head_seq, oldest first. Older messages may have been trimmed.")
 	Attribute("undecoded", Int, "Number of stored entries of this channel that could not be decoded. They are missing from messages and have no sequence number; the dashboard says how many could not be shown.", func() {
 		Minimum(0)
 		Example(0)
@@ -579,7 +579,7 @@ var Inbox = Type("Inbox", func() {
 		Minimum(0)
 		Example(1)
 	})
-	Attribute("messages", ArrayOf(MessageType), "Every retained message, oldest first. Older messages may have been trimmed.")
+	Attribute("messages", ArrayOf(MessageType), "Every retained message numbered no later than head_seq, oldest first. Older messages may have been trimmed.")
 	Required("recipient", "head_seq", "read_seq", "behind", "messages")
 })
 
@@ -653,14 +653,15 @@ var QuestionPosition = Type("QuestionPosition", func() {
 	Required("source", "position")
 })
 
-// DashboardAttention contains the requested person's unseen counts and dismissals.
+// DashboardAttention contains the requested person's unseen counts, dismissals and answered direct questions.
 var DashboardAttention = Type("DashboardAttention", func() {
 	Attribute("viewer", String, "Handle of the person who requested these counts.", func() {
 		Example("you")
 	})
 	Attribute("conversations", ArrayOf(ConversationAttention), "Conversations with unseen addressed messages, sorted by source and sender.")
 	Attribute("dismissed_questions", ArrayOf(QuestionPosition), "Retained questions this viewer dismissed, grouped by original message source.")
-	Required("viewer", "conversations", "dismissed_questions")
+	Attribute("answered_questions", ArrayOf(MessagePosition), "Direct questions in this viewer's own incoming inbox that the viewer answered with a published exact reply, listed while each question is retained and published. A question stays answered after its reply leaves the asker's inbox.")
+	Required("viewer", "conversations", "dismissed_questions", "answered_questions")
 })
 
 // SwarmView is the complete read-only snapshot of one swarm returned to the
