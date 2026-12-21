@@ -119,12 +119,14 @@ func (w *memoryResponseWriter) WriteHeader(statusCode int) {
 // SIGINT/SIGTERM.
 func runStdio(args []string, in io.Reader, out io.Writer) error {
 	var cfg serverConfig
+	var requireServer bool
 	defaultRedis := os.Getenv("REDIS_ADDR")
 	if defaultRedis == "" {
 		defaultRedis = defaultRedisAddr
 	}
 	fs := flag.NewFlagSet("chorus stdio", flag.ContinueOnError)
 	fs.StringVar(&cfg.addr, "addr", defaultListenAddr, "Chorus HTTP listen address to probe before starting in-process")
+	fs.BoolVar(&requireServer, "require-server", false, "Require the selected local HTTP server instead of starting Chorus in-process")
 	fs.StringVar(&cfg.redisAddr, "redis-addr", defaultRedis, "Redis server address (host:port) for in-process fallback")
 	fs.StringVar(&cfg.redisPassword, "redis-password", os.Getenv("REDIS_PASSWORD"), "Redis password for in-process fallback")
 	fs.IntVar(&cfg.redisDB, "redis-db", 0, "Redis database index for in-process fallback")
@@ -146,7 +148,7 @@ func runStdio(args []string, in io.Reader, out io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	dispatch, cleanup, err := openStdioDispatcher(ctx, baseURL, cfg)
+	dispatch, cleanup, err := openStdioDispatcher(ctx, baseURL, cfg, requireServer)
 	if err != nil {
 		return err
 	}
@@ -155,16 +157,32 @@ func runStdio(args []string, in io.Reader, out io.Writer) error {
 	return serveStdioLoop(ctx, in, out, dispatch)
 }
 
-// openStdioDispatcher connects to an already-running Chorus server at baseURL
-// when reachable, or starts an in-process Chorus service backed by Redis.
+// openStdioDispatcher connects to the Chorus server at baseURL. Standalone
+// clients can use an in-process service when HTTP is unavailable. Clients
+// joining a specific local dashboard's team require its running HTTP server.
 func openStdioDispatcher(
 	ctx context.Context,
 	baseURL string,
 	cfg serverConfig,
+	requireServer bool,
 ) (stdioDispatcher, func(), error) {
-	if ok, _ := probeServer(baseURL); ok {
+	var client *http.Client
+	if requireServer {
+		if !localMCPDestination(baseURL) {
+			return nil, nil, errors.New("-require-server needs a loopback Chorus address")
+		}
+		client = directDaemonProbeClient()
+		health := readDaemonHealth(client, baseURL)
+		if !health.ready || health.version == "" {
+			return nil, nil, fmt.Errorf("required Chorus daemon is unavailable at %s", baseURL)
+		}
+	} else if ok, _ := probeServer(baseURL); ok {
+		client = &http.Client{Transport: http.DefaultTransport}
+	}
+	if client != nil {
+		client.Timeout = stdioRequestTimeout
+		client.Transport = terminalClaimTransport{client.Transport}
 		endpoint := strings.TrimRight(baseURL, "/") + "/mcp"
-		client := &http.Client{Timeout: stdioRequestTimeout, Transport: terminalClaimTransport{http.DefaultTransport}}
 		dispatch := func(reqCtx context.Context, payload []byte, raw *jsonrpc.RawRequest) ([]byte, error) {
 			req, err := newStdioMCPRequest(reqCtx, endpoint, payload, raw)
 			if err != nil {

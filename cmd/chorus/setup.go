@@ -87,12 +87,14 @@ const (
 // setup also installs the launcher when Herdr is detected.
 func runSetup(args []string, out io.Writer) error {
 	var (
-		addr   string
-		global bool
+		addr        string
+		global      bool
+		antigravity bool
 	)
 	fs := flag.NewFlagSet("chorus setup", flag.ContinueOnError)
 	fs.StringVar(&addr, "addr", defaultListenAddr, "Chorus HTTP listen address")
 	fs.BoolVar(&global, "global", false, "Register coding agents globally and install the Chorus launcher for Herdr")
+	fs.BoolVar(&antigravity, "antigravity", false, "Connect only Antigravity to this local Chorus dashboard")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -109,6 +111,16 @@ func runSetup(args []string, out io.Writer) error {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("resolve home directory: %w", err)
+	}
+	if antigravity {
+		if global || fs.NArg() != 0 {
+			return errors.New("use chorus setup -antigravity with only the optional -addr")
+		}
+		executable, err := os.Executable()
+		if err != nil {
+			return fmt.Errorf("resolve the Chorus executable: %w", err)
+		}
+		return setupAntigravityRelay(homeDir, cwd, baseURL, serviceExecutable(executable), out)
 	}
 
 	updated, err := setupMCPConfigs(cwd, homeDir, mcpURL, global)
@@ -213,6 +225,8 @@ func setupMCPConfigs(cwd, homeDir, mcpURL string, global bool) ([]string, error)
 					path:       c.config,
 					serversKey: c.serversKey,
 					entry:      c.entry,
+					// Antigravity may already use the separately configured local relay.
+					keepExisting: c.config == antigravityConfigPath(homeDir),
 				})
 				skillTargets = append(skillTargets, c.skill)
 			}

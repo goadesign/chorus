@@ -1,0 +1,81 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// TestAntigravitySetupPreservesOtherConnections exercises both setup entry
+// points against disposable client settings.
+func TestAntigravitySetupPreservesOtherConnections(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	home, root := t.TempDir(), t.TempDir()
+	const (
+		origin     = "http://localhost:9440"
+		executable = "/opt/homebrew/bin/chorus"
+	)
+	path := antigravityConfigPath(home)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	const original = `{"mcpServers":{"chorus":{"url":"http://127.0.0.1:9440/mcp"},"notes":{"command":"notes"}},"caption":"Keep this"}`
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+
+	_, state, _ := inspectAntigravityConnection(home, root, origin, executable)
+	require.Equal(t, antigravitySetupRequired, state)
+	var output bytes.Buffer
+	require.NoError(t, setupAntigravityRelay(home, root, origin, executable, &output))
+	assert.Contains(t, output.String(), "agy mcp add --type http chorus http://127.0.0.1:9440/mcp")
+	config, state, _ := inspectAntigravityConnection(home, root, origin, executable)
+	assert.Equal(t, antigravityReady, state)
+	assert.JSONEq(t, `{"command":"notes"}`, string(config.servers["notes"]))
+	assert.JSONEq(t, `"Keep this"`, string(config.root["caption"]))
+	assert.JSONEq(t, `{"command":"/opt/homebrew/bin/chorus","args":["stdio","-addr","localhost:9440","-require-server"]}`,
+		string(config.servers["chorus"]))
+	assert.Equal(t, os.FileMode(0o600), config.mode)
+
+	_, err := setupMCPConfigs(root, home, "http://localhost:8444/mcp", true)
+	require.NoError(t, err)
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, config.raw, after, "ordinary setup preserves the deliberate Antigravity connection")
+
+	output.Reset()
+	require.NoError(t, setupAntigravityRelay(home, root, origin, executable, &output))
+	assert.Contains(t, output.String(), "already connected")
+	_, state, _ = inspectAntigravityConnection(home, root, "http://localhost:8444", executable)
+	assert.Equal(t, antigravityConflict, state, "another dashboard cannot use this relay")
+}
+
+// TestAntigravitySetupRefusesConflicts protects a competing connection and a
+// simultaneous edit before setup replaces the user's MCP file.
+func TestAntigravitySetupRefusesConflicts(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	const (
+		origin     = "http://localhost:9440"
+		executable = "/usr/local/bin/chorus"
+		other      = `{"mcpServers":{"chorus":{"url":"http://localhost:9441/mcp"}}}`
+	)
+	path := antigravityConfigPath(home)
+	workspace := filepath.Join(root, ".agents", "mcp_config.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(workspace), 0o700))
+	require.NoError(t, os.WriteFile(workspace, []byte(other), 0o600))
+	var output bytes.Buffer
+	assert.ErrorContains(t, setupAntigravityRelay(home, root, origin, executable, &output), workspace)
+	_, err := os.Stat(path)
+	assert.ErrorIs(t, err, os.ErrNotExist, "a workspace conflict never creates a global connection")
+
+	uncontested := t.TempDir()
+	require.NoError(t, setupAntigravityRelay(home, uncontested, origin, executable, &output))
+	assert.Contains(t, output.String(), "agy mcp remove chorus")
+	prior, state, _ := inspectAntigravityConnection(home, uncontested, origin, executable)
+	require.Equal(t, antigravityReady, state)
+	require.NoError(t, os.WriteFile(path, []byte(other), 0o600))
+	assert.ErrorContains(t, writeAntigravityConfig(path, prior, []byte("{}")), "changed during setup")
+	saved, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, other, string(saved))
+}
