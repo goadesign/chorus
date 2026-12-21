@@ -86,11 +86,20 @@ esac
 // files, as setup installs them, for options, start and status. It checks
 // that each Python reply decodes in the server's reader into what the
 // dashboard receives. Nothing real starts: Herdr, Codex and Chorus's team
-// check are stand-ins, HOME is a temporary folder, and the split only
-// records its request.
+// check are stand-ins, and the split only records its request. HOME and
+// ZDOTDIR point at temporary folders for this test's processes only, so the
+// checkout's login shell reads no personal shell setup and writes nothing in
+// the real home.
 func TestBundledHelperRepliesReachTheGoReader(t *testing.T) {
+	// The launcher needs both programs to start any agent, so a machine
+	// without them has no launcher to check, as on a Linux host without zsh.
 	python, err := exec.LookPath("python3")
-	require.NoError(t, err, "the launcher runs with python3")
+	if err != nil {
+		t.Skip("the Herdr launcher runs with python3, which this machine lacks")
+	}
+	if _, err := os.Stat("/bin/zsh"); err != nil {
+		t.Skip("the Herdr launcher finds clients with /bin/zsh, which this machine lacks")
+	}
 	home, appHome, bin, state := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
