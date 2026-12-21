@@ -26,6 +26,9 @@ const (
 	codexWakeCue = "[Chorus notification] Check your unread messages with Chorus read."
 	// codexQueueTimeout bounds startup and the single queue submission.
 	codexQueueTimeout = 30 * time.Second
+	// codexOwnerRetryDelay gives Herdr time to recover before another claim
+	// starts a terminal lookup.
+	codexOwnerRetryDelay = time.Second
 )
 
 // runCodexWatch claims one notification for the invoking conversation, then
@@ -94,7 +97,7 @@ func runCodexWatch(
 			if errors.Is(err, context.DeadlineExceeded) && !time.Now().Before(deadline) {
 				continue
 			}
-			if claimCanReconnect(err) && reconnect.wait(ctx, deadline, err) {
+			if reconnect.retryClaim(ctx, deadline, err) {
 				continue
 			}
 			if ctx.Err() != nil {
@@ -120,17 +123,25 @@ func runCodexWatch(
 	return writeWatchOutput(out, "Codex accepted a Chorus notification. Messages stay unread until Chorus read.")
 }
 
-// claimCanReconnect keeps the listener through transport failures, lost
-// leases and temporary failures to check the registered owner. A refusal of
-// the thread or registration ends the watch.
-func claimCanReconnect(err error) bool {
+// retryClaim waits before retrying an eligible claim failure. A temporary
+// terminal lookup failure can recover until the requested watch ends. It
+// does not start or extend the shorter transport and lease retry window.
+func (r *watchReconnect) retryClaim(ctx context.Context, deadline time.Time, err error) bool {
 	if watchLeaseLost(err) || watchInUse(err) {
-		return true
+		return r.wait(ctx, deadline, err)
 	}
 	var serviceErr *goa.ServiceError
 	if errors.As(err, &serviceErr) {
-		return serviceErr.Name == "watch_owner_unavailable" && serviceErr.Temporary
+		if serviceErr.Name != "watch_owner_unavailable" || !serviceErr.Temporary {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(min(codexOwnerRetryDelay, time.Until(deadline))):
+			return true
+		}
 	}
 	var clientErr *goahttp.ClientError
-	return errors.As(err, &clientErr) && clientErr.Retryable()
+	return errors.As(err, &clientErr) && clientErr.Retryable() && r.wait(ctx, deadline, err)
 }
