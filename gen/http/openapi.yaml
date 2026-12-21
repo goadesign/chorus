@@ -1373,32 +1373,32 @@ definitions:
                 description: Models the program listed, in its order, each with the exact ID the client launches with. Empty unless model_list is listed.
                 example:
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
             name:
                 type: string
@@ -1418,44 +1418,44 @@ definitions:
             custom_model:
                 allowed: false
                 efforts:
-                    - Provident in odit perspiciatis et asperiores facilis.
-                    - Delectus aut.
-                    - Sequi unde quo non ad.
+                    - q
+                    - x2w00e
+                    - a6
             default_model:
                 efforts:
-                    - Consequuntur odit blanditiis omnis provident iure.
-                    - Et qui velit ut.
-                    - Voluptas debitis doloribus.
+                    - ga
+                    - c
+                    - "4"
             may_ask_approval: true
             model_list: not_supported
             models:
                 - efforts:
-                    - Repellat ut iste qui ut sed fugiat.
-                    - Quo laborum alias.
-                    - Est neque id omnis.
-                    - Accusantium odit dolore.
-                  id: u
+                    - "7"
+                    - 8bt
+                    - r
+                    - h
+                  id: un3
                   name: k
                 - efforts:
-                    - Repellat ut iste qui ut sed fugiat.
-                    - Quo laborum alias.
-                    - Est neque id omnis.
-                    - Accusantium odit dolore.
-                  id: u
+                    - "7"
+                    - 8bt
+                    - r
+                    - h
+                  id: un3
                   name: k
                 - efforts:
-                    - Repellat ut iste qui ut sed fugiat.
-                    - Quo laborum alias.
-                    - Est neque id omnis.
-                    - Accusantium odit dolore.
-                  id: u
+                    - "7"
+                    - 8bt
+                    - r
+                    - h
+                  id: un3
                   name: k
                 - efforts:
-                    - Repellat ut iste qui ut sed fugiat.
-                    - Quo laborum alias.
-                    - Est neque id omnis.
-                    - Accusantium odit dolore.
-                  id: u
+                    - "7"
+                    - 8bt
+                    - r
+                    - h
+                  id: un3
                   name: k
             name: iv8
             option: qcelfwmn5hi2beghl6atezfcsl
@@ -1544,44 +1544,44 @@ definitions:
                       custom_model:
                         allowed: false
                         efforts:
-                            - Provident in odit perspiciatis et asperiores facilis.
-                            - Delectus aut.
-                            - Sequi unde quo non ad.
+                            - q
+                            - x2w00e
+                            - a6
                       default_model:
                         efforts:
-                            - Consequuntur odit blanditiis omnis provident iure.
-                            - Et qui velit ut.
-                            - Voluptas debitis doloribus.
+                            - ga
+                            - c
+                            - "4"
                       may_ask_approval: true
                       model_list: not_supported
                       models:
                         - efforts:
-                            - Repellat ut iste qui ut sed fugiat.
-                            - Quo laborum alias.
-                            - Est neque id omnis.
-                            - Accusantium odit dolore.
-                          id: u
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
                           name: k
                         - efforts:
-                            - Repellat ut iste qui ut sed fugiat.
-                            - Quo laborum alias.
-                            - Est neque id omnis.
-                            - Accusantium odit dolore.
-                          id: u
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
                           name: k
                         - efforts:
-                            - Repellat ut iste qui ut sed fugiat.
-                            - Quo laborum alias.
-                            - Est neque id omnis.
-                            - Accusantium odit dolore.
-                          id: u
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
                           name: k
                         - efforts:
-                            - Repellat ut iste qui ut sed fugiat.
-                            - Quo laborum alias.
-                            - Est neque id omnis.
-                            - Accusantium odit dolore.
-                          id: u
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
                           name: k
                       name: iv8
                       option: qcelfwmn5hi2beghl6atezfcsl
@@ -1592,44 +1592,44 @@ definitions:
                       custom_model:
                         allowed: false
                         efforts:
-                            - Provident in odit perspiciatis et asperiores facilis.
-                            - Delectus aut.
-                            - Sequi unde quo non ad.
+                            - q
+                            - x2w00e
+                            - a6
                       default_model:
                         efforts:
-                            - Consequuntur odit blanditiis omnis provident iure.
-                            - Et qui velit ut.
-                            - Voluptas debitis doloribus.
+                            - ga
+                            - c
+                            - "4"
                       may_ask_approval: true
                       model_list: not_supported
                       models:
                         - efforts:
-                            - Repellat ut iste qui ut sed fugiat.
-                            - Quo laborum alias.
-                            - Est neque id omnis.
-                            - Accusantium odit dolore.
-                          id: u
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
                           name: k
                         - efforts:
-                            - Repellat ut iste qui ut sed fugiat.
-                            - Quo laborum alias.
-                            - Est neque id omnis.
-                            - Accusantium odit dolore.
-                          id: u
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
                           name: k
                         - efforts:
-                            - Repellat ut iste qui ut sed fugiat.
-                            - Quo laborum alias.
-                            - Est neque id omnis.
-                            - Accusantium odit dolore.
-                          id: u
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
                           name: k
                         - efforts:
-                            - Repellat ut iste qui ut sed fugiat.
-                            - Quo laborum alias.
-                            - Est neque id omnis.
-                            - Accusantium odit dolore.
-                          id: u
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
                           name: k
                       name: iv8
                       option: qcelfwmn5hi2beghl6atezfcsl
@@ -1640,44 +1640,44 @@ definitions:
                       custom_model:
                         allowed: false
                         efforts:
-                            - Provident in odit perspiciatis et asperiores facilis.
-                            - Delectus aut.
-                            - Sequi unde quo non ad.
+                            - q
+                            - x2w00e
+                            - a6
                       default_model:
                         efforts:
-                            - Consequuntur odit blanditiis omnis provident iure.
-                            - Et qui velit ut.
-                            - Voluptas debitis doloribus.
+                            - ga
+                            - c
+                            - "4"
                       may_ask_approval: true
                       model_list: not_supported
                       models:
                         - efforts:
-                            - Repellat ut iste qui ut sed fugiat.
-                            - Quo laborum alias.
-                            - Est neque id omnis.
-                            - Accusantium odit dolore.
-                          id: u
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
                           name: k
                         - efforts:
-                            - Repellat ut iste qui ut sed fugiat.
-                            - Quo laborum alias.
-                            - Est neque id omnis.
-                            - Accusantium odit dolore.
-                          id: u
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
                           name: k
                         - efforts:
-                            - Repellat ut iste qui ut sed fugiat.
-                            - Quo laborum alias.
-                            - Est neque id omnis.
-                            - Accusantium odit dolore.
-                          id: u
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
                           name: k
                         - efforts:
-                            - Repellat ut iste qui ut sed fugiat.
-                            - Quo laborum alias.
-                            - Est neque id omnis.
-                            - Accusantium odit dolore.
-                          id: u
+                            - "7"
+                            - 8bt
+                            - r
+                            - h
+                          id: un3
                           name: k
                       name: iv8
                       option: qcelfwmn5hi2beghl6atezfcsl
@@ -1712,44 +1712,44 @@ definitions:
                   custom_model:
                     allowed: false
                     efforts:
-                        - Provident in odit perspiciatis et asperiores facilis.
-                        - Delectus aut.
-                        - Sequi unde quo non ad.
+                        - q
+                        - x2w00e
+                        - a6
                   default_model:
                     efforts:
-                        - Consequuntur odit blanditiis omnis provident iure.
-                        - Et qui velit ut.
-                        - Voluptas debitis doloribus.
+                        - ga
+                        - c
+                        - "4"
                   may_ask_approval: true
                   model_list: not_supported
                   models:
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
                   name: iv8
                   option: qcelfwmn5hi2beghl6atezfcsl
@@ -1760,44 +1760,44 @@ definitions:
                   custom_model:
                     allowed: false
                     efforts:
-                        - Provident in odit perspiciatis et asperiores facilis.
-                        - Delectus aut.
-                        - Sequi unde quo non ad.
+                        - q
+                        - x2w00e
+                        - a6
                   default_model:
                     efforts:
-                        - Consequuntur odit blanditiis omnis provident iure.
-                        - Et qui velit ut.
-                        - Voluptas debitis doloribus.
+                        - ga
+                        - c
+                        - "4"
                   may_ask_approval: true
                   model_list: not_supported
                   models:
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
                   name: iv8
                   option: qcelfwmn5hi2beghl6atezfcsl
@@ -1808,44 +1808,44 @@ definitions:
                   custom_model:
                     allowed: false
                     efforts:
-                        - Provident in odit perspiciatis et asperiores facilis.
-                        - Delectus aut.
-                        - Sequi unde quo non ad.
+                        - q
+                        - x2w00e
+                        - a6
                   default_model:
                     efforts:
-                        - Consequuntur odit blanditiis omnis provident iure.
-                        - Et qui velit ut.
-                        - Voluptas debitis doloribus.
+                        - ga
+                        - c
+                        - "4"
                   may_ask_approval: true
                   model_list: not_supported
                   models:
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
                     - efforts:
-                        - Repellat ut iste qui ut sed fugiat.
-                        - Quo laborum alias.
-                        - Est neque id omnis.
-                        - Accusantium odit dolore.
-                      id: u
+                        - "7"
+                        - 8bt
+                        - r
+                        - h
+                      id: un3
                       name: k
                   name: iv8
                   option: qcelfwmn5hi2beghl6atezfcsl
@@ -2360,18 +2360,20 @@ definitions:
                 type: array
                 items:
                     type: string
-                    example: Repellat ut iste qui ut sed fugiat.
+                    example: "7"
+                    pattern: ^[a-z0-9][a-z0-9_-]{0,31}$
                 description: Effort levels offered with this model, in the client's order. Empty when only the client's default effort applies.
                 example:
-                    - Repellat ut iste qui ut sed fugiat.
-                    - Quo laborum alias.
-                    - Est neque id omnis.
-                    - Accusantium odit dolore.
+                    - "7"
+                    - 8bt
+                    - r
+                    - h
             id:
                 type: string
                 description: Exact model ID the client launches with, such as gpt-6.1-sol or a Cursor variant such as gpt-6-high.
-                example: u
-                minLength: 1
+                example: un3
+                pattern: ^[^\s\x00-\x1f\x7f-](?:[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f])?$
+                maxLength: 200
             name:
                 type: string
                 description: Name the client shows for the model.
@@ -2380,11 +2382,11 @@ definitions:
         description: A model a client listed, with the effort levels it accepts.
         example:
             efforts:
-                - Repellat ut iste qui ut sed fugiat.
-                - Quo laborum alias.
-                - Est neque id omnis.
-                - Accusantium odit dolore.
-            id: u
+                - "7"
+                - 8bt
+                - r
+                - h
+            id: un3
             name: k
         required:
             - id
@@ -2494,19 +2496,20 @@ definitions:
                 type: array
                 items:
                     type: string
-                    example: Provident in odit perspiciatis et asperiores facilis.
+                    example: q
+                    pattern: ^[a-z0-9][a-z0-9_-]{0,31}$
                 description: Effort levels allowed with a typed model ID. Empty when only the client's default effort applies.
                 example:
-                    - Provident in odit perspiciatis et asperiores facilis.
-                    - Delectus aut.
-                    - Sequi unde quo non ad.
+                    - q
+                    - x2w00e
+                    - a6
         description: A model ID the person types instead of choosing a listed model.
         example:
             allowed: false
             efforts:
-                - Provident in odit perspiciatis et asperiores facilis.
-                - Delectus aut.
-                - Sequi unde quo non ad.
+                - q
+                - x2w00e
+                - a6
         required:
             - allowed
             - efforts
@@ -2665,18 +2668,19 @@ definitions:
                 type: array
                 items:
                     type: string
-                    example: Consequuntur odit blanditiis omnis provident iure.
+                    example: ga
+                    pattern: ^[a-z0-9][a-z0-9_-]{0,31}$
                 description: Effort levels allowed with the client's configured model. Empty when only the client's default effort applies.
                 example:
-                    - Consequuntur odit blanditiis omnis provident iure.
-                    - Et qui velit ut.
-                    - Voluptas debitis doloribus.
+                    - ga
+                    - c
+                    - "4"
         description: The client's own configured model, which Chorus does not name.
         example:
             efforts:
-                - Consequuntur odit blanditiis omnis provident iure.
-                - Et qui velit ut.
-                - Voluptas debitis doloribus.
+                - ga
+                - c
+                - "4"
         required:
             - efforts
     Departed:

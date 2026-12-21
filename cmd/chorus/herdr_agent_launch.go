@@ -216,12 +216,17 @@ func (h *herdrAgentLauncher) Start(
 	if errors.As(err, &refusal) {
 		return genview.AgentStartState{}, refusal
 	}
+	var state genview.AgentStartState
+	if err == nil && reply.Ended == nil {
+		state, err = reply.state()
+	}
 	if err != nil || reply.Ended != nil {
 		// Once the launcher ran it may have opened the terminal, so a failure
-		// proves nothing. A start never reports ended: only a status read does.
+		// or a reply without a start state proves nothing. A start never
+		// reports ended: only a status read does.
 		return genview.NewAgentStartStateUncertain(&genview.UnconfirmedStart{}), nil
 	}
-	return reply.state()
+	return state, nil
 }
 
 // Status asks the launcher for the attempt's labeled terminal in the team's tab.

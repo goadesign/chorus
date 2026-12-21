@@ -117,9 +117,12 @@ func TestHerdrLauncherReadsDashboardReplies(t *testing.T) {
 		Team: target.Team.ID(), Origin: "http://127.0.0.1:9440", Attempt: target.Attempt,
 	}, sent.Target)
 
-	// Replies the dashboard could not trust are errors, not refusals.
+	// Replies the dashboard could not trust are errors, not refusals. An
+	// offered model or effort that Start's own rules refuse is one of them.
 	for _, text := range []string{
 		`{"options":{"clients":[{"option":"x"}],"unavailable":[]}}`,
+		`{"options":{"clients":[` + strings.Replace(client, `"gpt-6.1-sol"`, `"-gpt"`, 1) + `],"unavailable":[]}}`,
+		`{"options":{"clients":[` + strings.Replace(client, `["high"]`, `["High effort"]`, 1) + `],"unavailable":[]}}`,
 		`{"options":{"clients":[],"unavailable":[]},"extra":1}`,
 		`{"refused":{"reason":"later_release_reason"}}`,
 		`{"uncertain":{}}`,
@@ -151,7 +154,10 @@ func TestHerdrLauncherReadsDashboardReplies(t *testing.T) {
 	for _, failed := range []struct {
 		text string
 		exit int
-	}{{`{"running":{"terminal":"t9"}}`, 1}, {`not json`, 0}, {`{"ended":{"terminal":"t9"}}`, 0}} {
+	}{
+		{`{"running":{"terminal":"t9"}}`, 1}, {`not json`, 0}, {`{"ended":{"terminal":"t9"}}`, 0},
+		{`{"running":{"terminal":""}}`, 0}, {`{"options":{"clients":[],"unavailable":[]}}`, 0},
+	} {
 		reply(failed.text, failed.exit)
 		state, err := launcher.Start(t.Context(), target, choice)
 		require.NoError(t, err)

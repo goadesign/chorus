@@ -1817,14 +1817,18 @@ func validatejsonClientModelTransport(value *jsonClientModelTransport) (err erro
 		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", "body"))
 	}
 	if value.ID != nil {
-		if utf8.RuneCountInString(*value.ID) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("body.id", *value.ID, utf8.RuneCountInString(*value.ID), 1, true))
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.id", *value.ID, "^[^\\s\\x00-\\x1f\\x7f-](?:[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f])?$"))
+		if utf8.RuneCountInString(*value.ID) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.id", *value.ID, utf8.RuneCountInString(*value.ID), 200, false))
 		}
 	}
 	if value.Name != nil {
 		if utf8.RuneCountInString(*value.Name) < 1 {
 			err = goa.MergeErrors(err, goa.InvalidLengthError("body.name", *value.Name, utf8.RuneCountInString(*value.Name), 1, true))
 		}
+	}
+	for _, e := range value.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
 	}
 	return err
 }
@@ -1946,6 +1950,9 @@ func validatejsonCustomModelTransport(value *jsonCustomModelTransport) (err erro
 	if value.Efforts == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", "body"))
 	}
+	for _, e := range value.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
+	}
 	return err
 }
 
@@ -2034,6 +2041,9 @@ func validatejsonDefaultModelTransport(value *jsonDefaultModelTransport) (err er
 	}
 	if value.Efforts == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", "body"))
+	}
+	for _, e := range value.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
 	}
 	return err
 }
@@ -3123,11 +3133,15 @@ func validateClientModelOriginal(value *ClientModel) (err error) {
 	if value.Efforts == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", "value"))
 	}
-	if utf8.RuneCountInString(value.ID) < 1 {
-		err = goa.MergeErrors(err, goa.InvalidLengthError("value.id", value.ID, utf8.RuneCountInString(value.ID), 1, true))
+	err = goa.MergeErrors(err, goa.ValidatePattern("value.id", value.ID, "^[^\\s\\x00-\\x1f\\x7f-](?:[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f])?$"))
+	if utf8.RuneCountInString(value.ID) > 200 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.id", value.ID, utf8.RuneCountInString(value.ID), 200, false))
 	}
 	if utf8.RuneCountInString(value.Name) < 1 {
 		err = goa.MergeErrors(err, goa.InvalidLengthError("value.name", value.Name, utf8.RuneCountInString(value.Name), 1, true))
+	}
+	for _, e := range value.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern("value.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
 	}
 	return err
 }
@@ -3137,6 +3151,9 @@ func validateDefaultModelOriginal(value *DefaultModel) (err error) {
 	if value.Efforts == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", "value"))
 	}
+	for _, e := range value.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern("value.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
+	}
 	return err
 }
 
@@ -3144,6 +3161,9 @@ func validateDefaultModelOriginal(value *DefaultModel) (err error) {
 func validateCustomModelOriginal(value *CustomModel) (err error) {
 	if value.Efforts == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", "value"))
+	}
+	for _, e := range value.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern("value.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
 	}
 	return err
 }

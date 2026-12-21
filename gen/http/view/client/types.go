@@ -5427,14 +5427,18 @@ func ValidateClientModelResponseBody(body *ClientModelResponseBody) (err error) 
 		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", "body"))
 	}
 	if body.ID != nil {
-		if utf8.RuneCountInString(*body.ID) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("body.id", *body.ID, utf8.RuneCountInString(*body.ID), 1, true))
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.id", *body.ID, "^[^\\s\\x00-\\x1f\\x7f-](?:[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f])?$"))
+		if utf8.RuneCountInString(*body.ID) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.id", *body.ID, utf8.RuneCountInString(*body.ID), 200, false))
 		}
 	}
 	if body.Name != nil {
 		if utf8.RuneCountInString(*body.Name) < 1 {
 			err = goa.MergeErrors(err, goa.InvalidLengthError("body.name", *body.Name, utf8.RuneCountInString(*body.Name), 1, true))
 		}
+	}
+	for _, e := range body.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
 	}
 	return
 }
@@ -5452,14 +5456,18 @@ func validateClientModelResponseBody(body *ClientModelResponseBody, path string)
 		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", path))
 	}
 	if body.ID != nil {
-		if utf8.RuneCountInString(*body.ID) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError(path+".id", *body.ID, utf8.RuneCountInString(*body.ID), 1, true))
+		err = goa.MergeErrors(err, goa.ValidatePattern(path+".id", *body.ID, "^[^\\s\\x00-\\x1f\\x7f-](?:[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f])?$"))
+		if utf8.RuneCountInString(*body.ID) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError(path+".id", *body.ID, utf8.RuneCountInString(*body.ID), 200, false))
 		}
 	}
 	if body.Name != nil {
 		if utf8.RuneCountInString(*body.Name) < 1 {
 			err = goa.MergeErrors(err, goa.InvalidLengthError(path+".name", *body.Name, utf8.RuneCountInString(*body.Name), 1, true))
 		}
+	}
+	for _, e := range body.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern(path+".efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
 	}
 	return
 }
@@ -5469,6 +5477,9 @@ func ValidateDefaultModelResponseBody(body *DefaultModelResponseBody) (err error
 	if body.Efforts == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", "body"))
 	}
+	for _, e := range body.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
+	}
 	return
 }
 
@@ -5477,6 +5488,9 @@ func ValidateDefaultModelResponseBody(body *DefaultModelResponseBody) (err error
 func validateDefaultModelResponseBody(body *DefaultModelResponseBody, path string) (err error) {
 	if body.Efforts == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", path))
+	}
+	for _, e := range body.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern(path+".efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
 	}
 	return
 }
@@ -5489,6 +5503,9 @@ func ValidateCustomModelResponseBody(body *CustomModelResponseBody) (err error) 
 	if body.Efforts == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", "body"))
 	}
+	for _, e := range body.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
+	}
 	return
 }
 
@@ -5500,6 +5517,9 @@ func validateCustomModelResponseBody(body *CustomModelResponseBody, path string)
 	}
 	if body.Efforts == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("efforts", path))
+	}
+	for _, e := range body.Efforts {
+		err = goa.MergeErrors(err, goa.ValidatePattern(path+".efforts[*]", e, "^[a-z0-9][a-z0-9_-]{0,31}$"))
 	}
 	return
 }

@@ -40,20 +40,18 @@ var AgentClient = Type("AgentClient", func() {
 // ClientModel is one model a client listed for this checkout.
 var ClientModel = Type("ClientModel", func() {
 	Description("A model a client listed, with the effort levels it accepts.")
-	Attribute("id", String, "Exact model ID the client launches with, such as gpt-6.1-sol or a Cursor variant such as gpt-6-high.", func() {
-		MinLength(1)
-	})
+	Attribute("id", String, "Exact model ID the client launches with, such as gpt-6.1-sol or a Cursor variant such as gpt-6-high.", modelID)
 	Attribute("name", String, "Name the client shows for the model.", func() {
 		MinLength(1)
 	})
-	Attribute("efforts", ArrayOf(String), "Effort levels offered with this model, in the client's order. Empty when only the client's default effort applies.")
+	Attribute("efforts", ArrayOf(String, effortLevel), "Effort levels offered with this model, in the client's order. Empty when only the client's default effort applies.")
 	Required("id", "name", "efforts")
 })
 
 // DefaultModel describes starting a client with its own configured model.
 var DefaultModel = Type("DefaultModel", func() {
 	Description("The client's own configured model, which Chorus does not name.")
-	Attribute("efforts", ArrayOf(String), "Effort levels allowed with the client's configured model. Empty when only the client's default effort applies.")
+	Attribute("efforts", ArrayOf(String, effortLevel), "Effort levels allowed with the client's configured model. Empty when only the client's default effort applies.")
 	Required("efforts")
 })
 
@@ -61,7 +59,7 @@ var DefaultModel = Type("DefaultModel", func() {
 var CustomModel = Type("CustomModel", func() {
 	Description("A model ID the person types instead of choosing a listed model.")
 	Attribute("allowed", Boolean, "True when the program advertises a model option, so the client checks a typed ID when it starts.")
-	Attribute("efforts", ArrayOf(String), "Effort levels allowed with a typed model ID. Empty when only the client's default effort applies.")
+	Attribute("efforts", ArrayOf(String, effortLevel), "Effort levels allowed with a typed model ID. Empty when only the client's default effort applies.")
 	Required("allowed", "efforts")
 })
 
@@ -194,19 +192,14 @@ func agentLaunchMethods() {
 				TypeName("ModelChoice")
 				Meta("oneof:type:field", "kind")
 				Meta("oneof:value:field", "value")
-				Attribute("exact", String, "Exact model ID: a listed model's ID, or an ID the person typed when custom_model.allowed is true.", func() {
-					Pattern(`^[^\s\x00-\x1f\x7f-](?:[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f])?$`)
-					MaxLength(200)
-				})
+				Attribute("exact", String, "Exact model ID: a listed model's ID, or an ID the person typed when custom_model.allowed is true.", modelID)
 				Attribute("client_default", ClientDefault, "The client's own configured model.")
 			})
 			OneOf("effort", "Effort level the new agent starts with.", func() {
 				TypeName("EffortChoice")
 				Meta("oneof:type:field", "kind")
 				Meta("oneof:value:field", "value")
-				Attribute("level", String, "An effort level offered with the chosen model.", func() {
-					Pattern(`^[a-z0-9][a-z0-9_-]{0,31}$`)
-				})
+				Attribute("level", String, "An effort level offered with the chosen model.", effortLevel)
 				Attribute("client_default", ClientDefault, "The client's own default effort.")
 			})
 			Attribute("bypass_permissions", Boolean, "True to start the client with its flag for skipping permission prompts. Chorus supplies no default.")
@@ -294,6 +287,20 @@ func agentLaunchMethods() {
 			Response("unavailable", StatusServiceUnavailable)
 		})
 	})
+}
+
+// modelID limits a model ID to one argument a client reads as a model: no
+// leading dash, which the client would read as a flag, no control characters
+// and at most 200 characters. An offered ID and a chosen one follow the same
+// rule, so Chorus never offers a model its own Start would refuse.
+func modelID() {
+	Pattern(`^[^\s\x00-\x1f\x7f-](?:[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f])?$`)
+	MaxLength(200)
+}
+
+// effortLevel limits an effort level, offered or chosen, to a short word.
+func effortLevel() {
+	Pattern(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 }
 
 // launchGeneration identifies the exact channel lifetime selected in Add agent.
