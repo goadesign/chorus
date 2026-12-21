@@ -39,9 +39,9 @@ const (
 	antigravityWorkspace     = "workspace_conflict"
 )
 
-// setupAntigravityRelay changes only the Antigravity Chorus entry. A missing
-// entry or the ordinary setup URL can be replaced. A custom entry is left for
-// the person to resolve in Antigravity.
+// setupAntigravityRelay changes only the Antigravity Chorus entry. It can move
+// a plain local URL or a managed relay to a new local dashboard. It preserves
+// custom entries.
 func setupAntigravityRelay(home, root, origin, executable string, out io.Writer) error {
 	address, err := antigravityRelayAddress(origin)
 	if err != nil {
@@ -57,7 +57,7 @@ func setupAntigravityRelay(home, root, origin, executable string, out io.Writer)
 			antigravityConfigPath(home))
 	}
 	if state == antigravityReady {
-		fmt.Fprintln(out, "Antigravity is already connected to "+origin+".")
+		fmt.Fprintf(out, "Antigravity is already configured for %s using %s.\n", origin, executable)
 		return nil
 	}
 
@@ -82,52 +82,79 @@ func setupAntigravityRelay(home, root, origin, executable string, out io.Writer)
 		return err
 	}
 	fmt.Fprintln(out, "Connected Antigravity to "+origin+". Reopen Add agent in Chorus.")
-	if previous == "" {
+	if len(previous) == 0 {
 		fmt.Fprintln(out, "To undo, run agy mcp remove chorus.")
 	} else {
-		fmt.Fprintf(out, "To return to the previous HTTP connection, run agy mcp add --type http chorus %s\n", previous)
+		fmt.Fprintln(out, "To restore the previous connection, run "+strings.Join(previous, " "))
 	}
 	return nil
 }
 
 // inspectAntigravityConnection checks the exact command and loopback endpoint.
 // A checkout's competing entry prevents proving which connection agy will use.
-func inspectAntigravityConnection(home, root, origin, executable string) (antigravityConfig, string, string) {
+func inspectAntigravityConnection(home, root, origin, executable string) (antigravityConfig, string, []string) {
 	config, err := readAntigravityConfig(antigravityConfigPath(home))
 	if err != nil {
-		return antigravityConfig{}, antigravityConflict, ""
+		return antigravityConfig{}, antigravityConflict, nil
 	}
 	workspace, err := readAntigravityConfig(filepath.Join(root, ".agents", "mcp_config.json"))
 	if _, found := workspace.servers["chorus"]; err != nil || found {
-		return config, antigravityWorkspace, ""
+		return config, antigravityWorkspace, nil
 	}
 	entry, found := config.servers["chorus"]
 	if !found {
-		return config, antigravitySetupRequired, ""
+		return config, antigravitySetupRequired, nil
 	}
-	var fields map[string]json.RawMessage
+	var fields map[string]any
 	if err := json.Unmarshal(entry, &fields); err != nil {
-		return config, antigravityConflict, ""
+		return config, antigravityConflict, nil
 	}
-	if len(fields) == 1 {
-		var previous string
-		if err := json.Unmarshal(fields["url"], &previous); err == nil {
-			if existing, ok := strings.CutSuffix(previous, "/mcp"); ok && sameAntigravityOrigin(existing, origin) {
-				return config, antigravitySetupRequired, previous
-			}
-		}
+	if previous := managedAntigravityURL(fields); previous != "" {
+		return config, antigravitySetupRequired, []string{"agy mcp add --type http chorus", antigravityShellArg(previous)}
 	}
 	if len(fields) == 2 {
 		var relay antigravityRelay
 		if err := json.Unmarshal(entry, &relay); err == nil &&
-			relay.Command == executable && executable != "" && len(relay.Args) == 4 &&
+			filepath.IsAbs(relay.Command) && (relay.Command == executable || filepath.Base(relay.Command) == "chorus") &&
+			len(relay.Args) == 4 &&
 			relay.Args[0] == "stdio" && relay.Args[1] == "-addr" && relay.Args[3] == "-require-server" {
-			if existing, err := localBaseURL(relay.Args[2]); err == nil && sameAntigravityOrigin(existing, origin) {
-				return config, antigravityReady, ""
+			existing := "http://" + relay.Args[2]
+			if _, err := antigravityRelayAddress(existing); err != nil {
+				return config, antigravityConflict, nil
 			}
+			if relay.Command == executable && sameAntigravityOrigin(existing, origin) {
+				return config, antigravityReady, nil
+			}
+			undo := []string{"agy mcp add --type stdio chorus --", antigravityShellArg(relay.Command)}
+			for _, arg := range relay.Args {
+				undo = append(undo, antigravityShellArg(arg))
+			}
+			return config, antigravitySetupRequired, undo
 		}
 	}
-	return config, antigravityConflict, ""
+	return config, antigravityConflict, nil
+}
+
+// managedAntigravityURL identifies the plain loopback URL ordinary setup owns.
+// Entries with another transport, remote destination or custom fields stay
+// under the user's control.
+func managedAntigravityURL(entry any) string {
+	fields, ok := entry.(map[string]any)
+	if !ok || len(fields) != 1 {
+		return ""
+	}
+	previous, _ := fields["url"].(string)
+	if origin, ok := strings.CutSuffix(previous, "/mcp"); ok {
+		if _, err := antigravityRelayAddress(origin); err == nil {
+			return previous
+		}
+	}
+	return ""
+}
+
+// antigravityShellArg prints an inert shell word for the undo instruction.
+func antigravityShellArg(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
 // antigravityConfigPath names Antigravity's user-level MCP file.
@@ -200,7 +227,7 @@ func sameAntigravityOrigin(a, b string) bool {
 }
 
 // writeAntigravityConfig publishes one complete file and leaves the original
-// in place if writing fails. It also refuses edits made during setup.
+// in place if writing fails. It checks the original again just before replacing it.
 func writeAntigravityConfig(path string, prior antigravityConfig, replacement []byte) (err error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

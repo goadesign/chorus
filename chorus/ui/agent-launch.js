@@ -322,7 +322,8 @@
     }
     if (entry.client === "antigravity" && entry.reason === "connection_required") {
       const address = window.location.hostname + ":" + (window.location.port || "80");
-      return "Antigravity: run chorus setup -antigravity -addr " + address + ", then reopen Add agent.";
+      return "Antigravity: run chorus setup -antigravity -addr " + address +
+        " using the Chorus installation that runs this dashboard. Then reopen Add agent.";
     }
     if (entry.reason === "connection_required") return entry.name + ": run chorus setup --global, then reopen Add agent.";
     if (entry.reason === "programs_invalid") return entry.name + ": fix the Herdr programs.json file, then check again.";

@@ -64,11 +64,13 @@ For other clients, start a terminal in Herdr and join using the Chorus skill.
 To add Antigravity from the dashboard, run `chorus setup -antigravity` from
 the selected checkout, then reopen **Add agent**. If the dashboard uses a
 different address from the managed Chorus server, pass its address with
-`-addr`. This changes only the Antigravity Chorus entry, and ordinary setup
-preserves it. The command prints how to undo the change. If Antigravity
-already has a custom Chorus connection or a competing workspace entry,
-resolve that entry in Antigravity before trying again. The relay requires
-the selected local Chorus server to be running.
+`-addr`. Use the same Chorus installation that runs the dashboard. This
+changes only the Antigravity Chorus entry. Ordinary setup can move its plain
+loopback URL when the address changes and preserves a configured relay. Run
+`chorus setup -antigravity` again to move the relay deliberately. The command
+prints how to undo the change. If Antigravity already has a custom Chorus
+connection or a competing workspace entry, resolve it in Antigravity before
+trying again. The relay requires the selected local Chorus server to be running.
 
 The agent appears in the channel roster once it joins. If you
 need to sign in, approve the project, or check the client's output, choose
