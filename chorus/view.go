@@ -801,7 +801,7 @@ func viewChannel(
 			Handle:    handle,
 			ReadSeq:   read,
 			Behind:    max(0, head-read),
-			Mentioned: mention > read,
+			Mentioned: mention > read && mentionedAfter(msgs, name, handle, read),
 		})
 	}
 	slices.SortFunc(ch.Positions, func(a, b *genview.Position) int { return strings.Compare(a.Handle, b.Handle) })
@@ -815,6 +815,24 @@ func viewChannel(
 	}
 	ch.Messages = viewMessages(msgs)
 	return ch
+}
+
+// mentionedAfter reports whether a message of msgs numbered after read is
+// addressed to handle (messageAddresses) and was sent by someone else: the
+// mention the dashboard marks. msgs are a channel's published, retained
+// messages, oldest first. So a mention that is stored but not published yet,
+// or no longer retained, marks nobody, and neither does a departure line,
+// which wakes some members without addressing them.
+func mentionedAfter(msgs []storedMessage, channel, handle string, read int) bool {
+	for _, msg := range slices.Backward(msgs) {
+		if msg.Seq <= read {
+			return false
+		}
+		if !msg.sentBy(handle) && messageAddresses(msg.messageEvent, channel, handle) {
+			return true
+		}
+	}
+	return false
 }
 
 // viewBacklog returns the two view fields for what a member has been

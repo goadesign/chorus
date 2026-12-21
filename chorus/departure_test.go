@@ -103,12 +103,13 @@ func TestExpiredMemberIsAnnounced(t *testing.T) {
 }
 
 // TestDepartureAnnouncementResumesAfterFailure verifies that an expiry cut
-// short by a storage failure is finished by the next check: the line already
-// stored in the first channel is published once, with its wake, and the second
-// channel still gets its own line. The failure injected is the write that
-// would have woken the author of the pin. Another member writes in between,
-// which moves the channel past the unfinished line, so the next check must
-// still deliver the wake that was lost.
+// short by a storage failure loses neither its line nor its wake. The failure
+// injected is the write that would have woken the author of the pin, so the
+// line stored in the first channel stays unpublished and the second channel
+// gets no line yet. Another member's post then publishes the line, and with
+// it the wake that was lost: the author of the pin reads the line and the post
+// at once. The next check finishes the expiry with the second channel's line
+// and does not announce the first channel again.
 func TestDepartureAnnouncementResumesAfterFailure(t *testing.T) {
 	c := newTestCluster(t, 1, []chorus.Option{chorus.WithOnlineWindow(2 * time.Minute)})
 	const swarm = "resume-departure"
@@ -133,14 +134,14 @@ func TestDepartureAnnouncementResumesAfterFailure(t *testing.T) {
 	require.Equal(t, "none", lead.call("read", map[string]any{}), "the interrupted line is not yet published")
 
 	ops.send("#arch", "migration 3 of 5 applied", 0)
-	require.Equal(t, "none", lead.call("read", onlyAddressed), "nothing has woken the author of the pin yet")
-
-	svc.CheckDepartures(ctx)
 	assert.Equal(t, []string{
 		"#arch#2 ! api became unreachable",
 		"#arch#3 @ops: migration 3 of 5 applied",
-		"#ops#2 ! api became unreachable",
-	}, strings.Split(lead.call("read", onlyAddressed), "\n"))
+	}, strings.Split(lead.call("read", onlyAddressed), "\n"), "the post that published the line woke the author of the pin")
+
+	svc.CheckDepartures(ctx)
+	assert.Equal(t, "#ops#2 ! api became unreachable", lead.call("read", onlyAddressed),
+		"the next check announces the second channel, not the first again")
 
 	svc.CheckDepartures(ctx)
 	assert.Equal(t, "none", lead.call("read", map[string]any{}), "a finished expiry is not announced again")
@@ -334,9 +335,10 @@ func TestExpiryYieldsToARefreshedRegistration(t *testing.T) {
 
 // TestLeaveLineFollowsTheLeave verifies the order of a leave under failure. A
 // leave that could not remove the subscription shows nothing and changes
-// nothing. A leave that removed the subscription but could not publish its
-// line is finished when the member retries, even after another member wrote in
-// the channel: the line appears once and still wakes the author of the pin.
+// nothing. A leave that removed the subscription but was cut short before its
+// line woke anyone is published by the next post in the channel, with the wake
+// of the pin's author that it was cut short of. The member's retry finishes the
+// leave and writes no second line.
 func TestLeaveLineFollowsTheLeave(t *testing.T) {
 	c := newTestCluster(t, 1, nil)
 	const swarm = "leave-order"
@@ -369,13 +371,13 @@ func TestLeaveLineFollowsTheLeave(t *testing.T) {
 	api.callExpectingError("leave", leave)
 	api.callExpectingError("send", map[string]any{"to": "#arch", "text": "no longer a member"})
 	ops.send("#arch", "migration 3 of 5 applied", 0)
-	require.Equal(t, "none", lead.call("read", onlyAddressed), "nothing has woken the author of the pin yet")
-
-	assert.Equal(t, "left #arch", api.call("leave", leave))
 	assert.Equal(t, []string{
 		"#arch#3 ! api left #arch",
 		"#arch#4 @ops: migration 3 of 5 applied",
-	}, strings.Split(lead.call("read", onlyAddressed), "\n"))
+	}, strings.Split(lead.call("read", onlyAddressed), "\n"), "the post that published the line woke the pin's author")
+
+	assert.Equal(t, "left #arch", api.call("leave", leave))
+	assert.Equal(t, "none", lead.call("read", map[string]any{}), "the retry writes no second line")
 	assert.Equal(t, "left #arch", api.call("leave", leave), "a leave that is already finished adds nothing")
 	svc.CheckDepartures(context.Background())
 	assert.Equal(t, "none", lead.call("read", map[string]any{}))

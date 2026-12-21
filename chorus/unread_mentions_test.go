@@ -21,15 +21,17 @@ import (
 
 // olderServer rewrites the Redis commands of a test cluster so that every
 // message is stored the way a server older than messageEvent.ReplyToSender
-// stored it: without the handle a reply answers.
+// stored it: without the handle a reply answers, and without the handles a
+// departure line woke (messageEvent.Woke), which came later.
 type olderServer struct {
 	// rewrites counts the stored values the hook changed, so a test can
-	// check that its replies really were stored in the older form.
+	// check that its messages really were stored in the older form.
 	rewrites atomic.Int64
 }
 
-// savedReplySender matches the field a current server adds to a stored reply.
-var savedReplySender = regexp.MustCompile(`,"reply_to_sender":"[^"]*"`)
+// savedByCurrentServer matches the fields a current server adds to a stored
+// reply and to a stored departure line.
+var savedByCurrentServer = regexp.MustCompile(`,"reply_to_sender":"[^"]*"|,"woke":\[[^\]]*\]`)
 
 // TestUnreadMentionsAndDepartedMembersAreVisible follows a lead that addresses
 // four members who then stop reading: one stays present and is mentioned once,
@@ -580,20 +582,20 @@ func (o *olderServer) ProcessPipelineHook(
 	return next
 }
 
-// ProcessHook removes the saved reply sender from every argument that holds a
-// stored message.
+// ProcessHook removes the saved reply sender and the saved departure audience
+// from every argument that holds a stored message.
 func (o *olderServer) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 	return func(ctx context.Context, cmd redis.Cmder) error {
 		args := cmd.Args()
 		for i, arg := range args {
 			switch value := arg.(type) {
 			case string:
-				if older := savedReplySender.ReplaceAllString(value, ""); older != value {
+				if older := savedByCurrentServer.ReplaceAllString(value, ""); older != value {
 					args[i] = older
 					o.rewrites.Add(1)
 				}
 			case []byte:
-				if older := savedReplySender.ReplaceAll(value, nil); len(older) != len(value) {
+				if older := savedByCurrentServer.ReplaceAll(value, nil); len(older) != len(value) {
 					args[i] = older
 					o.rewrites.Add(1)
 				}

@@ -40,3 +40,42 @@ func TestDeclaredLead(t *testing.T) {
 		})
 	}
 }
+
+// TestMessageWakes verifies whose wake records publishing a channel message
+// raises: what a send records, and what a later publication restores for a
+// message whose own publication was cut short. A mention of everyone raises
+// the record shared by every member; the sender still never receives its own
+// post (see wakeReader.wokenBy). Chorus's notices about closing a channel
+// wake everyone, and the final notes and removal notices written as a channel
+// closes wake nobody, whatever their text mentions.
+func TestMessageWakes(t *testing.T) {
+	cases := []struct {
+		name string
+		msg  messageEvent
+		want []string
+	}{
+		{"mentions and the reply's author, not the sender",
+			messageEvent{Sender: "arch", Text: "@obs @arch look", ReplyToSender: "Lead"}, []string{"obs", "lead"}},
+		{"a mention of everyone advances the shared record, never a wake of the sender",
+			messageEvent{Sender: "arch", Text: "@all look"}, []string{"all"}},
+		{"closing notice", messageEvent{
+			Sender: "owner", Text: "@owner started closing #daily.",
+			ChannelClose: &channelCloseLine{RequestID: "r1", By: "owner", State: "requested"},
+		}, []string{"all"}},
+		{"removal notice", messageEvent{
+			Sender: "api", Text: "@owner removed @api from #daily.", Gone: goneLeft, CloseRemoval: "c1",
+		}, nil},
+		{"final note", messageEvent{Sender: "api", Text: "@lead the handoff is in PR 5", CloseRemoval: "c1"}, nil},
+		{"departure line", messageEvent{
+			Sender: "api", Text: "api became unreachable", Gone: goneExpired, Woke: []string{"lead", "qa"},
+		}, []string{"lead", "qa"}},
+		{"departure line woke a member named like the one it is about", messageEvent{
+			Sender: "API", Text: "API became unreachable", Gone: goneExpired, Woke: []string{"api", "lead"},
+		}, []string{"api", "lead"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.msg.wakes())
+		})
+	}
+}

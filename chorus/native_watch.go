@@ -180,9 +180,10 @@ func (w *watchService) claimWakePosition(
 	return true, nil
 }
 
-// wakePosition selects the latest still-retained directed message after both
-// the read and announcement positions. Passive channel traffic cannot offer a
-// wake, including when an older mention is no longer retained.
+// wakePosition selects the latest still-retained published message that wakes
+// agent (see wakeReader) after both the read and announcement positions.
+// Passive channel traffic cannot offer a wake, including when an older
+// mention is no longer retained.
 func (s *swarmHandle) wakePosition(
 	ctx context.Context, snap map[string]string, agent, target string,
 ) (*cursorUpdate, error) {
@@ -190,35 +191,19 @@ func (s *swarmHandle) wakePosition(
 	read := parseSeq(snap[cursorMapKey(agent, target)])
 	announced := parseWatchAnnouncement(snap[announcedMapKey(agent, target)]).sequence
 	after := max(read, announced)
-	if head <= after {
+	reader := newWakeReader(snap, target, agent)
+	if head <= after || !reader.mayWakeAfter(after) {
 		return nil, nil
 	}
-	if strings.HasPrefix(target, "#") {
-		mentioned := max(
-			parseSeq(snap[mentionMapKey(strings.ToLower(agent), target)]),
-			parseSeq(snap[mentionMapKey("all", target)]),
-		)
-		if mentioned <= after {
-			return nil, nil
-		}
-	}
-	events, _, err := s.snapshotTarget(ctx, target)
+	retained, err := s.readMessages(ctx, snap, target)
 	if err != nil {
 		return nil, err
 	}
-	for _, event := range slices.Backward(events) {
-		msg, ok := decodeStoredEntry(ctx, event, target)
-		if !ok || msg.Seq > head {
-			continue
-		}
-		if msg.Seq <= after {
-			break
-		}
-		if !msg.sentBy(agent) && messageAddresses(msg, target, agent) {
-			return &cursorUpdate{
-				target: target, after: after, through: msg.Seq, generation: event.StreamGeneration(),
-			}, nil
-		}
+	through := reader.latestWake(retained, after, head)
+	if through == 0 {
+		return nil, nil
 	}
-	return nil, nil
+	return &cursorUpdate{
+		target: target, after: after, through: through, generation: retained[0].generation,
+	}, nil
 }

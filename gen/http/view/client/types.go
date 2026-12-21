@@ -1399,8 +1399,9 @@ type PositionResponseBody struct {
 	// Channel head_seq minus read_seq: messages since the member last read, sent,
 	// or joined.
 	Behind *int `form:"behind,omitempty" json:"behind,omitempty" xml:"behind,omitempty"`
-	// True when the member was @-mentioned, @all-mentioned, or replied to after
-	// read_seq.
+	// True when a published message after read_seq that the channel still retains
+	// @-mentions the member, mentions @all, replies to the member, or is the
+	// notice that someone started or cancelled closing the channel.
 	Mentioned *bool `form:"mentioned,omitempty" json:"mentioned,omitempty" xml:"mentioned,omitempty"`
 }
 
