@@ -89,6 +89,15 @@
   outline-offset: 2px;
 }
 
+/* A typed model ID that Start would refuse says why under the field. */
+.agent-model-custom-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.agent-model-custom-problem {
+  color: var(--danger);
+}
+
 .agent-model-popup {
   background: var(--bg-popover);
   border: 1px solid var(--border-popover);

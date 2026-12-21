@@ -2,6 +2,13 @@
 (function () {
   "use strict";
 
+  // modelIDRule is Start's rule for an exact model ID, from ModelChoice in
+  // design/agent_launch.go: no leading dash, which a client would read as a
+  // flag, and no control characters. Start also allows at most 200
+  // characters, counted as code points.
+  const modelIDRule = /^[^\s\x00-\x1f\x7f-](?:[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f])?$/;
+  const modelIDMax = 200;
+
   function element(tag, className, label) {
     const node = document.createElement(tag);
     node.className = className;
@@ -10,7 +17,8 @@
   }
 
   // Mount once a destination offers at least one client. The picker owns
-  // the temporary selection and reports null while a custom ID is empty.
+  // the temporary selection and reports null while a custom ID is empty or
+  // breaks Start's rule, so Start stays off and nothing looks pending.
   function mount(host, clients, onChange, previous) {
     const fields = element("div", "agent-model-fields");
     const modelField = element("div", "agent-model-field");
@@ -51,7 +59,11 @@
     customInput.type = "text";
     customInput.autocomplete = "off";
     customInput.spellcheck = false;
-    customField.append(element("span", "agent-model-label", "Custom model ID"), customInput);
+    const customProblem = element("span", "agent-model-custom-problem");
+    customProblem.id = "agent-model-custom-problem";
+    customProblem.hidden = true;
+    customInput.setAttribute("aria-describedby", customProblem.id);
+    customField.append(element("span", "agent-model-label", "Custom model ID"), customInput, customProblem);
     fields.append(modelField, popup, effortField, customField);
     host.append(fields);
 
@@ -80,7 +92,14 @@
 
     function publish() {
       const model = selection.custom ? customInput.value.trim() : selection.id;
-      onChange(selection.custom && !model ? null : { client: selection.client.id, model, effort },
+      const refused = selection.custom && model !== "" &&
+        (!modelIDRule.test(model) || [...model].length > modelIDMax);
+      customInput.setAttribute("aria-invalid", String(refused));
+      customProblem.hidden = !refused;
+      customProblem.textContent = refused
+        ? "Use a model ID that doesn’t start with “-”, has no control characters and has at most 200 characters."
+        : "";
+      onChange(selection.custom && (!model || refused) ? null : { client: selection.client.id, model, effort },
         selection.client.id, Boolean(selection.custom));
     }
 

@@ -1806,9 +1806,10 @@ test('Add agent keeps compatible choices through definitive refusals and reports
   const starts = [];
   const shows = [];
   const refusals = [
-    ['busy', /Another launch is in progress/],
-    ['offer_used', /Another Add agent dialog/],
-    ['option_changed', /Client settings changed/],
+    ['busy', /Another launch is in progress/, 409],
+    ['offer_used', /Another Add agent dialog/, 409],
+    ['option_changed', /Client settings changed/, 409],
+    ['invalid_pattern', /could not accept this choice, so nothing was started in the Review tab/, 400],
   ];
   const h = launchHarness(async (url, opts) => {
     if (url.endsWith('/herdr-teams')) return launcherReply({ generation: '7', teams: [launchFixtureTeam] });
@@ -1827,7 +1828,7 @@ test('Add agent keeps compatible choices through definitive refusals and reports
     }
     starts.push([url, payload]);
     const refusal = refusals[starts.length - 1];
-    if (refusal) return launcherReply({ name: refusal[0] }, 409);
+    if (refusal) return launcherReply({ name: refusal[0] }, refusal[2]);
     return launcherReply({ state: { kind: 'running', value: { terminal: 't7' } } });
   });
   await h.flush();
@@ -1866,7 +1867,7 @@ test('Add agent keeps compatible choices through definitive refusals and reports
   }
   await dialog.querySelector('.agent-launch-start').click();
   await h.flush();
-  assert.deepEqual(starts, [1, 2, 3, 4].map(n => [launchFixtureRoute + '/agent-starts/attempt-' + n, {
+  assert.deepEqual(starts, [1, 2, 3, 4, 5].map(n => [launchFixtureRoute + '/agent-starts/attempt-' + n, {
     generation: '7', team: 'target', option: 'verified-option-' + n, bypass_permissions: false,
     model: { kind: 'exact', value: 'specific' }, effort: { kind: 'level', value: 'high' },
   }]));
@@ -1874,12 +1875,12 @@ test('Add agent keeps compatible choices through definitive refusals and reports
   assert.match(nodeText(notice), /Opened in the Review tab/);
   await notice.querySelector('.agent-launch-show').click();
   await h.flush();
-  assert.deepEqual(shows, [[launchFixtureRoute + '/agent-starts/attempt-4/show', { generation: '7', team: 'target' }]]);
+  assert.deepEqual(shows, [[launchFixtureRoute + '/agent-starts/attempt-5/show', { generation: '7', team: 'target' }]]);
   h.pushLiveView({ ...launchFixtureView, agents: [
-    { handle: 'peer-4', channels: ['#reports'], model: 'specific' },
+    { handle: 'peer-5', channels: ['#reports'], model: 'specific' },
   ] });
   await h.flush();
-  assert.match(nodeText(notice), /@peer-4 joined #reports/);
+  assert.match(nodeText(notice), /@peer-5 joined #reports/);
   assert.equal(notice.querySelector('.agent-launch-show').hidden, true);
   assert.deepEqual(h.posted, []);
 });
@@ -1913,13 +1914,20 @@ test('a client without permission bypass cannot inherit the fresh Add default', 
 async function assertUncertainStartReply(startReply) {
   const storage = new Map();
   const calls = [];
+  let options = 0;
+  let release;
+  const sent = new Promise((resolve) => { release = resolve; });
   const fetchLaunch = async (url, opts) => {
     calls.push([url, opts.method ?? 'GET']);
     if (url.endsWith('/herdr-teams')) return launcherReply({ generation: '7', teams: [launchFixtureTeam] });
-    if (url.endsWith('/agent-start-options')) return launcherReply({
-      attempt: 'pending', handle: 'peer-pending', clients: [launchFixtureClient], unavailable: [],
-    });
+    if (url.endsWith('/agent-start-options')) {
+      options += 1;
+      return launcherReply({
+        attempt: options === 1 ? 'pending' : 'fresh', handle: 'peer-' + options, clients: [launchFixtureClient], unavailable: [],
+      });
+    }
     if (opts.method === 'POST') {
+      await sent;
       if (startReply === null) throw new TypeError('response lost');
       return startReply;
     }
@@ -1929,11 +1937,21 @@ async function assertUncertainStartReply(startReply) {
   await h.flush();
   await h.byId.get('add-channel-agent').click();
   await h.flush();
-  await h.document.body.querySelector('.agent-launch-start').click();
+  // While Start is on its way there is no reply to set aside, so closing the
+  // dialog shows the start without offering another agent.
+  const starting = h.document.body.querySelector('.agent-launch-start').click();
   await h.flush();
+  const dialog = h.document.body.querySelector('.agent-launch-dialog');
+  await dialog.querySelector('.agent-launch-actions').children.find((node) => nodeText(node) === 'Close').click();
   let notice = h.document.body.querySelector('.agent-launch-notice');
-  assert.match(nodeText(notice), /Could not confirm the start.*Review/);
+  assert.match(nodeText(notice), /Starting an agent in the Review tab/);
+  assert.equal(notice.querySelector('.agent-launch-another').hidden, true);
+  release();
+  await starting;
+  await h.flush();
+  assert.match(nodeText(notice), /Could not confirm the start.*Review tab in Herdr: the agent may still open there/);
   assert.equal(notice.querySelector('.agent-launch-show').hidden, true);
+  assert.equal(notice.querySelector('.agent-launch-another').hidden, false);
 
   h = launchHarness(fetchLaunch, storage);
   await h.flush();
@@ -1944,7 +1962,27 @@ async function assertUncertainStartReply(startReply) {
   const attempt = launchFixtureRoute + '/agent-starts/pending';
   assert.equal(calls.filter(([url, method]) => url === attempt && method === 'POST').length, 1);
   assert.ok(calls.some(([url, method]) => url === attempt + '?generation=7&team=target' && method === 'GET'));
-  assert.equal(calls.filter(([url]) => url.endsWith('/agent-start-options')).length, 1);
+  assert.equal(options, 1);
+
+  // Dismissing and reopening keeps following the same start.
+  await notice.querySelector('.agent-launch-actions').children.find((node) => nodeText(node) === 'Dismiss').click();
+  assert.equal(notice.hidden, true);
+  await h.byId.get('add-channel-agent').click();
+  await h.flush();
+  assert.equal(notice.hidden, false);
+  assert.equal(options, 1, 'reopening Add agent never asks for a new attempt by itself');
+
+  // Only Add another agent sets the start aside: this tab forgets it, asks
+  // for a fresh attempt and waits for the person to confirm a choice.
+  await notice.querySelector('.agent-launch-another').click();
+  await h.flush();
+  assert.equal(options, 2);
+  assert.equal(storage.has('chorus:agent-start:' + launchFixtureRoute), false);
+  const fresh = h.document.body.querySelector('.agent-launch-dialog');
+  assert.ok(fresh.querySelector('.agent-launch-start'));
+  assert.equal(notice.hidden, true);
+  assert.equal(calls.filter(([, method]) => method === 'POST').length, 3, 'two options requests and the first Start');
+  assert.equal(calls.filter(([url]) => url.startsWith(launchFixtureRoute + '/agent-starts/fresh')).length, 0);
   assert.deepEqual(h.posted, []);
 }
 
@@ -2441,6 +2479,37 @@ test('the agent model picker retains an effort only for a compatible model on th
   custom.value = 'provider/Model-v7';
   await custom.dispatch('input');
   assert.deepEqual(choices.at(-1), { client: 'first', model: 'provider/Model-v7', effort: null });
+});
+
+// startModelRule is Start's rule for an exact model ID, read from the
+// generated OpenAPI so the picker's own check cannot drift from it.
+const startModelRule = JSON.parse(await readFile(new URL('../gen/http/openapi3.json', import.meta.url), 'utf8'))
+  .components.schemas.StartAgentRequestBody.properties.model.anyOf
+  .find((variant) => variant.properties.kind.enum[0] === 'exact')
+  .properties.value;
+
+test('the agent model picker refuses a typed model ID that Start would refuse', async () => {
+  const { host, choices } = mountAgentModelPicker();
+  const trigger = host.querySelector('.agent-model-trigger');
+  const search = host.querySelector('[role="combobox"]');
+  await trigger.click();
+  search.value = 'custom';
+  await search.dispatch('input');
+  await search.dispatch('keydown', { key: 'Enter' });
+  const custom = host.querySelector('.agent-model-custom input');
+  const problem = host.querySelector('.agent-model-custom-problem');
+  const pattern = new RegExp(startModelRule.pattern);
+  for (const typed of ['provider/Model-v7', ' padded ', '-model', 'a\u0007b', 'x'.repeat(200), 'x'.repeat(201), '𝓍'.repeat(200), '𝓍'.repeat(201)]) {
+    custom.value = typed;
+    await custom.dispatch('input');
+    const model = typed.trim();
+    const accepted = pattern.test(model) && [...model].length <= startModelRule.maxLength;
+    assert.deepEqual(choices.at(-1), accepted ? { client: 'first', model, effort: null } : null, JSON.stringify(typed));
+    assert.equal(problem.hidden, accepted, JSON.stringify(typed));
+    assert.equal(custom.getAttribute('aria-invalid'), String(!accepted));
+    assert.match(problem.textContent, accepted ? /^$/ : /start with “-”.*200 characters/);
+  }
+  assert.equal(custom.getAttribute('aria-describedby'), problem.id);
 });
 
 // refundsProject is project billing: its own channel #billing, which never

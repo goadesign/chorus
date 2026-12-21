@@ -14,6 +14,7 @@
   let noticeText;
   let checkButton;
   let showButton;
+  let anotherButton;
 
   function element(tag, className, words) {
     const node = document.createElement(tag);
@@ -52,13 +53,14 @@
     noticeText.setAttribute("role", "status");
     checkButton = button("Check status", () => reconcile(current), "agent-launch-check");
     showButton = button("Open in Herdr", () => showInHerdr(current), "agent-launch-show");
+    anotherButton = button("Add another agent", addAnother, "agent-launch-another");
     const dismiss = button("Dismiss", () => {
       current.dismissed = true;
       renderNotice();
       returnFocus(add);
     });
     const noticeActions = element("div", "agent-launch-actions");
-    noticeActions.append(checkButton, showButton, dismiss);
+    noticeActions.append(checkButton, showButton, anotherButton, dismiss);
     notice.append(noticeText, noticeActions);
     notice.hidden = true;
     document.body.append(dialog);
@@ -153,7 +155,7 @@
       message = "Opened in the " + record.place + ". The agent appears here after it joins.";
       if (record.mayAskApproval) message += " The client may ask for project approval in its terminal.";
     } else if (phase === "uncertain") {
-      message = "Could not confirm the start. Check the " + record.place + " in Herdr.";
+      message = "Could not confirm the start. Check the " + record.place + " in Herdr: the agent may still open there.";
     }
     if (record?.notice) message = record.notice;
     notice.hidden = Boolean(form || !message || current.dismissed);
@@ -162,7 +164,9 @@
     checkButton.setAttribute("aria-disabled", String(Boolean(record?.checking || record?.showing)));
     showButton.hidden = phase !== "running";
     showButton.setAttribute("aria-disabled", String(Boolean(record?.showing || record?.checking)));
-    if ((checkButton.hidden && focused === checkButton) || (showButton.hidden && focused === showButton)) {
+    anotherButton.hidden = checkButton.hidden;
+    anotherButton.setAttribute("aria-disabled", checkButton.getAttribute("aria-disabled"));
+    if ([checkButton, showButton, anotherButton].some(control => control.hidden && focused === control)) {
       if (!notice.hidden && !checkButton.hidden) checkButton.focus({ preventScroll: true });
       else returnFocus(add);
     }
@@ -185,6 +189,18 @@
     closeButton.focus({ preventScroll: true });
     renderNotice();
     return lookup;
+  }
+
+  // addAnother lets the person, after checking Herdr, stop following a start
+  // that is uncertain or running and choose a new agent. The first start may
+  // still open or join: this tab only forgets it, and the new attempt starts
+  // nothing until the person confirms a choice. A start still being sent has
+  // no reply yet, so it is never set aside.
+  function addAnother() {
+    const record = current?.pending;
+    if (!record || record.phase === "sending" || record.checking || record.showing) return;
+    clearPending(current, record);
+    open(add);
   }
 
   function show(nodes, ...controls) {
@@ -411,7 +427,11 @@
     const refusal = response.body?.name;
     const destinationChanged = (response.status === 409 && refusal === "conflict") ||
       (response.status === 404 && refusal === "not_found");
-    const refused = destinationChanged || (response.status === 409 && ["option_changed", "offer_used", "busy"].includes(refusal)) ||
+    // Chorus checks a request's form before it runs anything, so a 400 also
+    // proves nothing started.
+    const malformed = response.status === 400;
+    const refused = destinationChanged || malformed ||
+      (response.status === 409 && ["option_changed", "offer_used", "busy"].includes(refusal)) ||
       (response.status === 503 && refusal === "unavailable");
     if (refused) {
       clearPending(target, record);
@@ -421,6 +441,7 @@
         refusal === "busy" ? "Another launch is in progress. Check the " + record.place + " again when it finishes." :
         refusal === "offer_used" ? "Another Add agent dialog was used first. Check the " + record.place + " again before starting." :
         refusal === "unavailable" ? "Could not start an agent in the " + record.place + ". Check Herdr and the local Chorus launcher." :
+        malformed ? "Chorus could not accept this choice, so nothing was started in the " + record.place + ". Check the choice and try again." :
         "Client settings changed in the " + record.place + ". Check again before starting.";
       if (form !== draft) {
         current.message = message + " Reopen Add agent to check again.";
