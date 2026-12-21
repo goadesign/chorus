@@ -148,17 +148,18 @@ func (sw *swarmHandle) saveQuestionDismissals(
 }
 
 // appendQuestionDismissals projects saved choices only for messages already in
-// the viewer's snapshot. Callers supply the original inbox for associated DMs.
+// the viewer's snapshot, which holds only published messages. Callers supply
+// the original inbox for associated DMs.
 func appendQuestionDismissals(
 	attention *genview.DashboardAttention, snap map[string]string, source, generation string,
-	head int, messages []storedMessage,
+	messages []storedMessage,
 ) {
 	saved := dashboardEntrySet(snap[questionDismissalsKey(attention.Viewer, source)], generation)
 	if len(saved) == 0 {
 		return
 	}
 	for _, message := range messages {
-		if _, dismissed := saved[message.entryID]; dismissed && message.Seq <= head {
+		if _, dismissed := saved[message.entryID]; dismissed {
 			attention.DismissedQuestions = append(attention.DismissedQuestions, &genview.QuestionPosition{
 				Source: source,
 				Position: &genview.MessagePosition{

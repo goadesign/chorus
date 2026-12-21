@@ -1341,7 +1341,8 @@ type ChannelResponseBody struct {
 	HeadSeq int `form:"head_seq" json:"head_seq" xml:"head_seq"`
 	// Read position of every subscribed member, sorted by handle.
 	Positions []*PositionResponseBody `form:"positions" json:"positions" xml:"positions"`
-	// Every retained message, oldest first. Older messages may have been trimmed.
+	// Every retained message numbered no later than head_seq, oldest first. Older
+	// messages may have been trimmed.
 	Messages []*MessageResponseBody `form:"messages" json:"messages" xml:"messages"`
 	// Number of stored entries of this channel that could not be decoded. They are
 	// missing from messages and have no sequence number; the dashboard says how
@@ -1524,7 +1525,8 @@ type InboxResponseBody struct {
 	ReadSeq int `form:"read_seq" json:"read_seq" xml:"read_seq"`
 	// head_seq minus read_seq: messages since the recipient last read its inbox.
 	Behind int `form:"behind" json:"behind" xml:"behind"`
-	// Every retained message, oldest first. Older messages may have been trimmed.
+	// Every retained message numbered no later than head_seq, oldest first. Older
+	// messages may have been trimmed.
 	Messages []*MessageResponseBody `form:"messages" json:"messages" xml:"messages"`
 }
 
@@ -1537,6 +1539,11 @@ type DashboardAttentionResponseBody struct {
 	Conversations []*ConversationAttentionResponseBody `form:"conversations" json:"conversations" xml:"conversations"`
 	// Retained questions this viewer dismissed, grouped by original message source.
 	DismissedQuestions []*QuestionPositionResponseBody `form:"dismissed_questions" json:"dismissed_questions" xml:"dismissed_questions"`
+	// Direct questions in this viewer's own incoming inbox that the viewer
+	// answered with a published exact reply, listed while each question is
+	// retained and published. A question stays answered after its reply leaves the
+	// asker's inbox.
+	AnsweredQuestions []*MessagePositionResponseBody `form:"answered_questions" json:"answered_questions" xml:"answered_questions"`
 }
 
 // ConversationAttentionResponseBody is used to define fields on response body

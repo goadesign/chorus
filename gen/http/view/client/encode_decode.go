@@ -2968,6 +2968,14 @@ func unmarshalDashboardAttentionResponseBodyToViewDashboardAttention(v *Dashboar
 		}
 		res.DismissedQuestions[i] = unmarshalQuestionPositionResponseBodyToViewQuestionPosition(val)
 	}
+	res.AnsweredQuestions = make([]*view.MessagePosition, len(v.AnsweredQuestions))
+	for i, val := range v.AnsweredQuestions {
+		if val == nil {
+			res.AnsweredQuestions[i] = nil
+			continue
+		}
+		res.AnsweredQuestions[i] = unmarshalMessagePositionResponseBodyToViewMessagePosition(val)
+	}
 
 	return res
 }

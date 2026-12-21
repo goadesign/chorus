@@ -361,8 +361,16 @@ func TestCloseNoticeCannotRecreateHistory(t *testing.T) {
 				writer.call("send", post)
 			}
 			open := readCloseChannel(t, base, swarm, "#daily")
-			require.Len(t, open.Messages, 1)
-			require.Equal(t, "Earlier report", open.Messages[0].Text)
+			if tc.interruptSend {
+				assert.Empty(t, open.Messages, "the view leaves out a post whose head was never committed")
+			} else {
+				require.Len(t, open.Messages, 1)
+				require.Equal(t, "Earlier report", open.Messages[0].Text)
+			}
+			const streamKey = "pulse:stream:chorus:reports:chan:daily"
+			stored, err := c.rdb.XLen(t.Context(), streamKey).Result()
+			require.NoError(t, err)
+			require.Equal(t, int64(1), stored, "the stream holds the earlier post")
 			stream, err := streaming.NewStream("chorus:reports:chan:daily", c.rdb)
 			require.NoError(t, err)
 			lost := make(chan error, 1)
@@ -371,7 +379,7 @@ func TestCloseNoticeCannotRecreateHistory(t *testing.T) {
 					lost <- stream.Destroy(t.Context())
 					return
 				}
-				lost <- c.rdb.PExpire(t.Context(), "pulse:stream:chorus:reports:chan:daily", 0).Err()
+				lost <- c.rdb.PExpire(t.Context(), streamKey, 0).Err()
 			})
 			decision := closeChannelAction(t, base, "/swarms/reports/channels/daily/close", "sara", map[string]string{
 				"revision": open.Lifecycle.Value.Revision,

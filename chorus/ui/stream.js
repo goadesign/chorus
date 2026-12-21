@@ -1221,12 +1221,18 @@
     const unansweredKeys = new Set();
     const waitingKeys = new Set();
     const dismissed = new Set();
+    // The server saves each direct question the person answered with an exact
+    // reply, so it stays answered after the reply leaves the asker's inbox.
+    const answeredDMPositions = new Set();
     if (!view || !me) {
       return { byChannel, byDMPair, questions, unansweredKeys, waitingKeys, dismissed };
     }
     if (view.attention?.viewer === me) {
       for (const question of view.attention.dismissed_questions || []) {
         dismissed.add(positionKey(question.position, question.source));
+      }
+      for (const position of view.attention.answered_questions || []) {
+        answeredDMPositions.add(positionKey(position));
       }
     }
     // Handles that differ only by case belong to different people and agents,
@@ -1316,7 +1322,8 @@
       for (const m of ib.messages || []) {
         if (isMine(m)) continue;
         const repliedAt = lastMineDMByPeer.get(m.sender) || 0;
-        const answered = repliedDMPositions.has(positionKey(m.position, m.sender)) || m.sent_at_ms <= repliedAt;
+        const answered = answeredDMPositions.has(positionKey(m.position)) ||
+          repliedDMPositions.has(positionKey(m.position, m.sender)) || m.sent_at_ms <= repliedAt;
         if (!answered && messageAsksForReply(m.text) && addQuestion(`@${ib.recipient}`, m)) {
           const [a, b] = m.sender <= ib.recipient ? [m.sender, ib.recipient] : [ib.recipient, m.sender];
           const pairKey = `${a}↔${b}`;

@@ -114,7 +114,7 @@ func (sw *swarmHandle) dashboardViewerClaimed(
 }
 
 // channelAttention counts top-level mentions and replies to the viewer's exact
-// handle in the published portion of the channel.
+// handle among messages, the channel's published messages.
 func channelAttention(
 	ctx context.Context, snap map[string]string, viewer, generation string,
 	ch *genview.Channel, messages []storedMessage,
@@ -130,9 +130,6 @@ func channelAttention(
 		pinSeq = ch.Pin.Seq
 	}
 	for _, msg := range messages {
-		if msg.Seq > ch.HeadSeq {
-			continue
-		}
 		if channelAddressesViewer(msg.messageEvent, viewer, pinSeq) {
 			conversation.countUnseen(msg)
 		}
@@ -155,15 +152,16 @@ func channelAddressesViewer(msg messageEvent, viewer string, pinSeq int) bool {
 	return mentionsHandle(extractMentionedHandles(msg.Text), viewer)
 }
 
-// appendInboxAttention counts the person's published incoming messages
-// separately for each exact sender using the viewer's saved reads.
+// appendInboxAttention counts the person's incoming messages, the inbox's
+// published messages, separately for each exact sender using the viewer's
+// saved reads.
 func appendInboxAttention(
 	ctx context.Context, snap map[string]string, attention []*genview.ConversationAttention,
-	viewer, source, generation string, head int, messages []storedMessage,
+	viewer, source, generation string, messages []storedMessage,
 ) []*genview.ConversationAttention {
 	byPeer := make(map[string]dashboardConversation)
 	for _, msg := range messages {
-		if msg.Seq > head || msg.writtenByChorus() || msg.Sender == viewer {
+		if msg.writtenByChorus() || msg.Sender == viewer {
 			continue
 		}
 		conversation, exists := byPeer[msg.Sender]

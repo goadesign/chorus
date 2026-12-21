@@ -527,7 +527,9 @@ func TestJoinRequiresDeclaredModel(t *testing.T) {
 
 // TestSwarmViewWaitsForChanges verifies the If-None-Match wait: it returns
 // 304 when nothing changes, and returns the new snapshot as soon as a message
-// is published during the wait.
+// is published during the wait. A send moves the sender's read position before
+// it publishes, so a wait can first return that change without the message;
+// the next wait returns when the message is published.
 func TestSwarmViewWaitsForChanges(t *testing.T) {
 	cluster := newTestCluster(t, 1, nil)
 	lead := cluster.newAgent(0, "auth", "lead")
@@ -542,7 +544,10 @@ func TestSwarmViewWaitsForChanges(t *testing.T) {
 
 	done := make(chan viewDoc, 1)
 	go func() {
-		doc, _ := getView(t, base, "auth", etag, 30, http.StatusOK)
+		doc, next := getView(t, base, "auth", etag, 30, http.StatusOK)
+		for len(doc.Channels[0].Messages) == 0 {
+			doc, next = getView(t, base, "auth", next, 30, http.StatusOK)
+		}
 		done <- doc
 	}()
 	time.Sleep(200 * time.Millisecond)

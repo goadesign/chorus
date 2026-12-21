@@ -314,7 +314,8 @@ type Channel struct {
 	HeadSeq int
 	// Read position of every subscribed member, sorted by handle.
 	Positions []*Position
-	// Every retained message, oldest first. Older messages may have been trimmed.
+	// Every retained message numbered no later than head_seq, oldest first. Older
+	// messages may have been trimmed.
 	Messages []*Message
 	// Number of stored entries of this channel that could not be decoded. They are
 	// missing from messages and have no sequence number; the dashboard says how
@@ -443,6 +444,11 @@ type DashboardAttention struct {
 	Conversations []*ConversationAttention
 	// Retained questions this viewer dismissed, grouped by original message source.
 	DismissedQuestions []*QuestionPosition
+	// Direct questions in this viewer's own incoming inbox that the viewer
+	// answered with a published exact reply, listed while each question is
+	// retained and published. A question stays answered after its reply leaves the
+	// asker's inbox.
+	AnsweredQuestions []*MessagePosition
 }
 
 type DashboardMessage struct {
@@ -589,7 +595,8 @@ type Inbox struct {
 	ReadSeq int
 	// head_seq minus read_seq: messages since the recipient last read its inbox.
 	Behind int
-	// Every retained message, oldest first. Older messages may have been trimmed.
+	// Every retained message numbered no later than head_seq, oldest first. Older
+	// messages may have been trimmed.
 	Messages []*Message
 }
 
@@ -1671,7 +1678,8 @@ type jsonChannelTransport struct {
 	HeadSeq *channelIntTransport `json:"head_seq"`
 	// Read position of every subscribed member, sorted by handle.
 	Positions []*jsonPositionTransport `json:"positions"`
-	// Every retained message, oldest first. Older messages may have been trimmed.
+	// Every retained message numbered no later than head_seq, oldest first. Older
+	// messages may have been trimmed.
 	Messages []*jsonMessageTransport `json:"messages"`
 	// Number of stored entries of this channel that could not be decoded. They are
 	// missing from messages and have no sequence number; the dashboard says how
@@ -2011,6 +2019,11 @@ type jsonDashboardAttentionTransport struct {
 	Conversations []*jsonConversationAttentionTransport `json:"conversations"`
 	// Retained questions this viewer dismissed, grouped by original message source.
 	DismissedQuestions []*jsonQuestionPositionTransport `json:"dismissed_questions"`
+	// Direct questions in this viewer's own incoming inbox that the viewer
+	// answered with a published exact reply, listed while each question is
+	// retained and published. A question stays answered after its reply leaves the
+	// asker's inbox.
+	AnsweredQuestions []*jsonMessagePositionTransport `json:"answered_questions"`
 }
 
 // validatejsonDashboardAttentionTransport checks decoded JSON before it becomes a service value.
@@ -2027,6 +2040,9 @@ func validatejsonDashboardAttentionTransport(value *jsonDashboardAttentionTransp
 	if value.DismissedQuestions == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("dismissed_questions", "body"))
 	}
+	if value.AnsweredQuestions == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("answered_questions", "body"))
+	}
 	for _, e := range value.Conversations {
 		if e != nil {
 			if err2 := validatejsonConversationAttentionTransport(e); err2 != nil {
@@ -2037,6 +2053,13 @@ func validatejsonDashboardAttentionTransport(value *jsonDashboardAttentionTransp
 	for _, e := range value.DismissedQuestions {
 		if e != nil {
 			if err2 := validatejsonQuestionPositionTransport(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	for _, e := range value.AnsweredQuestions {
+		if e != nil {
+			if err2 := validatejsonMessagePositionTransport(e); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
 		}
@@ -2320,7 +2343,8 @@ type jsonInboxTransport struct {
 	ReadSeq *inboxIntTransport `json:"read_seq"`
 	// head_seq minus read_seq: messages since the recipient last read its inbox.
 	Behind *inboxIntTransport `json:"behind"`
-	// Every retained message, oldest first. Older messages may have been trimmed.
+	// Every retained message numbered no later than head_seq, oldest first. Older
+	// messages may have been trimmed.
 	Messages []*jsonMessageTransport `json:"messages"`
 }
 
@@ -3615,6 +3639,9 @@ func validateDashboardAttentionOriginal(value *DashboardAttention) (err error) {
 	if value.DismissedQuestions == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("dismissed_questions", "value"))
 	}
+	if value.AnsweredQuestions == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("answered_questions", "value"))
+	}
 	for _, e := range value.Conversations {
 		if e != nil {
 			if err2 := validateConversationAttentionOriginal(e); err2 != nil {
@@ -3625,6 +3652,13 @@ func validateDashboardAttentionOriginal(value *DashboardAttention) (err error) {
 	for _, e := range value.DismissedQuestions {
 		if e != nil {
 			if err2 := validateQuestionPositionOriginal(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	for _, e := range value.AnsweredQuestions {
+		if e != nil {
+			if err2 := validateMessagePositionOriginal(e); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
 		}
@@ -6340,6 +6374,14 @@ func EncodeDashboardAttention(in *DashboardAttention) ([]byte, error) {
 			}
 			body.DismissedQuestions[i] = encodeQuestionPositionToQuestionPositionTransport(val)
 		}
+		body.AnsweredQuestions = make([]*jsonMessagePositionTransport, len(in.AnsweredQuestions))
+		for i, val := range in.AnsweredQuestions {
+			if val == nil {
+				body.AnsweredQuestions[i] = nil
+				continue
+			}
+			body.AnsweredQuestions[i] = encodeMessagePositionToMessagePositionTransport3(val)
+		}
 	}
 	if err := validatejsonDashboardAttentionTransport(body); err != nil {
 		return nil, fmt.Errorf("validate DashboardAttention JSON: %w", err)
@@ -6386,6 +6428,14 @@ func ValidateDashboardAttentionValue(in *DashboardAttention) error {
 				continue
 			}
 			body.DismissedQuestions[i] = encodeQuestionPositionToQuestionPositionTransport(val)
+		}
+		body.AnsweredQuestions = make([]*jsonMessagePositionTransport, len(in.AnsweredQuestions))
+		for i, val := range in.AnsweredQuestions {
+			if val == nil {
+				body.AnsweredQuestions[i] = nil
+				continue
+			}
+			body.AnsweredQuestions[i] = encodeMessagePositionToMessagePositionTransport3(val)
 		}
 	}
 	if err := validatejsonDashboardAttentionTransport(body); err != nil {
@@ -6437,6 +6487,14 @@ func DecodeDashboardAttention(data []byte) (out *DashboardAttention, err error) 
 				continue
 			}
 			out.DismissedQuestions[i] = decodeQuestionPositionTransportToQuestionPosition(val)
+		}
+		out.AnsweredQuestions = make([]*MessagePosition, len(body.AnsweredQuestions))
+		for i, val := range body.AnsweredQuestions {
+			if val == nil {
+				out.AnsweredQuestions[i] = nil
+				continue
+			}
+			out.AnsweredQuestions[i] = decodeMessagePositionTransportToMessagePosition(val)
 		}
 	}
 	return out, nil
@@ -7936,7 +7994,7 @@ func EncodeQuestionPosition(in *QuestionPosition) ([]byte, error) {
 		body = &jsonQuestionPositionTransport{
 			Source: &in.Source,
 		}
-		body.Position = encodeMessagePositionToMessagePositionTransport3(in.Position)
+		body.Position = encodeMessagePositionToMessagePositionTransport4(in.Position)
 	}
 	if err := validatejsonQuestionPositionTransport(body); err != nil {
 		return nil, fmt.Errorf("validate QuestionPosition JSON: %w", err)
@@ -7968,7 +8026,7 @@ func ValidateQuestionPositionValue(in *QuestionPosition) error {
 		body = &jsonQuestionPositionTransport{
 			Source: &in.Source,
 		}
-		body.Position = encodeMessagePositionToMessagePositionTransport3(in.Position)
+		body.Position = encodeMessagePositionToMessagePositionTransport4(in.Position)
 	}
 	if err := validatejsonQuestionPositionTransport(body); err != nil {
 		return fmt.Errorf("validate QuestionPosition value: %w", err)
@@ -7982,7 +8040,7 @@ func DecodeQuestionPosition(data []byte) (out *QuestionPosition, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode QuestionPosition JSON: %w", err)
 	}
-	if err := validateDashboardAttentionJSONValue4("", root, ""); err != nil {
+	if err := validateDashboardAttentionJSONValue5("", root, ""); err != nil {
 		return out, fmt.Errorf("decode QuestionPosition JSON: %w", err)
 	}
 	var body *jsonQuestionPositionTransport
@@ -9167,6 +9225,14 @@ func decodeDashboardAttentionTransportToDashboardAttention(v *jsonDashboardAtten
 		}
 		res.DismissedQuestions[i] = decodeQuestionPositionTransportToQuestionPosition(val)
 	}
+	res.AnsweredQuestions = make([]*MessagePosition, len(v.AnsweredQuestions))
+	for i, val := range v.AnsweredQuestions {
+		if val == nil {
+			res.AnsweredQuestions[i] = nil
+			continue
+		}
+		res.AnsweredQuestions[i] = decodeMessagePositionTransportToMessagePosition(val)
+	}
 
 	return res
 }
@@ -9645,6 +9711,14 @@ func encodeDashboardAttentionToDashboardAttentionTransport(v *DashboardAttention
 		}
 		res.DismissedQuestions[i] = encodeQuestionPositionToQuestionPositionTransport(val)
 	}
+	res.AnsweredQuestions = make([]*jsonMessagePositionTransport, len(v.AnsweredQuestions))
+	for i, val := range v.AnsweredQuestions {
+		if val == nil {
+			res.AnsweredQuestions[i] = nil
+			continue
+		}
+		res.AnsweredQuestions[i] = encodeMessagePositionToMessagePositionTransport3(val)
+	}
 
 	return res
 }
@@ -9779,6 +9853,15 @@ func encodeMessagePositionToMessagePositionTransport3(v *MessagePosition) *jsonM
 	return res
 }
 
+func encodeMessagePositionToMessagePositionTransport4(v *MessagePosition) *jsonMessagePositionTransport {
+	res := &jsonMessagePositionTransport{
+		Generation: &v.Generation,
+		Anchor:     &v.Anchor,
+	}
+
+	return res
+}
+
 func encodeMessageToMessageTransport(v *Message) *jsonMessageTransport {
 	res := &jsonMessageTransport{
 		Sender:        &v.Sender,
@@ -9902,7 +9985,7 @@ func encodeQuestionPositionToQuestionPositionTransport(v *QuestionPosition) *jso
 	res := &jsonQuestionPositionTransport{
 		Source: &v.Source,
 	}
-	res.Position = encodeMessagePositionToMessagePositionTransport3(v.Position)
+	res.Position = encodeMessagePositionToMessagePositionTransport4(v.Position)
 
 	return res
 }
@@ -11010,7 +11093,7 @@ func validateChannelJSONValue(path string, value any, description string) error 
 		case "messages":
 			if err := validateChannelJSONValue15(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Every retained message, oldest first. Older messages may have been trimmed.",
+				typed[key], "Every retained message numbered no later than head_seq, oldest first. Older messages may have been trimmed.",
 			); err != nil {
 				return err
 			}
@@ -12152,15 +12235,22 @@ func validateDashboardAttentionJSONValue(path string, value any, description str
 	sort.Strings(keys)
 	for _, key := range keys {
 		switch key {
-		case "conversations":
+		case "answered_questions":
 			if err := validateDashboardAttentionJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Direct questions in this viewer's own incoming inbox that the viewer answered with a published exact reply, listed while each question is retained and published. A question stays answered after its reply leaves the asker's inbox.",
+			); err != nil {
+				return err
+			}
+		case "conversations":
+			if err := validateDashboardAttentionJSONValue3(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Conversations with unseen addressed messages, sorted by source and sender.",
 			); err != nil {
 				return err
 			}
 		case "dismissed_questions":
-			if err := validateDashboardAttentionJSONValue3(
+			if err := validateDashboardAttentionJSONValue4(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Retained questions this viewer dismissed, grouped by original message source.",
 			); err != nil {
@@ -12175,6 +12265,7 @@ func validateDashboardAttentionJSONValue(path string, value any, description str
 			}
 		default:
 			return unknownJSONFieldError(path, key, []string{
+				"answered_questions",
 				"conversations",
 				"dismissed_questions",
 				"viewer",
@@ -12201,7 +12292,7 @@ func validateDashboardAttentionJSONValue2(path string, value any, description st
 		if item == nil {
 			continue
 		}
-		if err := validateConversationAttentionJSONValue(
+		if err := validateChannelJSONValue5(
 			generatedJSONChildPath(path, strconv.Itoa(index), true),
 			item, description,
 		); err != nil {
@@ -12228,7 +12319,7 @@ func validateDashboardAttentionJSONValue3(path string, value any, description st
 		if item == nil {
 			continue
 		}
-		if err := validateDashboardAttentionJSONValue4(
+		if err := validateConversationAttentionJSONValue(
 			generatedJSONChildPath(path, strconv.Itoa(index), true),
 			item, description,
 		); err != nil {
@@ -12240,6 +12331,33 @@ func validateDashboardAttentionJSONValue3(path string, value any, description st
 
 // validateDashboardAttentionJSONValue4 checks one value whose JSON shape is fixed by the generated Goa type.
 func validateDashboardAttentionJSONValue4(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "array", "null", description)
+	}
+	typed, ok := value.([]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "array", decodedJSONType(value), description)
+	}
+	for index, item := range typed {
+		if item == nil {
+			continue
+		}
+		if err := validateDashboardAttentionJSONValue5(
+			generatedJSONChildPath(path, strconv.Itoa(index), true),
+			item, description,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateDashboardAttentionJSONValue5 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateDashboardAttentionJSONValue5(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -12471,7 +12589,7 @@ func validateInboxJSONValue(path string, value any, description string) error {
 		case "messages":
 			if err := validateInboxJSONValue2(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Every retained message, oldest first. Older messages may have been trimmed.",
+				typed[key], "Every retained message numbered no later than head_seq, oldest first. Older messages may have been trimmed.",
 			); err != nil {
 				return err
 			}
@@ -14232,6 +14350,13 @@ func checkDashboardAttentionDashboardAttentionValue(in *DashboardAttention, acti
 			_ = item1
 			if suffix, err := checkDashboardAttentionQuestionPositionValue(item1, active); err != nil {
 				return generatedJSONChildPath(generatedJSONChildPath("", "dismissed_questions", false), strconv.Itoa(index1), true) + suffix, err
+			}
+		}
+		for index1, item1 := range in.AnsweredQuestions {
+			_ = index1
+			_ = item1
+			if suffix, err := checkChannelMessagePositionValue(item1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "answered_questions", false), strconv.Itoa(index1), true) + suffix, err
 			}
 		}
 	}
