@@ -749,6 +749,15 @@ html, body {
   padding: 0 8px;
 }
 
+/* The Agents heading carries Add agent, so it stays at the top of the
+   sidebar while a long roster scrolls under it. */
+#team-section > .sidebar-section-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--bg-sidebar);
+}
+
 .sidebar-heading {
   margin: 0;
   font-size: 11px;

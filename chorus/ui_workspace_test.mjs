@@ -4098,6 +4098,16 @@ test('one channel folds into All conversations: its alerts, Add agent and route 
   assert.equal(h.byId.get('channel-section').hidden, true);
   assert.equal(addAgent.getAttribute('aria-label'), 'Add agent to #billing');
 
+  // A direct message offers the only channel too, and keeps its own
+  // recipient for the box.
+  const rexDM = { kind: 'dm', a: 'dana', b: 'rex', pairKey: 'dana↔rex' };
+  await h.window.ChorusUI.actions.selectTarget(rexDM);
+  await h.flush();
+  assert.equal(state.selectedTarget.kind, 'dm');
+  assert.equal(addAgent.hidden, false);
+  assert.equal(addAgent.getAttribute('aria-label'), 'Add agent to #billing');
+  assert.equal(h.byId.get('send-target').value, '@rex');
+
   // A second channel arriving while the person types on the home lists both
   // channels, and leaves the view, its scroll position, focus and text alone.
   await home.click();
@@ -4130,6 +4140,9 @@ test('one channel folds into All conversations: its alerts, Add agent and route 
   assert.equal(home.querySelector('.attention-pill'), null, 'the alert returns to the #billing row');
   assert.equal(h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#billing"] .attention-pill')?.textContent, '1');
   assert.equal(addAgent.hidden, true, 'with two channels, Add agent waits for the person to open one');
+  await h.window.ChorusUI.actions.selectTarget(rexDM);
+  await h.flush();
+  assert.equal(addAgent.hidden, true, 'a direct message names no channel among two');
 });
 
 test('a one-channel home offers its channel\'s Plan, and a phone header folds Filter, Timeline and Plan into More, with a back arrow in a conversation', async () => {
@@ -7703,6 +7716,14 @@ test('member controls share one exact sender filter across the stream, timeline,
   assert.deepEqual(dots(), ['map-dot:#ops:1']);
   assert.equal(team('bot').getAttribute('aria-pressed'), 'true');
   assert.match(chip.textContent, /Messages from @bot/);
+  // The click answered the hover: the row redrawn under the pointer shows
+  // no preview over the composer until the pointer leaves it.
+  await team('bot').dispatch('pointerenter', { pointerType: 'mouse' });
+  assert.equal(details.hidden, true, 'a chosen member shows its messages, not its preview');
+  await team('bot').dispatch('pointerleave', { pointerType: 'mouse' });
+  await team('bot').dispatch('pointerenter', { pointerType: 'mouse' });
+  assert.equal(details.getAttribute('role'), 'tooltip');
+  await h.dispatchDocument('keydown', { key: 'Escape' });
   await chip.querySelector('.member-filter-details').click();
   assert.equal(details.getAttribute('role'), 'dialog');
   assert.ok(details.querySelector('[data-focus-key="dm:bot"]'));
@@ -7733,6 +7754,151 @@ test('member controls share one exact sender filter across the stream, timeline,
   assert.deepEqual(h.acknowledged, []);
   assert.deepEqual(h.posted, []);
   h.window.ChorusUI.state.pollAbort?.abort();
+});
+
+test('in All conversations a sender filter addresses its agent in Send to, gives back the recipient it replaced, and never moves a draft', async () => {
+  const baseMs = Date.UTC(2026, 11, 20, 9, 0, 0);
+  const agent = (handle, model) => ({ handle, model, channels: ['#library'], last_seen_unix: 100, watching_on_this_server: model !== 'human' });
+  const initialView = {
+    swarm: 'library',
+    agents: [agent('sam', 'human'), agent('alder', 'gpt-5.4'), agent('editor', 'claude-opus-4-6')],
+    channels: [{ name: '#library', head_seq: 3, positions: [], messages: [
+      { seq: 1, sender: 'alder', sent_at_ms: baseMs + 1000, text: 'Catalog note.' },
+      { seq: 2, sender: 'editor', sent_at_ms: baseMs + 2000, text: 'Review note.' },
+      { seq: 3, sender: 'olda', sent_at_ms: baseMs + 3000, text: 'Handing over the index.' },
+    ] }],
+    // rex has left the project; its direct message to sam remains.
+    inboxes: [{ recipient: 'sam', head_seq: 1, read_seq: 1, messages: [
+      { seq: 1, sender: 'rex', sent_at_ms: baseMs + 4000, text: 'The old shelf list is in docs/.' },
+    ] }],
+  };
+  const draftStorage = new Map();
+  const open = async () => {
+    const harness = createWorkspaceHarness({
+      initialView, swarms: ['library'], handle: 'sam', hash: '#swarm=library&target=conversations', draftStorage,
+    });
+    await harness.flush();
+    const team = (handle) => harness.byId.get('team-list').querySelector(`[data-focus-key="team:${handle}"]`);
+    return {
+      harness,
+      team,
+      lane: (handle) => harness.byId.get('discussion-map').querySelector(`[data-focus-key="map-lane:${handle}"]`),
+      clear: () => harness.byId.get('member-filter').querySelector('.member-filter-clear').click(),
+      recipient: () => harness.byId.get('send-target').value,
+      textarea: harness.byId.get('send-text'),
+      choose: async (address) => {
+        await harness.byId.get('btn-sendto-trigger').click();
+        await harness.byId.get('sendto-list').querySelector(`[data-sendto-target="${address}"]`).click();
+      },
+    };
+  };
+  const first = await open();
+  const { team, clear, recipient, textarea, choose } = first;
+
+  // Reading an agent's messages addresses it, in a box ready to write in.
+  assert.equal(recipient(), '');
+  assert.equal(textarea.disabled, true);
+  await team('alder').click();
+  assert.equal(first.harness.window.ChorusUI.state.memberFilter, 'alder');
+  assert.equal(recipient(), '@alder');
+  assert.equal(first.harness.byId.get('btn-sendto-trigger').textContent, '@alder · Direct message');
+  assert.equal(textarea.disabled, false);
+  // Grouping hides the box; back in the feed, the filter addresses it again.
+  const grouping = first.harness.byId.get('filter-menu').querySelector('[data-overview="grouped"]');
+  await grouping.click();
+  assert.equal(first.harness.window.ChorusUI.state.overviewGrouped, true);
+  await grouping.click();
+  assert.equal(recipient(), '@alder');
+  await clear();
+  assert.equal(recipient(), '', 'clearing the filter gives back the empty Send to it replaced');
+  assert.equal(textarea.disabled, true);
+
+  // Switching the filter moves its untouched choice, and clearing it, from
+  // the chip or the roster row, gives back the person's own recipient.
+  await choose('#library');
+  await team('editor').click();
+  assert.equal(recipient(), '@editor');
+  await team('alder').click();
+  assert.equal(recipient(), '@alder');
+  await clear();
+  assert.equal(recipient(), '#library');
+  await team('alder').click();
+  await team('alder').click();
+  assert.equal(recipient(), '#library');
+
+  // A recipient the person picks, and text the person writes, stay.
+  await team('editor').click();
+  await choose('@alder');
+  await clear();
+  assert.equal(recipient(), '@alder', 'a recipient picked while filtering is the person’s');
+  await team('editor').click();
+  assert.equal(recipient(), '@editor');
+  textarea.value = 'Shelf order looks right.';
+  await textarea.dispatch('input');
+  await clear();
+  assert.equal(recipient(), '@editor', 'text written to the filter’s choice keeps its recipient');
+  assert.equal(textarea.value, 'Shelf order looks right.');
+
+  // A saved draft the filter's choice brings back keeps its recipient too:
+  // it is neither dropped nor handed to another recipient, and a reload
+  // still finds it under that recipient.
+  await choose('#library');
+  assert.equal(textarea.value, '');
+  await team('editor').click();
+  assert.equal(textarea.value, 'Shelf order looks right.');
+  await clear();
+  assert.equal(recipient(), '@editor');
+  assert.equal(textarea.value, 'Shelf order looks right.');
+  first.harness.window.ChorusUI.state.pollAbort?.abort();
+
+  const second = await open();
+  assert.equal(second.recipient(), '', 'a reload starts with Send to to choose');
+  await second.choose('@editor');
+  assert.equal(second.textarea.value, 'Shelf order looks right.');
+  second.textarea.value = '';
+  await second.textarea.dispatch('input');
+  await second.harness.byId.get('btn-sendto-clear').click();
+
+  // A sender Send to does not offer picks nobody, and a roster update that
+  // later offers it does not pick it either: only choosing a filter does.
+  await second.lane('olda').dispatch('keydown', { key: 'Enter' });
+  assert.equal(second.harness.window.ChorusUI.state.memberFilter, 'olda');
+  assert.equal(second.recipient(), '');
+  second.harness.pushLiveView({ ...initialView, agents: [...initialView.agents, agent('olda', 'gpt-5.4')] });
+  await second.harness.flush();
+  assert.equal(second.harness.window.ChorusUI.state.memberFilter, 'olda');
+  assert.equal(second.recipient(), '', 'olda joining the roster picks no recipient');
+  await second.clear();
+
+  // An agent that left keeps its direct message: the filter addresses that
+  // conversation, and a recipient it replaced comes back as it was.
+  await second.lane('rex').dispatch('keydown', { key: 'Enter' });
+  assert.equal(second.recipient(), '@rex');
+  // A reply started there keeps that recipient when the filter goes.
+  const { state: secondState } = second.harness.window.ChorusUI;
+  await second.harness.byId.get('message-stream').querySelector('[data-focus-key="reply:@sam:1"]')
+    .dispatch('click', { detail: 1, pointerType: 'mouse' });
+  assert.equal(secondState.replyTo?.target, '@rex');
+  await second.clear();
+  assert.equal(second.recipient(), '@rex');
+  assert.equal(secondState.replyTo?.target, '@rex');
+  await second.harness.window.ChorusUI.actions.clearReply();
+  await second.choose('@rex');
+  await second.team('alder').click();
+  assert.equal(second.recipient(), '@alder');
+  await second.clear();
+  assert.equal(second.recipient(), '@rex');
+
+  // On a phone, choosing a member in the drawer closes it on the composer
+  // already addressed to that member.
+  second.harness.window.innerWidth = 390;
+  await second.harness.window.dispatch('resize');
+  await second.harness.window.ChorusUI.actions.toggleMobileNav(true);
+  await second.team('alder').click();
+  assert.equal(second.harness.window.ChorusUI.state.mobileNavOpen, false);
+  assert.equal(second.recipient(), '@alder');
+  assert.deepEqual([...first.harness.posted, ...second.harness.posted], []);
+  second.harness.window.ChorusUI.state.pollAbort?.abort();
 });
 
 test('the timeline tells long names apart, follows the messages on screen, and its toggles match', async () => {
@@ -8804,9 +8970,9 @@ test('All conversations composer requires an explicit Send to destination first,
   await list.querySelector('[data-sendto-target="@alder"]').click();
   assert.equal(textarea.value, 'draft-dm-alder');
 
-  // Member filter and search filter never alter the chosen Send to recipient.
+  // A member filter leaves a recipient that holds a draft alone.
   await h.byId.get('team-list').querySelector('[data-focus-key="team:editor"]').click();
-  assert.equal(sendTarget.value, '@alder', 'member filter never changes Send to recipient');
+  assert.equal(sendTarget.value, '@alder', 'a member filter never moves a recipient that holds a draft');
   await h.byId.get('member-filter').querySelector('.member-filter-clear').click();
 
   // Clear recipient button saves draft and returns to choose-first state.

@@ -4068,6 +4068,12 @@
   // so O(1) popover checks never walk the entire document unless a poll replaced the node.
   const agentAnchorByDetails = new WeakMap();
 
+  // heldPreviewKey names the member control the person just activated, by its
+  // focus key. Choosing a member is an answer, not a hover: its preview stays
+  // closed, also on the copy a redraw puts under the pointer, until the
+  // pointer or focus leaves that control.
+  let heldPreviewKey = "";
+
   // Agent card controls keep their DOM identity for as long as their action
   // and target are valid, independently of the card's changing status text.
   const agentCardParts = new WeakMap();
@@ -4181,6 +4187,7 @@
   // bindMemberPreview lets readers inspect a sender without changing filters or focus.
   function bindMemberPreview(detailsEl, handle, anchor, state) {
     if (!detailsEl) return;
+    const key = anchor.dataset.focusKey || handle;
     if (detailsEl.getAttribute("role") === "tooltip" &&
         detailsEl.dataset.returnFocusKey === anchor.dataset.focusKey) {
       anchor.setAttribute("aria-describedby", detailsEl.id);
@@ -4198,6 +4205,8 @@
       }, 180);
     };
     const open = () => {
+      if (heldPreviewKey === key) return;
+      heldPreviewKey = "";
       if (!state.view || detailsEl.getAttribute("role") === "dialog" || ownsPreview()) return;
       const found = findParticipant(handle, state, retainedMessages(state.view));
       if (!found) return;
@@ -4218,8 +4227,16 @@
     anchor.addEventListener("focus", () => {
       if (anchor.matches(":focus-visible")) open();
     });
-    anchor.addEventListener("pointerleave", () => { if (ownsPreview()) dismissAfterLeaving(); });
-    anchor.addEventListener("blur", () => { if (ownsPreview()) dismissAfterLeaving(); });
+    const leave = () => {
+      if (heldPreviewKey === key) heldPreviewKey = "";
+      if (ownsPreview()) dismissAfterLeaving();
+    };
+    anchor.addEventListener("click", () => {
+      heldPreviewKey = key;
+      if (ownsPreview()) closeAgentDrawer(detailsEl, false);
+    });
+    anchor.addEventListener("pointerleave", leave);
+    anchor.addEventListener("blur", leave);
   }
 
   // inspectAgent toggles or switches the #agent-details card anchored to anchorEl.
