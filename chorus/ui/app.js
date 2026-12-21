@@ -2759,14 +2759,17 @@
       updateJumpLatestButton({ fromScroll: false });
     },
 
-    // jumpToLatest clears any selected earlier turn, re-arms automatic bottom
-    // and map right-edge pinning, and smoothly glides to the newest message.
+    // jumpToLatest clears the selection and follows new messages again.
+    // Glide within the visible range, or jump directly if it must be replaced.
     jumpToLatest() {
+      const stream = document.getElementById("message-stream");
+      const replacesHistory = window.ChorusStream.hasNewerMessages(stream);
+      if (replacesHistory) cancelSmoothBottomScroll(stream, { syncPin: false });
       hideReturnPlace();
       state.selectedMessage = null;
       state.pinnedToBottom = true;
       state.hasNewBelow = false;
-      renderAll({ forceBottom: true, smoothBottom: true, repinMapRight: true });
+      renderAll({ forceBottom: true, smoothBottom: !replacesHistory, repinMapRight: true });
     },
 
     // setReplyTo attaches the message at source/target and seq to the composer

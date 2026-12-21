@@ -8611,7 +8611,12 @@ test('All conversations renders a bounded chronological feed at 2000-turn scale 
   assert.equal(pageEnd(), reached, 'returning from a quote restores the range of messages');
   assert.equal(h.document.activeElement, streamEl.querySelector(replyAction), 'returning from a quote restores focus');
 
+  streamEl.scrollTop = 3000;
+  const jumpAnimations = [];
+  streamEl.scrollTo = (options) => jumpAnimations.push(options.behavior);
   await latest.click();
+  delete streamEl.scrollTo;
+  assert.deepEqual(jumpAnimations, [], 'Latest jumps across an unmounted range without animating through it');
   assert.equal(pageEnd(), '@editor:400', 'Latest goes straight to the end from a historical page');
 
   // A reader can also reach the end by paging there. Refresh must not use
