@@ -141,6 +141,10 @@ type (
 		addressed []string
 		// reachabilityNotices describe recipients immediately before an agent send.
 		reachabilityNotices []string
+		// pinFailure is set when the message was published with pin but
+		// Chorus could not confirm that it replaced the channel's pinned
+		// message. Its text says what is known and how to check.
+		pinFailure error
 	}
 
 	// handleState is what a swarm knows about one handle at one instant. send
@@ -2144,6 +2148,9 @@ func (s *swarmHandle) publish(
 		unread = waited.lines
 	}
 	absent := sent.reachabilityNotices
+	if sent.pinFailure != nil {
+		absent = append(absent, "! "+sent.pinFailure.Error())
+	}
 	if reportNote != "" {
 		absent = append(absent, reportNote)
 	}
@@ -2159,9 +2166,13 @@ func (s *swarmHandle) publish(
 // appendUnderSemaphore acquires the 1-slot publication semaphore for target,
 // increments the target sequence number, appends the message event to the
 // target's Pulse stream, advances a plain sender's own cursor when caught
-// up, records any channel @mentions, reply targets, or pinned manifest in
-// rmap, and commits the
-// updated head sequence to rmap via SetAndWait before releasing the semaphore.
+// up, records any channel @mentions and reply targets in rmap, and commits
+// the updated head sequence to rmap via SetAndWait. Only then, still under the
+// semaphore, does a pinned message replace the channel's pin, so the pin
+// always names a published message and a send that fails before publication
+// keeps the previous pin. A failure to replace the pin after publication is
+// returned in the receipt's pinFailure, not as an error: the message is
+// already visible.
 func (s *swarmHandle) appendUnderSemaphore(
 	ctx context.Context,
 	target string,
@@ -2253,12 +2264,6 @@ func (s *swarmHandle) appendUnderSemaphore(
 		}
 	}
 
-	if pin && channel {
-		if _, err := s.state.Set(ctx, pinMapKey(target), string(payload)); err != nil {
-			return nil, fmt.Errorf("pin message in %s: %w", target, err)
-		}
-	}
-
 	// Mark a local poster or caught-up ordinary agent through its own post.
 	if advanceSender && (channel || strings.EqualFold(target, "@"+event.Sender)) {
 		curRaw, _ := s.state.Get(cursorMapKey(event.Sender, target))
@@ -2274,12 +2279,34 @@ func (s *swarmHandle) appendUnderSemaphore(
 	wake := slices.DeleteFunc(slices.Clone(mentions), func(h string) bool {
 		return h == senderLower && h != "all"
 	})
+	pinned := pin && channel
 	if err := s.commitMessage(ctx, target, seq, wake); err != nil {
+		if pinned {
+			// The pin is written only after publication, so it still names
+			// the previous message. The stored message can be published
+			// already, when only the reply was lost, or with the next
+			// message in target.
+			return nil, fmt.Errorf("%w; the pinned message of %s was not replaced, and %s#%d is stored "+
+				"and may appear there as an ordinary message; to replace the pinned message, send it again with pin",
+				err, target, target, seq)
+		}
 		return nil, err
 	}
-	return &publishedMessage{
+	published := &publishedMessage{
 		event: event, position: position, addressed: mentions, reachabilityNotices: notices,
-	}, nil
+	}
+	if pinned {
+		// Waiting until this server reads the pin back lets the sender's next
+		// join through it show the new pin. A failure here can follow a write
+		// that took effect, so the receipt asks the sender to check.
+		if _, err := s.state.SetAndWait(ctx, pinMapKey(target), string(payload)); err != nil {
+			published.pinFailure = fmt.Errorf("%s#%d is published, but Chorus could not confirm that it replaced "+
+				"the pinned message of %s (%w); check the pin that join and the dashboard show: "+
+				"if it is not %s#%d, send the message again with pin",
+				target, seq, target, err, target, seq)
+		}
+	}
+	return published, nil
 }
 
 // storeMessage gives event the next sequence number of target and appends it
