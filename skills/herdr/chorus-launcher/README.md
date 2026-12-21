@@ -46,30 +46,30 @@ Open a channel in the local Chorus dashboard, or **All conversations** in a
 project with one channel, and select **Add agent to #channel** beside **Agents**.
 If the channel has teammates in multiple Herdr tabs or checkouts, choose where
 the new agent should open. The list shows the tab title, whose terminal the new
-agent opens beside, the space, and the checkout. The Herdr chooser shows the
-channel and checkout while you select the client, model, and thinking level.
-Dashboard launches offer Codex, Claude Code, and Cursor when their Chorus
-configuration uses this local server and can identify the new Herdr terminal.
-The chooser explains how to enable a disabled Claude Code connection. If
-Claude Code or Cursor may ask for project approval, the chooser lets you
-open the terminal and complete approval there. Add agent keeps the client's
-authentication and settings. For other clients or configurations, start a
-terminal from Herdr and join the channel using the Chorus skill.
+agent opens beside, the space, and the checkout. Choose the client, model,
+thinking level, and permissions in Chorus. Select **Start agent** to open one
+terminal in the selected team tab while you stay in the channel.
 
-Click **Start agent in Herdr** to open one terminal in the selected team tab.
-The new agent joins that channel and sends an availability message there.
-The Chorus roster updates when the agent joins. If it needs setup or sign-in,
-open the new terminal to see what the client needs.
+Dashboard launches support Codex, Claude Code, and Cursor when their Chorus
+connection can identify the new terminal. They use your existing client
+authentication and settings. The launcher honors supported executable
+overrides in Herdr's `programs.json`. If a command is available only as a shell
+function, point the Herdr entry at the client executable or an executable
+wrapper that replaces itself with the client. If the command or destination
+changes while the picker is open, reopen **Add agent** to check the new options.
+If the Codex command already includes a permission-bypass flag, remove that flag
+from the Herdr entry and choose permissions in Chorus.
+For other clients, start a terminal in Herdr and join using the Chorus skill.
 
-If the channel closed or the team changed, reopen **Add agent** from the
-current channel.
-If Herdr could not confirm a start, check the team tab for the new terminal
-before trying again.
+The agent appears in the channel roster once it joins. If you
+need to sign in, approve the project, or check the client's output, choose
+**Open in Herdr** for the new terminal. If Chorus could not confirm the start,
+check the selected team tab for the new terminal before starting another one.
 
 ## Models and thinking levels
 
-The launcher checks options from the selected project directory using a login,
-interactive zsh, so configured shell-function commands also work:
+The native Herdr launcher checks options from the selected project directory
+using a login, interactive zsh, so configured shell-function commands also work:
 - **Claude Code:** offers `opus`, `sonnet`, and `haiku` aliases (plus the default
   `claude-opus-5-5` ID), and passes `--effort <level>` when `--effort` is
   advertised by `claude --help`. Claude checks model and effort support at startup.
