@@ -9564,7 +9564,8 @@ test('All conversations composer requires an explicit Send to destination first,
   assert.match(trigger.textContent, /@alder/);
   assert.equal(clearBtn.hidden, false);
   assert.equal(textarea.disabled, false);
-  assert.match(textarea.placeholder, /Message @alder/);
+  assert.equal(textarea.placeholder, 'Write a message…');
+  assert.equal(h.byId.get('send-text-label').textContent, 'Message @alder');
 
   // 3. Per-destination draft isolation with zero automatic transfer on switch, shared with dedicated views and reload.
   textarea.value = 'draft-dm-alder';
@@ -9626,7 +9627,8 @@ test('All conversations composer requires an explicit Send to destination first,
   assert.equal(state.replyTo, null);
   assert.equal(h.byId.get('composer-sendto').hidden, false);
   assert.equal(sendTarget.value, '#reviews');
-  assert.equal(textarea.placeholder, 'Message #reviews…');
+  assert.equal(textarea.placeholder, 'Write a message…');
+  assert.equal(h.byId.get('send-text-label').textContent, 'Message #reviews');
 
   // Reply on viewer's incoming DM in All binds @alder in place, quotes it, and posts without cross-inbox reply_to seq.
   await streamEl.querySelector('[data-focus-key="reply:@sam:1"]').dispatch('click', { detail: 1, pointerType: 'mouse' });

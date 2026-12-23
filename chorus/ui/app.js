@@ -1387,7 +1387,8 @@
     }
 
     // A reply sets its destination, so Send to steps aside until it ends.
-    renderSendToControls(inConversationsFeed && !state.replyTo);
+    const showRecipient = inConversationsFeed && !state.replyTo;
+    renderSendToControls(showRecipient);
 
     const peerOnlyDM = !inConversations && !state.replyTo && isPeerOnlyDM(state.selectedTarget);
     // A channel that stopped taking posts shows its phase where the box was
@@ -1423,25 +1424,17 @@
       if (label) label.textContent = "Unsent message";
     } else if (textInput) {
       // Until a destination is chosen the box is disabled and the Send to
-      // picker above it says what to choose, so the box repeats nothing.
-      // A reply repeats its destination where the person types.
+      // picker above it says what to choose. The selected chip names the
+      // destination for a new message, and the accessible label still names it.
       const action = !dest ? ""
         : state.replyTo ? `${dest.startsWith("#") ? "Reply in" : "Reply to"} ${dest}` : `Message ${dest}`;
-      const hint = chooseFirst
+      const fieldLabel = asker ? `Answer ${asker}` : action;
+      textInput.placeholder = chooseFirst
         ? ""
-        : asker
-          ? `Answer ${asker}…`
-          : action
-            ? `${action}…`
-            : "Write a message…";
-      textInput.placeholder = hint;
-      if (label) {
-        label.textContent = chooseFirst
-          ? "Choose where to send first"
-          : asker
-            ? `Answer ${asker}`
-            : action || "Message";
-      }
+        : showRecipient || !fieldLabel
+          ? "Write a message…"
+          : `${fieldLabel}…`;
+      if (label) label.textContent = chooseFirst ? "Choose where to send first" : fieldLabel || "Message";
     }
     updateSendButtonState();
     renderComposerContextBar(moreQuestions);
