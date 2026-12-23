@@ -96,9 +96,9 @@
     //   { kind: "dm", pairKey: "claude↔codex", a: "claude", b: "codex" }
     //   { kind: "workspace" }
     selectedTarget: null,
-    // composeDestination holds the explicit recipient chosen in multi-conversation
-    // views; cross-context navigation clears it so no stale recipient lingers.
-    composeDestination: null,
+    // An unbound composer can suggest a recipient. Null records a cleared
+    // choice, and a target keeps a selection or draft with its conversation.
+    composeDestination: undefined,
     conversationFilter: "all",
     overviewGrouped: false,
     // The sender filter belongs to this workspace in the current browser tab.
@@ -810,18 +810,38 @@
   // options currently painted in #sendto-list.
   const sendtoMenu = { open: false, query: "", activeAddress: "", renderedItems: [] };
 
-  // effectiveComposeTarget returns the active writable conversation descriptor
-  // for drafts and sending: the dedicated channel/DM view, the cold-start
-  // workspace channel, or the explicit Send to choice in multi-conversation feeds.
+  // effectiveComposeTarget keeps opening, drafting, and sending addressed to
+  // the same place. Only an unbound All conversations box suggests a lead.
   function effectiveComposeTarget() {
     const sel = state.selectedTarget;
     if (sel?.kind === "conversations") {
-      return state.overviewGrouped ? null : state.composeDestination;
+      if (state.overviewGrouped) return null;
+      return state.composeDestination === undefined ? suggestedComposeDestination() : state.composeDestination;
     }
     if (sel?.kind === "workspace") {
       return { kind: "channel", name: workspaceChannel() };
     }
     return sel;
+  }
+
+  // suggestedComposeDestination uses the same lead as Catch me up when the
+  // project's one-channel home can address that subscribed agent directly.
+  function suggestedComposeDestination() {
+    const channel = foldedChannel();
+    if (channel?.lifecycle.kind !== "open") return null;
+    const lead = window.ChorusCatchUp.leadOf(state.view, channel);
+    const me = currentUserHandle();
+    return me && lead && lead.handle !== me && hasDeclaredAgentModel(lead.model)
+      ? pairForHandles(me, lead.handle)
+      : null;
+  }
+
+  // keepDraftDestination binds a suggested recipient when its draft becomes
+  // visible, so a roster or pin change can only update an unbound box.
+  function keepDraftDestination(target) {
+    if (target && state.selectedTarget?.kind === "conversations" && state.composeDestination === undefined) {
+      state.composeDestination = target;
+    }
   }
 
   // reconcileComposeDestination clears any multi-conversation recipient whose
@@ -834,7 +854,7 @@
     const dest = state.composeDestination;
     if (!dest || !state.view) return "";
     if (state.selectedTarget?.kind !== "conversations" || state.overviewGrouped) {
-      state.composeDestination = null;
+      state.composeDestination = undefined;
       return "";
     }
     if (dest.kind === "channel") {
@@ -859,6 +879,13 @@
     }
     state.composeDestination = null;
     return "";
+  }
+
+  // A missing model identifies no recipient type. Local people and services
+  // can receive direct messages but are both outside the agent-only wording.
+  function hasDeclaredAgentModel(model) {
+    const name = (model || "").trim().toLowerCase();
+    return Boolean(name && name !== "human" && name !== "service");
   }
 
   // followMemberFilter lets a new sender filter in All conversations address
@@ -904,13 +931,14 @@
     for (const agent of state.view.agents || []) {
       if (agent.handle === me || agent.handle.toLowerCase() === "all" || seenHandles.has(agent.handle)) continue;
       seenHandles.add(agent.handle);
-      dmHandles.push({ handle: agent.handle, present: true, role: agent.role || "" });
+      dmHandles.push({ handle: agent.handle, present: true, role: agent.role || "", model: agent.model });
     }
+    const departed = new Map((state.view.departed || []).map((agent) => [agent.handle, agent]));
     for (const pair of state.pairedDMs || []) {
       const peer = dmPeer(pair, me);
       if (!peer || peer === me || seenHandles.has(peer)) continue;
       seenHandles.add(peer);
-      dmHandles.push({ handle: peer, present: false, role: "" });
+      dmHandles.push({ handle: peer, present: false, role: "", model: departed.get(peer)?.model });
     }
     dmHandles.sort((a, b) => Number(b.present) - Number(a.present) || a.handle.localeCompare(b.handle));
     const dmEntries = dmHandles.map((entry) => ({
@@ -918,14 +946,14 @@
       address: `@${entry.handle}`,
       kindLabel: "Direct message",
       note: entry.role,
+      knownAgent: hasDeclaredAgentModel(entry.model),
     }));
     return [...channelEntries, ...dmEntries];
   }
 
   // filteredSendtoCandidates narrows sendtoCandidates by sendtoMenu.query.
-  function filteredSendtoCandidates() {
+  function filteredSendtoCandidates(all) {
     const query = sendtoMenu.query.trim().toLowerCase();
-    const all = sendtoCandidates();
     if (!query) return all;
     return all.filter((item) =>
       `${item.address} ${item.kindLabel} ${item.note}`.toLowerCase().includes(query)
@@ -1016,11 +1044,16 @@
       return;
     }
     bar.hidden = false;
-    const dest = state.composeDestination;
+    const dest = effectiveComposeTarget();
     const me = currentUserHandle();
     const isChannel = dest?.kind === "channel";
     const peer = dest?.kind === "dm" ? dmPeer(dest, me) : "";
     const hasDest = Boolean(isChannel || peer);
+    const candidates = sendtoCandidates();
+    const direct = candidates.filter((item) => item.target.kind === "dm");
+    const agentOnly = direct.length > 0 && direct.every((item) => item.knownAgent);
+    const choose = agentOnly ? "Choose a channel or agent" : "Choose a recipient";
+    const filter = agentOnly ? "Filter channels or agents" : "Filter recipients";
 
     trigger.classList.toggle("is-selected", hasDest);
     trigger.classList.toggle("is-dm", Boolean(peer));
@@ -1030,13 +1063,16 @@
       filterInput.setAttribute("aria-autocomplete", "list");
       filterInput.setAttribute("aria-controls", "sendto-list");
       filterInput.setAttribute("aria-expanded", String(sendtoMenu.open));
+      filterInput.setAttribute("aria-label", filter);
+      filterInput.placeholder = `${filter}…`;
     }
+    list.setAttribute("aria-label", choose);
     if (!hasDest) {
       trigger.replaceChildren(
-        el("span", { className: "sendto-trigger-placeholder" }, "Choose channel or person…"),
+        el("span", { className: "sendto-trigger-placeholder" }, `${choose}…`),
         svgIcon("chevronRight", "icon icon-xs sendto-trigger-chevron"),
       );
-      trigger.title = "Choose channel or person";
+      trigger.title = choose;
     } else {
       const address = isChannel ? dest.name : `@${peer}`;
       const kindLabel = isChannel ? "Channel" : "Direct message";
@@ -1061,7 +1097,7 @@
     }
 
     const prevScrollTop = list.scrollTop || 0;
-    const items = filteredSendtoCandidates();
+    const items = filteredSendtoCandidates(candidates);
     sendtoMenu.renderedItems = items;
     if (sendtoMenu.activeAddress && !items.some((item) => item.address === sendtoMenu.activeAddress)) {
       // Do not silently retarget keyboard Enter to a different recipient when
@@ -1077,7 +1113,8 @@
     }
     if (items.length === 0) {
       list.scrollTop = 0;
-      list.replaceChildren(el("li", { className: "sendto-empty" }, "No matching channels or people"));
+      const empty = agentOnly ? "No matching channels or agents" : "No matching recipients";
+      list.replaceChildren(el("li", { className: "sendto-empty" }, empty));
       return;
     }
     list.replaceChildren(...items.map((item, idx) => {
@@ -1147,6 +1184,7 @@
       composerEdits = Math.max(composerEdits, composerDraft.edit);
       textarea.value = draft?.text || "";
       state.replyTo = draft?.reply || null;
+      if (textarea.value || state.replyTo) keepDraftDestination(target);
       setComposerFeedback(draft?.error || "");
       for (const link of document.getElementById("send-failures").children) {
         if (link.dataset.draft === key) link.remove();
@@ -1982,7 +2020,7 @@
   // composing when navigation changes the active conversation or audience scope.
   function clearComposeDestination() {
     closeSendToPopover(false);
-    state.composeDestination = null;
+    state.composeDestination = undefined;
   }
 
   // resetAllConversations returns to the unfiltered feed. A message from the
@@ -4920,8 +4958,8 @@
       sendtoMenu.query = "";
       if (sendtoFilter) sendtoFilter.value = "";
       if (sendtoList) sendtoList.scrollTop = 0;
-      const items = filteredSendtoCandidates();
-      const dest = state.composeDestination;
+      const items = filteredSendtoCandidates(sendtoCandidates());
+      const dest = effectiveComposeTarget();
       const currentAddr = dest?.kind === "channel"
         ? dest.name
         : (dest?.kind === "dm" ? `@${dmPeer(dest, currentUserHandle())}` : "");
@@ -4951,7 +4989,7 @@
     sendtoFilter?.addEventListener("input", (ev) => {
       sendtoMenu.query = ev.target.value || "";
       if (sendtoList) sendtoList.scrollTop = 0;
-      const items = filteredSendtoCandidates();
+      const items = filteredSendtoCandidates(sendtoCandidates());
       if (!items.some((item) => item.address === sendtoMenu.activeAddress)) {
         sendtoMenu.activeAddress = items[0]?.address || "";
       }
@@ -5001,6 +5039,7 @@
         writeHashState();
         renderAll();
       }
+      if (sendText.value) keepDraftDestination(effectiveComposeTarget());
       const uncreatedFirstChannel = !wasWorkspace
         && state.selectedTarget?.kind === "channel"
         && state.selectedTarget.name === workspaceChannel()
