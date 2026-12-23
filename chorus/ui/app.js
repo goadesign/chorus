@@ -1838,11 +1838,7 @@
           handleBadge(question.sender, question.model,
             agentColorClass(question.sender, question.human ? "human" : ""), question.human),
           el("span", { className: "question-dock-label" }, "asks you"),
-          el("time", {
-            className: "question-dock-time",
-            datetime: new Date(question.sentAtMs).toISOString(),
-            title: new Date(question.sentAtMs).toLocaleString(),
-          }, window.ChorusStream.clock(question.sentAtMs)),
+          stream.localTime(question.sentAtMs, "question-dock-time"),
           questionDismissButton(question)),
         body,
       );
@@ -3334,7 +3330,7 @@
         }, el("strong", { className: "conversation-name" }, label)),
         el("span", { className: "conversation-preview" }, ...previewNodes)),
       el("span", { className: "conversation-when" },
-        last ? el("time", { title: new Date(last.sent_at_ms).toLocaleString() }, window.ChorusStream.clock(last.sent_at_ms)) : null,
+        last ? window.ChorusStream.localTime(last.sent_at_ms) : null,
         counter ? el("span", { className: "attention-pill", "aria-label": unseenLabel(counter.count) }, String(counter.count)) : null));
     });
     if (!buttons.length) buttons.push(el("p", { className: "conversation-empty" },
@@ -4019,6 +4015,7 @@
 
   // renderAll reconciles state and updates sidebar, composer, stream, and modal overlays.
   function renderAll(opts = {}) {
+    window.ChorusStream.refreshLocalTime();
     state.pairedDMs = buildPairedDMs(state.view?.inboxes || []);
     const handle = effectivePersonHandle();
     const attention = computeAttention(state.view, handle);
@@ -5213,12 +5210,23 @@
       scheduleSeen();
     });
 
+    // Refresh timestamps when the page resumes, even if the live view is
+    // quiet. Only the map needs a redraw to choose its new date breaks.
+    const refreshTime = () => {
+      if (window.ChorusStream.refreshLocalTime()) window.ChorusStream.syncMapToggle(stageEls(), state, actions);
+    };
     const stopSeen = () => tallSeen.clear();
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") scheduleSeen();
-      else stopSeen();
+      if (document.visibilityState === "visible") {
+        refreshTime();
+        scheduleSeen();
+      } else stopSeen();
     });
-    window.addEventListener("focus", scheduleSeen);
+    window.addEventListener("focus", () => {
+      refreshTime();
+      scheduleSeen();
+    });
+    window.addEventListener("pageshow", refreshTime);
     window.addEventListener("blur", stopSeen);
     window.visualViewport?.addEventListener("resize", scheduleSeen);
     window.visualViewport?.addEventListener("scroll", scheduleSeen);
@@ -5286,7 +5294,7 @@
       avatar: (agent) => el("span", {
         className: `team-avatar catch-up-avatar ${agentColorClass(agent.handle, agent.model)}`, "aria-hidden": "true",
       }, agent.handle.slice(0, 2)),
-      clock: window.ChorusStream.clock,
+      localTime: window.ChorusStream.localTime,
       context: () => ({
         view: state.view,
         swarm: state.activeSwarm,

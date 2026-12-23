@@ -151,7 +151,9 @@
         status.textContent = `Closing · Waiting for ${count(waiting, "agent")} to leave.`;
         detail.textContent = `Posting is stopped. Cancel closing to keep ${channel.name} open; agents who already left stay out.`;
       } else {
-        status.textContent = `Archived ${when(channel.lifecycle.value.archived_at_ms)} · ${channel.name} is read-only.`;
+        status.replaceChildren("Archived ",
+          window.ChorusStream.localTime(channel.lifecycle.value.archived_at_ms, "", "shortDate"),
+          ` · ${channel.name} is read-only.`);
         detail.textContent = "";
       }
       detail.hidden = !detail.textContent;
@@ -564,12 +566,6 @@
   // count writes n with its noun, "1 agent" or "3 agents".
   function count(n, noun) {
     return `${n} ${noun}${n === 1 ? "" : "s"}`;
-  }
-
-  // when writes the date and time a channel was archived, in the person's
-  // locale.
-  function when(ms) {
-    return new Date(ms).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   }
 
   window.ChorusChannelClose = { render, offered, open };

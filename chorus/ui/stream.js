@@ -3,13 +3,10 @@
 (() => {
   "use strict";
 
-  // Use the page's two local time formats across the stream and timeline.
-  // Constructing a formatter per label stalls large conversation switches.
+  // Share the current zone's formats across the dashboard. Constructing a
+  // formatter per label stalls large conversation switches.
   const timeFormat = { hour: "2-digit", minute: "2-digit" };
-  const clock = new Intl.DateTimeFormat(undefined, timeFormat).format;
-  const shortDateClock = new Intl.DateTimeFormat(undefined, {
-    ...timeFormat, month: "short", day: "numeric",
-  }).format;
+  let localTimes = timeFormats(new Intl.DateTimeFormat().resolvedOptions().timeZone);
 
   // ChorusStream exports stream, Plan pane, participant card, and Markdown
   // rendering entrypoints used by app.js and unit tests.
@@ -48,8 +45,53 @@
     mentionSpans,
     syncMapToStream,
     deriveScope,
-    clock,
+    localTime,
+    refreshLocalTime,
   });
+
+  // timeFormats uses the browser's chosen zone, including its offset on
+  // each message's date. The tooltip includes the full local date and time.
+  function timeFormats(timeZone) {
+    return {
+      timeZone,
+      clock: new Intl.DateTimeFormat(undefined, { ...timeFormat, timeZone }).format,
+      shortDate: new Intl.DateTimeFormat(undefined, {
+        ...timeFormat, timeZone, month: "short", day: "numeric",
+      }).format,
+      tooltip: new Intl.DateTimeFormat(undefined, {
+        timeZone, year: "numeric", month: "numeric", day: "numeric",
+        hour: "numeric", minute: "numeric", second: "numeric",
+      }).format,
+    };
+  }
+
+  // localTime keeps the absolute instant on the element so a later zone
+  // change can update its text without replacing what the person is reading.
+  function localTime(milliseconds, className, format = "clock") {
+    const time = element("time", className);
+    time.dateTime = new Date(milliseconds).toISOString();
+    time.dataset.localTime = format;
+    writeLocalTime(time, milliseconds);
+    return time;
+  }
+
+  // refreshLocalTime observes the browser's current zone on a normal redraw
+  // or when the page resumes. Only a change touches already-mounted labels.
+  function refreshLocalTime() {
+    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (zone === localTimes.timeZone) return false;
+    localTimes = timeFormats(zone);
+    for (const time of document.querySelectorAll("time[data-local-time]")) {
+      writeLocalTime(time, Date.parse(time.dateTime));
+    }
+    return true;
+  }
+
+  // writeLocalTime refreshes the label and tooltip from the same instant.
+  function writeLocalTime(time, milliseconds) {
+    time.textContent = localTimes[time.dataset.localTime](milliseconds);
+    time.title = localTimes.tooltip(milliseconds);
+  }
 
   // GFM alert callout labels keyed by lowercase alert kind.
   const ALERT_LABELS = Object.freeze({
@@ -1701,7 +1743,7 @@
     const minGapPx = multiDay ? 148 : 112;
     const reference = ({ target, message }) => includeSource ? `${target} #${message.seq}` : `#${message.seq}`;
 
-    const firstLabel = multiDay ? shortDateClock(firstTime) : clock(firstTime);
+    const firstLabel = multiDay ? localTimes.shortDate(firstTime) : localTimes.clock(firstTime);
     const firstBounds = estimateTickBounds(xOf(0), firstLabel, "start", svgWidth);
     const ticks = [{
       idx: 0,
@@ -1725,8 +1767,8 @@
       const time = turns[idx].message.sent_at_ms;
       const dKey = calendarDayKey(time);
       const baseLabel = (multiDay && dKey !== prev.day)
-        ? shortDateClock(time)
-        : clock(time);
+        ? localTimes.shortDate(time)
+        : localTimes.clock(time);
       const sameMinute = baseLabel === prev.baseLabel || baseLabel === prev.label;
       if (sameMinute && (!overflows || cx - prev.cx < 260)) continue;
       const candLabel = sameMinute ? `${reference(turns[idx])} · ${baseLabel}` : baseLabel;
@@ -1734,8 +1776,8 @@
       if (candBounds.left < prev.right + 20) continue;
 
       const tentativeEndBase = (multiDay && endDay !== dKey)
-        ? shortDateClock(lastTime)
-        : clock(lastTime);
+        ? localTimes.shortDate(lastTime)
+        : localTimes.clock(lastTime);
       const tentativeEndLabel = tentativeEndBase === baseLabel
         ? `${reference(turns[endIdx])} · ${tentativeEndBase}`
         : tentativeEndBase;
@@ -1755,8 +1797,8 @@
 
     const prev = ticks.at(-1);
     const endBase = (multiDay && endDay !== prev.day)
-      ? shortDateClock(lastTime)
-      : clock(lastTime);
+      ? localTimes.shortDate(lastTime)
+      : localTimes.clock(lastTime);
     const endLabel = (endBase === prev.baseLabel || endBase === prev.label)
       ? `${reference(turns[endIdx])} · ${endBase}`
       : endBase;
@@ -2358,6 +2400,7 @@
       lanesSig,
       msgsSig,
       state.memberFilter || "",
+      localTimes.timeZone,
     ].join("\u0001");
 
     if (obsEntry.lastRenderSig !== nextRenderSig || (obsEntry.plotEl.children?.length || 0) === 0) {
@@ -2529,7 +2572,7 @@
         const dimmed = !overview && !matches(turn, state);
         const color = mapColorVar(m.sender, isFromHumanMessage(m));
         const source = channel ? "" : target.startsWith("#") ? ` in ${target}` : ` to ${target}`;
-        const time = clock(m.sent_at_ms);
+        const time = localTimes.clock(m.sent_at_ms);
         const preview = isPin ? cleanPinHeadline(m.text) : stripInlineMarkdown(m.text).slice(0, 120);
         const connection = connections.get(idx);
         const origin = connection ? turns[connection.parent].message.sender : "";
@@ -3707,9 +3750,7 @@
       departure.dataset.messageKey = key;
       departure.dataset.messageSender = message.sender;
       if (message.channel_close) departure.tabIndex = -1;
-      const happenedAt = element("time", "message-time", clock(message.sent_at_ms));
-      happenedAt.dateTime = new Date(message.sent_at_ms).toISOString();
-      happenedAt.title = new Date(message.sent_at_ms).toLocaleString();
+      const happenedAt = localTime(message.sent_at_ms, "message-time");
       departure.append(
         element("div", "plan-event-line",
           ...(message.gone ? [makeSenderBtn(message.sender, "plan-event-author", `departed-sender:${key}`, false)] : []),
@@ -3736,9 +3777,7 @@
 
     const senderBtn = makeSenderBtn(message.sender, "message-sender-btn", `sender:${key}`, fromHuman);
 
-    const timeEl = element("time", "message-time", clock(message.sent_at_ms));
-    timeEl.dateTime = new Date(message.sent_at_ms).toISOString();
-    timeEl.title = new Date(message.sent_at_ms).toLocaleString();
+    const timeEl = localTime(message.sent_at_ms, "message-time");
 
     const metaNodes = [senderBtn];
     const sourceBadge = makeSourceBadge();
