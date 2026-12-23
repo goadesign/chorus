@@ -152,7 +152,7 @@
   // A send outlives the choice: onPosted brings the request to the reader or
   // announces it, and onFailed reports a failure the closed panel can no
   // longer show.
-  function mount({ context, publish, notePlace, onPosted, onFailed, onShowRequest, onOpenLatest, el, avatar, clock }) {
+  function mount({ context, publish, notePlace, onPosted, onFailed, onShowRequest, onOpenLatest, el, avatar, localTime }) {
     const action = document.getElementById("catch-up-action");
     const trigger = document.getElementById("btn-catch-up");
     const panel = document.getElementById("catch-up-panel");
@@ -274,9 +274,9 @@
         const again = lead && lead.handle !== waiting.recipient
           ? { handle: lead.handle, label: `Ask @${lead.handle}, the lead now`, suggested: true }
           : { handle: waiting.recipient, label: `Ask @${waiting.recipient} again`, suggested: Boolean(lead) };
-        const since = waiting.sentAtMs ? ` since ${clock(waiting.sentAtMs)}` : "";
+        const since = waiting.sentAtMs ? [" since ", localTime(waiting.sentAtMs)] : [];
         options.replaceChildren(
-          el("p", { className: "catch-up-waiting" }, `Waiting for @${waiting.recipient}’s reply${since}`),
+          el("p", { className: "catch-up-waiting" }, `Waiting for @${waiting.recipient}’s reply`, ...since),
           el("button", { type: "button", className: "nav-item catch-up-menu-item", onClick: () => {
             close(false);
             onShowRequest(current.swarm, { target: channel.name, seq: waiting.seq, generation: waiting.generation });

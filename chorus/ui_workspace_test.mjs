@@ -135,7 +135,7 @@ function unseenCounter(source, oldest, count, peer) {
 
 // createWorkspaceHarness boots marked.umd.js, stream.js, and app.js inside an
 // isolated vm context with deterministic fetch/long-poll control.
-function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], viewsBySwarm = null, handle = '', hash = '', conflictSender = '', reducedMotion = false, initialStorage = [], draftStorage = new Map(), now = null, paintFrames = false, agentLaunchFetch, departureFetch, dismissQuestionsFetch, channelCloseFetch } = {}) {
+function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], viewsBySwarm = null, handle = '', hash = '', conflictSender = '', reducedMotion = false, initialStorage = [], draftStorage = new Map(), now = null, intl = Intl, paintFrames = false, agentLaunchFetch, departureFetch, dismissQuestionsFetch, channelCloseFetch } = {}) {
   let currentView = initialView;
   let currentEtag = '"v1"';
   const posted = [];
@@ -238,6 +238,8 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
       if (k === 'hidden') this.hidden = false;
     }
     getAttribute(k) { return this.attributes[k] ?? null; }
+    get dateTime() { return this.getAttribute('datetime'); }
+    set dateTime(value) { this.setAttribute('datetime', value); }
     addEventListener(type, cb) {
       const list = this._listeners.get(type) || [];
       list.push(cb);
@@ -793,7 +795,7 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     DOMException,
     URL,
     URLSearchParams,
-    Intl,
+    Intl: intl,
     CSS: { supports: () => false },
     getComputedStyle: (el) => ({
       direction: el?.attributes?.dir || root.attributes?.dir || 'ltr',
@@ -930,6 +932,72 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
     },
   };
 }
+
+test('an open dashboard follows the browser time zone without replacing the question or message', async () => {
+  let zone = 'America/Los_Angeles';
+  const intl = Object.create(Intl);
+  intl.DateTimeFormat = function (locales, options) {
+    return new Intl.DateTimeFormat(locales, { timeZone: zone, ...options });
+  };
+  const winter = '2026-01-15T19:15:00.000Z';
+  const summer = '2026-07-15T19:15:00.000Z';
+  const h = createWorkspaceHarness({
+    handle: 'dana', swarms: ['review'], intl,
+    initialView: {
+      swarm: 'review', inboxes: [],
+      agents: [{ handle: 'mira', model: 'test', channels: ['#plans'], watching_on_this_server: true }],
+      channels: [{
+        name: '#plans', head_seq: 2, positions: [], pin: null,
+        messages: [
+          { seq: 1, sender: 'mira', sent_at_ms: Date.parse(winter), text: 'Winter milestone' },
+          { seq: 2, sender: 'mira', sent_at_ms: Date.parse(summer), text: '@dana Can you review the milestone?' },
+        ],
+      }],
+    },
+  });
+  try {
+    await h.flush();
+    const stream = h.byId.get('message-stream');
+    const message = stream.querySelector('[data-message-key="#plans:1"]');
+    const messageTime = message.querySelector('time');
+    const question = h.byId.get('composer-context-bar');
+    const questionTime = question.querySelector('time');
+    const readingArea = question.querySelector('.question-dock-text');
+    readingArea.focus();
+    const checkTimes = () => {
+      const format = new Intl.DateTimeFormat(undefined, { timeZone: zone, hour: '2-digit', minute: '2-digit' });
+      assert.equal(messageTime.textContent, format.format(Date.parse(winter)), 'the old message follows the current zone');
+      assert.equal(questionTime.textContent, format.format(Date.parse(summer)), 'the docked question follows it too');
+      assert.equal(messageTime.dateTime, winter);
+      assert.equal(questionTime.getAttribute('datetime'), summer);
+      assert.equal(stream.querySelector('[data-message-key="#plans:1"]'), message);
+      assert.equal(question.querySelector('.question-dock-text'), readingArea);
+      assert.equal(h.document.activeElement, readingArea);
+    };
+    checkTimes();
+
+    zone = 'America/New_York';
+    const requestCount = h.viewRequests.length;
+    await h.window.dispatch('focus');
+    checkTimes();
+    assert.equal(h.viewRequests.length, requestCount, 'activating the tab makes no view request');
+
+    zone = 'America/Puerto_Rico';
+    h.answerUnchanged();
+    await h.flush();
+    checkTimes();
+
+    zone = 'America/Los_Angeles';
+    await h.dispatchDocument('visibilitychange');
+    checkTimes();
+    zone = 'America/New_York';
+    await h.window.dispatch('pageshow');
+    checkTimes();
+    assert.equal(h.posted.length, 0);
+  } finally {
+    h.window.ChorusUI.state.pollAbort?.abort();
+  }
+});
 
 test('Catch me up sends only an explicit channel request and keeps drafts through a change of lead or view', async () => {
   const channel = (name, handles, pin) => ({
@@ -1248,7 +1316,7 @@ test('a Catch me up request says where it stands from the view until its recipie
   assert.ok(trigger.querySelector('.catch-up-chevron'));
   await trigger.dispatch('click');
   assert.deepEqual([...options.children].map((child) => child.textContent), [
-    `Waiting for @nora’s reply since ${h.window.ChorusStream.clock(10100)}`,
+    `Waiting for @nora’s reply since ${new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(10100)}`,
     'Show my request', 'Ask @nora again', 'Ask someone else']);
   assert.equal(h.document.activeElement, options.querySelector('button'));
   await options.querySelectorAll('button')[2].click();
