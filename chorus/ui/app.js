@@ -767,7 +767,11 @@
         return;
       }
     }
+    const opening = !state.selectedTarget;
     state.selectedTarget = resolveTarget(hashTarget, channels, pairedDMs);
+    if (opening && state.selectedTarget.kind === "conversations") {
+      restoreOverviewDraft();
+    }
     const selectedCh = state.selectedTarget.kind === "channel"
       ? view.channels.find((c) => c.name === state.selectedTarget.name)
       : null;
@@ -802,6 +806,51 @@
   function currentComposerDraft(textarea) {
     const error = document.getElementById("composer-feedback").textContent;
     return { text: textarea.value, reply: state.replyTo, edit: composerDraft.edit, error };
+  }
+
+  // restoreOverviewDraft opens the draft that was visible in this history
+  // entry. The existing draft key owns its text and reply; the destination
+  // still passes the normal composer reconciliation before it can take posts.
+  function restoreOverviewDraft() {
+    const saved = history.state?.overviewDraft;
+    const viewer = currentUserHandle();
+    if (!saved || !viewer || saved.swarm !== state.activeSwarm || saved.viewer !== viewer) return;
+    const { address } = saved;
+    if (typeof address !== "string" || !TARGET_HASH_RE.test(address)) return;
+    let target;
+    if (address.startsWith("#")) target = { kind: "channel", name: address };
+    else if (address.startsWith("@") && address !== `@${viewer}` && address.toLowerCase() !== "@all") {
+      target = pairForHandles(viewer, address.slice(1));
+    } else return;
+    const draft = readComposerDraft(`chorus_draft:${targetSigFor(state.activeSwarm, target)}`);
+    if (draft?.text || draft?.reply) state.composeDestination = target;
+  }
+
+  // rememberOverviewDraft records only the visible unsent draft's address in
+  // the browser entry. The next edit switches it or removes it, and opening a
+  // separate conversation replaces the entry through writeHashState.
+  function rememberOverviewDraft(hasDraft) {
+    const swarm = state.activeSwarm;
+    if (state.view?.swarm !== swarm) return;
+    const previous = history.state?.overviewDraft;
+    const address = hasDraft && state.selectedTarget?.kind === "conversations" ? composerTarget() : "";
+    const viewer = address && currentUserHandle();
+    if (viewer && previous?.swarm === swarm && previous.viewer === viewer && previous.address === address) return;
+    if (!viewer && !previous) return;
+    try {
+      history.replaceState(viewer ? { overviewDraft: { swarm, viewer, address } } : null, "");
+    } catch {
+      // The draft stays usable if the browser refuses to update the entry.
+    }
+  }
+
+  // saveVisibleComposerDraft remembers where the tab was editing without
+  // giving writes to other drafts control of its current recipient.
+  function saveVisibleComposerDraft(textarea) {
+    const draft = currentComposerDraft(textarea);
+    saveComposerDraft(composerDraft.key, draft);
+    rememberOverviewDraft(Boolean(composerDraft.key && (draft.text || draft.reply)));
+    return draft;
   }
 
   // sendtoMenu holds transient open/filter/highlight state for #sendto-popover,
@@ -1045,6 +1094,7 @@
     }
     bar.hidden = false;
     const dest = effectiveComposeTarget();
+    const leadTarget = state.composeDestination === undefined ? dest : suggestedComposeDestination();
     const me = currentUserHandle();
     const isChannel = dest?.kind === "channel";
     const peer = dest?.kind === "dm" ? dmPeer(dest, me) : "";
@@ -1073,18 +1123,22 @@
         svgIcon("chevronRight", "icon icon-xs sendto-trigger-chevron"),
       );
       trigger.title = choose;
+      trigger.setAttribute("aria-label", choose);
     } else {
       const address = isChannel ? dest.name : `@${peer}`;
       const kindLabel = isChannel ? "Channel" : "Direct message";
+      const isLead = isSameTarget(dest, leadTarget);
       const triggerNodes = [];
       if (!isChannel) triggerNodes.push(svgIcon("direct", "icon icon-xs sendto-trigger-icon"));
+      triggerNodes.push(el("span", { className: "sendto-trigger-address", textContent: address }));
+      if (isLead) triggerNodes.push(el("span", { className: "sendto-lead" }, "Lead"));
       triggerNodes.push(
-        el("span", { className: "sendto-trigger-address", textContent: address }),
         el("span", { className: "sendto-trigger-kind" }, ` · ${kindLabel}`),
         svgIcon("chevronRight", "icon icon-xs sendto-trigger-chevron"),
       );
       trigger.replaceChildren(...triggerNodes);
-      trigger.title = `${address} · ${kindLabel}`;
+      trigger.title = `${address} · ${kindLabel}${isLead ? " · Project lead" : ""}`;
+      trigger.setAttribute("aria-label", trigger.title);
     }
     clearBtn.hidden = !hasDest;
 
@@ -1122,12 +1176,14 @@
       const hasDraft = Boolean(readComposerDraft(draftKey)?.text);
       const active = idx === activeIdx;
       const selected = isSameTarget(dest, item.target);
+      const isLead = isSameTarget(leadTarget, item.target);
       return el("li", {
         role: "option",
         id: `sendto-opt-${idx}`,
         className: `sendto-option${active ? " is-active" : ""}${selected ? " is-chosen" : ""}`,
         dataset: { sendtoTarget: item.address },
         "aria-selected": String(active),
+        "aria-label": `${item.address} · ${item.kindLabel}${isLead ? " · Project lead" : ""}${hasDraft ? " · Draft" : ""}`,
         onPointerMove: (ev) => {
           if (ev?.pointerType === "touch" || sendtoMenu.activeAddress === item.address) return;
           sendtoMenu.activeAddress = item.address;
@@ -1140,7 +1196,8 @@
         onClick: (ev) => selectComposeDestination(item.target, { viaTouch: isTouchActivation(ev) }),
       },
       item.target.kind === "channel" ? null : svgIcon("direct", "icon icon-xs sendto-option-icon"),
-      el("span", { className: "sendto-option-address" }, item.address),
+      el("span", { className: "sendto-option-address" }, item.address,
+        isLead ? el("span", { className: "sendto-lead" }, "Lead") : null),
       hasDraft ? el("span", { className: "sendto-option-draft" }, "Draft") : null,
       el("span", { className: "sendto-option-kind" }, item.kindLabel));
     }));
@@ -1194,6 +1251,7 @@
     }
     textarea.disabled = !key;
     if (state.replyTo && !state.replyTo.position && !findReplyMessage(state.replyTo)) state.replyTo = null;
+    rememberOverviewDraft(Boolean(key && (textarea.value || state.replyTo)));
   }
 
   // composerTarget derives the concrete destination ("#channel" or "@agent")
@@ -1409,7 +1467,7 @@
     if (reply?.question && attention.dismissed.has(positionKey(reply.position, reply.source))) {
       // A typed answer stays attached to its original message as an ordinary reply.
       state.replyTo = empty ? null : { ...reply, question: false };
-      saveComposerDraft(composerDraft.key, currentComposerDraft(textarea));
+      saveVisibleComposerDraft(textarea);
     }
     const explicitOverviewQuestion = state.selectedTarget?.kind === "conversations" && Boolean(state.composeDestination);
     if (state.replyTo?.question && empty && !explicitOverviewQuestion && !here.some((entry) => questionKey(entry) === state.replyTo.key)) {
@@ -2844,7 +2902,7 @@
       }
       const textarea = document.getElementById("send-text");
       composerDraft.edit = ++composerEdits;
-      saveComposerDraft(composerDraft.key, currentComposerDraft(textarea));
+      saveVisibleComposerDraft(textarea);
       if (!opts.viaTouch && textarea && !textarea.disabled) {
         textarea.focus({ preventScroll: true });
       }
@@ -2865,7 +2923,7 @@
         syncReplyTargetRows();
       }
       composerDraft.edit = ++composerEdits;
-      saveComposerDraft(composerDraft.key, currentComposerDraft(document.getElementById("send-text")));
+      saveVisibleComposerDraft(document.getElementById("send-text"));
       window.ChorusMention?.refresh();
     },
 
@@ -4605,12 +4663,11 @@
     const keyAtSend = composerDraft.key;
     if (!rawText.trim() || !keyAtSend || sending.has(keyAtSend) || !channelTakesPosts(to)) return;
     setComposerFeedback("");
-    const draftAtSend = currentComposerDraft(textInput);
+    const draftAtSend = saveVisibleComposerDraft(textInput);
     const replyAtSend = draftAtSend.reply;
     const replyPosition = replyAtSend?.target === to ? replyAtSend.position : undefined;
     const text = replyPosition ? rawText : rawText.trim();
     sending.add(keyAtSend);
-    saveComposerDraft(keyAtSend, draftAtSend);
     sendBtn.disabled = true;
     try {
       const sendArgs = { agent, to, text, reply_position: replyPosition };
@@ -4649,6 +4706,7 @@
         if (sameComposer) {
           textInput.value = "";
           state.replyTo = null;
+          rememberOverviewDraft(false);
           updateTextareaHeight(textInput);
           updateCharCounter(textInput);
         }
@@ -5053,14 +5111,14 @@
       // An emptied box shows the question waiting in this conversation now,
       // not at the next view update.
       if (!sendText.value.trim()) syncComposerUI();
-      saveComposerDraft(composerDraft.key, currentComposerDraft(sendText));
+      saveVisibleComposerDraft(sendText);
       if (uncreatedFirstChannel && hadFirstDraft !== Boolean(sendText.value)) {
         renderSidebar(effectivePersonHandle());
       }
     });
     // The mention picker changes the box without an input event.
     window.addEventListener("pagehide", () => {
-      saveComposerDraft(composerDraft.key, currentComposerDraft(sendText));
+      saveVisibleComposerDraft(sendText);
     });
     sendText?.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {

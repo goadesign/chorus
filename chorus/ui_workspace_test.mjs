@@ -135,7 +135,7 @@ function unseenCounter(source, oldest, count, peer) {
 
 // createWorkspaceHarness boots marked.umd.js, stream.js, and app.js inside an
 // isolated vm context with deterministic fetch/long-poll control.
-function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], viewsBySwarm = null, handle = '', hash = '', conflictSender = '', reducedMotion = false, initialStorage = [], draftStorage = new Map(), now = null, paintFrames = false, agentLaunchFetch, departureFetch, dismissQuestionsFetch, channelCloseFetch } = {}) {
+function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], viewsBySwarm = null, handle = '', hash = '', conflictSender = '', reducedMotion = false, initialStorage = [], draftStorage = new Map(), historyEntry = { state: null }, now = null, paintFrames = false, agentLaunchFetch, departureFetch, dismissQuestionsFetch, channelCloseFetch } = {}) {
   let currentView = initialView;
   let currentEtag = '"v1"';
   const posted = [];
@@ -800,7 +800,11 @@ function createWorkspaceHarness({ initialView, swarms = ['passkey-rollout'], vie
       getPropertyValue: (name) => name === '--stream-fade-height' ? '18px' : '',
     }),
     history: {
-      replaceState(_, __, nextHash) { location.hash = nextHash; },
+      get state() { return historyEntry.state; },
+      replaceState(nextState, _, nextHash) {
+        historyEntry.state = structuredClone(nextState);
+        if (nextHash !== undefined) location.hash = nextHash;
+      },
     },
     localStorage: {
       getItem: (k) => (storage.has(k) ? storage.get(k) : null),
@@ -9247,17 +9251,27 @@ test('All conversations suggests the eligible lead and keeps a draft and a faile
       messages: [{ seq: 1, sender: 'editor', sent_at_ms: at + 1000, text: 'Direct note.' }] }],
   });
   const draftStorage = new Map();
-  const open = async (initialView) => {
+  const historyEntry = { state: null };
+  const open = async (initialView, options = {}) => {
     const h = createWorkspaceHarness({ initialView, swarms: ['library'], handle: 'sam',
-      hash: '#swarm=library&target=conversations', draftStorage });
+      hash: '#swarm=library&target=conversations', draftStorage, historyEntry, ...options });
     await h.flush();
     return h;
   };
   const h = await open(view('alder'));
   const field = h.byId.get('send-text');
+  const trigger = h.byId.get('btn-sendto-trigger');
+  const list = h.byId.get('sendto-list');
   const target = () => h.byId.get('send-target').value;
   assert.equal(target(), '@alder');
-  assert.equal(h.byId.get('btn-sendto-trigger').textContent, '@alder · Direct message');
+  assert.equal(trigger.querySelector('.sendto-lead')?.textContent, 'Lead');
+  assert.equal(trigger.getAttribute('aria-label'), '@alder · Direct message · Project lead');
+  await trigger.click();
+  const option = (handle) => list.querySelector(`[data-sendto-target="@${handle}"]`);
+  assert.equal(option('alder').querySelector('.sendto-lead').textContent, 'Lead');
+  assert.equal(option('alder').getAttribute('aria-label'), '@alder · Direct message · Project lead');
+  assert.equal(option('editor').querySelector('.sendto-lead'), null);
+  await trigger.click();
   assert.equal(field.disabled, false);
   assert.equal(h.posted.length, 0);
 
@@ -9286,31 +9300,74 @@ test('All conversations suggests the eligible lead and keeps a draft and a faile
   h.pushLiveView(view('editor'));
   await h.flush();
   assert.equal(target(), '@alder', 'the pending send keeps the draft addressed as it was typed');
+  assert.equal(trigger.querySelector('.sendto-lead'), null);
+  assert.equal(trigger.getAttribute('aria-label'), '@alder · Direct message');
   assert.equal(field.value, 'For alder.');
   fail(new Error('The response was lost.'));
   await h.flush();
   assert.match(h.byId.get('composer-feedback').textContent, /confirm delivery/);
+  await trigger.click();
+  assert.equal(option('alder').querySelector('.sendto-lead'), null);
+  assert.equal(option('alder').getAttribute('aria-label'), '@alder · Direct message · Draft');
+  assert.equal(option('editor').querySelector('.sendto-lead').textContent, 'Lead');
+  await trigger.click();
   assert.equal(target(), '@alder');
   assert.equal(h.posted.length, 0);
   await h.byId.get('composer-form').dispatch('submit');
   await h.flush();
   assert.deepEqual(h.posted.map(({ to, text }) => ({ to, text })), [{ to: '@alder', text: 'For alder.' }]);
 
+  await trigger.click();
+  await option('editor').click();
+  field.value = 'For editor.';
+  await field.dispatch('input');
+  await trigger.click();
+  await option('alder').click();
   field.value = 'A separate unsent draft.';
   await field.dispatch('input');
-  const reopened = await open(view('alder'));
+  const lastPost = h.holdPosts();
+  await h.byId.get('composer-form').dispatch('submit');
+  await h.flush();
+  lastPost(new Error('This draft could not be sent.'));
+  await h.flush();
+  h.window.ChorusUI.state.pollAbort?.abort();
+  const otherEntry = structuredClone(historyEntry);
+  const reopened = await open(view('editor'));
   assert.equal(reopened.byId.get('send-target').value, '@alder');
   assert.equal(reopened.byId.get('send-text').value, 'A separate unsent draft.');
-  reopened.pushLiveView(view('editor'));
+  assert.match(reopened.byId.get('composer-feedback').textContent, /confirm delivery/);
+  assert.equal(reopened.byId.get('btn-sendto-trigger').querySelector('.sendto-lead'), null);
+  const otherViewer = view('editor');
+  otherViewer.agents.push(agent('sam2', 'human'));
+  const viewerTab = await open(otherViewer, { handle: 'sam2', historyEntry: otherEntry });
+  assert.equal(viewerTab.byId.get('send-target').value, '@editor');
+  assert.equal(viewerTab.byId.get('send-text').value, '');
+  const directTab = await open(view('editor'), {
+    hash: '#swarm=library&target=%40editor', historyEntry: structuredClone(historyEntry),
+  });
+  assert.equal(directTab.byId.get('send-target').value, '@editor');
+  assert.equal(directTab.byId.get('send-text').value, 'For editor.');
+  const finishRetry = reopened.holdPosts();
+  await reopened.byId.get('composer-form').dispatch('submit');
   await reopened.flush();
-  assert.equal(reopened.byId.get('send-target').value, '@alder', 'a restored draft keeps its recipient');
   await reopened.byId.get('btn-sendto-trigger').click();
   await reopened.byId.get('sendto-list').querySelector('[data-sendto-target="@editor"]').click();
-  assert.equal(reopened.byId.get('send-text').value, '');
+  assert.equal(reopened.byId.get('send-text').value, 'For editor.');
+  finishRetry();
+  await reopened.flush();
+  assert.deepEqual(reopened.posted.map(({ to, text }) => ({ to, text })),
+    [{ to: '@alder', text: 'A separate unsent draft.' }]);
+  const switched = await open(view('alder'), { historyEntry: structuredClone(historyEntry) });
+  assert.equal(switched.byId.get('send-target').value, '@editor');
+  assert.equal(switched.byId.get('send-text').value, 'For editor.', 'the earlier send keeps the visible draft active');
   await reopened.byId.get('btn-sendto-trigger').click();
   await reopened.byId.get('sendto-list').querySelector('[data-sendto-target="@alder"]').click();
-  assert.equal(reopened.byId.get('send-text').value, 'A separate unsent draft.');
+  assert.equal(reopened.byId.get('send-text').value, '', 'the accepted retry removes only the draft it sent');
+  await reopened.byId.get('btn-sendto-trigger').click();
+  await reopened.byId.get('sendto-list').querySelector('[data-sendto-target="@editor"]').click();
   await reopened.byId.get('btn-sendto-clear').click();
+  const afterClear = await open(view('alder'), { historyEntry: structuredClone(historyEntry) });
+  assert.equal(afterClear.byId.get('send-target').value, '@alder', 'Clear forgets the previously active slot');
   reopened.pushLiveView(view('alder'));
   await reopened.flush();
   assert.equal(reopened.byId.get('send-target').value, '', 'Clear keeps the audience unset on the next update');
@@ -9327,9 +9384,10 @@ test('All conversations suggests the eligible lead and keeps a draft and a faile
   await reopened.byId.get('composer-form').dispatch('submit');
   await reopened.flush();
   assert.deepEqual(reopened.posted.map(({ to, reply_position }) => ({ to, reply_position })),
-    [{ to: '#library', reply_position: { generation: '1', anchor: '1-0' } }]);
-  h.window.ChorusUI.state.pollAbort?.abort();
-  reopened.window.ChorusUI.state.pollAbort?.abort();
+    [{ to: '@alder', reply_position: undefined }, { to: '#library', reply_position: { generation: '1', anchor: '1-0' } }]);
+  for (const tab of [h, reopened, viewerTab, directTab, switched, afterClear]) {
+    tab.window.ChorusUI.state.pollAbort?.abort();
+  }
 });
 
 test('All conversations composer requires an explicit Send to destination first, isolates per-destination drafts across switches and reloads, binds Reply in place without cross-channel leaks, and recovers failed sends', async () => {
