@@ -439,5 +439,5 @@
     return { update };
   }
 
-  window.ChorusCatchUp = { mount, requestsIn, settleRequests };
+  window.ChorusCatchUp = { leadOf, mount, requestsIn, settleRequests };
 })();
