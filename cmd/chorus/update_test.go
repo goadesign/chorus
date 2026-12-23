@@ -591,6 +591,7 @@ func TestServeRestartsInPlace(t *testing.T) {
 	require.NoError(t, os.WriteFile(managedRecord, managed, 0o600))
 	t.Setenv("CHORUS_FAKE_LOG", filepath.Join(t.TempDir(), "runs.log"))
 	t.Setenv("REDIS_PASSWORD", "")
+	t.Setenv(terminalIDEnv, "")
 	herdrBin := t.TempDir()
 	labels := filepath.Join(t.TempDir(), "terminal-labels")
 	t.Setenv("PATH", herdrBin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -622,7 +623,11 @@ func TestServeRestartsInPlace(t *testing.T) {
 		require.NoError(t, err)
 		done := make(chan served, 1)
 		go func() {
-			target, err := runServe([]string{"-addr", addr, "-redis-addr", redisAddr}, releases, exe)
+			// Give the active watch a short presence interval so it can
+			// recover from an unavailable Herdr lookup during the test.
+			target, err := runServe([]string{
+				"-addr", addr, "-redis-addr", redisAddr, "-online-window", "2s",
+			}, releases, exe)
 			done <- served{target: target, err: err}
 		}()
 		require.Eventually(t, func() bool {
@@ -656,11 +661,28 @@ func TestServeRestartsInPlace(t *testing.T) {
 		"agent": "binding-test", "channels": []string{"#work"}, "swarm": "default", "model": "test-model",
 	}, watchRequestGrace)
 	if assert.NoError(t, err) {
-		t.Setenv("HC_TERMINAL_ID", "t1")
-		assert.NoError(t, runWatch([]string{"binding-test", "-addr", addrA, "-wait", "0s"}, &bytes.Buffer{}))
-		result, readErr := os.ReadFile(labels)
-		if assert.NoError(t, readErr, "the daemon should write labels through its Herdr adapter") {
-			assert.Contains(t, string(result), `"chorus.handle":"binding-test"`)
+		t.Setenv(terminalIDEnv, "t1")
+		watchCtx, stopWatch := context.WithCancel(t.Context())
+		defer stopWatch()
+		watchDone := make(chan error, 1)
+		go func() {
+			_, err := collectWatch(watchCtx, parsedURLA, "binding-test", "", int(2*hcTestWait/time.Second), 20, true, true)
+			watchDone <- err
+		}()
+		assert.Eventually(t, func() bool {
+			result, err := os.ReadFile(labels)
+			return err == nil && bytes.Contains(result, []byte(`"chorus.handle":"binding-test"`))
+		}, hcTestWait, 25*time.Millisecond, "the running watch should bind through the serving process's Herdr adapter")
+		select {
+		case err := <-watchDone:
+			t.Errorf("watch ended before the fixture canceled it: %v", err)
+		default:
+			stopWatch()
+			select {
+			case <-watchDone:
+			case <-time.After(hcTestWait):
+				t.Error("the watch did not exit after cancellation")
+			}
 		}
 	}
 
