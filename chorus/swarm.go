@@ -2953,12 +2953,13 @@ func (s *swarmHandle) commitReadPositions(ctx context.Context, agent string, bat
 }
 
 // through keeps the first n targets' positions and the lines they delivered.
-// more stays set when targets after them still hold unread messages.
+// Later targets add to more only when they contributed lines to this batch.
 func (b unreadBatch) through(n int) unreadBatch {
+	lineEnd := b.cursors[n-1].lineEnd
 	return unreadBatch{
-		lines:   b.lines[:b.cursors[n-1].lineEnd],
+		lines:   b.lines[:lineEnd],
 		cursors: b.cursors[:n],
-		more:    b.more || n < len(b.cursors),
+		more:    b.more || b.cursors[len(b.cursors)-1].lineEnd > lineEnd,
 	}
 }
 
