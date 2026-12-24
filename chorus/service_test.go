@@ -768,12 +768,13 @@ func TestPaginationFilteringAndRetentionFlows(t *testing.T) {
 	writer.send("#alpha", "alpha one", 0)
 	writer.send("#beta", "beta one", 0)
 
-	alphaOnly := parseWireMessages(t, reader.call("read", map[string]any{
-		"from": "#alpha",
-	}))
+	const continuation = "Call read for more unread messages."
+	alphaRead := reader.call("read", map[string]any{"from": "#alpha", "limit": 1})
+	alphaOnly := parseWireMessages(t, alphaRead)
 	if len(alphaOnly) != 1 || alphaOnly[0].target != "#alpha" || alphaOnly[0].text != "alpha one" {
 		t.Fatalf("expected only #alpha#1 from filtered read, got %+v", alphaOnly)
 	}
+	assert.NotContains(t, alphaRead, continuation, "other targets do not extend this filtered read")
 
 	// Reading again with from="#alpha" returns "none".
 	if got := reader.call("read", map[string]any{"from": "#alpha"}); got != "none" {
@@ -790,18 +791,24 @@ func TestPaginationFilteringAndRetentionFlows(t *testing.T) {
 	for i := 1; i <= 5; i++ {
 		writer.send("#beta", fmt.Sprintf("batch-%d", i), 0)
 	}
-	page1 := parseWireMessages(t, reader.call("read", map[string]any{"limit": 2}))
+	firstPage := reader.callWithWatchHint("read", map[string]any{"limit": 2})
+	page1 := parseWireMessages(t, firstPage)
 	if len(page1) != 2 || page1[0].seq != 2 || page1[1].seq != 3 {
 		t.Fatalf("expected page 1 to return #beta#2..#3, got %+v", page1)
 	}
-	page2 := parseWireMessages(t, reader.call("read", map[string]any{"limit": 2}))
+	assert.Contains(t, firstPage, "\n"+continuation+"\n! watch:")
+	secondPage := reader.call("read", map[string]any{"limit": 2})
+	page2 := parseWireMessages(t, secondPage)
 	if len(page2) != 2 || page2[0].seq != 4 || page2[1].seq != 5 {
 		t.Fatalf("expected page 2 to return #beta#4..#5, got %+v", page2)
 	}
-	page3 := parseWireMessages(t, reader.call("read", map[string]any{"limit": 2}))
+	assert.Contains(t, secondPage, continuation)
+	lastPage := reader.call("read", map[string]any{"limit": 1})
+	page3 := parseWireMessages(t, lastPage)
 	if len(page3) != 1 || page3[0].seq != 6 {
 		t.Fatalf("expected page 3 to return #beta#6, got %+v", page3)
 	}
+	assert.NotContains(t, lastPage, continuation, "the last page ends exactly at the requested limit")
 	if got := reader.call("read", map[string]any{}); got != "none" {
 		t.Fatalf("expected 'none' after draining all pages, got %q", got)
 	}

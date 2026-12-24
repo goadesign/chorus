@@ -23,6 +23,9 @@ import (
 	"goa.design/pulse/streaming"
 )
 
+// unreadContinuation tells the agent to keep reading an incomplete delivery.
+const unreadContinuation = "Call read for more unread messages."
+
 type (
 	// messageEvent is the canonical event payload stored in a Pulse stream for
 	// a single channel post or direct message.
@@ -581,7 +584,8 @@ func formatDepartureText(handle, gone, channel string) string {
 //	#arch#13 @qa: tests pass
 //
 // A direct message that belongs to a channel names it: "sent @api#4 (#arch)".
-func formatSendOutput(target string, seq int, channel *channelAssociation, absent, unread []string) string {
+// A continuation follows when another deliverable message remains.
+func formatSendOutput(target string, seq int, channel *channelAssociation, absent []string, unread unreadBatch) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "sent %s#%d", target, seq)
 	if channel != nil {
@@ -591,9 +595,13 @@ func formatSendOutput(target string, seq int, channel *channelAssociation, absen
 		b.WriteByte('\n')
 		b.WriteString(line)
 	}
-	if len(unread) > 0 {
+	if len(unread.lines) > 0 {
 		b.WriteString("\n--- unread ---\n")
-		b.WriteString(strings.Join(unread, "\n"))
+		b.WriteString(strings.Join(unread.lines, "\n"))
+	}
+	if unread.more {
+		b.WriteByte('\n')
+		b.WriteString(unreadContinuation)
 	}
 	return b.String()
 }
@@ -905,12 +913,20 @@ func isHandleChar(b byte) bool {
 	return isAlnumByte(b) || b == '_' || b == '-'
 }
 
-// formatReadOutput renders a slice of unread message lines, or "none" when empty.
-func formatReadOutput(lines []string) string {
-	if len(lines) == 0 {
+// formatReadOutput shows delivered messages and whether another read is needed.
+// It returns "none" when the read found no messages to deliver.
+func formatReadOutput(batch unreadBatch) string {
+	if len(batch.lines) == 0 {
+		if batch.more {
+			return unreadContinuation
+		}
 		return "none"
 	}
-	return strings.Join(lines, "\n")
+	messages := strings.Join(batch.lines, "\n")
+	if batch.more {
+		return messages + "\n" + unreadContinuation
+	}
+	return messages
 }
 
 // formatHandleList renders a sorted slice of agent handles as "@a, @b".
@@ -954,7 +970,7 @@ func formatJoinOutput(channels string, backlog unreadBatch) string {
 		out = append(out, backlog.lines...)
 	}
 	if backlog.more {
-		out = append(out, "Call read for more unread messages.")
+		out = append(out, unreadContinuation)
 	}
 	return strings.Join(out, "\n")
 }

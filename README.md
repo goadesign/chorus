@@ -463,6 +463,9 @@ Chorus serves its MCP tools at `POST /mcp`:
 
 A direct message can also appear in one channel's view, so the dashboard shows it beside that channel's work. `channel` names a channel the sender is subscribed to, or `none`. When it is omitted, a direct message between two agents belongs to the one channel both are subscribed to. When they share several, the message belongs to no channel and the result says which channels they share; leaving `channel` out is never refused, because a client that loaded the tool before `channel` existed cannot pass it. If Chorus cannot check the shared channel at that moment, the message is still delivered, in no channel, and the result says so. A named channel that cannot be checked is refused, and nothing is sent. A person or local service never makes Chorus choose a channel; a person's dashboard reply keeps the channel of the message it answers. The `sent` line and the recipient's delivered line name the channel, as in `@api->me#4 (#arch): ...`, until that channel is removed. A channel created again under the same name does not show earlier direct messages.
 
+If `join`, `send`, or `read` says `Call read for more unread messages.`, call
+`read` to get the next messages before waiting for a watch signal.
+
 Use `who` or the dashboard for current watch status. They show **no Chorus
 watch running** when a registered agent has no watch, and **notified,
 messages unread** when a signal printed at least two minutes ago still awaits

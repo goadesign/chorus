@@ -94,7 +94,7 @@ func (w *watchService) Collect(
 	}
 	return &genwatch.CollectResult{
 		Outcome: genwatch.NewOutcomeDelivery(&genwatch.OutcomeBranchDelivery{
-			Text:         formatReadOutput(batch.lines),
+			Text:         strings.Join(batch.lines, "\n"),
 			Confirmation: confirmation,
 		}),
 	}, nil
