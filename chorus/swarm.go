@@ -2056,7 +2056,7 @@ func (s *swarmHandle) publish(
 	}
 
 	var readErr error
-	var unread []string
+	var unread unreadBatch
 	var sent *publishedMessage
 	var reportNote string
 	var placement directPlacement
@@ -2121,9 +2121,7 @@ func (s *swarmHandle) publish(
 					}
 				}
 			}
-			var delivered unreadBatch
-			delivered, readErr = s.commitReadPositions(ctx, sender, pending)
-			unread = delivered.lines
+			unread, readErr = s.commitReadPositions(ctx, sender, pending)
 		}
 		return nil
 	}); err != nil {
@@ -2132,15 +2130,15 @@ func (s *swarmHandle) publish(
 
 	// Publication succeeded. A later read failure can change only the read
 	// part of the result, and the optional wait holds no registration lease.
-	if remaining := defaultReadLimit - len(unread); readErr == nil && remaining > 0 {
+	if remaining := defaultReadLimit - len(unread.lines); readErr == nil && remaining > 0 {
 		var later unreadBatch
 		later, readErr = drain(ctx, sender, "", remaining, false)
-		unread = append(unread, later.lines...)
+		// The follow-up reads every target again from the saved positions.
+		unread.lines = append(unread.lines, later.lines...)
+		unread.more = later.more
 	}
-	if readErr == nil && len(unread) == 0 && waitSec > 0 {
-		var waited unreadBatch
-		waited, readErr = s.waitForUnread(waitCtx, sender, "", waitSec, defaultReadLimit, true, drain, owner, nil)
-		unread = waited.lines
+	if readErr == nil && len(unread.lines) == 0 && !unread.more && waitSec > 0 {
+		unread, readErr = s.waitForUnread(waitCtx, sender, "", waitSec, defaultReadLimit, true, drain, owner, nil)
 	}
 	absent := sent.reachabilityNotices
 	if sent.pinFailure != nil {
@@ -2699,7 +2697,7 @@ func (s *swarmHandle) readUnread(
 	if err != nil {
 		return "", err
 	}
-	return formatReadOutput(batch.lines), nil
+	return formatReadOutput(batch), nil
 }
 
 // readOrWait validates the subscription and holds the blocking-watch slot while
@@ -2771,7 +2769,7 @@ func (s *swarmHandle) readOrWait(
 	}
 
 	batch, err = get(ctx, agent, from, limit, mentionsOnly)
-	if len(batch.lines) > 0 || waitSec <= 0 || err != nil && !errors.Is(err, errReadPositionChanged) {
+	if len(batch.lines) > 0 || batch.more || waitSec <= 0 || err != nil && !errors.Is(err, errReadPositionChanged) {
 		return batch, err
 	}
 	return s.waitForUnread(ctx, agent, from, waitSec, limit, mentionsOnly, get, owner, lease)
@@ -2838,7 +2836,7 @@ func (s *swarmHandle) waitForUnread(
 	// Re-check immediately after subscribing so a publication that committed
 	// between the first check and Subscribe cannot be missed.
 	batch, err = check()
-	if err != nil || len(batch.lines) > 0 {
+	if err != nil || len(batch.lines) > 0 || batch.more {
 		return batch, err
 	}
 
@@ -2897,7 +2895,7 @@ func (s *swarmHandle) waitForUnread(
 				return unreadBatch{}, nil
 			}
 			batch, err = check()
-			if err != nil || len(batch.lines) > 0 {
+			if err != nil || len(batch.lines) > 0 || batch.more {
 				return batch, err
 			}
 		}
@@ -2955,12 +2953,13 @@ func (s *swarmHandle) commitReadPositions(ctx context.Context, agent string, bat
 }
 
 // through keeps the first n targets' positions and the lines they delivered.
-// more stays set when targets after them still hold unread messages.
+// Later targets add to more only when they contributed lines to this batch.
 func (b unreadBatch) through(n int) unreadBatch {
+	lineEnd := b.cursors[n-1].lineEnd
 	return unreadBatch{
-		lines:   b.lines[:b.cursors[n-1].lineEnd],
+		lines:   b.lines[:lineEnd],
 		cursors: b.cursors[:n],
-		more:    b.more || n < len(b.cursors),
+		more:    b.more || b.cursors[len(b.cursors)-1].lineEnd > lineEnd,
 	}
 }
 

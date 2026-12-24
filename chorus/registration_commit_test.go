@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -164,31 +165,129 @@ func TestSendKeepsReceiptOnUncertainReadPosition(t *testing.T) {
 	assert.Equal(t, "none", worker.call("read", nil))
 }
 
-// TestSendReturnsFullUnreadBatch checks the send result on a subscribed
-// channel, including the oldest message at the retention boundary and the
-// sender's own post at the end of the batch.
+// TestSendReturnsFullUnreadBatch checks the first page, whether more should be
+// read, and the sender's own post after the pending messages.
 func TestSendReturnsFullUnreadBatch(t *testing.T) {
-	for _, retain := range []int{20, 21} {
-		t.Run(fmt.Sprint(retain), func(t *testing.T) {
-			c := newTestCluster(t, 1, []chorus.Option{chorus.WithStreamMaxLen(retain)})
+	const continuation = "Call read for more unread messages."
+	for _, tc := range []struct {
+		retain int
+		unread int
+	}{{20, 20}, {21, 20}, {22, 21}} {
+		t.Run(fmt.Sprint(tc.retain), func(t *testing.T) {
+			c := newTestCluster(t, 1, []chorus.Option{chorus.WithStreamMaxLen(tc.retain)})
 			lead := c.newAgent(0, "send-full-batch", "lead")
 			worker := c.newAgent(0, "send-full-batch", "worker")
 			join := map[string]any{"channels": []string{"#work"}}
 			lead.call("join", join)
 			worker.call("join", join)
-			for i := 1; i <= 20; i++ {
+			for i := 1; i <= tc.unread; i++ {
 				lead.send("#work", fmt.Sprintf("Note %d", i), 0)
 			}
 
-			sent := worker.send("#work", "@all Worker update", 0)
-			assert.Equal(t, 21, sent.seq)
-			require.Len(t, sent.unread, 20)
-			for i, msg := range sent.unread {
+			raw := worker.call("send", map[string]any{"to": "#work", "text": "@all Worker update"})
+			assert.True(t, strings.HasPrefix(raw, fmt.Sprintf("sent #work#%d\n", tc.unread+1)))
+			_, block, found := strings.Cut(raw, "\n--- unread ---\n")
+			require.True(t, found)
+			unread := parseWireMessages(t, block)
+			require.Len(t, unread, 20)
+			for i, msg := range unread {
 				assert.Equal(t, i+1, msg.seq)
 				assert.Equal(t, "lead", msg.sender)
 			}
+			if tc.unread > 20 {
+				assert.Contains(t, raw, "\n"+continuation+"\n! watch:")
+				// The only remaining delivered message fits exactly. The
+				// worker's own post after it does not require a further call.
+				assert.Equal(t, "#work#21 @lead: Note 21", worker.call("read", map[string]any{"limit": 1}))
+			} else {
+				assert.NotContains(t, raw, continuation, "a full page can exhaust the unread messages")
+			}
 			assert.Equal(t, "none", worker.call("read", nil))
-			assert.Equal(t, "#work#21 @worker: @all Worker update", lead.call("read", nil))
+			assert.Equal(t, fmt.Sprintf("#work#%d @worker: @all Worker update", tc.unread+1), lead.call("read", nil))
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		unread int
+		wait   bool
+	}{
+		{name: "arrived during publication", unread: 21},
+		{name: "follow-up exhausts unread messages", unread: 20},
+		{name: "arrived while waiting for a reply", unread: 21, wait: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const swarm = "send-later-batch"
+			c := newTestCluster(t, 1, []chorus.Option{chorus.WithOnlineWindow(2 * time.Second)})
+			lead := c.newAgent(0, swarm, "lead")
+			worker := c.newAgent(0, swarm, "worker")
+			writer := c.newAgent(0, swarm, "writer")
+			join := map[string]any{"channels": []string{"#work"}}
+			lead.call("join", join)
+			worker.call("join", join)
+			writer.call("join", join)
+
+			const request = "Ready for review?"
+			args := map[string]any{"to": "@lead", "text": request, "channel": "none"}
+			var raw string
+			if tc.wait {
+				args["wait_sec"] = 8
+				sent := make(chan string, 1)
+				go func() { sent <- worker.call("send", args) }()
+				require.Contains(t, lead.call("read", map[string]any{"wait_sec": 3}), request)
+				// Only the sender's waiting heartbeat can refresh its
+				// presence after its post was delivered and the clock moved.
+				c.advanceClock(time.Second)
+				seen := c.currentTime().Unix()
+				require.Eventually(t, func() bool {
+					view, _ := getView(t, c.replicas[0].httpServer.URL, swarm, "", 0, http.StatusOK)
+					for _, agent := range view.Agents {
+						if agent.Handle == "worker" {
+							return agent.LastSeen == seen
+						}
+					}
+					return false
+				}, 3*time.Second, 20*time.Millisecond)
+				for i := 1; i < tc.unread; i++ {
+					writer.send("#work", fmt.Sprintf("Note %d", i), 0)
+				}
+				lead.send("#work", "@worker Review is ready", 0)
+				select {
+				case raw = <-sent:
+				case <-time.After(3 * time.Second):
+					t.Fatal("Send did not return the reply batch")
+				}
+			} else {
+				writer.send("#work", "Note 1", 0)
+				// The initial selection has happened when publication first
+				// takes a sequence from the recipient's separate inbox.
+				// This writer shares neither the inbox nor its registrations.
+				beforeNextRedisCommand(c, "seq:@lead", func() {
+					for i := 2; i <= tc.unread; i++ {
+						writer.send("#work", fmt.Sprintf("Note %d", i), 0)
+					}
+				})
+				raw = worker.call("send", args)
+			}
+
+			assert.True(t, strings.HasPrefix(raw, "sent @lead#1"))
+			_, block, found := strings.Cut(raw, "\n--- unread ---\n")
+			require.True(t, found)
+			unread := parseWireMessages(t, block)
+			require.Len(t, unread, 20)
+			for i, msg := range unread {
+				assert.Equal(t, fmt.Sprintf("Note %d", i+1), msg.text)
+			}
+			if tc.unread > 20 {
+				assert.Contains(t, raw, "\n"+continuation+"\n! watch:")
+				last := "#work#21 @writer: Note 21"
+				if tc.wait {
+					last = "#work#21 @lead: @worker Review is ready"
+				}
+				assert.Equal(t, last, worker.call("read", map[string]any{"limit": 1}))
+			} else {
+				assert.NotContains(t, raw, continuation)
+			}
+			assert.Equal(t, "none", worker.call("read", nil))
 		})
 	}
 }

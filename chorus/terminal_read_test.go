@@ -164,6 +164,53 @@ func TestClaimedReadChecksPositionAfterOrdinaryRead(t *testing.T) {
 	}
 }
 
+// TestClaimedReadContinuationAfterUncertainSave checks whether a later
+// channel still has a message to deliver after an inbox position fails to save.
+func TestClaimedReadContinuationAfterUncertainSave(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		deliverable bool
+	}{
+		{name: "only own post"},
+		{name: "another participant posted", deliverable: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c, _, claimant, peer := terminalReadCluster(t, "read-uncertain-continuation")
+			const continuation = "Call read for more unread messages."
+			const inbox = "This inbox position fails to save"
+			const channel = "Another person posted this"
+			const own = "Skip the caller's post"
+
+			// A claimed send that fills its first page leaves its new
+			// channel position for the next read, which skips its own post.
+			for i := 1; i <= 20; i++ {
+				peer.send("@api", "Earlier message "+strconv.Itoa(i), 0)
+			}
+			send := claimant.send("#work", own, 0)
+			require.Len(t, send.unread, 20)
+			peer.send("@api", inbox, 0)
+			if test.deliverable {
+				peer.call("join", map[string]any{"channels": []string{"#work"}})
+				peer.send("#work", channel, 0)
+			}
+
+			failNextRedisCommand(c, "cur:api:@api")
+			out := claimant.call("read", map[string]any{"limit": 1})
+			assert.Contains(t, out, inbox)
+			assert.NotContains(t, out, own)
+			assert.NotContains(t, out, channel)
+			assert.Equal(t, test.deliverable, strings.Contains(out, continuation), out)
+
+			retry := claimant.call("read", nil)
+			assert.Contains(t, retry, inbox)
+			assert.Equal(t, test.deliverable, strings.Contains(retry, channel), retry)
+			assert.NotContains(t, retry, own)
+			assert.NotContains(t, retry, continuation)
+			assert.Equal(t, "none", claimant.call("read", nil))
+		})
+	}
+}
+
 // TestClaimedJoinKeepsItsReceiptWhenReadingIsUnavailable verifies that a
 // successful subscription is reported even if Herdr cannot verify the later
 // unread delivery. An ordinary read still receives the waiting message.
