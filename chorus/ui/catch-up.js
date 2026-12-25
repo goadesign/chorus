@@ -6,9 +6,17 @@
 (() => {
   "use strict";
 
-  const prompt = "Catch me up in plain English, assuming no context. What’s the goal and why? " +
-    "Check where we stand, what changed, what’s left or blocked, and what’s next. " +
-    "Flag uncertainty and recommend an option for any decision I need to make. Reply here.";
+  const prompt = [
+    "Catch me up in plain English, assuming no context. Check the plan and the latest evidence for this channel. " +
+      "Name the specific change we want, why it matters and how we’ll know it worked.",
+    "**We are here** — Give the last verified result and the next hurdle. " +
+      "If I need to decide something now, ask and recommend a choice.",
+    "Number the main outcomes through the finish. Mark each **Done**, **Underway**, **Blocked** or **Next**. " +
+      "Give one short line each. Say what’s proven for the current work and what remains. " +
+      "Show parallel work separately. Quantify important gaps where known. Say what clears each blocker.",
+    "Aim for 150 words. Skip internal IDs, jargon and activity logs. Flag uncertainty. " +
+      "Never guess percentages or when I last visited. Reply directly to this message.",
+  ].join("\n\n");
 
   // Mention delivery ignores case. Exclude names that would address more than
   // one member, including a dormant member, and the reserved all-members tag.
