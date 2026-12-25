@@ -1103,8 +1103,15 @@ test('Catch me up sends only an explicit channel request and keeps drafts throug
   assert.equal(page.posted.length, 1);
   assert.equal(page.posted[0].kind, 'human');
   assert.equal(page.posted[0].to, '#shipping');
-  assert.match(page.posted[0].text, /^@eli Catch me up in plain English, assuming no context\./);
-  assert.match(page.posted[0].text, /Reply here\.$/);
+  const postedText = page.posted[0].text;
+  const [opening, position, outcomes] = postedText.split('\n\n');
+  assert.match(opening, /^@eli Catch me up\b/);
+  assert.match(position ?? '', /^\*\*We are here\*\*/,
+    'the posted request asks for the current position in its own paragraph');
+  assert.match(outcomes ?? '', /^Number the main outcomes\b/,
+    'the posted request asks for numbered outcomes');
+  assert.deepEqual(postedText.match(/@[a-z0-9][a-z0-9_-]*/gi), ['@eli'],
+    'only the selected recipient is mentioned');
   assert.equal(page.posted[0].reply_to, undefined);
   assert.equal(state.selectedTarget.name, '#support');
   assert.equal(message.value, 'Leave this support draft here.');
@@ -1307,8 +1314,12 @@ test('a Catch me up request says where it stands from the view until its recipie
 
   // The line opens the full prompt, and it stays open across a live update.
   await row(100).querySelector('.request-line').click();
-  assert.equal(row(100).querySelector('.message-body').hidden, false);
-  assert.match(row(100).querySelector('.message-body').textContent, /^@nora Catch me up in plain English/);
+  const promptBody = row(100).querySelector('.message-body');
+  assert.equal(promptBody.hidden, false);
+  assert.equal(promptBody.classList.contains('is-clamped'), false);
+  assert.deepEqual(promptBody.querySelectorAll('p').map(paragraph => paragraph.textContent),
+    h.posted[0].text.split('\n\n').map(paragraph => paragraph.replaceAll('**', '')),
+    'the opened request renders every paragraph of the posted prompt');
   const asked = { seq: 100, sender: 'sam', human: true, text: h.posted[0].text, sent_at_ms: 10100 };
   const live = (more = {}) => { h.pushLiveView(ordersProject({ ...more, messages: [asked, ...(more.messages ?? [])] })); return h.flush(); };
   await live({ positions: { nora: 100 } });
