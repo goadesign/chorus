@@ -23,9 +23,9 @@ including a linked worktree. A space's display name does not choose the folder.
 
 On first use in a repository, the launcher includes one row for each installed
 agent app:
-- **Claude Code** selects **Claude Opus 5.5** (`claude-opus-5-5`) with **App default** thinking.
-- **Codex** selects **GPT-6.1 Sol** (`gpt-6.1-sol`) with **App default** thinking.
-- **Cursor** selects **Claude Opus 5.5 1M** at **High** thinking (`claude-opus-5-5-high`).
+- **Claude Code** selects the **Opus** alias (`opus`), which Claude resolves to an exact model at startup, with **App default** thinking.
+- **Codex** selects the newest stable **Sol** model Codex lists (for example `gpt-6.2-sol`) with **App default** thinking.
+- **Cursor** selects the newest standard-speed **Claude Opus** model Cursor lists at **High** thinking (for example `claude-opus-5-6-high`).
 - **Antigravity** selects **Gemini 4 Argon** (`gemini-4-argon`) at **High** thinking (`--effort high`).
 
 Your chosen Chorus name and team rows (client, model, thinking level, and YOLO
@@ -33,6 +33,20 @@ mode) are remembered per project folder in Herdr's shared state. Reopening the
 launcher in the same project checkout after closing its panes restores your
 saved choices, while live terminals remain the source of truth whenever a team
 tab is currently running.
+
+The launcher picks these models only for a new row whose model you haven't chosen,
+and checks again each time it reads the client's models. If Codex or Cursor lists
+no matching model, or its models can't be read, the row shows **Choose a model**
+and won't start until you choose a model or **App default**. Models you choose stay
+as they are, and reopening the launcher while a team runs doesn't turn its
+recommended models into choices. An agent opened from the dashboard or team CLI
+is remembered with the settings it launched with unless the launcher already has
+choices for that role.
+
+For agents that were already running when you upgraded Chorus, the launcher can't
+tell which models you chose. If you change that team in the launcher before
+closing it, their current models can be saved as your choices. Choose a model
+again to change them.
 
 **App default** deliberately uses your client's configuration. Choosing another
 model, thinking level, or App default survives a model-options refresh. **Remove**
@@ -83,7 +97,7 @@ open, so close its terminal in Herdr if you no longer want it.
 
 The native Herdr launcher checks options from the selected project directory
 using a login, interactive zsh, so configured shell-function commands also work:
-- **Claude Code:** offers `opus`, `sonnet`, and `haiku` aliases (plus the default
+- **Claude Code:** offers `opus`, `sonnet`, and `haiku` aliases (plus the exact
   `claude-opus-5-5` ID), and passes `--effort <level>` when `--effort` is
   advertised by `claude --help`. Claude checks model and effort support at startup.
 - **Codex:** reads models and each model's `supported_reasoning_levels` from
@@ -138,8 +152,11 @@ refreshes the current pane list and keeps unopened rows.
 
 Herdr owns all tab, pane, and process records via terminal labels
 (`chorus.project`, `chorus.swarm`, `chorus.agent`, `chorus.row`,
-`chorus.options`, and for roster roles `chorus.handle` and `chorus.role`). A
-kernel lock serializes launches and is released if the helper exits.
+`chorus.options`, and for roster roles `chorus.handle` and `chorus.role`).
+`chorus.options` holds the settings a pane launched with. When the launcher
+picked the model or thinking level, `chorus.recommended` lists which, so saving a
+running team doesn't turn them into your choices. A kernel lock serializes
+launches and is released if the helper exits.
 
 A launcher can set `chorus.assigned-identity=true` with both `chorus.swarm`
 and `chorus.handle` to require that identity for claims from the local

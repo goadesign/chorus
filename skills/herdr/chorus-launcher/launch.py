@@ -408,10 +408,11 @@ def discover(
     if not result["model_supported"]:
         result["note"] = "This client uses its configured model; no supported --model flag was found."
     elif key == "claude":
-        # Public aliases and the default Opus 5.5 ID resolve in Claude's configured provider.
+        # Claude has no catalog command. Its aliases resolve in the configured provider;
+        # the exact Opus 5.5 ID stays listed for people who choose that version.
         result["models"] = [
-            {"id": "claude-opus-5-5", "name": "Claude Opus 5.5"},
             *({"id": name, "name": name.capitalize()} for name in ("opus", "sonnet", "haiku")),
+            {"id": "claude-opus-5-5", "name": "Claude Opus 5.5"},
         ]
         result["note"] = "Claude aliases use your configured provider. Claude checks model access at startup."
     elif key in ("codex", "antigravity", "cursor"):
@@ -433,6 +434,24 @@ def discover(
     else:
         result["note"] = "Use the client default or enter an exact model ID supported by this client."
     return result
+
+
+def valid_recommended(value: object) -> bool:
+    """Report whether a value lists settings the launcher picked: model, thinking, or both."""
+    return isinstance(value, list) and value in ([], ["model"], ["thinking"], ["model", "thinking"])
+
+
+def settings_labels(agent: dict) -> list[str]:
+    """Return the pane labels for what an agent launched with and what the launcher picked.
+
+    The recommended list has its own label because released launchers refuse unknown keys
+    in chorus.options. A pane without that label had every setting chosen explicitly.
+    """
+    options = json.dumps({key: agent[key] for key in ("model", "thinking", "yolo")})
+    labels = [f"chorus.options={options}"]
+    if agent.get("recommended"):
+        labels.append(f"chorus.recommended={json.dumps(agent['recommended'])}")
+    return labels
 
 
 def validate(request: object, roster: dict | None = None) -> dict:
@@ -464,7 +483,12 @@ def validate(request: object, roster: dict | None = None) -> dict:
         seen.add(agent["id"])
         if set(agent) == {"id"}:
             continue  # Existing panes are references; their settings belong to Herdr.
-        if set(agent) != {"id", "key", "name", "run", "model", "thinking", "yolo"}:
+        # Only the dialog recommends settings. The dashboard and team CLI omit the field
+        # because every setting they send was chosen.
+        if (
+            set(agent) - {"recommended"} != {"id", "key", "name", "run", "model", "thinking", "yolo"}
+            or not valid_recommended(agent.get("recommended", []))
+        ):
             raise ValueError("Invalid team row. Reopen the launcher.")
         agent_command(agent)
         if roster is not None and roster["roles"][idx]["connections"] and agent["key"] not in CONNECTION_CLIENTS:
@@ -758,6 +782,9 @@ def team_rows(owned: list[dict]) -> list[dict]:
             or (options.get("thinking") is not None and not isinstance(options.get("thinking"), str))
         ):
             raise ValueError("A Chorus pane has invalid saved launch settings. Check its terminal labels before continuing.")
+        recommended = json.loads(labels.get("chorus.recommended", "[]"))
+        if not valid_recommended(recommended):
+            raise ValueError("A Chorus pane has invalid saved launch settings. Check its terminal labels before continuing.")
         row = {
             "id": labels.get("chorus.row", terminal["address"]),
             "key": labels["chorus.agent"],
@@ -766,6 +793,7 @@ def team_rows(owned: list[dict]) -> list[dict]:
             "model": options["model"] if options else None,
             "thinking": options.get("thinking") if options else None,
             "yolo": options["yolo"] if options else None,
+            "recommended": recommended,
             "yolo_effect": CLIENTS.get(labels["chorus.agent"], {}).get("yolo_effect", "YOLO effect is not recorded for this client."),
         }
         if "chorus.handle" in labels:
@@ -804,6 +832,7 @@ def roster_rows(roster: dict, owned: list[dict]) -> list[dict]:
             "model": live["model"] if live else None,
             "thinking": live["thinking"] if live else None,
             "yolo": live["yolo"] if live else None,
+            "recommended": live["recommended"] if live else [],
             "yolo_effect": live["yolo_effect"] if live else "",
         })
     return rows
@@ -964,7 +993,6 @@ def launch_team(
                         argv=start_argv,
                     )
                     terminal, pane = reply["terminal"], reply["pane"]
-                options = json.dumps({"model": agent["model"], "thinking": agent["thinking"], "yolo": agent["yolo"]})
                 core([
                     "label",
                     terminal,
@@ -974,7 +1002,7 @@ def launch_team(
                     f"chorus.row={agent['id']}",
                     f"chorus.handle={handle}",
                     f"chorus.role={role_id}",
-                    f"chorus.options={options}",
+                    *settings_labels(agent),
                 ])
                 if swap_target is not None:
                     app_command(app, "pane.swap", pane=pane, target=swap_target)
@@ -1025,8 +1053,7 @@ def launch_team(
             leaves.append((target_pane, depth))
         # Label only the process just created; never send input to an existing agent.
         try:
-            options = json.dumps({"model": agent["model"], "thinking": agent["thinking"], "yolo": agent["yolo"]})
-            core(["label", terminal, f"chorus.project={root}", f"chorus.swarm={swarm}", f"chorus.agent={agent['key']}", f"chorus.row={agent['id']}", f"chorus.options={options}"])
+            core(["label", terminal, f"chorus.project={root}", f"chorus.swarm={swarm}", f"chorus.agent={agent['key']}", f"chorus.row={agent['id']}", *settings_labels(agent)])
         except Exception:
             app_command(app, "terminal.kill", terminal=terminal)
             raise

@@ -15,11 +15,13 @@ const CONNECTION_CLIENTS = new Set(["claude", "codex"]);
 // Antigravity encodes effort suffixes directly into variant model IDs.
 const AGY_SUFFIX = /-(low|medium|high|xhigh|max)$/;
 
-// Requested everyday defaults; model lists and account access still belong to clients.
+// Recommended models for rows the person has not chosen a model for. A row with an id
+// starts on it. A row with a family starts on the highest version the client lists whose
+// whole ID matches, so Fast, Thinking, preview and dated IDs are never picked.
 const MODEL_DEFAULTS = {
-  claude: { id: "claude-opus-5-5", name: "Claude Opus 5.5", thinking: null },
-  codex: { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", thinking: null },
-  cursor: { id: "claude-opus-5-5-high", name: "Claude Opus 5.5 High", thinking: null },
+  claude: { id: "opus", name: "Opus", thinking: null },
+  codex: { family: /^gpt-(\d+(?:\.\d+)?)-sol$/, thinking: null },
+  cursor: { family: /^claude-opus-(\d{1,2}(?:-\d{1,2})?)-high$/, thinking: null },
   antigravity: { id: "gemini-4-argon", name: "Gemini 4 Argon", thinking: "high" },
 };
 
@@ -35,6 +37,23 @@ const THINKING_NAMES = {
   max: "Max",
   ultra: "Ultra (delegates tasks)",
 };
+
+// Return the recommended model ID for a client, or null when its catalog lists no match.
+// Versions compare number by number: 5-10 is newer than 5-6, and 6.1 is newer than 6.
+function recommendedModel(key, details) {
+  const { id = null, family } = MODEL_DEFAULTS[key] ?? {};
+  if (!family) return id;
+  let best = null;
+  for (const item of details.models) {
+    for (const candidate of [item.id, ...Object.values(item.variants ?? {})]) {
+      const match = family.exec(candidate);
+      if (!match) continue;
+      const [major, minor = 0] = match[1].split(/[.-]/).map(Number);
+      if (!best || major > best.major || (major === best.major && minor > best.minor)) best = { id: candidate, major, minor };
+    }
+  }
+  return best?.id ?? null;
+}
 
 export default class ChorusLauncher extends View {
   // Capture the project before discovery or selecting another tab can change focus.
@@ -229,6 +248,8 @@ export default class ChorusLauncher extends View {
   }
 
   // Persist only explicit user choices so failed or in-flight discovery never overwrites defaults.
+  // Every space on this checkout shares one record, so each save keeps the part it does not own:
+  // a roster keeps the ordinary rows, and an ordinary team keeps the roster roles.
   saveRepo() {
     if (!this.root) return;
     if (this.rosterMode) {
@@ -236,35 +257,38 @@ export default class ChorusLauncher extends View {
       const roles = { ...(existing.roles ?? {}) };
       for (const row of this.rows) {
         if (!row.handle || (row.terminal && !row.recorded)) continue;
-        const entry = { key: row.key, yolo: Boolean(row.yolo) };
-        if (row.terminal) {
-          entry.model = row.model;
-          if (row.key !== "cursor") entry.thinking = row.thinking;
-        } else {
-          if (row.chosenModel !== undefined && row.chosenModel !== "") entry.model = row.chosenModel;
-          if (row.key !== "cursor" && row.chosenThinking !== undefined) entry.thinking = row.chosenThinking;
-        }
-        roles[row.handle] = entry;
+        // A role opened by the team CLI does not replace a choice made in this dialog.
+        if (row.terminal && roles[row.handle]) continue;
+        roles[row.handle] = this.savedChoices(row);
       }
       setShared(`${REPO_PREFIX}${this.root}`, { ...existing, swarm: this.swarm, roles });
       return;
     }
     const savable = this.rows.filter(row => !row.terminal || row.recorded);
     if (this.rows.length > 0 && savable.length === 0) return;
-    setShared(`${REPO_PREFIX}${this.root}`, {
-      swarm: this.swarm,
-      rows: savable.map(row => {
-        const entry = { key: row.key, yolo: Boolean(row.yolo) };
-        if (row.terminal) {
-          entry.model = row.model;
-          if (row.key !== "cursor") entry.thinking = row.thinking;
-        } else {
-          if (row.chosenModel !== undefined && row.chosenModel !== "") entry.model = row.chosenModel;
-          if (row.key !== "cursor" && row.chosenThinking !== undefined) entry.thinking = row.chosenThinking;
-        }
-        return entry;
-      }),
-    });
+    const existing = shared(`${REPO_PREFIX}${this.root}`) ?? {};
+    setShared(`${REPO_PREFIX}${this.root}`, { ...existing, swarm: this.swarm, rows: savable.map(row => this.savedChoices(row)) });
+  }
+
+  // Name the settings the person left to the launcher. A running row reads them from its
+  // pane, because its model and thinking level are what it launched with. Cursor's thinking
+  // level is part of its model ID.
+  recommendedSettings(row) {
+    if (row.terminal) return row.recommended;
+    return [
+      ...(row.chosenModel === undefined ? ["model"] : []),
+      ...(row.key !== "cursor" && row.chosenThinking === undefined ? ["thinking"] : []),
+    ];
+  }
+
+  // Return one row's settings to save, leaving out recommended ones so that the next
+  // opening recommends them again.
+  savedChoices(row) {
+    const entry = { key: row.key, yolo: Boolean(row.yolo) };
+    const recommended = this.recommendedSettings(row);
+    if (!recommended.includes("model") && row.chosenModel !== "") entry.model = row.chosenModel;
+    if (row.key !== "cursor" && !recommended.includes("thinking")) entry.thinking = row.chosenThinking;
+    return entry;
   }
 
   // Retain input and focus state for one row; undefined chosen values inherit verified defaults.
@@ -285,6 +309,7 @@ export default class ChorusLauncher extends View {
       yolo: hasSaved ? (saved.yolo ?? false) : persisted ? Boolean(persisted.yolo) : false,
       yoloEffect: saved?.yolo_effect,
       recorded: hasSaved ? saved.yolo !== null : true,
+      recommended: saved?.recommended ?? [],
       custom: false,
       input: InputState.new({ placeholder: "Exact model ID" }),
       remove: cx.focus_handle(),
@@ -293,7 +318,7 @@ export default class ChorusLauncher extends View {
         if (this.custom) return this.chosenModel ?? "";
         if (this.terminal || this.chosenModel !== undefined) return this.chosenModel || null;
         const details = self.agents.find(agent => agent.key === this.key)?.details;
-        return details?.model_supported ? (MODEL_DEFAULTS[this.key]?.id ?? null) : null;
+        return details?.model_supported ? recommendedModel(this.key, details) : null;
       },
       set model(value) {
         this.chosenModel = value;
@@ -333,6 +358,12 @@ export default class ChorusLauncher extends View {
       || (levels.length > 0 && !levels.includes(row.chosenThinking))) {
       row.chosenThinking = null;
     }
+  }
+
+  // Report whether an untouched row has no recommended model to start on. App default is
+  // an explicit null choice, so it never needs one.
+  needsModel(row) {
+    return !row.terminal && !row.custom && row.chosenModel === undefined && !row.model && Boolean(MODEL_DEFAULTS[row.key]);
   }
 
   // Match a row's selected model against catalog entries, including Cursor variant families.
@@ -413,7 +444,8 @@ export default class ChorusLauncher extends View {
       agents: this.rows.map(row => {
         if (row.terminal) return { id: row.id };
         const agent = this.agents.find(agent => agent.key === row.key);
-        return { id: row.id, key: agent.key, name: agent.name, run: agent.run, model: row.model, thinking: row.thinking ?? null, yolo: row.yolo };
+        return { id: row.id, key: agent.key, name: agent.name, run: agent.run, model: row.model, thinking: row.thinking ?? null, yolo: row.yolo,
+          recommended: this.recommendedSettings(row) };
       }) };
     // Start the helper subprocess synchronously before spawning the continuation.
     const launch = this.helper("launch", request);
@@ -455,8 +487,13 @@ export default class ChorusLauncher extends View {
       }
       if (row.custom && !row.model) return `${label} (${name}): enter a model ID or choose another model.`;
       if (!details) return `Checking client options for ${name}…`;
-      if ((row.chosenModel === undefined && !row.model && MODEL_DEFAULTS[row.key]?.id) || (row.model && !details.model_supported)) {
-        return `${label} (${name}): retry client options or choose App default model.`;
+      // The Retry button is shown only when the client's options could not be read.
+      const retry = details.error ? "retry client options or " : "";
+      if (!details.model_supported && (row.model || this.needsModel(row))) {
+        return `${label} (${name}): ${retry}choose App default model.`;
+      }
+      if (this.needsModel(row)) {
+        return `${label} (${name}): no recommended model found; ${retry}choose a model or App default.`;
       }
       const levels = this.thinkingLevels(row, details);
       const thinkingValid = !row.thinking || (row.key !== "cursor" && Boolean(details.thinking_supported) && levels.includes(row.thinking));
@@ -546,7 +583,9 @@ export default class ChorusLauncher extends View {
     const editable = !row.terminal && !this.busy;
     const connectionBlocked = !row.terminal && row.hasConnections && !CONNECTION_CLIENTS.has(row.key);
     const entry = !row.custom ? this.modelEntry(row, details) : null;
-    const selectedModelId = row.custom ? "__custom__" : entry ? entry.id : (row.model ?? "");
+    // The picker shows this text as is when it matches no option.
+    const unset = details ? "Choose a model" : "Checking…";
+    const selectedModelId = row.custom ? "__custom__" : entry ? entry.id : this.needsModel(row) ? unset : (row.model ?? "");
     const catalog = details?.models ?? [];
     const modelOptions = [
       { id: "", name: "App default" },

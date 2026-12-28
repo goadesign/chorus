@@ -304,6 +304,26 @@ class LaunchTests(unittest.TestCase):
         payload["agents"] = [{"id": row["id"]} for row in result["rows"]]
         self.assertEqual(launch.launch_team(payload, owner.app, owner.core)["created"], 0)
 
+    def test_pane_records_which_settings_the_launcher_picked_apart_from_what_it_launched_with(self):
+        cases = ((["model", "thinking"], '["model", "thinking"]'), (["model"], '["model"]'), ([], None), (None, None))
+        owner, payload = Herdr(), request()
+        for agent, (recommended, _) in zip(payload["agents"], cases):
+            agent["model"] = "some-model"
+            if recommended is not None:
+                agent["recommended"] = recommended
+        launch.launch_team(payload, owner.app, owner.core)
+        for terminal, (_, label) in zip(owner.terminals, cases):
+            # Released launchers refuse unknown option keys, so this label keeps its exact shape.
+            self.assertEqual(json.loads(terminal["labels"]["chorus.options"]), {"model": "some-model", "thinking": None, "yolo": False})
+            self.assertEqual(terminal["labels"].get("chorus.recommended"), label)
+        team = {"space": "sp1", "root": payload["root"]}
+        rows = launch.inspect_team(team, owner.app, owner.core)["rows"]
+        self.assertEqual([(row["model"], row["recommended"]) for row in rows],
+                         [("some-model", recommended or []) for recommended, _ in cases])
+        owner.terminals[0]["labels"]["chorus.recommended"] = '["yolo"]'
+        with self.assertRaisesRegex(ValueError, "invalid saved launch settings"):
+            launch.inspect_team(team, owner.app, owner.core)
+
     def test_partial_launch_can_retry_same_rows_without_duplicate_agents(self):
         owner, payload = Herdr(), request()
         owner.fail_agent = "codex"
@@ -338,6 +358,8 @@ class LaunchTests(unittest.TestCase):
             {"yolo": "true"},
             {"key": "custom", "yolo": True},
             {"thinking": "--bad"},
+            {"recommended": ["yolo"]},
+            {"recommended": "model"},
             {"key": "gemini", "thinking": "high"},
             {"key": "cursor", "model": None, "thinking": "high"},
             {"key": "cursor", "model": "gpt-5.4-high", "thinking": "low"},
@@ -542,7 +564,7 @@ class LaunchTests(unittest.TestCase):
                 "swarm": "payments",
                 "agents": [
                     {"id": "role:guide", "key": "claude", "name": "Claude Code", "run": ["claude"], "model": "claude-opus-5-5", "thinking": "high", "yolo": False},
-                    {"id": "role:builder", "key": "codex", "name": "Codex", "run": ["codex"], "model": "gpt-6.1-sol", "thinking": "xhigh", "yolo": True},
+                    {"id": "role:builder", "key": "codex", "name": "Codex", "run": ["codex"], "model": "gpt-6.1-sol", "thinking": "xhigh", "yolo": True, "recommended": ["model"]},
                     {"id": "role:test-writer", "key": "antigravity", "name": "Antigravity", "run": ["agy"], "model": "gemini-4-argon", "thinking": "high", "yolo": False},
                 ],
             }
@@ -576,6 +598,7 @@ class LaunchTests(unittest.TestCase):
             self.assertEqual([r["terminal"] for r in reinspected["rows"]], ["t1", "t2", "t3"])
             self.assertEqual([r["handle"] for r in reinspected["rows"]], ["guide", "builder", "test-writer"])
             self.assertEqual([r["role"] for r in reinspected["rows"]], ["guide", "builder", "test-writer"])
+            self.assertEqual([r["recommended"] for r in reinspected["rows"]], [[], ["model"], []])
 
     def test_roster_adding_role_to_running_team_and_restarting_first_role_keep_one_tab(self):
         with tempfile.TemporaryDirectory() as directory:
