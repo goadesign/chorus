@@ -137,6 +137,37 @@ func (s *Service) bindCallingTerminal(
 	})
 }
 
+// bindWatchTerminal verifies and binds the calling terminal for a native idle
+// watch, returning the verified owner identity. Refusals from verify or Herdr
+// leave terminal labels unchanged; transient Herdr failures report
+// errClaimUnverified so the watch can retry until Herdr recovers.
+func (s *Service) bindWatchTerminal(
+	ctx context.Context, swarm, handle string, verify func(owner string) error,
+) (string, error) {
+	address := requestTerminal(ctx)
+	if s.terminalBindings == nil {
+		return "", originRefused(handle)
+	}
+	ctx, span := s.tracer.Start(ctx, "chorus.hc.bind")
+	claim, err := s.terminalBindings.ClaimWatch(ctx, address, swarm, handle, verify)
+	if err != nil {
+		if errors.Is(err, errInvalidCallerState) {
+			span.End()
+			return "", err
+		}
+		if refusal := finishTerminalClaim(span, err); refusal != nil {
+			return "", refusal
+		}
+		return "", fmt.Errorf("%w: %w: verify the managed Chorus terminal: %w",
+			errInvalidCallerState, errClaimUnverified, err)
+	}
+	span.End()
+	if !claim.Labeled || claim.Owner == "" {
+		return "", originRefused(handle)
+	}
+	return claim.Owner, nil
+}
+
 // claimTerminal runs the Herdr claim for the request's terminal and turns its
 // refusals into caller errors. Ordinary callers can continue when Herdr is unavailable.
 func (s *Service) claimTerminal(

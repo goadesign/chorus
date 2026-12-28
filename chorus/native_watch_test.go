@@ -110,12 +110,7 @@ func TestNativeWakeRecoversFromUnverifiedOwner(t *testing.T) {
 				payload.WaitSec = 1
 			} else {
 				lead.send("@"+worker, message, 0)
-				if phase == "initial" {
-					// A first claim checks the existing terminal binding before verifying its owner.
-					inventory.lookupsBeforeTimeout.Store(2)
-				} else {
-					inventory.lookupsBeforeTimeout.Store(1)
-				}
+				inventory.lookupsBeforeTimeout.Store(1)
 				_, timeout = claim(t.Context(), payload)
 			}
 			var unverified *goa.ServiceError
@@ -376,13 +371,16 @@ func TestNativeWakeRechecksCallerAncestry(t *testing.T) {
 	payload := &genwatch.ClaimWakePayload{
 		Agent: worker, ThreadID: codexRoot, ProcessLifetime: &caller, WaitSec: 5,
 	}
-	for _, test := range []struct{ address, message string }{{"t2", retry}, {"", refusal}} {
+	for _, test := range []struct{ address, message string }{{"t2", outside}, {"", refusal}} {
 		httpClient.Transport = claimedTerminalTransport{RoundTripper: transport, address: test.address}
 		_, err := client.ClaimWake()(t.Context(), payload)
 		var refused *goa.ServiceError
 		require.ErrorAs(t, err, &refused)
 		assert.Equal(t, "invalid_caller", refused.Name)
 		assert.Contains(t, refused.Message, test.message)
+		if test.address == "t2" {
+			assert.NotContains(t, refused.Message, retry)
+		}
 	}
 
 	// An inherited terminal header must not bypass ancestry verification for a
@@ -607,12 +605,97 @@ func verifyNativeWakeAfterHerdrRecovers(t *testing.T, rejoin, replaced bool) {
 		assert.NotContains(t, err.Error(), "tty omitted or set to false")
 		httpClient.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t2"}
 		_, err = client.ClaimWake()(t.Context(), payload)
-		require.ErrorContains(t, err, "tty omitted or set to false")
+		require.ErrorContains(t, err, "codex --no-daemon resume "+codexRoot)
+		assert.NotContains(t, err.Error(), "tty omitted or set to false")
 		assert.NotContains(t, err.Error(), "Join again")
 		return
 	}
 	require.NoError(t, err)
 	require.True(t, result.(*genwatch.ClaimWakeResult).Granted)
+}
+
+// TestNativeWakeRefusesDetachedRunnerWhenAdoptingTerminal checks the two-claim
+// handoff when Join carried no terminal header and the watch supplies one. A
+// detached or nested-TTY watch must fail on the very first claim before any
+// labels are written, while a matching descendant succeeds across both claims.
+func TestNativeWakeRefusesDetachedRunnerWhenAdoptingTerminal(t *testing.T) {
+	const swarm, worker, terminal = "native-wake-adopt-terminal", "worker", "t1"
+	const retry = "rerun the same command in this Codex conversation with tty omitted or set to false"
+	const outside = "codex --no-daemon resume " + codexRoot
+	start := strings.Repeat("1", 64)
+	owner := "11:" + start
+	caller := "22:" + strings.Repeat("2", 64)
+	otherCaller := "33:" + strings.Repeat("3", 64)
+	ttyCaller := "44:" + strings.Repeat("4", 64)
+	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{terminal: testAgentTerminal(terminal, 11)}}
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string {
+		return start
+	})
+	c := newTestCluster(t, 1, []chorus.Option{
+		chorus.WithTerminalBindings(bindings),
+		chorus.WithWatchProcessMatcher(func(process, bound string) chorus.WatchProcessMatch {
+			if bound != owner {
+				return chorus.WatchProcessOutsideOwner
+			}
+			switch process {
+			case caller:
+				return chorus.WatchProcessMatched
+			case ttyCaller:
+				return chorus.WatchProcessDifferentTerminal
+			default:
+				return chorus.WatchProcessOutsideOwner
+			}
+		}),
+	})
+	lead := c.newAgent(0, swarm, "lead")
+	agent := c.newAgent(0, swarm, worker)
+	join := map[string]any{"channels": []string{"#work"}}
+	lead.call("join", join)
+	// Join without Chorus-Terminal so origin.Terminal starts empty.
+	require.Contains(t, codexCall(t, agent, codexRoot, "join", join, false), "joined #work")
+
+	server := c.replicas[0].httpServer
+	httpClient := server.Client()
+	httpClient.Transport = claimedTerminalTransport{RoundTripper: httpClient.Transport, address: terminal}
+	client := nativeWatchClient(t, server)
+
+	for _, tc := range []struct {
+		name, process, want, forbid string
+	}{
+		{name: "detached runner", process: otherCaller, want: outside, forbid: retry},
+		{name: "separate controlling terminal", process: ttyCaller, want: retry, forbid: outside},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := tc.process
+			_, err := client.ClaimWake()(t.Context(), &genwatch.ClaimWakePayload{
+				Agent: worker, ThreadID: codexRoot, ProcessLifetime: &p, WaitSec: 1,
+			})
+			var refused *goa.ServiceError
+			require.ErrorAs(t, err, &refused)
+			assert.Equal(t, "invalid_caller", refused.Name)
+			assert.Contains(t, refused.Message, tc.want)
+			assert.NotContains(t, refused.Message, tc.forbid)
+			_, matched, err := bindings.OwnerIdentity(t.Context(), terminal, swarm, worker)
+			require.NoError(t, err)
+			assert.False(t, matched, "refused terminal adoption must not label the pane")
+			inventory.mu.Lock()
+			assert.Empty(t, inventory.records[terminal].Labels["chorus.handle"])
+			inventory.mu.Unlock()
+		})
+	}
+
+	// A matching descendant succeeds on claim 1 (adopting the pane) and on claim 2.
+	payload := &genwatch.ClaimWakePayload{
+		Agent: worker, ThreadID: codexRoot, ProcessLifetime: &caller, WaitSec: 1,
+	}
+	first, err := client.ClaimWake()(t.Context(), payload)
+	require.NoError(t, err)
+	assert.False(t, first.(*genwatch.ClaimWakeResult).Granted)
+	lead.send("@"+worker, "Accepted on claim 2.", 0)
+	second, err := client.ClaimWake()(t.Context(), payload)
+	require.NoError(t, err)
+	assert.True(t, second.(*genwatch.ClaimWakeResult).Granted)
+	assert.Contains(t, codexCall(t, agent, codexRoot, "read", nil, false), "Accepted on claim 2.")
 }
 
 // SetLabels leaves the test with a saved binding but no follow-up Herdr read.

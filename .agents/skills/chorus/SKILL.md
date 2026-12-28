@@ -45,7 +45,7 @@ If it reports a version mismatch, restart with the matching binary and server.
 
 ### Local Codex idle handoff
 
-With Codex 0.179.0 and a matching local Chorus CLI and server, you can run
+With Codex 0.179.0+ and a matching local Chorus CLI and server, you can run
 `chorus watch -codex <handle>` as your one background watcher just before
 ending the turn. Use the handle you joined under from this conversation.
 Choose this option if a queued turn should use your regular model budget.
@@ -57,7 +57,10 @@ watch is still running, stop that exact command through your client or wait
 for it to exit before calling `read`. This includes a message the plain
 watch may have just signalled. Start the idle watcher when ready to yield.
 Wait for `Idle wake armed for @<handle>. You can end this turn.` before ending
-the turn.
+the turn. If a directed message is already waiting during startup, the command
+exits immediately with `Codex accepted a Chorus notification...` instead of
+printing the armed line; that is a success and a turn is already queued, so
+call `read` now or end the turn without starting another watch.
 
 Start that background command without a terminal: omit tty or set
 tty:false. A plain watch may use tty:true. When running Codex inside a Herdr

@@ -148,7 +148,7 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 // terminal's running program carries the same handle in another swarm, that
 // earlier registration is over and the labels move to swarm.
 func (b *Bindings) Claim(ctx context.Context, address, swarm, handle string) (*AssignedTerminal, bool, error) {
-	claim, err := b.claim(ctx, address, swarm, handle, true)
+	claim, err := b.claim(ctx, address, swarm, handle, true, nil)
 	return claim.assigned, claim.labeled, err
 }
 
@@ -156,7 +156,7 @@ func (b *Bindings) Claim(ctx context.Context, address, swarm, handle string) (*A
 // verified in that claim. Ordinary registration remains possible when the
 // claimant has labels but Herdr cannot establish a process lifetime yet.
 func (b *Bindings) ClaimRegistration(ctx context.Context, address, swarm, handle string) (RegistrationClaim, error) {
-	claim, err := b.claim(ctx, address, swarm, handle, true)
+	claim, err := b.claim(ctx, address, swarm, handle, true, nil)
 	return RegistrationClaim{Assigned: claim.assigned, Labeled: claim.labeled, Owner: claim.owner}, err
 }
 
@@ -166,17 +166,28 @@ func (b *Bindings) ClaimRegistration(ctx context.Context, address, swarm, handle
 // so a session whose handle was given to another swarm is refused instead of
 // being answered there.
 func (b *Bindings) ClaimCall(ctx context.Context, address, swarm, handle string) (*AssignedTerminal, bool, error) {
-	claim, err := b.claim(ctx, address, swarm, handle, false)
+	claim, err := b.claim(ctx, address, swarm, handle, false, nil)
 	return claim.assigned, claim.labeled, err
 }
 
-// claim implements Claim and ClaimCall; move says whether the terminal's
-// labels may move to swarm (see decideUnassigned). After a join, a terminal
-// already holds its labels on every call, so claim first decides beside
-// other checks. Only a decision that writes labels takes the decision guard,
-// and it decides again from fresh reads under that guard before writing.
+// ClaimWatch verifies and binds the terminal for a native idle watch. When
+// verify is non-nil and the terminal can be claimed, verify inspects the
+// candidate owner identity before any labels are written; an error from verify
+// aborts the claim without changing terminal labels.
+func (b *Bindings) ClaimWatch(
+	ctx context.Context, address, swarm, handle string, verify func(owner string) error,
+) (RegistrationClaim, error) {
+	claim, err := b.claim(ctx, address, swarm, handle, false, verify)
+	return RegistrationClaim{Assigned: claim.assigned, Labeled: claim.labeled, Owner: claim.owner}, err
+}
+
+// claim implements Claim, ClaimCall, and ClaimWatch; move says whether the
+// terminal's labels may move to swarm (see decideUnassigned). After a join, a
+// terminal already holds its labels on every call, so claim first decides
+// beside other checks. Only a decision that writes labels takes the decision
+// guard, and it decides again from fresh reads under that guard before writing.
 func (b *Bindings) claim(
-	ctx context.Context, address, swarm, handle string, move bool,
+	ctx context.Context, address, swarm, handle string, move bool, verify func(owner string) error,
 ) (claimDecision, error) {
 	if strings.Contains(address, "/") {
 		return claimDecision{}, nil
@@ -189,8 +200,16 @@ func (b *Bindings) claim(
 	}
 	decision, err := b.decideClaim(ctx, address, swarm, handle, move)
 	release()
-	if err != nil || len(decision.labels) == 0 {
+	if err != nil {
 		return decision, err
+	}
+	if verify != nil && decision.labeled {
+		if err := verify(decision.owner); err != nil {
+			return claimDecision{}, err
+		}
+	}
+	if len(decision.labels) == 0 {
+		return decision, nil
 	}
 	release, err = b.beginChange(ctx)
 	if err != nil {
@@ -198,8 +217,16 @@ func (b *Bindings) claim(
 	}
 	defer release()
 	decision, err = b.decideClaim(ctx, address, swarm, handle, move)
-	if err != nil || len(decision.labels) == 0 {
+	if err != nil {
 		return decision, err
+	}
+	if verify != nil && decision.labeled {
+		if err := verify(decision.owner); err != nil {
+			return claimDecision{}, err
+		}
+	}
+	if len(decision.labels) == 0 {
+		return decision, nil
 	}
 	if err := b.hc.SetLabels(ctx, address, decision.labels); err != nil {
 		return claimDecision{}, err

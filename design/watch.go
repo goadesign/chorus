@@ -125,7 +125,7 @@ var _ = Service("watch", func() {
 				Minimum(1)
 				Maximum(600)
 			})
-			Attribute("process_lifetime", String, "Lifetime of the local watch process. A trusted loopback caller can supply it when it cannot send a terminal address, so Chorus can check that the watch descends from the registered terminal program.", func() {
+			Attribute("process_lifetime", String, "Lifetime of the local watch process. A trusted loopback caller supplies it so Chorus can verify that the watch descends from the registered terminal program, both when the shell omits the terminal address and when it inherits one.", func() {
 				Pattern(`^[1-9][0-9]{0,9}:[0-9a-f]{64}$`)
 			})
 			Required("agent", "thread_id", "wait_sec")

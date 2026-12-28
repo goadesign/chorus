@@ -283,14 +283,18 @@ nonzero without a JSON object.
 
 ### Wake a local Codex session
 
-After joining Chorus from a local Codex session, run
+After joining Chorus from a local Codex 0.179.0+ session, run
 `chorus watch -codex <agent>` as its one background watcher just before ending
 the turn. Replace `<agent>` with the handle you joined under. Wait for the
 `Idle wake armed for @<agent>. You can end this turn.` line before ending the
-turn. The dashboard shows when Chorus is listening. When a direct message,
-mention, or reply arrives, Codex can start a turn later with a visible Chorus
-notification. The notification contains no message text. Call Chorus `read` to
-see the messages.
+turn. If a directed message is already waiting during startup, the command
+queues a notification immediately and exits with `Codex accepted a Chorus
+notification...` instead of printing the armed line; that is a success and a
+turn is already queued, so call `read` now or end the turn without starting
+another watch. The dashboard shows when Chorus is listening. When a direct
+message, mention, or reply arrives, Codex can start a turn later with a visible
+Chorus notification. The notification contains no message text. Call Chorus
+`read` to see the messages.
 
 Start the `-codex` background command without a terminal: omit tty or set
 tty:false. A plain `chorus watch` may run under a terminal. In a Herdr
@@ -300,7 +304,9 @@ background server. If Chorus refuses the automatic watch, it exits before
 printing the armed line: restart with `codex --no-daemon resume <thread>` and
 join again if commands ran outside the registered terminal, rerun with
 tty:false if a separate terminal was used, or keep waiting on one ordinary
-watcher.
+watcher. Inside a nested multiplexer (such as `tmux` inside a Herdr pane) whose
+server runs outside the Herdr terminal's process tree, `-codex` is refused; use
+one plain watch there instead.
 
 If Chorus asks you to join again to verify the registered process, join from
 the same Codex conversation on its original Herdr terminal. Call `read`, then

@@ -291,18 +291,24 @@ func (s *Service) enableNativeOrigin(ctx context.Context, sw *swarmHandle, handl
 		}
 		origin.NativeWake = true
 		if address != "" {
-			if s.terminalBindings == nil {
-				return "", originRefused(handle)
-			}
-			if _, err := s.bindCallingTerminal(claimCtx, sw.name, handle); err != nil {
-				return "", err
-			}
-			owner, err := s.managedOriginOwner(claimCtx, sw, handle, address)
+			caller, _ := ctx.Value(watchProcessContextKey{}).(string)
+			owner, err := s.bindWatchTerminal(claimCtx, sw.name, handle, func(candidate string) error {
+				if candidate == "" || origin.Owner != "" && origin.Owner != candidate {
+					return originRefused(handle)
+				}
+				if caller != "" && s.watchProcessMatches != nil {
+					switch s.watchProcessMatches(caller, candidate) {
+					case WatchProcessMatched:
+					case WatchProcessDifferentTerminal:
+						return originDifferentTerminal(handle)
+					default:
+						return originOutsideTerminal(handle, threadID)
+					}
+				}
+				return nil
+			})
 			if err != nil {
 				return "", err
-			}
-			if owner == "" || origin.Owner != "" && origin.Owner != owner {
-				return "", originRefused(handle)
 			}
 			origin.Terminal, origin.Owner = address, owner
 		}
@@ -351,7 +357,7 @@ func (s *Service) verifyWatchTerminal(ctx context.Context, origin *registrationO
 	caller, _ := ctx.Value(watchProcessContextKey{}).(string)
 	if address != "" {
 		if address != origin.Terminal {
-			return ctx, WatchProcessDifferentTerminal
+			return ctx, WatchProcessOutsideOwner
 		}
 		if caller != "" && origin.Owner != "" && s.watchProcessMatches != nil {
 			if match := s.watchProcessMatches(caller, origin.Owner); match != WatchProcessMatched {
