@@ -24,7 +24,7 @@ const DEFAULT_AGENTS = [
 
 function catalogFor(key) {
   if (key === 'claude') {
-    return { models: [{ id: 'claude-opus-5-5', name: 'Claude Opus 5.5' }, { id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }], model_supported: true, thinking_supported: true, efforts: ['low', 'medium', 'high', 'xhigh', 'max'], yolo_flag: '--dangerously-skip-permissions', note: '' };
+    return { models: [{ id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }, { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' }], model_supported: true, thinking_supported: true, efforts: ['low', 'medium', 'high', 'xhigh', 'max'], yolo_flag: '--dangerously-skip-permissions', note: '' };
   }
   if (key === 'codex') {
     return {
@@ -359,7 +359,7 @@ test('successful launch dismisses the dialog without a dead post-close inspect w
   assert.equal(h.notices.length, 1);
   assert.match(h.notices[0].body, /Opened 3 new panes; reused 0/);
   assert.equal(h.inspects, 1);
-  assert.equal(h.launches[0].agents[0].model, 'claude-opus-5-5');
+  assert.equal(h.launches[0].agents[0].model, 'opus');
   assert.equal(h.launches[0].agents[0].thinking, null);
   assert.equal(h.launches[0].agents[1].model, 'gpt-6.1-sol');
   assert.equal(h.launches[0].agents[1].thinking, null);
@@ -488,12 +488,98 @@ test('reopening after untouched first-run or failed discovery preserves defaults
   assert.deepEqual(
     Array.from(reopened.view.rows, row => ({ key: row.key, model: row.model, thinking: row.thinking })),
     [
-      { key: 'claude', model: 'claude-opus-5-5', thinking: null },
+      { key: 'claude', model: 'opus', thinking: null },
       { key: 'codex', model: 'gpt-6.1-sol', thinking: null },
       { key: 'antigravity', model: 'gemini-4-argon', thinking: 'high' },
       { key: 'cursor', model: 'claude-opus-5-5-high', thinking: null },
     ],
   );
+});
+
+test('untouched Codex and Cursor rows start on the newest listed stable version without saving it', async () => {
+  const h = harness({ agents: DEFAULT_AGENTS, root: '/repos/newest' });
+  await h.settle();
+  const [, codex, , cursor] = h.view.agents;
+  const [, codexRow, , cursorRow] = h.view.rows;
+  // The newest version is neither first nor last, and every other form has a higher number.
+  codex.details.models = ['gpt-7-luna', 'gpt-6.9-sol', 'gpt-6.10-sol', 'gpt-6-sol', 'gpt-7-sol-preview', 'my-gpt-8-sol']
+    .map(id => ({ id, name: id }));
+  cursor.details.models = [
+    { id: 'claude-opus-6-high-fast', name: 'Opus 6 Fast', variants: { high: 'claude-opus-6-high-fast', max: 'claude-opus-6-max-fast' } },
+    { id: 'claude-opus-5-6-high', name: 'Opus 5.6', efforts: ['low', 'high'], variants: { low: 'claude-opus-5-6-low', high: 'claude-opus-5-6-high' } },
+    { id: 'claude-opus-5-10-high', name: 'Opus 5.10', efforts: ['low', 'high'], variants: { low: 'claude-opus-5-10-low', high: 'claude-opus-5-10-high' } },
+    { id: 'claude-opus-5-high', name: 'Opus 5' },
+    ...['claude-opus-6-thinking-high', 'claude-opus-5-20270101-high', 'claude-sonnet-7-high'].map(id => ({ id, name: id })),
+  ];
+  assert.equal(codexRow.model, 'gpt-6.10-sol');
+  assert.equal(cursorRow.model, 'claude-opus-5-10-high');
+
+  // Editing another row saves the team without turning a recommendation into a choice.
+  h.view.rows[0].model = 'claude-opus-5-5';
+  h.view.saveRepo();
+  await h.view.loadModels(codex, h.cx);
+  h.view.saveRepo();
+  const saved = h.sharedStore['chorus-launcher.repo:/repos/newest'].rows;
+  assert.deepEqual([saved[0].model, 'model' in saved[1], 'model' in saved[3]], ['claude-opus-5-5', false, false]);
+
+  h.view.start(h.cx);
+  await h.settle();
+  // The refresh replaced Codex's list with one whose newest Sol is 6.1.
+  assert.deepEqual(h.launches[0].agents.map(row => row.model),
+    ['claude-opus-5-5', 'gpt-6.1-sol', 'gemini-4-argon', 'claude-opus-5-10-high']);
+});
+
+test('without a listed recommendation an untouched row waits for a choice while explicit choices still start', async () => {
+  const agents = [DEFAULT_AGENTS[1], DEFAULT_AGENTS[3]];
+  const failed = { models: [], model_supported: true, thinking_supported: true, efforts: ['high', 'xhigh'], yolo_flag: null, error: true, note: 'Could not load models.' };
+  for (const [index, choice] of [[0, 'gpt-6.1-sol'], [1, 'claude-opus-5-5-high-fast']]) {
+    const h = harness({ agents });
+    await h.settle();
+    const row = h.view.rows[index];
+    h.view.rows = [row];
+    const agent = h.view.agents[index];
+    const listed = agent.details;
+
+    // The client answered but lists no matching model, so there is nothing to retry.
+    agent.details = { ...listed, models: [{ id: 'other-model', name: 'Other' }] };
+    assert.equal(row.model, null);
+    assert.match(h.view.blockingReason(), /: no recommended model found; choose a model or App default\.$/);
+    h.render();
+    assert.ok(h.texts.includes('Choose a model'));
+    assert.equal(h.controls.has(`${row.id}-retry`), false);
+    h.view.start(h.cx);
+    assert.equal(h.launches.length, 0);
+
+    // The list could not be read, so the message and the page both offer Retry.
+    agent.details = failed;
+    assert.match(h.view.blockingReason(), /: no recommended model found; retry client options or choose a model or App default\.$/);
+    h.render();
+    assert.ok(h.controls.has(`${row.id}-retry`));
+
+    // An exact ID, a custom ID and App default each start with the list still unread.
+    row.model = choice;
+    assert.equal(h.view.ready(), true);
+    row.custom = true;
+    row.model = 'my-own-model';
+    assert.equal(h.view.ready(), true);
+    row.custom = false;
+    row.model = null;
+    assert.equal(h.view.ready(), true);
+
+    // A recovered list keeps the explicit choice.
+    row.model = choice;
+    await h.view.loadModels(agent, h.cx);
+    assert.equal(row.model, choice);
+  }
+
+  // A chosen effort is never dropped when the recommended model changes: it blocks instead.
+  const h = harness({ agents });
+  await h.settle();
+  const [codexRow] = h.view.rows;
+  codexRow.thinking = 'ultra';
+  h.view.agents[0].details.models.unshift({ id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol', efforts: ['low', 'high'] });
+  assert.deepEqual([codexRow.model, codexRow.thinking], ['gpt-6.2-sol', 'ultra']);
+  assert.match(h.view.blockingReason(), /thinking level "Ultra .*" is unavailable for this model/);
 });
 
 test('per-repository preferences persist across reopenings without affecting other repositories or live teams', async () => {
@@ -601,7 +687,7 @@ test('choosing App default survives a later model refresh instead of restoring t
   const h = harness();
   await h.settle();
   const row = h.view.rows[0];
-  assert.equal(row.model, 'claude-opus-5-5');
+  assert.equal(row.model, 'opus');
   h.render();
   row.modelPicker.index = 0;
   h.click(`${row.id}-model`, 'on_confirm');
@@ -645,7 +731,7 @@ test('an empty custom model cannot silently use the default; picking custom focu
   row.yolo = true;
   h.render();
   h.click(`${row.id}-model`, 'on_open_change', true);
-  row.modelPicker.index = 3; // sonnet
+  row.modelPicker.index = 2; // sonnet
   h.render();
   h.click(`${row.id}-model`, 'on_confirm');
   assert.equal(row.model, 'sonnet');

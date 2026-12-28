@@ -408,10 +408,11 @@ def discover(
     if not result["model_supported"]:
         result["note"] = "This client uses its configured model; no supported --model flag was found."
     elif key == "claude":
-        # Public aliases and the default Opus 5.5 ID resolve in Claude's configured provider.
+        # Claude has no catalog command. Its aliases resolve in the configured provider;
+        # the exact Opus 5.5 ID stays listed for people who choose that version.
         result["models"] = [
-            {"id": "claude-opus-5-5", "name": "Claude Opus 5.5"},
             *({"id": name, "name": name.capitalize()} for name in ("opus", "sonnet", "haiku")),
+            {"id": "claude-opus-5-5", "name": "Claude Opus 5.5"},
         ]
         result["note"] = "Claude aliases use your configured provider. Claude checks model access at startup."
     elif key in ("codex", "antigravity", "cursor"):

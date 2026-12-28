@@ -15,11 +15,13 @@ const CONNECTION_CLIENTS = new Set(["claude", "codex"]);
 // Antigravity encodes effort suffixes directly into variant model IDs.
 const AGY_SUFFIX = /-(low|medium|high|xhigh|max)$/;
 
-// Requested everyday defaults; model lists and account access still belong to clients.
+// Recommended models for rows the person has not chosen a model for. A row with an id
+// starts on it. A row with a family starts on the highest version the client lists whose
+// whole ID matches, so Fast, Thinking, preview and dated IDs are never picked.
 const MODEL_DEFAULTS = {
-  claude: { id: "claude-opus-5-5", name: "Claude Opus 5.5", thinking: null },
-  codex: { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", thinking: null },
-  cursor: { id: "claude-opus-5-5-high", name: "Claude Opus 5.5 High", thinking: null },
+  claude: { id: "opus", name: "Opus", thinking: null },
+  codex: { family: /^gpt-(\d+(?:\.\d+)?)-sol$/, thinking: null },
+  cursor: { family: /^claude-opus-(\d{1,2}(?:-\d{1,2})?)-high$/, thinking: null },
   antigravity: { id: "gemini-4-argon", name: "Gemini 4 Argon", thinking: "high" },
 };
 
@@ -35,6 +37,23 @@ const THINKING_NAMES = {
   max: "Max",
   ultra: "Ultra (delegates tasks)",
 };
+
+// Return the recommended model ID for a client, or null when its catalog lists no match.
+// Versions compare number by number: 5-10 is newer than 5-6, and 6.1 is newer than 6.
+function recommendedModel(key, details) {
+  const { id = null, family } = MODEL_DEFAULTS[key] ?? {};
+  if (!family) return id;
+  let best = null;
+  for (const item of details.models) {
+    for (const candidate of [item.id, ...Object.values(item.variants ?? {})]) {
+      const match = family.exec(candidate);
+      if (!match) continue;
+      const [major, minor = 0] = match[1].split(/[.-]/).map(Number);
+      if (!best || major > best.major || (major === best.major && minor > best.minor)) best = { id: candidate, major, minor };
+    }
+  }
+  return best?.id ?? null;
+}
 
 export default class ChorusLauncher extends View {
   // Capture the project before discovery or selecting another tab can change focus.
@@ -293,7 +312,7 @@ export default class ChorusLauncher extends View {
         if (this.custom) return this.chosenModel ?? "";
         if (this.terminal || this.chosenModel !== undefined) return this.chosenModel || null;
         const details = self.agents.find(agent => agent.key === this.key)?.details;
-        return details?.model_supported ? (MODEL_DEFAULTS[this.key]?.id ?? null) : null;
+        return details?.model_supported ? recommendedModel(this.key, details) : null;
       },
       set model(value) {
         this.chosenModel = value;
@@ -333,6 +352,12 @@ export default class ChorusLauncher extends View {
       || (levels.length > 0 && !levels.includes(row.chosenThinking))) {
       row.chosenThinking = null;
     }
+  }
+
+  // Report whether an untouched row has no recommended model to start on. App default is
+  // an explicit null choice, so it never needs one.
+  needsModel(row) {
+    return !row.terminal && !row.custom && row.chosenModel === undefined && !row.model && Boolean(MODEL_DEFAULTS[row.key]);
   }
 
   // Match a row's selected model against catalog entries, including Cursor variant families.
@@ -455,8 +480,13 @@ export default class ChorusLauncher extends View {
       }
       if (row.custom && !row.model) return `${label} (${name}): enter a model ID or choose another model.`;
       if (!details) return `Checking client options for ${name}…`;
-      if ((row.chosenModel === undefined && !row.model && MODEL_DEFAULTS[row.key]?.id) || (row.model && !details.model_supported)) {
-        return `${label} (${name}): retry client options or choose App default model.`;
+      // The Retry button is shown only when the client's options could not be read.
+      const retry = details.error ? "retry client options or " : "";
+      if (!details.model_supported && (row.model || this.needsModel(row))) {
+        return `${label} (${name}): ${retry}choose App default model.`;
+      }
+      if (this.needsModel(row)) {
+        return `${label} (${name}): no recommended model found; ${retry}choose a model or App default.`;
       }
       const levels = this.thinkingLevels(row, details);
       const thinkingValid = !row.thinking || (row.key !== "cursor" && Boolean(details.thinking_supported) && levels.includes(row.thinking));
@@ -546,7 +576,9 @@ export default class ChorusLauncher extends View {
     const editable = !row.terminal && !this.busy;
     const connectionBlocked = !row.terminal && row.hasConnections && !CONNECTION_CLIENTS.has(row.key);
     const entry = !row.custom ? this.modelEntry(row, details) : null;
-    const selectedModelId = row.custom ? "__custom__" : entry ? entry.id : (row.model ?? "");
+    // The picker shows this text as is when it matches no option.
+    const unset = details ? "Choose a model" : "Checking…";
+    const selectedModelId = row.custom ? "__custom__" : entry ? entry.id : this.needsModel(row) ? unset : (row.model ?? "");
     const catalog = details?.models ?? [];
     const modelOptions = [
       { id: "", name: "App default" },
