@@ -38,8 +38,15 @@ The launcher picks these models only for a new row whose model you haven't chose
 and checks again each time it reads the client's models. If Codex or Cursor lists
 no matching model, or its models can't be read, the row shows **Choose a model**
 and won't start until you choose a model or **App default**. Models you choose stay
-as they are. Once a row has opened, the launcher can remember the model it opened
-with as your choice; choose another model to move that project to a newer one.
+as they are, and reopening the launcher while a team runs doesn't turn its
+recommended models into choices. An agent opened from the dashboard or team CLI
+is remembered with the settings it launched with unless the launcher already has
+choices for that role.
+
+If you upgrade Chorus while a team without a roster is running, the launcher
+can't tell which of its models you chose. If you change that team in the launcher
+before closing it, its current models are saved as your choices. Choose a model
+again to change them.
 
 **App default** deliberately uses your client's configuration. Choosing another
 model, thinking level, or App default survives a model-options refresh. **Remove**

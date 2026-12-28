@@ -248,6 +248,8 @@ export default class ChorusLauncher extends View {
   }
 
   // Persist only explicit user choices so failed or in-flight discovery never overwrites defaults.
+  // A running row keeps the choices already saved under its row ID or roster handle: its pane
+  // records the model it launched with, not whether the person chose that model.
   saveRepo() {
     if (!this.root) return;
     if (this.rosterMode) {
@@ -255,35 +257,29 @@ export default class ChorusLauncher extends View {
       const roles = { ...(existing.roles ?? {}) };
       for (const row of this.rows) {
         if (!row.handle || (row.terminal && !row.recorded)) continue;
-        const entry = { key: row.key, yolo: Boolean(row.yolo) };
-        if (row.terminal) {
-          entry.model = row.model;
-          if (row.key !== "cursor") entry.thinking = row.thinking;
-        } else {
-          if (row.chosenModel !== undefined && row.chosenModel !== "") entry.model = row.chosenModel;
-          if (row.key !== "cursor" && row.chosenThinking !== undefined) entry.thinking = row.chosenThinking;
-        }
-        roles[row.handle] = entry;
+        if (row.terminal && roles[row.handle]) continue;
+        roles[row.handle] = this.savedChoices(row);
       }
       setShared(`${REPO_PREFIX}${this.root}`, { ...existing, swarm: this.swarm, roles });
       return;
     }
     const savable = this.rows.filter(row => !row.terminal || row.recorded);
     if (this.rows.length > 0 && savable.length === 0) return;
+    const previous = shared(`${REPO_PREFIX}${this.root}`)?.rows ?? [];
     setShared(`${REPO_PREFIX}${this.root}`, {
       swarm: this.swarm,
-      rows: savable.map(row => {
-        const entry = { key: row.key, yolo: Boolean(row.yolo) };
-        if (row.terminal) {
-          entry.model = row.model;
-          if (row.key !== "cursor") entry.thinking = row.thinking;
-        } else {
-          if (row.chosenModel !== undefined && row.chosenModel !== "") entry.model = row.chosenModel;
-          if (row.key !== "cursor" && row.chosenThinking !== undefined) entry.thinking = row.chosenThinking;
-        }
-        return entry;
-      }),
+      rows: savable.map(row => (row.terminal && previous.find(item => item.id === row.id)) || { id: row.id, ...this.savedChoices(row) }),
     });
+  }
+
+  // Return one row's settings to save. A model or thinking level the person has not chosen
+  // is left out, so the next opening recommends one again. A running row reports what it
+  // launched with; saveRepo uses that only when no choices were saved for the row.
+  savedChoices(row) {
+    const entry = { key: row.key, yolo: Boolean(row.yolo) };
+    if (row.chosenModel !== undefined && row.chosenModel !== "") entry.model = row.chosenModel;
+    if (row.key !== "cursor" && row.chosenThinking !== undefined) entry.thinking = row.chosenThinking;
+    return entry;
   }
 
   // Retain input and focus state for one row; undefined chosen values inherit verified defaults.
