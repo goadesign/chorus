@@ -66,7 +66,6 @@ function catalogFor(key) {
 }
 
 // Native rendering is checked by Herdr; this host records interactive callbacks.
-let sessions = 0; // Each opening gets its own row ID prefix, as the helper's fresh UUID does.
 function harness({ initial = [], roster = null, agents = DEFAULT_AGENTS.slice(0, 2), root = '/project', sharedStore = {}, commandResult, viewProps = {} } = {}) {
   const controls = new Map();
   const focus = [];
@@ -118,13 +117,12 @@ function harness({ initial = [], roster = null, agents = DEFAULT_AGENTS.slice(0,
   let saved = initial;
   let failAfter = null;
   let inspects = 0;
-  const session = `session${++sessions}`;
   const launches = [];
   view.helper = async (action, request) => {
     if (action === 'inspect') {
       inspects += 1;
-      if (roster) return { roster: true, root: roster.root, swarm: roster.swarm, tab: roster.tab ?? null, rows: saved, session };
-      return { rows: saved, session, tab: saved.length ? 'tab' : null, swarm: saved.length ? 'project' : null };
+      if (roster) return { roster: true, root: roster.root, swarm: roster.swarm, tab: roster.tab ?? null, rows: saved, session: 'session' };
+      return { rows: saved, session: 'session', tab: saved.length ? 'tab' : null, swarm: saved.length ? 'project' : null };
     }
     if (action === 'models') return { ...catalogFor(request.key), yolo_effect: `Discovered permission effect for ${request.key}.` };
     launches.push(JSON.parse(JSON.stringify(request)));
@@ -396,7 +394,7 @@ test('partial launch failure keeps the dialog open with actionable error, then d
   h.view.start(h.cx);
   await h.settle();
   assert.deepEqual(h.closed, ['ov-chorus']);
-  assert.deepEqual(h.launches[1].agents[0], { id: h.launches[0].agents[0].id });
+  assert.deepEqual(h.launches[1].agents[0], { id: 'session-1' });
   assert.equal(h.launches[1].agents[1].thinking, 'max');
 });
 
@@ -531,18 +529,17 @@ test('untouched Codex and Cursor rows start on the newest listed stable version 
     ['claude-opus-5-5', 'gpt-6.1-sol', 'gemini-4-argon', 'claude-opus-5-10-high']);
 });
 
-test('running panes keep what the person chose, so untouched rows move to a newer model later', async () => {
+test('a running pane keeps what the person chose, whatever another space on the same checkout saves', async () => {
   const sharedStore = {};
-  const only = (version, efforts = ['low', 'high']) => [{ id: `gpt-${version}-sol`, name: version, efforts }];
-  const open = async (version, options) => {
-    const h = harness({ agents: [DEFAULT_AGENTS[1]], root: '/repos/running', sharedStore, ...options });
+  const open = async (version, initial = []) => {
+    const h = harness({ agents: [DEFAULT_AGENTS[1]], root: '/repos/running', sharedStore, initial });
     await h.settle();
-    h.view.agents[0].details.models = only(version);
+    h.view.agents[0].details.models = [{ id: `gpt-${version}-sol`, name: version, efforts: ['low', 'high'] }];
     return h;
   };
   const settings = h => Array.from(h.view.rows, row => [row.model, row.thinking]);
 
-  // Four rows of one client: untouched, pinned to the recommendation, App default, effort only.
+  // Rows of one client: untouched, pinned to the recommendation, App default, effort only.
   const first = await open('6.2');
   for (let count = 0; count < 3; count += 1) first.view.addAgent(first.cx);
   first.view.rows[1].model = 'gpt-6.2-sol';
@@ -552,30 +549,40 @@ test('running panes keep what the person chose, so untouched rows move to a newe
   first.partialAfter(2);
   first.view.start(first.cx);
   await first.settle();
-  assert.deepEqual(Array.from(first.view.rows, row => Boolean(row.terminal)), [true, true, false, false]);
   first.partialAfter(null);
   first.view.start(first.cx);
   await first.settle();
-  const panes = first.launches[0].agents.map((row, index) => ({ ...row, terminal: `t${index}` }));
+  assert.deepEqual(first.launches[0].agents.map(row => row.recommended), [['model', 'thinking'], ['thinking'], ['thinking'], ['model']]);
+  const launched = first.launches[0].agents.map((row, index) => ({ ...row, terminal: `t${index}` }));
+  assert.deepEqual(first.launches[1].agents.slice(2), first.launches[0].agents.slice(2));
 
-  // Reopen over the running team in another order, with one pane from the dashboard, and save twice.
-  const dashboard = { id: 'peer-attempt', key: 'codex', terminal: 't9', model: 'gpt-6.1-sol', thinking: 'low', yolo: false };
-  const reopened = await open('6.2', { initial: [panes[3], dashboard, panes[2], panes[1], panes[0]] });
-  assert.deepEqual(settings(reopened), [['gpt-6.2-sol', 'high'], ['gpt-6.1-sol', 'low'], [null, null], ['gpt-6.2-sol', null], ['gpt-6.2-sol', null]]);
-  reopened.view.addAgent(reopened.cx);
-  reopened.view.saveRepo();
+  // A dashboard agent has no recommended settings. Neither has a pane from an older launcher.
+  const dashboard = { id: 'peer-attempt', key: 'codex', terminal: 't9', model: 'gpt-6.1-sol', thinking: 'low', yolo: false, recommended: [] };
+  const spaceA = [launched[3], dashboard, launched[2], launched[1], launched[0]];
 
-  const later = await open('6.3');
-  assert.deepEqual(settings(later), [['gpt-6.3-sol', 'high'], ['gpt-6.1-sol', 'low'], [null, null], ['gpt-6.2-sol', null], ['gpt-6.3-sol', null], ['gpt-6.3-sol', null]]);
+  // Space B opens the same checkout, sees none of those panes, and saves its own rows.
+  const other = await open('6.2');
+  other.view.rows = [];
+  other.view.addAgent(other.cx);
+
+  // Space A still shows what each pane runs. Saving it twice keeps recommendations open.
+  for (let count = 0; count < 2; count += 1) {
+    const reopened = await open('6.2', spaceA);
+    assert.deepEqual(settings(reopened), [['gpt-6.2-sol', 'high'], ['gpt-6.1-sol', 'low'], [null, null], ['gpt-6.2-sol', null], ['gpt-6.2-sol', null]]);
+    reopened.view.addAgent(reopened.cx);
+  }
+  assert.deepEqual(settings(await open('6.3')),
+    [['gpt-6.3-sol', 'high'], ['gpt-6.1-sol', 'low'], [null, null], ['gpt-6.2-sol', null], ['gpt-6.3-sol', null], ['gpt-6.3-sol', null]]);
+  assert.equal('thinking' in sharedStore['chorus-launcher.repo:/repos/running'].rows[3], false);
 });
 
-test('running roster roles keep their saved choices and remember settings only when none were saved', async () => {
+test('roster roles keep saved choices across a running team, a CLI launch and an ordinary team on the same checkout', async () => {
   const sharedStore = {};
   const roster = { root: '/repos/roles', swarm: 'team' };
-  const closed = ['builder', 'tester', 'guide', 'scribe'].map(handle => ({ id: `role:${handle}`, role: handle, title: handle, handle,
-    has_connections: false, key: null, terminal: null, model: null, thinking: null, yolo: null }));
-  const open = async (version, initial) => {
-    const h = harness({ agents: [DEFAULT_AGENTS[1]], root: roster.root, roster, sharedStore, initial });
+  const closed = ['builder', 'tester', 'guide', 'scribe', 'writer'].map(handle => ({ id: `role:${handle}`, role: handle, title: handle, handle,
+    has_connections: false, key: null, terminal: null, model: null, thinking: null, yolo: null, recommended: [] }));
+  const open = async (version, initial, rosterTeam = roster) => {
+    const h = harness({ agents: [DEFAULT_AGENTS[1]], root: roster.root, roster: rosterTeam, sharedStore, initial });
     await h.settle();
     h.view.agents[0].details.models = [{ id: `gpt-${version}-sol`, name: version }];
     return h;
@@ -584,15 +591,26 @@ test('running roster roles keep their saved choices and remember settings only w
   first.view.rows[1].model = 'gpt-6.2-sol';
   first.view.rows[2].model = null;
   first.view.saveRepo();
-  delete sharedStore['chorus-launcher.repo:/repos/roles'].roles.scribe; // Opened by the team CLI instead.
-  const running = closed.map((row, index) => ({ ...row, key: 'codex', terminal: `t${index}`, yolo: false,
-    model: ['gpt-6.2-sol', 'gpt-6.2-sol', null, 'gpt-6.1-sol'][index] }));
+  const { roles } = sharedStore['chorus-launcher.repo:/repos/roles'];
+  delete roles.scribe;
+  delete roles.writer;
 
+  // The CLI opened tester on another model; scribe and writer have no saved choice.
+  const running = closed.map((row, index) => ({ ...row, key: 'codex', terminal: `t${index}`, yolo: false,
+    model: ['gpt-6.2-sol', 'gpt-6.1-sol', null, 'gpt-6.1-sol', 'gpt-6.2-sol'][index],
+    recommended: [['model', 'thinking'], [], ['thinking'], [], ['model', 'thinking']][index] }));
   const reopened = await open('6.2', running);
-  assert.deepEqual(Array.from(reopened.view.rows, row => row.model), ['gpt-6.2-sol', 'gpt-6.2-sol', null, 'gpt-6.1-sol']);
+  assert.deepEqual(Array.from(reopened.view.rows, row => row.model), ['gpt-6.2-sol', 'gpt-6.1-sol', null, 'gpt-6.1-sol', 'gpt-6.2-sol']);
   reopened.view.saveRepo();
+
+  // An ordinary team on this checkout saves its rows without dropping the roles, and the reverse.
+  const ordinary = await open('6.2', [], null);
+  ordinary.view.rows[0].model = 'gpt-6.1-sol';
+  ordinary.view.saveRepo();
   const later = await open('6.3', closed);
-  assert.deepEqual(Array.from(later.view.rows, row => row.model), ['gpt-6.3-sol', 'gpt-6.2-sol', null, 'gpt-6.1-sol']);
+  assert.deepEqual(Array.from(later.view.rows, row => row.model), ['gpt-6.3-sol', 'gpt-6.2-sol', null, 'gpt-6.1-sol', 'gpt-6.3-sol']);
+  later.view.saveRepo();
+  assert.deepEqual(Array.from((await open('6.3', [], null)).view.rows, row => row.model), ['gpt-6.1-sol']);
 });
 
 test('without a listed recommendation an untouched row waits for a choice while explicit choices still start', async () => {
@@ -700,8 +718,8 @@ test('per-repository preferences persist across reopenings without affecting oth
   assert.equal(agyRow.thinking, null);
   agyRow.input.set_value('gemini-4-argon-low');
   agyRow.input.events.change({}, agySaved.cx);
-  assert.deepEqual(sharedStore['chorus-launcher.repo:/repos/gamma'].rows[0], { id: agySaved.view.rows[0].id, key: 'claude', yolo: false });
-  assert.deepEqual(sharedStore['chorus-launcher.repo:/repos/gamma'].rows[2], { id: agyRow.id, key: 'antigravity', yolo: false, model: 'gemini-4-argon-low', thinking: null });
+  assert.deepEqual(sharedStore['chorus-launcher.repo:/repos/gamma'].rows[0], { key: 'claude', yolo: false });
+  assert.deepEqual(sharedStore['chorus-launcher.repo:/repos/gamma'].rows[2], { key: 'antigravity', yolo: false, model: 'gemini-4-argon-low', thinking: null });
 
   // A saved custom/unlisted Antigravity model without an explicit thinking choice reopens with thinking: null (not preset "high").
   sharedStore['chorus-launcher.repo:/repos/gamma'].rows[2] = { key: 'antigravity', yolo: false, model: 'my-custom-agy-model' };

@@ -248,8 +248,8 @@ export default class ChorusLauncher extends View {
   }
 
   // Persist only explicit user choices so failed or in-flight discovery never overwrites defaults.
-  // A running row keeps the choices already saved under its row ID or roster handle: its pane
-  // records the model it launched with, not whether the person chose that model.
+  // Every space on this checkout shares one record, so each save keeps the part it does not own:
+  // a roster keeps the ordinary rows, and an ordinary team keeps the roster roles.
   saveRepo() {
     if (!this.root) return;
     if (this.rosterMode) {
@@ -257,6 +257,7 @@ export default class ChorusLauncher extends View {
       const roles = { ...(existing.roles ?? {}) };
       for (const row of this.rows) {
         if (!row.handle || (row.terminal && !row.recorded)) continue;
+        // A role opened by the team CLI does not replace a choice made in this dialog.
         if (row.terminal && roles[row.handle]) continue;
         roles[row.handle] = this.savedChoices(row);
       }
@@ -265,20 +266,28 @@ export default class ChorusLauncher extends View {
     }
     const savable = this.rows.filter(row => !row.terminal || row.recorded);
     if (this.rows.length > 0 && savable.length === 0) return;
-    const previous = shared(`${REPO_PREFIX}${this.root}`)?.rows ?? [];
-    setShared(`${REPO_PREFIX}${this.root}`, {
-      swarm: this.swarm,
-      rows: savable.map(row => (row.terminal && previous.find(item => item.id === row.id)) || { id: row.id, ...this.savedChoices(row) }),
-    });
+    const existing = shared(`${REPO_PREFIX}${this.root}`) ?? {};
+    setShared(`${REPO_PREFIX}${this.root}`, { ...existing, swarm: this.swarm, rows: savable.map(row => this.savedChoices(row)) });
   }
 
-  // Return one row's settings to save. A model or thinking level the person has not chosen
-  // is left out, so the next opening recommends one again. A running row reports what it
-  // launched with; saveRepo uses that only when no choices were saved for the row.
+  // Name the settings the person left to the launcher. A running row reads them from its
+  // pane, because its model and thinking level are what it launched with. Cursor's thinking
+  // level is part of its model ID.
+  recommendedSettings(row) {
+    if (row.terminal) return row.recommended;
+    return [
+      ...(row.chosenModel === undefined ? ["model"] : []),
+      ...(row.key !== "cursor" && row.chosenThinking === undefined ? ["thinking"] : []),
+    ];
+  }
+
+  // Return one row's settings to save, leaving out recommended ones so that the next
+  // opening recommends them again.
   savedChoices(row) {
     const entry = { key: row.key, yolo: Boolean(row.yolo) };
-    if (row.chosenModel !== undefined && row.chosenModel !== "") entry.model = row.chosenModel;
-    if (row.key !== "cursor" && row.chosenThinking !== undefined) entry.thinking = row.chosenThinking;
+    const recommended = this.recommendedSettings(row);
+    if (!recommended.includes("model") && row.chosenModel !== "") entry.model = row.chosenModel;
+    if (row.key !== "cursor" && !recommended.includes("thinking")) entry.thinking = row.chosenThinking;
     return entry;
   }
 
@@ -300,6 +309,7 @@ export default class ChorusLauncher extends View {
       yolo: hasSaved ? (saved.yolo ?? false) : persisted ? Boolean(persisted.yolo) : false,
       yoloEffect: saved?.yolo_effect,
       recorded: hasSaved ? saved.yolo !== null : true,
+      recommended: saved?.recommended ?? [],
       custom: false,
       input: InputState.new({ placeholder: "Exact model ID" }),
       remove: cx.focus_handle(),
@@ -434,7 +444,8 @@ export default class ChorusLauncher extends View {
       agents: this.rows.map(row => {
         if (row.terminal) return { id: row.id };
         const agent = this.agents.find(agent => agent.key === row.key);
-        return { id: row.id, key: agent.key, name: agent.name, run: agent.run, model: row.model, thinking: row.thinking ?? null, yolo: row.yolo };
+        return { id: row.id, key: agent.key, name: agent.name, run: agent.run, model: row.model, thinking: row.thinking ?? null, yolo: row.yolo,
+          recommended: this.recommendedSettings(row) };
       }) };
     // Start the helper subprocess synchronously before spawning the continuation.
     const launch = this.helper("launch", request);

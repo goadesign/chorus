@@ -43,9 +43,9 @@ recommended models into choices. An agent opened from the dashboard or team CLI
 is remembered with the settings it launched with unless the launcher already has
 choices for that role.
 
-If you upgrade Chorus while a team without a roster is running, the launcher
-can't tell which of its models you chose. If you change that team in the launcher
-before closing it, its current models are saved as your choices. Choose a model
+For agents that were already running when you upgraded Chorus, the launcher can't
+tell which models you chose. If you change that team in the launcher before
+closing it, their current models can be saved as your choices. Choose a model
 again to change them.
 
 **App default** deliberately uses your client's configuration. Choosing another
@@ -152,8 +152,11 @@ refreshes the current pane list and keeps unopened rows.
 
 Herdr owns all tab, pane, and process records via terminal labels
 (`chorus.project`, `chorus.swarm`, `chorus.agent`, `chorus.row`,
-`chorus.options`, and for roster roles `chorus.handle` and `chorus.role`). A
-kernel lock serializes launches and is released if the helper exits.
+`chorus.options`, and for roster roles `chorus.handle` and `chorus.role`).
+`chorus.options` holds the settings a pane launched with. When the launcher
+picked the model or thinking level, `chorus.recommended` lists which, so saving a
+running team doesn't turn them into your choices. A kernel lock serializes
+launches and is released if the helper exits.
 
 A launcher can set `chorus.assigned-identity=true` with both `chorus.swarm`
 and `chorus.handle` to require that identity for claims from the local
