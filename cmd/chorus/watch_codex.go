@@ -68,16 +68,17 @@ func runCodexWatch(
 	)
 	claim := client.ClaimWake()
 	payload := &genwatch.ClaimWakePayload{Agent: agent, ThreadID: thread}
-	if os.Getenv(terminalIDEnv) == "" {
-		if lifetime := processLifetime(os.Getpid()); lifetime != "" {
-			payload.ProcessLifetime = &lifetime
-		}
+	if lifetime := processLifetime(os.Getpid()); lifetime != "" {
+		payload.ProcessLifetime = &lifetime
 	}
 	if from != "" {
 		payload.From = &from
 	}
 	deadline := time.Now().Add(wait)
-	var reconnect watchReconnect
+	var (
+		reconnect watchReconnect
+		armed     bool
+	)
 	for {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
@@ -86,6 +87,11 @@ func runCodexWatch(
 			))
 		}
 		payload.WaitSec = watchWaitSeconds(remaining)
+		if !armed {
+			// Probe briefly on the first claim so Chorus verifies the caller
+			// and admits the watch before confirming that the turn may end.
+			payload.WaitSec = 1
+		}
 		requestWait := min(remaining, time.Duration(payload.WaitSec)*time.Second+watchRequestGrace)
 		claimCtx, cancel := context.WithTimeout(ctx, requestWait)
 		raw, err := claim(claimCtx, payload)
@@ -108,6 +114,14 @@ func runCodexWatch(
 		reconnect = watchReconnect{}
 		if raw.(*genwatch.ClaimWakeResult).Granted && time.Now().Before(deadline) {
 			break
+		}
+		if !armed && time.Now().Before(deadline) {
+			armed = true
+			if err := writeWatchOutput(out, fmt.Sprintf(
+				"Idle wake armed for @%s. You can end this turn.", agent,
+			)); err != nil {
+				return err
+			}
 		}
 	}
 

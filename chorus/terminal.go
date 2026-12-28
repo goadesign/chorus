@@ -21,8 +21,8 @@ import (
 // terminalContextKey stores the terminal address accepted by the HTTP server.
 type terminalContextKey struct{}
 
-// watchProcessHeaderKey marks a single process claim on a local request that
-// did not supply a terminal header.
+// watchProcessHeaderKey marks a single process claim on a local request whose
+// terminal header is either absent or a single valid local terminal address.
 type watchProcessHeaderKey struct{}
 
 // terminalClaim records what Herdr verified for the terminal making the call.
@@ -96,9 +96,11 @@ func terminalRequest(next http.Handler) http.Handler {
 		}
 		ctx := context.WithValue(req.Context(), localPeerContextKey{}, true)
 		values := req.Header.Values(TerminalHeader)
-		if len(values) == 1 && localTerminalAddress.MatchString(values[0]) {
+		hasValidTerminal := len(values) == 1 && localTerminalAddress.MatchString(values[0])
+		if hasValidTerminal {
 			ctx = context.WithValue(ctx, terminalContextKey{}, values[0])
-		} else if len(values) == 0 && len(req.Header.Values("Chorus-Watch-Process")) == 1 {
+		}
+		if (len(values) == 0 || hasValidTerminal) && len(req.Header.Values("Chorus-Watch-Process")) == 1 {
 			ctx = context.WithValue(ctx, watchProcessHeaderKey{}, true)
 		}
 		next.ServeHTTP(w, req.WithContext(ctx))

@@ -89,6 +89,25 @@ func originJoinRequired(handle string) error {
 		errInvalidCallerState, errOriginChanged, handle)
 }
 
+// originDifferentTerminal tells the owning conversation to rerun the watch
+// without allocating a separate controlling terminal.
+func originDifferentTerminal(handle string) error {
+	return fmt.Errorf("%w: %w for %q; if this command used a separate terminal, "+
+		"rerun the same command in this Codex conversation with tty omitted or set to false",
+		errInvalidCallerState, errOriginChanged, handle)
+}
+
+// originOutsideTerminal explains that the watch ran outside the registered
+// Herdr terminal process (for example, inside Codex's shared background server)
+// and gives the exact --no-daemon resume recovery alongside the plain-watch fallback.
+func originOutsideTerminal(handle, threadID string) error {
+	return fmt.Errorf("%w: %w for %q; this command ran outside the registered Herdr terminal "+
+		"(for example, in Codex's shared background server). "+
+		"Restart this conversation with `codex --no-daemon resume %s` and call Chorus join again, "+
+		"or keep this turn active on one plain watch",
+		errInvalidCallerState, errOriginChanged, handle, threadID)
+}
+
 // correlatesCodex reports that a plain request can race native activation or
 // is already subject to a native registration's stricter read contract.
 func (o *registrationOrigin) correlatesCodex() bool {
@@ -252,17 +271,18 @@ func (s *Service) enableNativeOrigin(ctx context.Context, sw *swarmHandle, handl
 				"If verification is still unavailable, keep this turn active on one plain watch",
 				errInvalidCallerState, handle)
 		}
-		claimCtx := s.nativeTerminalContext(ctx, record.Origin)
-		address = requestTerminal(claimCtx)
-		if origin.Terminal != "" && origin.Terminal != address {
+		claimCtx, match := s.verifyWatchTerminal(ctx, record.Origin)
+		if match != WatchProcessMatched {
 			process, _ := ctx.Value(watchProcessContextKey{}).(string)
-			if address == "" && process == "" {
+			if requestTerminal(ctx) == "" && process == "" {
 				return "", originRefused(handle)
 			}
-			return "", fmt.Errorf("%w: %w for %q; if this command used a separate terminal, "+
-				"rerun the same command in this Codex conversation with tty omitted or set to false",
-				errInvalidCallerState, errOriginChanged, handle)
+			if match == WatchProcessDifferentTerminal {
+				return "", originDifferentTerminal(handle)
+			}
+			return "", originOutsideTerminal(handle, threadID)
 		}
+		address = requestTerminal(claimCtx)
 		if record.Origin.NativeWake {
 			if err := s.checkNativeTerminalOwner(claimCtx, sw, handle, record.Origin); err != nil {
 				return "", err
@@ -308,23 +328,46 @@ func (s *Service) verifyNativeOrigin(ctx context.Context, sw *swarmHandle, handl
 	if !record.Origin.NativeWake {
 		return "", originRefused(handle)
 	}
-	if err := s.checkNativeTerminal(s.nativeTerminalContext(ctx, record.Origin), sw, handle, record.Origin); err != nil {
+	claimCtx, match := s.verifyWatchTerminal(ctx, record.Origin)
+	if match != WatchProcessMatched {
+		return "", originRefused(handle)
+	}
+	if err := s.checkNativeTerminal(claimCtx, sw, handle, record.Origin); err != nil {
 		return "", err
 	}
 	return record.RegistrationID, nil
 }
 
-// nativeTerminalContext supplies the saved terminal for this one check only
-// when the local caller still descends from the saved program. The ordinary
-// binding checks must still verify the terminal's current owner. Each grant
-// checks again because a watcher can outlive a process or change parents.
-func (s *Service) nativeTerminalContext(ctx context.Context, origin *registrationOrigin) context.Context {
-	caller, _ := ctx.Value(watchProcessContextKey{}).(string)
-	if caller == "" || origin.Terminal == "" || origin.Owner == "" || s.watchProcessMatches == nil ||
-		!s.watchProcessMatches(caller, origin.Owner) {
-		return ctx
+// verifyWatchTerminal checks whether a native watch belongs to the saved Herdr
+// terminal. When a terminal header is absent, the saved terminal is supplied
+// only while the local watch descends from the saved program. When a matching
+// terminal header and a process claim are both present, ancestry is still
+// verified so an inherited terminal address cannot hide a detached runner.
+func (s *Service) verifyWatchTerminal(ctx context.Context, origin *registrationOrigin) (context.Context, WatchProcessMatch) {
+	if origin.Terminal == "" {
+		return ctx, WatchProcessMatched
 	}
-	return context.WithValue(ctx, terminalContextKey{}, origin.Terminal)
+	address := requestTerminal(ctx)
+	caller, _ := ctx.Value(watchProcessContextKey{}).(string)
+	if address != "" {
+		if address != origin.Terminal {
+			return ctx, WatchProcessDifferentTerminal
+		}
+		if caller != "" && origin.Owner != "" && s.watchProcessMatches != nil {
+			if match := s.watchProcessMatches(caller, origin.Owner); match != WatchProcessMatched {
+				return ctx, match
+			}
+		}
+		return ctx, WatchProcessMatched
+	}
+	if caller == "" || origin.Owner == "" || s.watchProcessMatches == nil {
+		return ctx, WatchProcessOutsideOwner
+	}
+	match := s.watchProcessMatches(caller, origin.Owner)
+	if match != WatchProcessMatched {
+		return ctx, match
+	}
+	return context.WithValue(ctx, terminalContextKey{}, origin.Terminal), WatchProcessMatched
 }
 
 // nativeOriginRecord selects the exact local registration eligible to opt in

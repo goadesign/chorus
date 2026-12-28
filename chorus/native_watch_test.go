@@ -61,8 +61,11 @@ func TestNativeWakeRecoversFromUnverifiedOwner(t *testing.T) {
 			})
 			c := newTestCluster(t, 1, []chorus.Option{
 				chorus.WithTerminalBindings(bindings),
-				chorus.WithWatchProcessMatcher(func(process, bound string) bool {
-					return process == caller && bound == owner
+				chorus.WithWatchProcessMatcher(func(process, bound string) chorus.WatchProcessMatch {
+					if process == caller && bound == owner {
+						return chorus.WatchProcessMatched
+					}
+					return chorus.WatchProcessOutsideOwner
 				}),
 			})
 			lead := c.newAgent(0, swarm, "lead")
@@ -329,9 +332,11 @@ func TestNativeWakeRechecksCallerAncestry(t *testing.T) {
 	const swarm, worker = "native-wake-process", "worker"
 	const refusal = "resume the owning Codex conversation or join with a different Chorus handle"
 	const retry = "rerun the same command in this Codex conversation with tty omitted or set to false"
+	const outside = "codex --no-daemon resume " + codexRoot
 	owner := "11:" + strings.Repeat("1", 64)
 	caller := "22:" + strings.Repeat("2", 64)
 	otherCaller := "33:" + strings.Repeat("3", 64)
+	ttyCaller := "44:" + strings.Repeat("4", 64)
 	term := testAgentTerminal("t1", 11)
 	term.Labels = map[string]string{
 		"chorus.swarm": swarm, "chorus.handle": worker, hcdriver.AssignedIdentityLabel: "true",
@@ -344,8 +349,18 @@ func TestNativeWakeRechecksCallerAncestry(t *testing.T) {
 	owns.Store(true)
 	c := newTestCluster(t, 1, []chorus.Option{
 		chorus.WithTerminalBindings(bindings),
-		chorus.WithWatchProcessMatcher(func(process, terminal string) bool {
-			return owns.Load() && process == caller && terminal == owner
+		chorus.WithWatchProcessMatcher(func(process, terminal string) chorus.WatchProcessMatch {
+			if !owns.Load() || terminal != owner {
+				return chorus.WatchProcessOutsideOwner
+			}
+			switch process {
+			case caller:
+				return chorus.WatchProcessMatched
+			case ttyCaller:
+				return chorus.WatchProcessDifferentTerminal
+			default:
+				return chorus.WatchProcessOutsideOwner
+			}
 		}),
 	})
 	server := c.replicas[0].httpServer
@@ -370,6 +385,18 @@ func TestNativeWakeRechecksCallerAncestry(t *testing.T) {
 		assert.Contains(t, refused.Message, test.message)
 	}
 
+	// An inherited terminal header must not bypass ancestry verification for a
+	// detached command runner or a nested controlling terminal.
+	httpClient.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t1"}
+	payload.ProcessLifetime = &otherCaller
+	_, err := client.ClaimWake()(t.Context(), payload)
+	require.ErrorContains(t, err, outside)
+	assert.NotContains(t, err.Error(), retry)
+	payload.ProcessLifetime = &ttyCaller
+	_, err = client.ClaimWake()(t.Context(), payload)
+	require.ErrorContains(t, err, retry)
+	assert.NotContains(t, err.Error(), outside)
+
 	body := `{"agent":"worker","thread_id":"` + codexRoot + `","wait_sec":1}`
 	req := httptest.NewRequest(http.MethodPost, "http://localhost"+genwatchclient.ClaimWakeWatchPath(), strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:9876"
@@ -381,10 +408,19 @@ func TestNativeWakeRechecksCallerAncestry(t *testing.T) {
 	require.Equal(t, http.StatusConflict, response.Code)
 	require.Contains(t, response.Body.String(), refusal)
 
+	// Without a terminal header, separate-TTY and outside-owner failures must
+	// each report their matching recovery advice.
 	httpClient.Transport = transport
-	payload.ProcessLifetime = &otherCaller
-	_, err := client.ClaimWake()(t.Context(), payload)
+	payload.ProcessLifetime = &ttyCaller
+	_, err = client.ClaimWake()(t.Context(), payload)
 	require.ErrorContains(t, err, retry)
+	assert.NotContains(t, err.Error(), refusal)
+	assert.NotContains(t, err.Error(), outside)
+
+	payload.ProcessLifetime = &otherCaller
+	_, err = client.ClaimWake()(t.Context(), payload)
+	require.ErrorContains(t, err, outside)
+	assert.NotContains(t, err.Error(), retry)
 	assert.NotContains(t, err.Error(), refusal)
 	payload.ProcessLifetime = &caller
 
@@ -461,8 +497,11 @@ func verifyWakeRetainsProofFromJoin(t *testing.T, bound bool) {
 	})
 	cluster := newTestCluster(t, 2, []chorus.Option{
 		chorus.WithTerminalBindings(bindings),
-		chorus.WithWatchProcessMatcher(func(process, bound string) bool {
-			return process == caller && bound == owner
+		chorus.WithWatchProcessMatcher(func(process, bound string) chorus.WatchProcessMatch {
+			if process == caller && bound == owner {
+				return chorus.WatchProcessMatched
+			}
+			return chorus.WatchProcessOutsideOwner
 		}),
 	})
 	lead := cluster.newAgent(0, swarm, "lead")
@@ -511,8 +550,11 @@ func verifyNativeWakeAfterHerdrRecovers(t *testing.T, rejoin, replaced bool) {
 	})
 	cluster := newTestCluster(t, 2, []chorus.Option{
 		chorus.WithTerminalBindings(bindings),
-		chorus.WithWatchProcessMatcher(func(process, bound string) bool {
-			return process == caller && bound == owner
+		chorus.WithWatchProcessMatcher(func(process, bound string) chorus.WatchProcessMatch {
+			if process == caller && bound == owner {
+				return chorus.WatchProcessMatched
+			}
+			return chorus.WatchProcessOutsideOwner
 		}),
 	})
 	lead := cluster.newAgent(0, swarm, "lead")
