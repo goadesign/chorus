@@ -2726,10 +2726,10 @@ paths:
             parameters:
                 - name: Chorus-Watch-Process
                   in: header
-                  description: Lifetime of the local watch process. A trusted loopback caller can supply it when it cannot send a terminal address, so Chorus can check that the watch descends from the registered terminal program.
+                  description: Lifetime of the local watch process. A trusted loopback caller supplies it so Chorus can verify that the watch descends from the registered terminal program, both when the shell omits the terminal address and when it inherits one.
                   schema:
                     type: string
-                    description: Lifetime of the local watch process. A trusted loopback caller can supply it when it cannot send a terminal address, so Chorus can check that the watch descends from the registered terminal program.
+                    description: Lifetime of the local watch process. A trusted loopback caller supplies it so Chorus can verify that the watch descends from the registered terminal program, both when the shell omits the terminal address and when it inherits one.
                     example: 59:f1800a003bb8aa4c8377a64be7d08739bfe94a1b8da29c6afe55f7402192d599
                     pattern: ^[1-9][0-9]{0,9}:[0-9a-f]{64}$
                   example: 59:f1800a003bb8aa4c8377a64be7d08739bfe94a1b8da29c6afe55f7402192d599

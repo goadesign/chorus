@@ -1216,7 +1216,7 @@ paths:
             parameters:
                 - name: Chorus-Watch-Process
                   in: header
-                  description: Lifetime of the local watch process. A trusted loopback caller can supply it when it cannot send a terminal address, so Chorus can check that the watch descends from the registered terminal program.
+                  description: Lifetime of the local watch process. A trusted loopback caller supplies it so Chorus can verify that the watch descends from the registered terminal program, both when the shell omits the terminal address and when it inherits one.
                   required: false
                   type: string
                   pattern: ^[1-9][0-9]{0,9}:[0-9a-f]{64}$

@@ -13,13 +13,35 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 )
 
-// watchProcessContextKey stores the local ClaimWake caller's lifetime claim.
-type watchProcessContextKey struct{}
+type (
+	// WatchProcessMatch reports whether a local watch process descends from the
+	// registered Herdr terminal program without crossing into another terminal.
+	WatchProcessMatch int
 
-// WithWatchProcessMatcher lets a trusted loopback watch that lacks a terminal
-// header prove that its local process descends from the registered program.
-// Without a matcher, managed watches still need their explicit header.
-func WithWatchProcessMatcher(match func(caller, owner string) bool) Option {
+	// watchProcessContextKey stores the local ClaimWake caller's lifetime claim.
+	watchProcessContextKey struct{}
+)
+
+const (
+	// WatchProcessOutsideOwner reports that the watch process does not descend
+	// from the registered terminal program, such as when Codex runs commands
+	// inside its shared background server or a different session.
+	WatchProcessOutsideOwner WatchProcessMatch = iota
+	// WatchProcessDifferentTerminal reports that the watch process descends
+	// from the registered terminal program through a separate controlling
+	// terminal, such as a command started with tty:true.
+	WatchProcessDifferentTerminal
+	// WatchProcessMatched reports that the watch process stably descends from
+	// the registered terminal program without crossing another controlling
+	// terminal.
+	WatchProcessMatched
+)
+
+// WithWatchProcessMatcher lets a trusted loopback watch verify that its local
+// process descends from the registered terminal program, both when the shell
+// omits the terminal address header and when it inherits one. Without a
+// matcher, managed watches rely on their explicit terminal header.
+func WithWatchProcessMatcher(match func(caller, owner string) WatchProcessMatch) Option {
 	return func(s *Service) {
 		s.watchProcessMatches = match
 	}

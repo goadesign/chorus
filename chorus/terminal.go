@@ -21,8 +21,8 @@ import (
 // terminalContextKey stores the terminal address accepted by the HTTP server.
 type terminalContextKey struct{}
 
-// watchProcessHeaderKey marks a single process claim on a local request that
-// did not supply a terminal header.
+// watchProcessHeaderKey marks a single process claim on a local request whose
+// terminal header is either absent or a single valid local terminal address.
 type watchProcessHeaderKey struct{}
 
 // terminalClaim records what Herdr verified for the terminal making the call.
@@ -96,9 +96,11 @@ func terminalRequest(next http.Handler) http.Handler {
 		}
 		ctx := context.WithValue(req.Context(), localPeerContextKey{}, true)
 		values := req.Header.Values(TerminalHeader)
-		if len(values) == 1 && localTerminalAddress.MatchString(values[0]) {
+		hasValidTerminal := len(values) == 1 && localTerminalAddress.MatchString(values[0])
+		if hasValidTerminal {
 			ctx = context.WithValue(ctx, terminalContextKey{}, values[0])
-		} else if len(values) == 0 && len(req.Header.Values("Chorus-Watch-Process")) == 1 {
+		}
+		if (len(values) == 0 || hasValidTerminal) && len(req.Header.Values("Chorus-Watch-Process")) == 1 {
 			ctx = context.WithValue(ctx, watchProcessHeaderKey{}, true)
 		}
 		next.ServeHTTP(w, req.WithContext(ctx))
@@ -133,6 +135,37 @@ func (s *Service) bindCallingTerminal(
 		assigned, labeled, err := s.terminalBindings.ClaimCall(ctx, address, swarm, handle)
 		return terminalClaim{assigned: assigned, labeled: labeled}, err
 	})
+}
+
+// bindWatchTerminal verifies and binds the calling terminal for a native idle
+// watch, returning the verified owner identity. Refusals from verify or Herdr
+// leave terminal labels unchanged; transient Herdr failures report
+// errClaimUnverified so the watch can retry until Herdr recovers.
+func (s *Service) bindWatchTerminal(
+	ctx context.Context, swarm, handle string, verify func(owner string) error,
+) (string, error) {
+	address := requestTerminal(ctx)
+	if s.terminalBindings == nil {
+		return "", originRefused(handle)
+	}
+	ctx, span := s.tracer.Start(ctx, "chorus.hc.bind")
+	claim, err := s.terminalBindings.ClaimWatch(ctx, address, swarm, handle, verify)
+	if err != nil {
+		if errors.Is(err, errInvalidCallerState) {
+			span.End()
+			return "", err
+		}
+		if refusal := finishTerminalClaim(span, err); refusal != nil {
+			return "", refusal
+		}
+		return "", fmt.Errorf("%w: %w: verify the managed Chorus terminal: %w",
+			errInvalidCallerState, errClaimUnverified, err)
+	}
+	span.End()
+	if !claim.Labeled || claim.Owner == "" {
+		return "", originRefused(handle)
+	}
+	return claim.Owner, nil
 }
 
 // claimTerminal runs the Herdr claim for the request's terminal and turns its

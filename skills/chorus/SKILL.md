@@ -45,7 +45,7 @@ If it reports a version mismatch, restart with the matching binary and server.
 
 ### Local Codex idle handoff
 
-With Codex 0.179.0 and a matching local Chorus CLI and server, you can run
+With Codex 0.179.0+ and a matching local Chorus CLI and server, you can run
 `chorus watch -codex <handle>` as your one background watcher just before
 ending the turn. Use the handle you joined under from this conversation.
 Choose this option if a queued turn should use your regular model budget.
@@ -56,12 +56,21 @@ Before the idle handoff, call `read` for any pending messages. If a plain
 watch is still running, stop that exact command through your client or wait
 for it to exit before calling `read`. This includes a message the plain
 watch may have just signalled. Start the idle watcher when ready to yield.
-Check that its command is running, then end the turn.
+Wait for `Idle wake armed for @<handle>. You can end this turn.` before ending
+the turn. If a directed message is already waiting during startup, the command
+exits immediately with `Codex accepted a Chorus notification...` instead of
+printing the armed line; that is a success and a turn is already queued, so
+call `read` now or end the turn without starting another watch.
 
 Start that background command without a terminal: omit tty or set
-tty:false. A plain watch may use tty:true. If Chorus refuses the automatic
-watch, it is not armed: start the correct command in this conversation, or
-keep waiting on one ordinary watcher instead of ending the turn.
+tty:false. A plain watch may use tty:true. When running Codex inside a Herdr
+terminal, start it with `codex --no-daemon` so commands run inside that
+terminal rather than Codex's shared background server. If Chorus refuses the
+automatic watch, it exits before printing the armed line: follow the refusal
+recovery (for example, `codex --no-daemon resume <thread>` and `join` if
+commands ran outside the registered terminal, or rerun with tty:false if a
+separate terminal was used), or keep waiting on one ordinary watcher instead
+of ending the turn.
 
 If Chorus could not verify the registered process, call `join` again from the
 same Codex conversation on its original Herdr terminal. Read pending messages,

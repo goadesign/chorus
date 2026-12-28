@@ -4,6 +4,8 @@ package main
 import (
 	"strconv"
 	"strings"
+
+	"github.com/goadesign/chorus/chorus"
 )
 
 // localProcess records kernel facts that change when a process moves or exits.
@@ -38,50 +40,63 @@ func processLifetime(pid int) string {
 // watchProcessDescendsFromOwner uses the live process table to verify both
 // claimed lifetimes and the links between them. The caller must be different
 // from the owner, and another controlling terminal cannot lead to that owner.
-func watchProcessDescendsFromOwner(caller, owner string) bool {
+func watchProcessDescendsFromOwner(caller, owner string) chorus.WatchProcessMatch {
 	boot := processBootID()
 	return processDescendsFromOwner(caller, owner, boot, readLocalProcess)
 }
 
 // processDescendsFromOwner verifies one stable path without reading process
 // environments. A second read detects a process exiting, being replaced, or
-// changing parents while the path was being checked.
-func processDescendsFromOwner(caller, owner, boot string, read func(int) (localProcess, bool)) bool {
+// changing parents while the path was being checked. It distinguishes a caller
+// that descended from the registered program through another controlling
+// terminal from one outside the registered program altogether.
+func processDescendsFromOwner(
+	caller, owner, boot string, read func(int) (localProcess, bool),
+) chorus.WatchProcessMatch {
 	callerPID, callerStart := splitProcessLifetime(caller)
 	ownerPID, ownerStart := splitProcessLifetime(owner)
 	if boot == "" || callerPID < 2 || ownerPID < 2 || callerPID == ownerPID {
-		return false
+		return chorus.WatchProcessOutsideOwner
 	}
 	path := make(map[int]localProcess)
-	var childStart uint64
-	var terminal int64
+	var (
+		childStart        uint64
+		terminal          int64
+		differentTerminal bool
+	)
 	for pid := callerPID; pid > 1; {
 		proc, ok := read(pid)
 		if !ok || childStart != 0 && proc.started > childStart {
-			return false
+			return chorus.WatchProcessOutsideOwner
 		}
 		if _, seen := path[pid]; seen {
-			return false
+			return chorus.WatchProcessOutsideOwner
 		}
 		if proc.terminal != 0 {
 			if terminal != 0 && terminal != proc.terminal {
-				return false
+				differentTerminal = true
 			}
 			terminal = proc.terminal
 		}
 		path[pid] = proc
 		if pid == callerPID && processIdentityToken(pid, boot, proc.stamp) != callerStart {
-			return false
+			return chorus.WatchProcessOutsideOwner
 		}
 		if pid == ownerPID {
 			if proc.terminal == 0 || processIdentityToken(pid, boot, proc.stamp) != ownerStart {
-				return false
+				return chorus.WatchProcessOutsideOwner
 			}
-			return processPathStillMatches(path, read)
+			if !processPathStillMatches(path, read) {
+				return chorus.WatchProcessOutsideOwner
+			}
+			if differentTerminal {
+				return chorus.WatchProcessDifferentTerminal
+			}
+			return chorus.WatchProcessMatched
 		}
 		childStart, pid = proc.started, proc.parent
 	}
-	return false
+	return chorus.WatchProcessOutsideOwner
 }
 
 // splitProcessLifetime decodes a PID only alongside a nonempty start fingerprint.

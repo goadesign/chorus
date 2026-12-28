@@ -42,12 +42,14 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 		repeatLast      bool
 		reconnectWindow time.Duration
 		wantQueue       bool
+		wantArmed       bool
 		wantError       string
 	}{
-		{name: "granted", replies: []reply{quiet, grant}, queueExit: "0", wantQueue: true},
+		{name: "granted", replies: []reply{quiet, grant}, queueExit: "0", wantQueue: true, wantArmed: true},
+		{name: "granted immediately", replies: []reply{grant}, queueExit: "0", wantQueue: true},
 		{
 			name: "lost grant stays quiet until later work", replies: []reply{{drop: true}, quiet, grant},
-			queueExit: "0", wantQueue: true,
+			queueExit: "0", wantQueue: true, wantArmed: true,
 		},
 		{
 			name: "daemon restart and elapsed lease",
@@ -94,7 +96,7 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 		},
 		{
 			name: "queue fails after grant", replies: []reply{quiet, grant},
-			queueExit: "1", wantQueue: true, wantError: "queue acceptance could not be confirmed",
+			queueExit: "1", wantQueue: true, wantArmed: true, wantError: "queue acceptance could not be confirmed",
 		},
 		{name: "watch deadline", replies: []reply{quiet}, queueExit: "0", boundedWait: true},
 	} {
@@ -109,10 +111,7 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 			const thread = "18b6e467-893b-4e5b-ae6a-bfd2798e5153"
 			t.Setenv("CODEX_THREAD_ID", thread)
 			t.Setenv(terminalIDEnv, tc.terminal)
-			lifetime := ""
-			if tc.terminal == "" {
-				lifetime = processLifetime(os.Getpid())
-			}
+			lifetime := processLifetime(os.Getpid())
 
 			var claims atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -127,12 +126,16 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 				}
 				assert.Equal(t, "api", payload.Agent)
 				assert.Equal(t, thread, payload.ThreadID)
-				assert.GreaterOrEqual(t, payload.WaitSec, 1)
-				assert.LessOrEqual(t, payload.WaitSec, 3)
+				attempt := claims.Add(1)
+				if attempt == 1 {
+					assert.Equal(t, 1, payload.WaitSec, "initial claim must probe briefly before reporting armed")
+				} else {
+					assert.GreaterOrEqual(t, payload.WaitSec, 1)
+					assert.LessOrEqual(t, payload.WaitSec, 3)
+				}
 				if assert.NotNil(t, payload.From) {
 					assert.Equal(t, "#build", *payload.From)
 				}
-				attempt := claims.Add(1)
 				if !tc.repeatLast && !assert.LessOrEqual(t, int(attempt), len(tc.replies)) {
 					w.WriteHeader(http.StatusInternalServerError)
 					return
@@ -214,6 +217,12 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 				assert.Contains(t, output.String(), "Codex accepted a Chorus notification")
 			default:
 				assert.ErrorContains(t, err, tc.wantError)
+			}
+			const armedLine = "Idle wake armed for @api. You can end this turn."
+			if tc.wantArmed {
+				assert.Contains(t, output.String(), armedLine)
+			} else {
+				assert.NotContains(t, output.String(), armedLine)
 			}
 			if tc.repeatLast {
 				assert.Greater(t, claims.Load(), int32(1))
