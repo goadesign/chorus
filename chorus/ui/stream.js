@@ -25,6 +25,7 @@
     inspectAgent,
     bindMemberPreview,
     matchesMember,
+    memberFilterLabel,
     writtenByChorus,
     canAnswer,
     leaveSummary,
@@ -1568,9 +1569,23 @@
     return retainedMessages(view);
   }
 
-  // Member filtering matches an exact sender and excludes lines Chorus wrote.
-  function matchesMember(message, handle) {
-    return !handle || (!writtenByChorus(message) && message?.sender === handle);
+  // matchesMember reports whether the member filter for handle shows message,
+  // stored at target. It shows what the member sent and what viewer, the
+  // person reading, sent to the member directly, so a message written while
+  // filtering stays in view. Handles match exactly, and lines Chorus wrote
+  // never match.
+  function matchesMember(target, message, handle, viewer) {
+    if (!handle) return true;
+    if (writtenByChorus(message)) return false;
+    return message.sender === handle
+      || (Boolean(viewer) && message.sender === viewer && target === `@${handle}`);
+  }
+
+  // memberFilterLabel names the messages matchesMember shows for handle. A
+  // viewer who is unknown, or is the member, has no other messages to name.
+  function memberFilterLabel(handle, viewer) {
+    const label = `Messages from @${handle}`;
+    return viewer && viewer !== handle ? `${label} and your direct messages to them` : label;
   }
 
   // writtenByChorus reports whether Chorus wrote message rather than its
@@ -1589,9 +1604,10 @@
     return !writtenByChorus(message) && !message?.departure;
   }
 
-  // The stream combines the sender filter with the reader’s text query.
-  function matches(entry, state) {
-    if (!matchesMember(entry.message, state.memberFilter)) return false;
+  // The stream combines the member filter with the reader’s text query. The
+  // caller looks viewer up once for all its entries.
+  function matches(entry, state, viewer) {
+    if (!matchesMember(entry.target, entry.message, state.memberFilter, viewer)) return false;
     if (!state.searchQuery) return true;
     if (window.ChorusUI?.matchesSearch) {
       return window.ChorusUI.matchesSearch(entry.target, entry.message, state.searchQuery);
@@ -1608,7 +1624,8 @@
     if (!state?.view) return { targetEntries: [], visible: [], tailKey: "" };
     const targetEntries = targetEntriesForScope(state);
     const hasFilter = Boolean(state.memberFilter || state.searchQuery);
-    const visible = hasFilter ? targetEntries.filter((entry) => matches(entry, state)) : targetEntries;
+    const viewer = hasFilter ? personHandle(state) : "";
+    const visible = hasFilter ? targetEntries.filter((entry) => matches(entry, state, viewer)) : targetEntries;
     const tail = state.selectedTarget && visible.length > 0 ? coordinate(visible[visible.length - 1]) : "";
     return { targetEntries, visible, tailKey: tail };
   }
@@ -2005,7 +2022,7 @@
     const selected = state.selectedTarget;
     const overview = selected?.kind === "conversations";
     const filter = state.conversationFilter;
-    const me = overview ? personHandle(state) : "";
+    const me = overview || state.memberFilter ? personHandle(state) : "";
 
     function addConversation(conversation, messages, pinSeq) {
       if (overview && filter !== "all" && window.ChorusUI.conversationGroup(conversation, me) !== filter) return;
@@ -2014,7 +2031,7 @@
         if (writtenByChorus(message)) continue;
         const target = conversation.kind === "channel" ? conversation.name : message.target;
         const turn = { target, message, key: `${target}:${message.seq}`, isPin: message.seq === pinSeq };
-        if ((!overview && !state.memberFilter) || matches(turn, state)) turns.push(turn);
+        if ((!overview && !state.memberFilter) || matches(turn, state, me)) turns.push(turn);
       }
     }
 
@@ -2029,7 +2046,7 @@
           key: `${target}:${message.seq}`,
           isPin: target === channel.name && message.seq === channel.pin?.seq,
         };
-        if (!state.memberFilter || matches(turn, state)) turns.push(turn);
+        if (!state.memberFilter || matches(turn, state, me)) turns.push(turn);
       }
       return turns;
     }
@@ -2390,6 +2407,7 @@
     const msgsSig = turns.map(({ key, message, isPin }) =>
       `${key}:${message.sender}:${message.reply_to || 0}:${message.sent_at_ms}:${waitingKeys.has(key) ? 1 : 0}:${isPin ? 1 : 0}:${(message.text || "").length}`
     ).join(";");
+    const viewer = personHandle(state);
     const nextRenderSig = [
       nextMapSig,
       svgWidth,
@@ -2400,6 +2418,7 @@
       lanesSig,
       msgsSig,
       state.memberFilter || "",
+      viewer,
       localTimes.timeZone,
     ].join("\u0001");
 
@@ -2467,7 +2486,7 @@
           class: "map-lane-actor",
           role: "button",
           tabindex: "0",
-          "aria-label": `Messages from @${lane.handle}`,
+          "aria-label": memberFilterLabel(lane.handle, viewer),
           "aria-pressed": String(state.memberFilter === lane.handle),
         });
         actorG.dataset.focusKey = `map-lane:${lane.handle}`;
@@ -2540,7 +2559,7 @@
         const turn = turns[idx];
         const m = turn.message;
         const parent = turns[connection.parent];
-        const dimmed = !overview && (!matches(parent, state) || !matches(turn, state));
+        const dimmed = !overview && (!matches(parent, state, viewer) || !matches(turn, state, viewer));
         connection.path = svgNode("path", {
           class: `map-arc${dimmed ? " is-dim" : ""}`,
           stroke: mapColorVar(m.sender, isFromHumanMessage(m)),
@@ -2569,7 +2588,7 @@
         const cx = xOf(idx);
         const isSel = coord === selectedKey;
         const isPendingQ = waitingKeys.has(coord);
-        const dimmed = !overview && !matches(turn, state);
+        const dimmed = !overview && !matches(turn, state, viewer);
         const color = mapColorVar(m.sender, isFromHumanMessage(m));
         const source = channel ? "" : target.startsWith("#") ? ` in ${target}` : ` to ${target}`;
         const time = localTimes.clock(m.sent_at_ms);
@@ -3340,7 +3359,7 @@
       streamRowCaches.delete(root);
       streamWindows.delete(root);
       if (state.memberFilter) {
-        nodes.push(empty(`No matching messages from @${state.memberFilter}`,
+        nodes.push(empty("No matching messages",
           "Clear the member filter to see the rest of the conversation."));
       } else if (targetEntries.length === 0) {
         if (undecoded > 0) nodes.push(renderUndecodedNote(undecoded));

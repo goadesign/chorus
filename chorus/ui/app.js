@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  const { activeChannels, computeAttention: rawComputeAttention, questionKey, positionKey, matchesMember, mentionedHandles, mentionsHandle } = window.ChorusStream;
+  const { activeChannels, computeAttention: rawComputeAttention, questionKey, positionKey, matchesMember, memberFilterLabel, mentionedHandles, mentionsHandle } = window.ChorusStream;
   // SWARM_HASH_RE validates workspace identifiers in URL location hashes.
   const SWARM_HASH_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
   const conversationFilters = { all: "All", channels: "Channels", mine: "My DMs", team: "Team DMs" };
@@ -101,9 +101,9 @@
     composeDestination: undefined,
     conversationFilter: "all",
     overviewGrouped: false,
-    // The sender filter belongs to this workspace in the current browser tab.
+    // The member filter belongs to this workspace in the current browser tab.
     memberFilter: "",
-    // filterRecipient records what the sender filter last did to Send to in
+    // filterRecipient records what the member filter last did to Send to in
     // All conversations: the filter's handle, the direct message it chose
     // while Send to still shows that choice untouched (else null), and the
     // recipient that choice replaced.
@@ -937,7 +937,7 @@
     return Boolean(name && name !== "human" && name !== "service");
   }
 
-  // followMemberFilter lets a new sender filter in All conversations address
+  // followMemberFilter lets a new member filter in All conversations address
   // its agent in Send to, as a choice the person can change. It acts only
   // when the filter changes, while the box holds nothing the person wrote,
   // and for an agent Send to already offers, so a roster update never picks
@@ -2027,7 +2027,7 @@
   }
 
   // revealSelectedMessage selects (target, seq) in the open conversation,
-  // clears a search or sender filter that would hide msg, and scrolls the
+  // clears a search or member filter that would hide msg, and scrolls the
   // message into view.
   function revealSelectedMessage(target, seq, msg) {
     state.selectedMessage = { target, seq };
@@ -2036,7 +2036,7 @@
       const searchEl = document.getElementById("search-input");
       if (searchEl) searchEl.value = "";
     }
-    if (msg && !matchesMember(msg, state.memberFilter)) state.memberFilter = "";
+    if (msg && !matchesMember(target, msg, state.memberFilter, effectivePersonHandle())) state.memberFilter = "";
     renderAll({ revealSelection: true });
   }
 
@@ -2290,7 +2290,7 @@
 
   // Two updates can have the same count but different unread positions.
   // Resolve the position at activation, even when the button did not change.
-  // Opening a specific conversation from navigation clears any prior sender filter
+  // Opening a specific conversation from navigation clears any prior member filter
   // so the chosen channel or DM never opens artificially empty. When a row is
   // marked with a pending question and has no unseen-count badge overriding it,
   // opening that row reveals its pending question via openQuestion.
@@ -2745,7 +2745,7 @@
         const searchEl = document.getElementById("search-input");
         if (searchEl) searchEl.value = "";
       }
-      if (msg && !matchesMember(msg, state.memberFilter)) state.memberFilter = "";
+      if (msg && !matchesMember(target, msg, state.memberFilter, effectivePersonHandle())) state.memberFilter = "";
       renderAll({ revealSelection: true });
     },
 
@@ -2987,7 +2987,7 @@
       window.ChorusStream.closeAgentDrawer(document.getElementById("agent-details"), false);
     },
 
-    // Attach the same read-only preview to each sender filter control.
+    // Attach the same read-only preview to each member filter control.
     bindMemberPreview(handle, anchor) {
       window.ChorusStream.bindMemberPreview(document.getElementById("agent-details"), handle, anchor, state);
     },
@@ -3020,7 +3020,8 @@
     document.title = total ? `(${total}) ${title}` : title;
   }
 
-  // Shows the active sender and keeps profile actions available at any width.
+  // Names the messages the member filter shows and keeps profile actions
+  // available at any width.
   function renderMemberFilter() {
     const root = document.getElementById("member-filter");
     if (!root) return; // The shared frame owns the placement of this control.
@@ -3030,14 +3031,17 @@
       root.replaceChildren();
       return;
     }
-    const label = `Messages from @${handle}`;
+    const viewer = effectivePersonHandle();
+    const label = memberFilterLabel(handle, viewer);
     replaceSidebarKeepingFocus(root, [
       el("button", {
         id: "member-filter-details", type: "button", className: "member-filter-details",
         dataset: { focusKey: "member-filter-details" }, title: label,
         "aria-label": `${label}. Member details`, "aria-haspopup": "dialog",
         onClick: (event) => actions.inspectAgent(handle, event.currentTarget),
-      }, el("span", { className: "member-filter-prefix" }, "Messages from "), `@${handle}`),
+      }, el("span", { className: "scope-chip-text" },
+        el("span", { className: "member-filter-prefix" }, "From "), `@${handle}`,
+        viewer && viewer !== handle ? " + your DMs to them" : "")),
       el("button", {
         type: "button", className: "icon-btn icon-btn-sm member-filter-clear scope-chip-clear",
         dataset: { focusKey: "member-filter-clear" }, "aria-label": "Clear member filter",
@@ -3423,7 +3427,7 @@
         counter ? el("span", { className: "attention-pill", "aria-label": unseenLabel(counter.count) }, String(counter.count)) : null));
     });
     if (!buttons.length) buttons.push(el("p", { className: "conversation-empty" },
-      state.memberFilter ? `No matching messages from @${state.memberFilter}.`
+      state.memberFilter ? "No matching messages."
         : state.searchQuery ? "No messages match this search." : "No conversations in this group yet."));
     replaceSidebarKeepingFocus(list, buttons);
 
@@ -3433,7 +3437,7 @@
       const group = conversationGroup(target, handle);
       if (state.conversationFilter !== "all" && state.conversationFilter !== group) return;
       const last = (messages || []).findLast((message) => !window.ChorusStream.writtenByChorus(message) &&
-        matchesMember(message, state.memberFilter) &&
+        matchesMember(target.name || message.target, message, state.memberFilter, handle) &&
         matchesSearch(target.name || message.target, message, state.searchQuery));
       if (!last && (state.searchQuery || state.memberFilter)) return;
       rows.push({ target, key: sidebarTargetKey(target), label, group, last, question, time: last?.sent_at_ms || 0 });
@@ -3808,7 +3812,15 @@
       className: "team-row-btn",
       dataset: { focusKey: `team:${member.handle}` },
       "aria-pressed": String(state.memberFilter === member.handle),
-      onClick: (ev) => actions.selectMember(member.handle, ev.currentTarget),
+      onClick: (ev) => {
+        actions.selectMember(member.handle, ev.currentTarget);
+        // When the row just addressed its agent in Send to, the person can
+        // write at once. Touch keeps the on-screen keyboard closed.
+        const textarea = document.getElementById("send-text");
+        if (state.filterRecipient?.target && !textarea.disabled && !isTouchActivation(ev)) {
+          textarea.focus({ preventScroll: true });
+        }
+      },
     },
       avatar,
       el("span", { className: "team-row-main" },
