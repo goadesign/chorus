@@ -2097,8 +2097,8 @@ html, body {
 }
 
 /* "Back to where you were" returns to the place the reader left when a
-   Catch me up request came to them, and "Show your request" reaches a
-   request their filter or search hides; at most one shows. Each sits
+   Catch me up request came to them, and another opens a request or sent
+   message their filter or search hides; at most one shows. Each sits
    centered in the lane row.
    A visible button gives that row height even when the others are hidden. */
 .return-place-btn:not([hidden]) {
@@ -2128,6 +2128,19 @@ html, body {
 
 .return-place-btn:hover {
   background: var(--bg-hover);
+}
+
+/* A long recipient shortens so the lane keeps its one-line height. */
+.sent-post-recipient {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sent-post-action {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 
@@ -4441,6 +4454,7 @@ input[type="search"]::-webkit-search-decoration {
      centered beside it. */
   .jump-latest-lane {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     justify-content: stretch;
   }
 
@@ -4457,6 +4471,12 @@ input[type="search"]::-webkit-search-decoration {
     align-self: end;
     min-inline-size: auto;
     max-inline-size: none;
+  }
+
+  /* Leaves room for the round arrow on both sides, so it stays centered. */
+  #btn-show-post {
+    min-inline-size: 0;
+    max-inline-size: calc(100% - 96px);
   }
 
   .jump-latest-btn {

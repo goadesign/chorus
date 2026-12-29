@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  const { activeChannels, computeAttention: rawComputeAttention, questionKey, positionKey, matchesMember, mentionedHandles, mentionsHandle } = window.ChorusStream;
+  const { activeChannels, computeAttention: rawComputeAttention, questionKey, positionKey, matchesMember, viewShowsDMsTo, memberFilterLabel, mentionedHandles, mentionsHandle } = window.ChorusStream;
   // SWARM_HASH_RE validates workspace identifiers in URL location hashes.
   const SWARM_HASH_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
   const conversationFilters = { all: "All", channels: "Channels", mine: "My DMs", team: "Team DMs" };
@@ -58,10 +58,15 @@
   // them (a Catch me up request, or the original a reply quotes), while
   // "Back to where you were" offers it: {place, shownSig}.
   let returnPlace = null;
-  // hiddenRequest is an accepted request the current filter, search or
-  // window of older messages does not draw, while "Show your request"
-  // offers it: {position, targetSig}.
-  let hiddenRequest = null;
+  // sentPost is a composer message the server accepted, waiting for the view
+  // that holds it, to tell a person whose filter or search leaves it out
+  // where it went: {swarm, position, to, targetSig}.
+  let sentPost = null;
+  // hiddenPost is an accepted post the current view does not draw, while the
+  // stream's button offers it: a Catch me up request outside the filter,
+  // search or window of older messages, or a sent message outside the filter
+  // or search. {position, targetSig, returnFocus}.
+  let hiddenPost = null;
   // scrollInputs counts the reader's own scrolling of the stream (wheel,
   // touch, scroll keys, scrollbar), so a scroll that new messages or a reveal
   // cause is never taken for the reader moving on.
@@ -101,9 +106,9 @@
     composeDestination: undefined,
     conversationFilter: "all",
     overviewGrouped: false,
-    // The sender filter belongs to this workspace in the current browser tab.
+    // The member filter belongs to this workspace in the current browser tab.
     memberFilter: "",
-    // filterRecipient records what the sender filter last did to Send to in
+    // filterRecipient records what the member filter last did to Send to in
     // All conversations: the filter's handle, the direct message it chose
     // while Send to still shows that choice untouched (else null), and the
     // recipient that choice replaced.
@@ -937,14 +942,15 @@
     return Boolean(name && name !== "human" && name !== "service");
   }
 
-  // followMemberFilter lets a new sender filter in All conversations address
+  // followMemberFilter lets a new member filter in All conversations address
   // its agent in Send to, as a choice the person can change. It acts only
   // when the filter changes, while the box holds nothing the person wrote,
-  // and for an agent Send to already offers, so a roster update never picks
-  // a recipient. Clearing or switching the filter gives back the recipient
-  // the choice replaced while Send to still shows it with nothing written;
-  // anything the person chose or wrote stays where it is. Text never moves:
-  // each recipient keeps its own draft.
+  // for an agent Send to already offers, so a roster update never picks a
+  // recipient, and in a view that would show the message. Clearing or
+  // switching the filter gives back the recipient the choice replaced while
+  // Send to still shows it with nothing written; anything the person chose or
+  // wrote stays where it is. Text never moves: each recipient keeps its own
+  // draft.
   function followMemberFilter() {
     const record = state.filterRecipient;
     const dest = state.composeDestination;
@@ -955,8 +961,10 @@
     const untouched = !document.getElementById("send-text").value.trim() && !state.replyTo;
     const owned = untouched && Boolean(record?.target);
     const prior = owned ? record.prior : dest;
-    const peer = untouched && handle && sendtoCandidates().some((item) => item.address === `@${handle}`)
-      ? pairForHandles(currentUserHandle() || "you", handle) : null;
+    const viewer = currentUserHandle() || "you";
+    const peer = untouched && handle && viewShowsDMsTo(state, handle, viewer) &&
+      sendtoCandidates().some((item) => item.address === `@${handle}`)
+      ? pairForHandles(viewer, handle) : null;
     if (peer) state.composeDestination = peer;
     else if (owned) state.composeDestination = prior;
     state.filterRecipient = handle ? { handle, target: peer, prior: peer ? prior : null } : null;
@@ -2027,7 +2035,7 @@
   }
 
   // revealSelectedMessage selects (target, seq) in the open conversation,
-  // clears a search or sender filter that would hide msg, and scrolls the
+  // clears a search or member filter that would hide msg, and scrolls the
   // message into view.
   function revealSelectedMessage(target, seq, msg) {
     state.selectedMessage = { target, seq };
@@ -2036,7 +2044,7 @@
       const searchEl = document.getElementById("search-input");
       if (searchEl) searchEl.value = "";
     }
-    if (msg && !matchesMember(msg, state.memberFilter)) state.memberFilter = "";
+    if (msg && !matchesMember(target, msg, state.memberFilter, effectivePersonHandle())) state.memberFilter = "";
     renderAll({ revealSelection: true });
   }
 
@@ -2208,9 +2216,39 @@
       return;
     }
     announce();
+    offerHiddenPost(position, ["Show your request"], place.returnFocus);
+  }
+
+  // settleSentPost confirms a sent message once the view holds it, when the
+  // filter or search leaves it out. The filter, focus and place stay.
+  function settleSentPost() {
+    if (!sentPost) return;
+    const { swarm, position, to, targetSig } = sentPost;
+    if (swarm !== state.activeSwarm || targetSig !== targetSigFor(swarm, state.selectedTarget)) {
+      sentPost = null;
+      return;
+    }
+    if (!requestIsInView(position)) return;
+    sentPost = null;
+    if (window.ChorusStream.deriveScope(state).visible.some(({ target, message }) =>
+      target === position.target && message.seq === position.seq)) return;
+    document.getElementById("send-status").textContent = `Sent to ${to}. This view doesn’t show it.`;
+    offerHiddenPost(position, [
+      el("span", { className: "sent-post-recipient", textContent: `Sent to ${to}` }),
+      el("span", { className: "sent-post-action", textContent: " · Show message" }),
+    ], () => document.getElementById("send-text"));
+  }
+
+  // offerHiddenPost shows the button that opens a post the view leaves out,
+  // in place of "Back to where you were", which shares its spot on a phone.
+  // label holds the button's text or elements, and returnFocus names the
+  // control that takes focus on the way back.
+  function offerHiddenPost(position, label, returnFocus) {
     hideReturnPlace();
-    hiddenRequest = { position, targetSig: place.targetSig };
-    document.getElementById("btn-show-request").hidden = false;
+    hiddenPost = { position, targetSig: targetSigFor(state.activeSwarm, state.selectedTarget), returnFocus };
+    const button = document.getElementById("btn-show-post");
+    button.replaceChildren(...label);
+    button.hidden = false;
   }
 
   // bringToMessage reveals and selects a message, clearing a filter or
@@ -2219,7 +2257,7 @@
   // even if both places fit on screen. A new post following the latest
   // messages can land in place without adding a way back.
   function bringToMessage(target, seq, place, { focusRow = false, justPosted = false } = {}) {
-    hideShownRequest();
+    hideHiddenPost();
     hideReturnPlace();
     const streamEl = document.getElementById("message-stream");
     actions.jumpToMessage(target, seq);
@@ -2238,17 +2276,20 @@
     back.hidden = false;
   }
 
-  // hideShownRequest withdraws "Show your request".
-  function hideShownRequest() {
-    if (!hiddenRequest) return;
-    hiddenRequest = null;
-    document.getElementById("btn-show-request").hidden = true;
+  // hideHiddenPost withdraws the button offerHiddenPost shows.
+  function hideHiddenPost() {
+    if (!hiddenPost) return;
+    hiddenPost = null;
+    document.getElementById("btn-show-post").hidden = true;
+    document.getElementById("send-status").textContent = "";
   }
 
-  // showHiddenRequest reveals the request "Show your request" offers.
-  function showHiddenRequest() {
-    const { position } = hiddenRequest;
-    if (requestIsInView(position)) bringToMessage(position.target, position.seq, catchUpPlace(), { focusRow: true });
+  // showHiddenPost opens the post the button offers.
+  function showHiddenPost() {
+    const { position, returnFocus } = hiddenPost;
+    if (requestIsInView(position)) {
+      bringToMessage(position.target, position.seq, noteReadingPlace(returnFocus), { focusRow: true });
+    }
   }
 
   // hideReturnPlace withdraws "Back to where you were".
@@ -2290,7 +2331,7 @@
 
   // Two updates can have the same count but different unread positions.
   // Resolve the position at activation, even when the button did not change.
-  // Opening a specific conversation from navigation clears any prior sender filter
+  // Opening a specific conversation from navigation clears any prior member filter
   // so the chosen channel or DM never opens artificially empty. When a row is
   // marked with a pending question and has no unseen-count badge overriding it,
   // opening that row reveals its pending question via openQuestion.
@@ -2745,7 +2786,7 @@
         const searchEl = document.getElementById("search-input");
         if (searchEl) searchEl.value = "";
       }
-      if (msg && !matchesMember(msg, state.memberFilter)) state.memberFilter = "";
+      if (msg && !matchesMember(target, msg, state.memberFilter, effectivePersonHandle())) state.memberFilter = "";
       renderAll({ revealSelection: true });
     },
 
@@ -2987,7 +3028,7 @@
       window.ChorusStream.closeAgentDrawer(document.getElementById("agent-details"), false);
     },
 
-    // Attach the same read-only preview to each sender filter control.
+    // Attach the same read-only preview to each member filter control.
     bindMemberPreview(handle, anchor) {
       window.ChorusStream.bindMemberPreview(document.getElementById("agent-details"), handle, anchor, state);
     },
@@ -3020,7 +3061,8 @@
     document.title = total ? `(${total}) ${title}` : title;
   }
 
-  // Shows the active sender and keeps profile actions available at any width.
+  // Names the messages the member filter shows and keeps profile actions
+  // available at any width.
   function renderMemberFilter() {
     const root = document.getElementById("member-filter");
     if (!root) return; // The shared frame owns the placement of this control.
@@ -3030,14 +3072,17 @@
       root.replaceChildren();
       return;
     }
-    const label = `Messages from @${handle}`;
+    const viewer = effectivePersonHandle();
+    const label = memberFilterLabel(state, handle, viewer);
     replaceSidebarKeepingFocus(root, [
       el("button", {
         id: "member-filter-details", type: "button", className: "member-filter-details",
         dataset: { focusKey: "member-filter-details" }, title: label,
         "aria-label": `${label}. Member details`, "aria-haspopup": "dialog",
         onClick: (event) => actions.inspectAgent(handle, event.currentTarget),
-      }, el("span", { className: "member-filter-prefix" }, "Messages from "), `@${handle}`),
+      }, el("span", { className: "scope-chip-text" },
+        el("span", { className: "member-filter-prefix" }, "From "), `@${handle}`,
+        viewShowsDMsTo(state, handle, viewer) ? " + your DMs to them" : "")),
       el("button", {
         type: "button", className: "icon-btn icon-btn-sm member-filter-clear scope-chip-clear",
         dataset: { focusKey: "member-filter-clear" }, "aria-label": "Clear member filter",
@@ -3423,7 +3468,7 @@
         counter ? el("span", { className: "attention-pill", "aria-label": unseenLabel(counter.count) }, String(counter.count)) : null));
     });
     if (!buttons.length) buttons.push(el("p", { className: "conversation-empty" },
-      state.memberFilter ? `No matching messages from @${state.memberFilter}.`
+      state.memberFilter ? "No matching messages."
         : state.searchQuery ? "No messages match this search." : "No conversations in this group yet."));
     replaceSidebarKeepingFocus(list, buttons);
 
@@ -3433,7 +3478,7 @@
       const group = conversationGroup(target, handle);
       if (state.conversationFilter !== "all" && state.conversationFilter !== group) return;
       const last = (messages || []).findLast((message) => !window.ChorusStream.writtenByChorus(message) &&
-        matchesMember(message, state.memberFilter) &&
+        matchesMember(target.name || message.target, message, state.memberFilter, handle) &&
         matchesSearch(target.name || message.target, message, state.searchQuery));
       if (!last && (state.searchQuery || state.memberFilter)) return;
       rows.push({ target, key: sidebarTargetKey(target), label, group, last, question, time: last?.sent_at_ms || 0 });
@@ -3808,7 +3853,15 @@
       className: "team-row-btn",
       dataset: { focusKey: `team:${member.handle}` },
       "aria-pressed": String(state.memberFilter === member.handle),
-      onClick: (ev) => actions.selectMember(member.handle, ev.currentTarget),
+      onClick: (ev) => {
+        actions.selectMember(member.handle, ev.currentTarget);
+        // When the row just addressed its agent in Send to, the person can
+        // write at once. Touch keeps the on-screen keyboard closed.
+        const textarea = document.getElementById("send-text");
+        if (state.filterRecipient?.target && !textarea.disabled && !isTouchActivation(ev)) {
+          textarea.focus({ preventScroll: true });
+        }
+      },
     },
       avatar,
       el("span", { className: "team-row-main" },
@@ -4225,9 +4278,11 @@
     scheduleSeen();
     const shownSig = targetSigFor(state.activeSwarm, state.selectedTarget);
     if (returnPlace && shownSig !== returnPlace.shownSig) hideReturnPlace();
-    if (hiddenRequest && (shownSig !== hiddenRequest.targetSig ||
-        !requestIsInView(hiddenRequest.position))) hideShownRequest();
+    if (hiddenPost && (shownSig !== hiddenPost.targetSig ||
+        !requestIsInView(hiddenPost.position) ||
+        streamRow(`${hiddenPost.position.target}:${hiddenPost.position.seq}`))) hideHiddenPost();
     settleRequestReveal(opts.freshView);
+    settleSentPost();
   }
 
   // scheduleMapFollow asks the timeline, on the next frame, to mark the
@@ -4651,6 +4706,7 @@
     const pinnedAtSend = state.pinnedToBottom;
     const scrollTopAtSend = document.getElementById("message-stream")?.scrollTop ?? 0;
     const keyAtSend = composerDraft.key;
+    const targetSigAtSend = targetSigFor(swarm, state.selectedTarget);
     if (!rawText.trim() || !keyAtSend || sending.has(keyAtSend) || !channelTakesPosts(to)) return;
     setComposerFeedback("");
     const draftAtSend = saveVisibleComposerDraft(textInput);
@@ -4702,6 +4758,11 @@
         }
       }
       if (state.activeSwarm === swarm) {
+        hideHiddenPost();
+        sentPost = {
+          swarm, to: acceptedTarget, targetSig: targetSigAtSend,
+          position: { target: acceptedTarget, seq: accepted.seq, generation: accepted.generation },
+        };
         recordAcceptedAnswer({ ...accepted, text });
         const streamEl = document.getElementById("message-stream");
         // The person has answered; the message they were shown is no longer
@@ -5165,7 +5226,7 @@
       if (e.target === streamEl && streamEl.clientWidth > 0 && e.offsetX >= streamEl.clientWidth) readerScrolled();
     });
     document.getElementById("btn-return-place")?.addEventListener("click", returnToPlace);
-    document.getElementById("btn-show-request")?.addEventListener("click", showHiddenRequest);
+    document.getElementById("btn-show-post")?.addEventListener("click", showHiddenPost);
     streamEl?.addEventListener("toggle", scheduleSeen, true);
     streamEl?.addEventListener("animationend", scheduleSeen);
     streamEl?.addEventListener("load", scheduleSeen, true);
@@ -5406,7 +5467,7 @@
       // holds it).
       onPosted: (swarm, position, place, announce) => {
         if (place) {
-          hideShownRequest();
+          hideHiddenPost();
           requestReveal = { swarm, position, place, announce };
         } else {
           announce();
