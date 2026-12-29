@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -445,6 +446,56 @@ func (f *redisFault) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 		err := errors.New("injected Redis failure")
 		cmd.SetErr(err)
 		return err
+	}
+}
+
+// lateUpdates is a Redis client hook for writes to the swarm state that the
+// servers' local copies hear about late. Redis stores each such write as usual,
+// but the update it publishes reaches no server. A server then knows the new
+// value only once it reads the state again.
+type lateUpdates struct {
+	// text selects the writes: those that store a value containing it.
+	text string
+	// writes counts the selected writes.
+	writes atomic.Int64
+}
+
+// delayUpdates makes the servers of c hear late about every later write that
+// stores a value containing text.
+func delayUpdates(c *testCluster, text string) *lateUpdates {
+	late := &lateUpdates{text: text}
+	c.rdb.AddHook(late)
+	return late
+}
+
+// DialHook leaves connection setup unchanged.
+func (l *lateUpdates) DialHook(next redis.DialHook) redis.DialHook {
+	return next
+}
+
+// ProcessPipelineHook leaves pipelined commands unchanged.
+func (l *lateUpdates) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+
+// ProcessHook makes a selected write publish its update on a channel that no
+// server listens to.
+func (l *lateUpdates) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		args := cmd.Args()
+		if !slices.ContainsFunc(args, func(arg any) bool {
+			value, ok := arg.(string)
+			return ok && strings.Contains(value, l.text)
+		}) {
+			return next(ctx, cmd)
+		}
+		for i, arg := range args {
+			if name, ok := arg.(string); ok && strings.HasPrefix(name, "map:") && strings.HasSuffix(name, ":updates") {
+				args[i] = name + ":late"
+				l.writes.Add(1)
+			}
+		}
+		return next(ctx, cmd)
 	}
 }
 

@@ -125,10 +125,14 @@ func TestCloseChannelFollowsTheCurrentRequest(t *testing.T) {
 	require.Len(t, again.Value.Remaining, 1, "cancellation did not restore the editor's subscription")
 	assert.Equal(t, "writer", again.Value.Remaining[0].Handle)
 	closeChannelAction(t, base, path+"/"+closed.Value.RequestID+"/cancel", "sara", nil, http.StatusConflict)
+	// The answer must not depend on how soon this server hears about its own
+	// last write, the one that records the removal as finished.
+	late := delayUpdates(c, `"channel_done":true`)
 	archived := closeChannelAction(t, base, path+"/"+again.Value.RequestID+"/remove", "sara", map[string]string{
 		"handle": "writer", "registration_id": again.Value.Remaining[0].RegistrationID,
 	}, http.StatusOK)
 	require.Equal(t, "archived", archived.Kind)
+	assert.EqualValues(t, 1, late.writes.Load(), "the finished removal was recorded once")
 	assert.Positive(t, archived.Value.ArchivedAt)
 	closeChannelAction(t, base, path+"/"+again.Value.RequestID+"/cancel", "sara", nil, http.StatusConflict)
 
@@ -276,30 +280,50 @@ func TestCancelWithExpiredStreamCommitsBeforeReopening(t *testing.T) {
 }
 
 // TestClosingWithAnEarlierInterruptedDeparture settles an already
-// removed member's individual request before archiving the extra channel.
+// removed member's individual request before archiving the extra channel. The
+// next periodic check or the agent's own retry can finish that departure, and
+// either one archives the channel without waiting for another check.
 func TestClosingWithAnEarlierInterruptedDeparture(t *testing.T) {
-	c := newTestCluster(t, 2, nil)
 	const swarm = "reports"
-	base := c.replicas[0].httpServer.URL
-	writer := c.newAgent(0, swarm, "writer")
-	writer.call("join", map[string]any{"channels": []string{"#daily", "#weekly"}})
-	open := readCloseChannel(t, base, swarm, "#daily")
-	_, _ = requestDeparture(t, base, swarm, "sara", "#daily", "writer",
-		agentRegistration(t, base, swarm, "writer"), open.Generation, http.StatusCreated)
-	failNextRedisCommand(c, "head:#daily")
-	writer.callExpectingError("leave", map[string]any{"channels": []string{"#daily"}})
+	daily := map[string]any{"channels": []string{"#daily"}}
+	cases := []struct {
+		name   string
+		finish func(c *testCluster, writer *emulatedAgent)
+	}{
+		{name: "periodic check", finish: func(c *testCluster, _ *emulatedAgent) {
+			c.replicas[0].svc.CheckDepartures(c.t.Context())
+		}},
+		{name: "agent's retry", finish: func(_ *testCluster, writer *emulatedAgent) {
+			writer.call("leave", daily)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestCluster(t, 2, nil)
+			base := c.replicas[0].httpServer.URL
+			writer := c.newAgent(0, swarm, "writer")
+			writer.call("join", map[string]any{"channels": []string{"#daily", "#weekly"}})
+			open := readCloseChannel(t, base, swarm, "#daily")
+			_, _ = requestDeparture(t, base, swarm, "sara", "#daily", "writer",
+				agentRegistration(t, base, swarm, "writer"), open.Generation, http.StatusCreated)
+			failNextRedisCommand(c, "head:#daily")
+			writer.callExpectingError("leave", daily)
 
-	closing := closeChannelAction(t, base, "/swarms/reports/channels/daily/close", "sara", map[string]string{
-		"revision": open.Lifecycle.Value.Revision,
-	}, http.StatusOK)
-	require.Equal(t, "closing", closing.Kind, "archive waits for the earlier departure's publication")
-	assert.Empty(t, closing.Value.Remaining)
-	c.replicas[0].svc.CheckDepartures(t.Context())
+			closing := closeChannelAction(t, base, "/swarms/reports/channels/daily/close", "sara", map[string]string{
+				"revision": open.Lifecycle.Value.Revision,
+			}, http.StatusOK)
+			require.Equal(t, "closing", closing.Kind, "archive waits for the earlier departure's publication")
+			assert.Empty(t, closing.Value.Remaining)
+			late := delayUpdates(c, `"channel_done":true`)
+			tc.finish(c, writer)
+			assert.EqualValues(t, 1, late.writes.Load(), "the finished departure was recorded once")
 
-	archived := readCloseChannel(t, c.replicas[1].httpServer.URL, swarm, "#daily")
-	assert.Equal(t, "archived", archived.Lifecycle.Kind)
-	assert.Empty(t, archived.Departures, "the earlier departure completed")
-	writer.call("send", map[string]any{"to": "#weekly", "text": "The weekly report continues."})
+			archived := readCloseChannel(t, base, swarm, "#daily")
+			assert.Equal(t, "archived", archived.Lifecycle.Kind)
+			assert.Empty(t, archived.Departures, "the earlier departure completed")
+			writer.call("send", map[string]any{"to": "#weekly", "text": "The weekly report continues."})
+		})
+	}
 }
 
 // TestExpiredClosingChannelStaysExpiredWhenARequestEnds proves that
