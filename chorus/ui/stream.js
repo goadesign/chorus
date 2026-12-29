@@ -25,6 +25,7 @@
     inspectAgent,
     bindMemberPreview,
     matchesMember,
+    viewShowsDMsTo,
     memberFilterLabel,
     writtenByChorus,
     canAnswer,
@@ -1581,11 +1582,24 @@
       || (Boolean(viewer) && message.sender === viewer && target === `@${handle}`);
   }
 
-  // memberFilterLabel names the messages matchesMember shows for handle. A
-  // viewer who is unknown, or is the member, has no other messages to name.
-  function memberFilterLabel(handle, viewer) {
+  // viewShowsDMsTo reports whether the open view has a place for viewer's
+  // direct messages to handle. All conversations has one unless its filter
+  // leaves out the viewer's DMs, and a direct conversation only when it is
+  // theirs. A channel shows the ones that belong to it, so it must hold one.
+  function viewShowsDMsTo(state, handle, viewer) {
+    const target = state.selectedTarget;
+    if (!viewer || viewer === handle || !target) return false;
+    if (target.kind === "conversations") return state.conversationFilter === "all" || state.conversationFilter === "mine";
+    if (target.kind === "dm") return window.ChorusUI.dmPeer(target, viewer) === handle;
+    return (state.view?.inboxes || []).some((inbox) => inbox.recipient === handle &&
+      inbox.messages.some((message) => message.sender === viewer && message.channel === target.name));
+  }
+
+  // memberFilterLabel names the messages the member filter for handle shows
+  // in the open view.
+  function memberFilterLabel(state, handle, viewer) {
     const label = `Messages from @${handle}`;
-    return viewer && viewer !== handle ? `${label} and your direct messages to them` : label;
+    return viewShowsDMsTo(state, handle, viewer) ? `${label} and your direct messages to them` : label;
   }
 
   // writtenByChorus reports whether Chorus wrote message rather than its
@@ -2400,14 +2414,14 @@
     if (selectedKey) obsEntry.rovingKey = selectedKey;
     const activeDotIdx = idxByKey.get(obsEntry.rovingKey) ?? turns.length - 1;
 
+    const viewer = personHandle(state);
     const lanesSig = lanes.map((l) => {
       const id = window.ChorusUI?.resolveIdentity?.(l.handle, l.model, l.isHuman);
-      return `${l.handle}:${l.isHuman ? 1 : 0}:${id?.provider || ""}:${id?.iconUrl || ""}`;
+      return `${l.handle}:${l.isHuman ? 1 : 0}:${id?.provider || ""}:${id?.iconUrl || ""}:${memberFilterLabel(state, l.handle, viewer)}`;
     }).join(",");
     const msgsSig = turns.map(({ key, message, isPin }) =>
       `${key}:${message.sender}:${message.reply_to || 0}:${message.sent_at_ms}:${waitingKeys.has(key) ? 1 : 0}:${isPin ? 1 : 0}:${(message.text || "").length}`
     ).join(";");
-    const viewer = personHandle(state);
     const nextRenderSig = [
       nextMapSig,
       svgWidth,
@@ -2418,7 +2432,6 @@
       lanesSig,
       msgsSig,
       state.memberFilter || "",
-      viewer,
       localTimes.timeZone,
     ].join("\u0001");
 
@@ -2486,7 +2499,7 @@
           class: "map-lane-actor",
           role: "button",
           tabindex: "0",
-          "aria-label": memberFilterLabel(lane.handle, viewer),
+          "aria-label": memberFilterLabel(state, lane.handle, viewer),
           "aria-pressed": String(state.memberFilter === lane.handle),
         });
         actorG.dataset.focusKey = `map-lane:${lane.handle}`;
@@ -3358,7 +3371,11 @@
     if (entries.length === 0) {
       streamRowCaches.delete(root);
       streamWindows.delete(root);
-      if (state.memberFilter) {
+      const chips = [state.memberFilter, state.searchQuery,
+        state.selectedTarget?.kind === "conversations" && state.conversationFilter !== "all"].filter(Boolean);
+      if (chips.length > 1 && (state.memberFilter || targetEntries.length > 0)) {
+        nodes.push(empty("No matching messages", "Clear the filters above to see all messages."));
+      } else if (state.memberFilter) {
         nodes.push(empty("No matching messages",
           "Clear the member filter to see the rest of the conversation."));
       } else if (targetEntries.length === 0) {

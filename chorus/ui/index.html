@@ -230,7 +230,7 @@
             <button type="button" id="btn-jump-latest" class="jump-latest-btn" aria-label="Jump to the latest message" title="Jump to the latest message" hidden><span aria-hidden="true">↓</span><span aria-hidden="true" class="jump-latest-words">Latest</span></button>
           </div>
           <button type="button" id="btn-return-place" class="return-place-btn" hidden><span class="return-place-arrow" aria-hidden="true">↑</span> Back to where you were</button>
-          <button type="button" id="btn-show-request" class="return-place-btn" hidden>Show your request</button>
+          <button type="button" id="btn-show-post" class="return-place-btn" hidden></button>
         </div>
       </main>
 
@@ -285,6 +285,7 @@
             <input type="hidden" id="send-target" value="">
 
             <ul class="mention-suggestions scroller" id="mention-suggestions" role="listbox" aria-label="Participants to mention" hidden></ul>
+            <span class="visually-hidden" id="send-status" role="status" aria-live="polite" aria-atomic="true"></span>
             <span class="visually-hidden" id="mention-status" role="status" aria-live="polite" aria-atomic="true"></span>
             <span class="visually-hidden" id="question-dock-status" role="status" aria-live="polite" aria-atomic="true"></span>
 
