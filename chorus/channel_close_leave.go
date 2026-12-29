@@ -138,17 +138,39 @@ func (s *swarmHandle) finishClosingLeave(
 				return err
 			}
 		}
-		if err := s.endCompletedDeparture(ctx, agent, channel, leave.RequestID); err != nil {
-			return err
-		}
-		leave.ChannelDone = true
-		leave.Close.Note = ""
-		if err := s.setLeaveRecord(ctx, agent, channel, leave); err != nil {
+		if err := s.recordChannelDone(ctx, agent, channel, leave); err != nil {
 			return err
 		}
 	}
 	_, err = s.settleChannelClose(ctx, channel, close)
 	return err
+}
+
+// recordChannelDone ends the departure request that agent's leave completes
+// and records that a closing channel has been told about the leave. The caller
+// decides next whether the channel can be archived, from this server's copy of
+// the swarm state. So recordChannelDone returns only once that copy shows the
+// removed subscription and this record. Without the wait, the copy could still
+// show the leave as unfinished, and the last removal would answer "closing"
+// until the next periodic check. The caller holds agent's registration lease
+// and channel's lease.
+func (s *swarmHandle) recordChannelDone(
+	ctx context.Context, agent, channel string, leave leaveRecord,
+) error {
+	if err := s.endCompletedDeparture(ctx, agent, channel, leave.RequestID); err != nil {
+		return err
+	}
+	leave.ChannelDone = true
+	if leave.Close != nil {
+		leave.Close.Note = ""
+	}
+	if err := s.setLeaveRecord(ctx, agent, channel, leave); err != nil {
+		return err
+	}
+	if err := s.state.Sync(ctx); err != nil {
+		return fmt.Errorf("sync the finished leave of %s: %w", channel, err)
+	}
+	return nil
 }
 
 // publishClosingLeave finishes the note and departure in the retained generation.

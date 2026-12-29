@@ -1820,11 +1820,7 @@ func (s *swarmHandle) finishLeave(
 			if err := s.appendDeparture(ctx, agent, channel, goneLeft, rec.LeftUnix, rec.RequestID); err != nil {
 				return err
 			}
-			if err := s.endCompletedDeparture(ctx, agent, channel, rec.RequestID); err != nil {
-				return err
-			}
-			rec.ChannelDone = true
-			if err := s.setLeaveRecord(ctx, agent, channel, rec); err != nil {
+			if err := s.recordChannelDone(ctx, agent, channel, rec); err != nil {
 				return err
 			}
 		}
