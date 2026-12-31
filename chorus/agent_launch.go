@@ -188,8 +188,7 @@ func (s *Service) checkLaunchedTerminal(
 	}
 	owner, matched, err := s.ownerIdentity(ctx, origin.Terminal, swarm, handle)
 	if err != nil {
-		return fmt.Errorf("%w: Chorus could not verify the Herdr terminal. Retry when Herdr is available",
-			errInvalidCallerState)
+		return terminalOwnerCheckError{cause: err}
 	}
 	if !matched || owner != origin.Owner {
 		return fmt.Errorf("%w: the Herdr launch for @%s ended. Reopen Add agent to start a new terminal",

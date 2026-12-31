@@ -310,9 +310,41 @@ func TestLaunchedAgentJoinsTheConfirmedChannel(t *testing.T) {
 	view, _ = getView(t, server.URL, swarm, "", 0, http.StatusOK)
 	assert.ElementsMatch(t, []string{"#reports", "#billing"}, view.Agents[1].Channels)
 
+	// A lost terminal lookup must leave both the inbox and channel post untouched.
+	guide = c.newAgent(1, swarm, "guide")
+	guide.send("@"+handle, "Report waiting for review", 0)
+	send := map[string]any{"to": "#reports", "text": "Report reviewed"}
+	inventory.mu.Lock()
+	inventory.lookupErr = context.DeadlineExceeded
+	inventory.mu.Unlock()
+	unsent, refused := codexTool(t, peer, "", "send", send)
+	require.True(t, refused, unsent)
+	const timeout = `could not verify the calling terminal: read the terminal from Herdr: context deadline exceeded \(label guard wait [0-9]+ms\)`
+	assert.Regexp(t, `^message not sent: `+timeout+`\. Retry send\.$`, unsent)
+	t.Log(unsent)
+	unread, refused := codexTool(t, peer, "", "read", nil)
+	require.True(t, refused, unread)
+	assert.Regexp(t, `^nothing was read: `+timeout+`\. Retry read\.$`, unread)
+	t.Log(unread)
+	assert.NotContains(t, guide.call("read", nil), "Report reviewed")
+	inventory.mu.Lock()
+	inventory.lookupErr = nil
+	inventory.mu.Unlock()
+	assert.Contains(t, peer.call("read", nil), "Report waiting for review")
+	assert.Contains(t, peer.call("send", send), "sent #reports#")
+	assert.Equal(t, 1, strings.Count(guide.call("read", nil), "Report reviewed"))
+
+	// A changed process needs a new launch, even if the address and PID match.
+	replaced.Store(true)
+	mismatch, refused := codexTool(t, peer, "", "send", send)
+	require.True(t, refused, mismatch)
+	assert.Contains(t, mismatch, "Reopen Add agent")
+	assert.NotContains(t, mismatch, "Retry send.")
+	t.Log(mismatch)
+	replaced.Store(false)
+
 	// Closing and recreating an empty channel must neither redirect the
 	// prepared launch nor accept a delayed Prepare from its original dialog.
-	guide = c.newAgent(1, swarm, "guide")
 	abandoned := testAgentTerminal("t4", 18)
 	abandoned.Labels = map[string]string{
 		"chorus.swarm": swarm, "chorus.handle": "abandoned", hcdriver.AssignedIdentityLabel: "true",
