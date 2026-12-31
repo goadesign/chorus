@@ -597,7 +597,7 @@ func TestServeRestartsInPlace(t *testing.T) {
 	t.Setenv("PATH", herdrBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("CHORUS_TEST_HERDR_PID", strconv.Itoa(os.Getpid()))
 	t.Setenv("CHORUS_TEST_HERDR_LABELS", labels)
-	writeExecutable(t, filepath.Join(herdrBin, "hc"), []byte(serveBindingProbe))
+	installHCLookupFixture(t, herdrBin, "binding")
 
 	redisAddr := unusedAddr(t)
 	_, redisPort, err := net.SplitHostPort(redisAddr)
