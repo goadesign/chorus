@@ -318,7 +318,7 @@ func (s *Service) Who(ctx context.Context, p *genchorus.WhoPayload) (res *gencho
 
 	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, nil)
 	if err != nil {
-		return nil, err
+		return nil, terminalRetryError(err, "swarm not listed and profile unchanged", "who")
 	}
 	directory, err := sw.directory(ctx, p.Agent)
 	if err != nil {
@@ -354,7 +354,7 @@ func (s *Service) Join(ctx context.Context, p *genchorus.JoinPayload) (res *genc
 	}
 	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, subscribe)
 	if err != nil {
-		return nil, err
+		return nil, terminalRetryError(err, "no channels joined by this call", "join")
 	}
 	// Drain only after registration and subscriptions have succeeded. The
 	// ordinary read path owns the limit and the positions it delivers. The
@@ -392,7 +392,7 @@ func (s *Service) Leave(ctx context.Context, p *genchorus.LeavePayload) (res *ge
 	raw, _ := sw.state.Get(agentMapKey(p.Agent))
 	record, _ := parseAgentRecord(raw)
 	if err := s.checkRegistrationOrigin(ctx, sw, p.Agent, record.Origin); err != nil {
-		return nil, err
+		return nil, terminalRetryError(err, "subscriptions unchanged by this call", "leave")
 	}
 	if err := s.checkTerminalLeave(ctx, sw.name, p.Agent); err != nil {
 		return nil, err
@@ -414,9 +414,7 @@ func (s *Service) Send(ctx context.Context, p *genchorus.SendPayload) (res *genc
 	defer func() {
 		// A terminal check can refuse entry or stop publication before the
 		// append. After publication, unread failures accompany the sent line.
-		if errors.Is(err, errClaimUnverified) {
-			err = fmt.Errorf("message not sent: %w. Retry send.", err)
-		}
+		err = terminalRetryError(err, "message not sent", "send")
 		finishSpan(span, err)
 	}()
 
@@ -457,9 +455,7 @@ func (s *Service) Send(ctx context.Context, p *genchorus.SendPayload) (res *genc
 func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genchorus.TextResult, err error) {
 	ctx, span := startToolSpan(ctx, s.tracer, "read", "", p.Agent)
 	defer func() {
-		if errors.Is(err, errClaimUnverified) {
-			err = fmt.Errorf("nothing was read: %w. Retry read.", err)
-		}
+		err = terminalRetryError(err, "nothing was read", "read")
 		finishSpan(span, err)
 	}()
 
@@ -521,6 +517,15 @@ func (s *Service) CheckDepartures(ctx context.Context) {
 		_, span := s.tracer.Start(ctx, "chorus.recover_channel_closes")
 		finishSpan(span, err)
 	}
+}
+
+// terminalRetryError reports the outcome and safe next action when a
+// temporary terminal check prevented the requested action from taking effect.
+func terminalRetryError(err error, outcome, tool string) error {
+	if errors.Is(err, errClaimUnverified) {
+		return fmt.Errorf("%s: %w. Retry %s.", outcome, err, tool)
+	}
+	return err
 }
 
 // defaultErrorHandler writes uncaught transport-level errors as HTTP 500 responses.

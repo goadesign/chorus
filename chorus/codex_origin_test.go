@@ -255,7 +255,10 @@ func TestManagedWhoPreservesRegistrationDuringHerdrFailure(t *testing.T) {
 	inventory.mu.Unlock()
 	words, refused := codexTool(t, api, codexRoot, "who", map[string]any{"role": "New role"})
 	require.True(t, refused)
-	assert.Contains(t, words, "verify the managed Chorus terminal: read the terminal from Herdr: context deadline exceeded")
+	assert.Contains(t, words, "swarm not listed and profile unchanged: could not verify the calling terminal: read the terminal from Herdr: context deadline exceeded")
+	assert.Contains(t, words, "Retry who.")
+	t.Log(words)
+	assert.NotContains(t, words, "invalid caller state")
 	assert.Regexp(t, `label guard wait [0-9]+ms`, words)
 	inventory.mu.Lock()
 	inventory.lookupErr = nil
@@ -264,7 +267,7 @@ func TestManagedWhoPreservesRegistrationDuringHerdrFailure(t *testing.T) {
 	for range 4 {
 		words, refused := codexTool(t, api, codexRoot, "who", map[string]any{"role": "New role"})
 		require.True(t, refused)
-		assert.Contains(t, words, "verify the managed Chorus terminal: read the terminal from Herdr: Herdr core stopped")
+		assert.Contains(t, words, "could not verify the calling terminal: read the terminal from Herdr: Herdr core stopped")
 	}
 	require.NoError(t, state.Sync(t.Context()))
 	saved, ok := state.Get("agent:" + handle)

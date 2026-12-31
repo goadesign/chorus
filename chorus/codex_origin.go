@@ -34,6 +34,12 @@ type (
 		// Owner is the program identity verified for Terminal when available.
 		Owner string `json:"owner,omitempty"`
 	}
+	// terminalOwnerCheckError reports an unavailable ownership check at a
+	// registration boundary. The caller still lacks proof to proceed.
+	terminalOwnerCheckError struct {
+		// cause describes the Herdr operation that could not finish.
+		cause error
+	}
 )
 
 // errOriginChanged identifies a request that does not belong to the registered thread.
@@ -247,8 +253,7 @@ func (s *Service) managedOriginOwner(ctx context.Context, sw *swarmHandle, handl
 	}
 	owner, _, err := s.ownerIdentity(ctx, address, sw.name, handle)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w: verify the managed Chorus terminal: %w",
-			errInvalidCallerState, errClaimUnverified, err)
+		return "", terminalOwnerCheckError{cause: err}
 	}
 	return owner, nil
 }
@@ -404,4 +409,14 @@ func nativeOriginRecord(ctx context.Context, sw *swarmHandle, handle, threadID s
 		return agentRecord{}, "", originJoinRequired(handle)
 	}
 	return record, raw, nil
+}
+
+// Error explains what happened to the caller without implying a wrong terminal.
+func (e terminalOwnerCheckError) Error() string {
+	return fmt.Sprintf("%s: %v", errClaimUnverified, e.cause)
+}
+
+// Unwrap keeps the caller refusal, the retry signal, and the original cause.
+func (e terminalOwnerCheckError) Unwrap() []error {
+	return []error{errInvalidCallerState, errClaimUnverified, e.cause}
 }
