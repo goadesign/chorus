@@ -22,29 +22,6 @@ import (
 // far shorter than the 60 seconds the cancellation helpers hold their pipes.
 const hcTestWait = 10 * time.Second
 
-// serveBindingProbe answers the daemon's Herdr requests for one live local
-// terminal and records what the running server asks Herdr to label.
-const serveBindingProbe = `#!/bin/sh
-IFS= read -r request || exit 1
-case "$request" in
-  *events.subscribe*)
-    printf '{"jsonrpc":"2.0","id":1,"result":{"seq":0,"terminals":[]}}\n'
-    IFS= read -r unused
-    ;;
-  *terminal.get*)
-    printf '{"jsonrpc":"2.0","id":1,"result":{"address":"t1","state":"live","pid":%s,"foreground":{"pid":%s,"argv":["agent"]}}}\n' "$CHORUS_TEST_HERDR_PID" "$CHORUS_TEST_HERDR_PID"
-    ;;
-  *terminal.list*)
-    printf '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}\n'
-    ;;
-  *terminal.label*)
-    printf '%s\n' "$request" >> "$CHORUS_TEST_HERDR_LABELS"
-    printf '{"jsonrpc":"2.0","id":1,"result":{}}\n'
-    ;;
-  *) exit 1 ;;
-esac
-`
-
 // TestHCObservation exercises the installed hc's event stream and binding
 // with a disposable local terminal. It starts the real hc service, so it runs
 // only when explicitly selected with CHORUS_TEST_REAL_HC=1 (make test-release
@@ -78,7 +55,8 @@ func TestHCObservation(t *testing.T) {
 		"--no-parent", "--", "sleep", "20").CombinedOutput()
 	require.NoError(t, err, "%s", output)
 
-	hc := hcConnect{binary: program}
+	hc := newHCConnect(program)
+	defer hc.startLookups(ctx)()
 	var address string
 	require.Eventually(t, func() bool {
 		terminals, err := hc.Terminals(ctx, false)
@@ -147,7 +125,7 @@ wait
 	var callErr error
 	done := make(chan struct{})
 	go func() {
-		_, _, callErr = (hcConnect{binary: program}).Terminal(ctx, "t1")
+		callErr = (hcConnect{binary: program}).exchange(ctx, "terminal.get", struct{}{}, nil)
 		close(done)
 	}()
 	var pid int
@@ -184,7 +162,7 @@ wait
 func TestHCDeadlineBeforeHelperStart(t *testing.T) {
 	ctx, cancel := context.WithDeadline(t.Context(), time.Time{})
 	defer cancel()
-	_, err := (hcConnect{binary: "/bin/sh"}).Terminals(ctx, false)
+	err := (hcConnect{binary: "/bin/sh"}).exchange(ctx, "terminal.list", struct{}{}, nil)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Regexp(t, `start hc connect: context deadline exceeded \(helper setup [0-9]+ms\)$`, err.Error())
 }
@@ -206,7 +184,7 @@ exec /bin/sleep 60
 	var callErr error
 	done := make(chan struct{})
 	go func() {
-		_, _, callErr = (hcConnect{binary: program}).Terminal(ctx, "t1")
+		callErr = (hcConnect{binary: program}).exchange(ctx, "terminal.get", struct{}{}, nil)
 		close(done)
 	}()
 	awaitHelperMarker(t, ready, done, func() error { return callErr })
