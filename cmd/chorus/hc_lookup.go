@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sync"
 	"time"
 
@@ -24,7 +25,7 @@ type hcLookupSession struct {
 	cancel context.CancelCauseFunc
 	// ready publishes input once Herdr accepts framed mode.
 	ready chan struct{}
-	input io.Writer
+	input hcLookupInput
 	// writing serializes complete frames while allowing canceled waiters to leave.
 	writing chan struct{}
 	// mu protects request ID assignment and the pending reply table.
@@ -33,6 +34,12 @@ type hcLookupSession struct {
 	nextID int
 	// pending holds reply slots until the reader or caller removes them.
 	pending map[int]chan hcPacket
+}
+
+// hcLookupInput can interrupt a blocked write and report how much reached the pipe.
+type hcLookupInput interface {
+	io.Writer
+	SetWriteDeadline(time.Time) error
 }
 
 const (
@@ -147,8 +154,8 @@ func (s *hcLookupSession) call(ctx context.Context, method string, params any) (
 	}
 }
 
-// write holds the pipe for one complete frame. Cancellation while the pipe is
-// blocked closes the connection because it may have sent a partial frame.
+// write holds the pipe for one complete frame. A canceled caller can interrupt
+// the write, and a partial frame ends the connection.
 func (s *hcLookupSession) write(ctx context.Context, data []byte) error {
 	if len(data) > hcLookupMaxPayload {
 		return errors.New("request exceeds the Herdr frame limit")
@@ -168,19 +175,33 @@ func (s *hcLookupSession) write(ctx context.Context, data []byte) error {
 		return err
 	}
 
-	// An incomplete write poisons this connection, so the next request must
-	// start on a new helper even if the caller's error was only cancellation.
 	frame := make([]byte, hcLookupHeader, hcLookupHeader+len(data))
 	binary.LittleEndian.PutUint32(frame[5:], uint32(len(data)))
+	frame = append(frame, data...)
+	setDeadline := func(deadline time.Time) {
+		if err := s.input.SetWriteDeadline(deadline); err != nil {
+			s.cancel(fmt.Errorf("set hc lookup write deadline: %w", err))
+		}
+	}
+	interrupted := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
-		s.cancel(errors.New("hc lookup connection interrupted during a request write"))
+		setDeadline(time.Now())
+		close(interrupted)
 	})
-	n, err := s.input.Write(append(frame, data...))
-	stop()
-	if n != len(frame)+len(data) && err == nil {
+	n, err := s.input.Write(frame)
+	if !stop() {
+		// Wait for the callback and clear its deadline while this call still
+		// owns the pipe. A later writer cannot inherit the expired deadline.
+		<-interrupted
+		setDeadline(time.Time{})
+	}
+	if n != len(frame) && err == nil {
 		err = io.ErrShortWrite
 	}
-	if err != nil {
+	// A deadline can leave the stream at either frame boundary. Partial
+	// frames and other pipe errors require a fresh connection.
+	atBoundary := n == 0 || n == len(frame)
+	if err != nil && (!atBoundary || !errors.Is(err, os.ErrDeadlineExceeded)) {
 		s.cancel(err)
 	}
 	if cause := context.Cause(ctx); cause != nil {
@@ -191,7 +212,7 @@ func (s *hcLookupSession) write(ctx context.Context, data []byte) error {
 
 // receive publishes a negotiated connection and reads its replies until the
 // helper closes or sends a malformed frame.
-func (s *hcLookupSession) receive(hello hcPacket, input io.Writer, output io.Reader) error {
+func (s *hcLookupSession) receive(hello hcPacket, input *os.File, output io.Reader) error {
 	if hello.Error != nil {
 		return fmt.Errorf("hc hello: %s", hello.Error.Message)
 	}

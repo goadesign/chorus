@@ -77,7 +77,7 @@ type (
 // values, so this connection receives all local terminal label changes and
 // lets the driver pick terminals carrying both Chorus labels.
 func (hc hcConnect) Subscribe(ctx context.Context, emit func(hcdriver.Update)) error {
-	err := hc.exchange(ctx, "events.subscribe", struct{}{}, func(reply hcPacket, _ io.Writer, remaining io.Reader) error {
+	err := hc.exchange(ctx, "events.subscribe", struct{}{}, func(reply hcPacket, _ *os.File, remaining io.Reader) error {
 		var snap hcSnapshot
 		if err := json.Unmarshal(reply.Result, &snap); err != nil {
 			return fmt.Errorf("decode hc terminal snapshot: %w", err)
@@ -168,7 +168,7 @@ func (hc hcConnect) SetLabels(ctx context.Context, address string, labels map[st
 		Terminal string            `json:"terminal"`
 		Labels   map[string]string `json:"labels"`
 	}{Terminal: address, Labels: labels}
-	err := hc.exchange(ctx, "terminal.label", params, func(reply hcPacket, _ io.Writer, _ io.Reader) error {
+	err := hc.exchange(ctx, "terminal.label", params, func(reply hcPacket, _ *os.File, _ io.Reader) error {
 		if reply.Error != nil {
 			return fmt.Errorf("hc terminal.label: %s", reply.Error.Message)
 		}
@@ -297,22 +297,27 @@ func applyHCEvent(
 // exchange starts hc connect and reads the first plain reply. The receiver
 // owns the rest of the exchange before the helper is closed and reaped.
 func (hc hcConnect) exchange(
-	ctx context.Context, method string, params any, receive func(hcPacket, io.Writer, io.Reader) error,
+	ctx context.Context, method string, params any, receive func(hcPacket, *os.File, io.Reader) error,
 ) error {
 	setupStarted := time.Now()
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	cmd := exec.CommandContext(ctx, hc.binary, "connect")
-	stdin, err := cmd.StdinPipe()
+	// Own the write end so a lookup can interrupt a blocked write with a deadline.
+	childInput, stdin, err := os.Pipe()
 	if err != nil {
 		return fmt.Errorf("open hc input: %w", err)
 	}
 	defer stdin.Close()
+	cmd.Stdin = childInput
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		childInput.Close()
 		return fmt.Errorf("open hc output: %w", err)
 	}
-	if err := cmd.Start(); err != nil {
+	err = cmd.Start()
+	childInput.Close()
+	if err != nil {
 		return hcExchangeDeadline(fmt.Errorf("start hc connect: %w", err),
 			setupStarted, time.Time{}, time.Time{})
 	}

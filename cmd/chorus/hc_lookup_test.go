@@ -61,6 +61,71 @@ func TestHCLookupParallel(t *testing.T) {
 	assert.ErrorIs(t, syscall.Kill(pid, 0), syscall.ESRCH, "shutdown reaped the helper")
 }
 
+// TestHCLookupCanceledAfterCompleteWrite cancels a caller after its frame
+// reached the pipe, with another lookup still waiting for its own reply.
+func TestHCLookupCanceledAfterCompleteWrite(t *testing.T) {
+	bin := t.TempDir()
+	hc := newHCConnect(installHCLookupFixture(t, bin, "hold"))
+	stop := hc.startLookups(t.Context())
+	defer stop()
+	queryCtx, endQueries := context.WithTimeout(t.Context(), hcTestWait)
+	defer endQueries()
+	session := hc.lookup.Load()
+	select {
+	case <-session.ready:
+	case <-session.ctx.Done():
+		t.Fatalf("the helper could not start: %v", context.Cause(session.ctx))
+	case <-queryCtx.Done():
+		t.Fatal("the helper did not start")
+	}
+
+	release, returnWrite := context.WithCancel(t.Context())
+	defer returnWrite()
+	input := &hcCompleteWriteFixture{
+		input: session.input, written: make(chan struct{}),
+		deadlineSet: make(chan struct{}), release: release.Done(),
+	}
+	session.input = input
+	peer := make(chan error, 1)
+	go func() {
+		term, found, err := hc.Terminal(queryCtx, "held")
+		if err == nil && (!found || term.Address != "held") {
+			err = fmt.Errorf("held lookup returned terminal %q, found %t", term.Address, found)
+		}
+		peer <- err
+	}()
+	lookupFixturePID(t, bin, "waiting")
+
+	ctx, cancel := context.WithCancel(queryCtx)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, _, err := hc.Terminal(ctx, "completed")
+		result <- err
+	}()
+	select {
+	case <-input.written:
+	case <-queryCtx.Done():
+		t.Fatal("the caller did not finish writing its frame")
+	}
+	cancel()
+	select {
+	case <-input.deadlineSet:
+	case <-session.ctx.Done():
+	case <-queryCtx.Done():
+		t.Fatal("the cancellation did not reach the writer")
+	}
+	returnWrite()
+	require.ErrorIs(t, lookupTestResult(t, result), context.Canceled)
+	require.NoError(t, context.Cause(session.ctx), "canceling a complete write must leave the connection open")
+	term, found, err := hc.Terminal(queryCtx, "release")
+	require.NoError(t, err, "the canceled write must clear its deadline before the next write")
+	require.True(t, found)
+	assert.Equal(t, "release", term.Address)
+	require.NoError(t, lookupTestResult(t, peer))
+	assert.Same(t, session, hc.lookup.Load())
+}
+
 // TestHCLookupCanceledWrite leaves the helper's pipe blocked on a partial
 // frame. Canceling the writer must end the exchange and reap its process.
 func TestHCLookupCanceledWrite(t *testing.T) {
@@ -81,8 +146,9 @@ func TestHCLookupCanceledWrite(t *testing.T) {
 	err := lookupTestResult(t, result)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.ErrorContains(t, err, "write hc terminal.get")
-	stop()
-	assert.ErrorIs(t, syscall.Kill(pid, 0), syscall.ESRCH, "shutdown reaped the blocked helper")
+	require.Eventually(t, func() bool {
+		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	}, hcTestWait, time.Millisecond, "the partial frame must end and reap the helper before shutdown")
 }
 
 // TestHCLookupReconnect rejects a failed connection's request. A later call
@@ -135,6 +201,36 @@ func installHCLookupFixture(t *testing.T, dir, mode string) string {
 exec "$CHORUS_TEST_HC_EXEC" -test.run '^TestHCLookupFixtureProcess$'
 `))
 	return program
+}
+
+// hcCompleteWriteFixture pauses the second Write after the real pipe has
+// accepted all bytes, before the caller can clean up the cancellation callback.
+type hcCompleteWriteFixture struct {
+	input       hcLookupInput
+	writes      int
+	written     chan struct{}
+	deadlineSet chan struct{}
+	release     <-chan struct{}
+}
+
+// Write reports the real pipe's byte count after the test releases it.
+func (w *hcCompleteWriteFixture) Write(data []byte) (int, error) {
+	n, err := w.input.Write(data)
+	w.writes++
+	if w.writes == 2 && n == len(data) && err == nil {
+		close(w.written)
+		<-w.release
+	}
+	return n, err
+}
+
+// SetWriteDeadline signals that the cancellation affected the real pipe.
+func (w *hcCompleteWriteFixture) SetWriteDeadline(deadline time.Time) error {
+	err := w.input.SetWriteDeadline(deadline)
+	if !deadline.IsZero() {
+		close(w.deadlineSet)
+	}
+	return err
 }
 
 // TestHCLookupFixtureProcess is the child entry point used by the owning tests.
