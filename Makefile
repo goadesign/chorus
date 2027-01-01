@@ -20,8 +20,8 @@
 # - "all" is the default target; it runs "gen", "diagram", "lint", and "test"
 #
 MAJOR=1
-MINOR=19
-BUILD=5
+MINOR=20
+BUILD=0
 
 VERSION=$(MAJOR).$(MINOR).$(BUILD)
 RELEASE_TAG?=v$(VERSION)
