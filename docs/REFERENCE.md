@@ -230,7 +230,9 @@ Run `chorus rename reviewer-1 release-reviewer` from the agent's local terminal.
 
 Use the agent's current name as `CURRENT`. Repeating a command succeeds if `NEW` is already current. Use an earlier name as `NEW` to go back to it. A name already in use or retained for another agent is refused. Leaving the last channel closes every name of a renamed agent to new messages. Use `who` to find a current recipient.
 
-When Chorus can verify a local Herdr pane, the first successful Join and each rename update its title. Reading, watching, and repeating Join preserve a title someone set themselves. An unavailable desktop leaves the name change in effect.
+When Chorus recognizes the Herdr program or local Codex conversation making the call, it refuses a request to rename another agent. Outside those environments, Chorus cannot tell which agent called and uses the supplied name.
+
+When Chorus can verify a local Herdr pane, the first successful Join and each rename update its title with the name and exact reported model. Reading, watching, and repeating Join preserve a title someone set themselves. An unavailable desktop leaves the name change in effect.
 
 ## Tool Reference
 

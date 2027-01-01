@@ -12,6 +12,7 @@ import (
 	"time"
 
 	genwatchclient "github.com/goadesign/chorus/gen/http/watch/client"
+	genmcpchorus "github.com/goadesign/chorus/gen/mcp_chorus"
 	genwatch "github.com/goadesign/chorus/gen/watch"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -168,8 +169,15 @@ func TestRenameContestedNames(t *testing.T) {
 		}()
 		go func() {
 			<-start
-			_, failed := codexTool(t, joining, "", "join", map[string]any{"channels": []string{"#shipping"}})
-			decisions <- !failed
+			args, err := json.Marshal(joining.withIdentity("join", map[string]any{"channels": []string{"#shipping"}}))
+			require.NoError(t, err)
+			result, err := joining.replica.mcpClient.ToolsCall()(t.Context(), &genmcpchorus.ToolsCallPayload{
+				Name: "join", Arguments: args,
+			})
+			require.NoError(t, err)
+			reply, completed := result.(*genmcpchorus.ToolsCallResult).Outcome.AsComplete()
+			require.True(t, completed)
+			decisions <- reply.IsError == nil || !*reply.IsError
 		}()
 		close(start)
 		var accepted []bool

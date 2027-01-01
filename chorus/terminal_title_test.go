@@ -64,7 +64,7 @@ func TestNameTitleChecksTheOriginalProgram(t *testing.T) {
 	var unblock sync.Once
 	defer unblock.Do(func() { close(releaseTitle) })
 	titles := &recordedTitles{onWrite: func(ctx context.Context, title string) error {
-		if title != "Release Reviewer · Sol 6.2" {
+		if title != "Release Reviewer · gpt-6.2-sol" {
 			return nil
 		}
 		close(titleStarted)
@@ -125,6 +125,6 @@ func TestNameTitleChecksTheOriginalProgram(t *testing.T) {
 	titles.mu.Lock()
 	defer titles.mu.Unlock()
 	assert.Equal(t, []string{
-		"t3-pane=Reviewer 1 · Sol 6.2", "t3-pane=Release Reviewer · Sol 6.2", "t3-pane=Release Lead · Sol 6.2",
+		"t3-pane=Reviewer 1 · gpt-6.2-sol", "t3-pane=Release Reviewer · gpt-6.2-sol", "t3-pane=Release Lead · gpt-6.2-sol",
 	}, titles.writes)
 }

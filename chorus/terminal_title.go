@@ -4,7 +4,6 @@ package chorus
 
 import (
 	"context"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -49,25 +48,13 @@ func (s *Service) refreshTerminalTitle(ctx context.Context, sw *swarmHandle, key
 	finishSpan(span, err)
 }
 
-// nameTitle presents the assigned spelling in words, with the reported model
-// beside it. Products without a known short title keep their reported model.
+// nameTitle presents the assigned spelling in words, with the exact reported
+// model beside it.
 func nameTitle(name, model string) string {
 	words := strings.FieldsFunc(name, func(r rune) bool { return r == '-' || r == '_' })
 	for i, word := range words {
 		r, size := utf8.DecodeRuneInString(word)
 		words[i] = string(unicode.ToUpper(r)) + word[size:]
 	}
-	return strings.Join(words, " ") + " · " + modelTitle(model)
-}
-
-// solTitle matches the exact model designation for the short Sol title.
-var solTitle = regexp.MustCompile(`^gpt-([0-9]+\.[0-9]+)-sol$`)
-
-// modelTitle uses a short label only when the reported model specifies both
-// the Sol variant and its exact version.
-func modelTitle(model string) string {
-	if label := solTitle.FindStringSubmatch(strings.ToLower(model)); len(label) == 2 {
-		return "Sol " + label[1]
-	}
-	return model
+	return strings.Join(words, " ") + " · " + model
 }
