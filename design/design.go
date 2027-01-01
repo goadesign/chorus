@@ -272,6 +272,7 @@ var MessagePosition = Type("MessagePosition", func() {
 var MessageAudience = Type("MessageAudience", func() {
 	Description("An addressed message's recipients and whether it was broadcast.")
 	Attribute("recipients", ArrayOf(String), "Exact registration keys explicitly addressed at publication. An empty list means nobody was named.")
+	Attribute("unresolved", ArrayOf(String), "Written mention spellings that had no registered recipient at publication.")
 	Attribute("broadcast", Boolean, "True if the message addressed everyone.")
 	Required("recipients", "broadcast")
 })

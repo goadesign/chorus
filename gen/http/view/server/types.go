@@ -1473,6 +1473,8 @@ type MessageAudienceResponseBody struct {
 	// Exact registration keys explicitly addressed at publication. An empty list
 	// means nobody was named.
 	Recipients []string `form:"recipients" json:"recipients" xml:"recipients"`
+	// Written mention spellings that had no registered recipient at publication.
+	Unresolved []string `form:"unresolved,omitempty" json:"unresolved,omitempty" xml:"unresolved,omitempty"`
 	// True if the message addressed everyone.
 	Broadcast bool `form:"broadcast" json:"broadcast" xml:"broadcast"`
 }

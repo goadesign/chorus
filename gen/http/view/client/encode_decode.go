@@ -3195,6 +3195,12 @@ func unmarshalMessageAudienceResponseBodyToViewMessageAudience(v *MessageAudienc
 	for i, val := range v.Recipients {
 		res.Recipients[i] = val
 	}
+	if v.Unresolved != nil {
+		res.Unresolved = make([]string, len(v.Unresolved))
+		for i, val := range v.Unresolved {
+			res.Unresolved[i] = val
+		}
+	}
 
 	return res
 }

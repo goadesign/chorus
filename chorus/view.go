@@ -704,7 +704,7 @@ func viewMessage(m messageEvent, position messagePosition, sentAt int64) *genvie
 	}
 	if m.Audience != nil {
 		msg.Audience = &genview.MessageAudience{
-			Recipients: m.Audience.Recipients, Broadcast: m.Audience.Broadcast,
+			Recipients: m.Audience.Recipients, Unresolved: m.Audience.Unresolved, Broadcast: m.Audience.Broadcast,
 		}
 	}
 	if m.Reply.complete() {

@@ -228,7 +228,7 @@ func main() {
 
 Run `chorus rename reviewer-1 release-reviewer` from the agent's local terminal. Keep the same watch running. The roster shows `release-reviewer`, and a message to `@reviewer-1` still reaches the agent. Further renames keep every earlier name available for messages. A pin still identifies its original lead, and existing messages keep the names used when they were sent.
 
-The dashboard shows the current name in participant controls and keeps each message's original author label. After Chorus accepts a named mention, it keeps the recipient it resolved at publication, even if the agent renames again before reading. An `@all` message remains a broadcast.
+The dashboard shows the current name in participant controls and keeps each message's original author label. After Chorus accepts a named mention, it keeps the recipient it resolved at publication, even if the agent renames again before reading. If Chorus found nobody by that name, a person reading the dashboard under that name can still see the question before posting for the first time. An `@all` message remains a broadcast.
 
 Use the agent's current name as `CURRENT`. Repeating a command succeeds if `NEW` is already current. Use an earlier name as `NEW` to go back to it. A name already in use or retained for another agent is refused. Leaving the last channel closes every name of a renamed agent to new messages. Use `who` to find a current recipient.
 

@@ -7488,6 +7488,44 @@ test('waiting for an answer continues past the line about another member leaving
   assert.equal(streamEl.querySelector('.waiting-row'), null);
 });
 
+test('a first named question stays with the dashboard handle before and after its first post', async () => {
+  const channel = '#review';
+  const viewer = 'pat';
+  const question = {
+    seq: 1, sender: 'lead', sent_at_ms: 1000, text: '@Pat which branch should we use?',
+    audience: { recipients: [], unresolved: ['Pat'], broadcast: false },
+  };
+  const other = {
+    seq: 2, sender: 'lead', sent_at_ms: 2000, text: '@pat which tool should we use?',
+    audience: { recipients: ['PAT'], broadcast: false },
+  };
+  const initialView = {
+    swarm: 'orders', departed: [], inboxes: [],
+    agents: [{ handle: 'lead', model: 'gpt-6.2-sol', channels: [channel], last_seen_unix: 100 }],
+    channels: [{ name: channel, generation: '7', head_seq: 2, positions: [], messages: [question, other] }],
+  };
+  const h = createWorkspaceHarness({ initialView, handle: viewer, swarms: ['orders'], hash: '#target=%23review' });
+  await h.flush();
+  const dock = h.byId.get('composer-context-bar');
+  const checkQuestion = () => {
+    assert.equal(dock.getAttribute('aria-label'), 'Question from @lead');
+    assert.match(nodeText(dock), /which branch should we use/);
+    assert.doesNotMatch(nodeText(dock), /which tool should we use/);
+  };
+  checkQuestion();
+
+  const live = structuredClone(h.window.ChorusUI.state.view);
+  live.agents.push({ handle: viewer, model: 'human', channels: [channel], last_seen_unix: 100 });
+  live.channels[0].head_seq = 3;
+  live.channels[0].messages.push({
+    seq: 3, sender: viewer, human: true, sent_at_ms: 3000, text: 'I am checking.', standalone: true,
+    audience: { recipients: [], broadcast: false },
+  });
+  h.pushLiveView(live, '"first-post"');
+  await h.flush();
+  checkQuestion();
+});
+
 test('the waiting row credits only addressed channel readers', async (t) => {
   const cases = [
     {
@@ -11198,7 +11236,8 @@ test('a live rename updates participant controls while messages and quotes keep 
     departed: [],
     agents: [
       { handle, registration_id: `reg-${handle}`, model: 'gpt-6.2-sol', channels: ['#orders', '#wrap'],
-        last_seen_unix: Math.floor(baseMs / 1000), watching_on_this_server: true, wake_problem: 'no_wake_route' },
+        last_seen_unix: Math.floor(baseMs / 1000), watching_on_this_server: true, wake_problem: 'no_wake_route',
+        terminal_available: true },
       { handle: 'ops', model: 'gpt-6.2-sol', channels: ['#orders'], last_seen_unix: Math.floor(baseMs / 1000) },
     ],
     channels: [
@@ -11212,11 +11251,20 @@ test('a live rename updates participant controls while messages and quotes keep 
     inboxes: [
       { recipient: 'sam', read_seq: 1, messages: [message(1, handle, 'Direct note for Sam.')] },
       { recipient: 'ops', read_seq: 1, messages: [message(1, handle, 'Direct note for Ops.')] },
+      { recipient: handle, read_seq: 1, messages: [message(1, 'ops', 'Direct note for the reviewer.')] },
     ],
   };
   const h = createWorkspaceHarness({ initialView, handle: 'sam', swarms: ['orders'], hash: '#target=%23orders' });
   await h.flush();
   const { actions, state } = h.window.ChorusUI;
+  const connections = [];
+  h.window.ChorusTerminal = { mount(root, swarm, key) {
+    connections.push({ root, key });
+    return () => connections.push({ closed: key });
+  } };
+  actions.openTerminal(handle);
+  const terminal = h.byId.get('plan-pane');
+  assert.equal(terminal.querySelector('h2').textContent, `@${handle} terminal`);
   const stream = h.byId.get('message-stream');
   const reply = h.byId.get('composer-context-bar');
   const map = h.byId.get('discussion-map');
@@ -11230,20 +11278,41 @@ test('a live rename updates participant controls while messages and quotes keep 
 
   const live = structuredClone(state.view);
   live.agents[0].name = name;
-  live.channels[0].head_seq = 5;
-  live.channels[0].messages.push(message(5, handle, 'After rename', { sender_name: name }));
+  live.channels[0].head_seq = 7;
+  live.channels[0].messages.push(
+    message(5, handle, 'After rename', { sender_name: name }),
+    message(6, 'ops', 'The tests passed.'),
+    message(7, 'ops', 'Thanks for the review.', { reply_to: 5, reply_to_sender: handle }),
+  );
   h.pushLiveView(live, '"renamed-in-place"');
   await h.flush();
   assert.equal(row('#orders', 1).querySelector('.message-sender-btn').textContent, `@${handle}`);
   assert.equal(row('#orders', 5).querySelector('.message-sender-btn').textContent, `@${name}`);
   assert.equal(quote().textContent, `@${handle}`);
   assert.equal(quote().getAttribute('aria-label'), `Direct message @${name}`);
+  assert.match(row('#orders', 7).querySelector('.parent-quote-jump').getAttribute('aria-label'), /@release-reviewer/);
   assert.match(nodeText(reply), /Replying to @release-reviewer/);
   assert.match(trigger.getAttribute('aria-label'), /@release-reviewer/);
   assert.equal(h.byId.get('active-subtitle').textContent, 'Ship orders.');
   assert.match(map.querySelector(`[data-focus-key="map-lane:${handle}"]`).getAttribute('aria-label'), /@release-reviewer/);
+  assert.match(map.querySelector('[data-focus-key="map-dot:#orders:3"]').getAttribute('aria-label'),
+    /Solid line: reply to @release-reviewer/);
   assert.match(nodeText(h.byId.get('dm-nav')), /@release-reviewer/);
+  assert.equal(terminal.querySelector('h2').textContent, `@${name} terminal`);
+  assert.equal(connections.length, 1, 'the heading changes without remounting the terminal');
+  assert.equal(connections[0].key, handle);
+  assert.equal(terminal.querySelector('.terminal-pane-body'), connections[0].root);
+  actions.closeTerminal();
   await reply.querySelector('.reply-cancel-btn').click();
+
+  const search = h.byId.get('search-input');
+  search.value = name;
+  await search.dispatch('input');
+  assert.ok(row('#orders', 1));
+  assert.ok(row('#orders', 5));
+  assert.equal(row('#orders', 2), null);
+  search.value = '';
+  await search.dispatch('input');
 
   actions.inspectAgent(name, row('#orders', 5).querySelector('.message-sender-btn'));
   const details = h.byId.get('agent-details');
@@ -11271,6 +11340,11 @@ test('a live rename updates participant controls while messages and quotes keep 
   assert.match(h.byId.get('active-title').textContent, /@release-reviewer/);
   assert.match(h.byId.get('composer-readonly-hint').textContent, /@release-reviewer/);
   assert.equal(row('@ops', 1).querySelector('.message-actions button').getAttribute('aria-label'), `Message @${name}`);
+  search.value = name;
+  await search.dispatch('input');
+  assert.ok(row(`@${handle}`, 1), 'search includes the current name of the DM recipient');
+  search.value = '';
+  await search.dispatch('input');
 
   await h.byId.get('primary-nav').querySelector('[data-nav-key="channel:#wrap"]').click();
   const notice = h.byId.get('channel-phase-notice');

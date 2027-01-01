@@ -34,8 +34,8 @@ type (
 	}
 )
 
-// mentionsHandle reports whether mentions, lowercase handles as the text
-// parser and messageEvent.addressees supply them, include handle or "all".
+// mentionsHandle reports whether the lowercase handles from addressees include
+// handle or "all".
 // Handles are compared without regard to letter case.
 func mentionsHandle(mentions []string, handle string) bool {
 	return slices.Contains(mentions, strings.ToLower(handle)) || slices.Contains(mentions, "all")
@@ -115,9 +115,9 @@ func (s *swarmHandle) mentionReaders(
 	return readers
 }
 
-// extractMentionedHandles returns the deduplicated, lowercase agent handles
-// (and "all") referenced as "@<handle>" tokens in text. Tokens preceded or
-// followed by handle characters (such as "user@api.com") are ignored.
+// extractMentionedHandles returns the first spelling of each name mentioned as
+// an "@<handle>" token, ignoring case when detecting repeats. A token in an
+// address such as "user@api.com" is ignored.
 func extractMentionedHandles(text string) []string {
 	var handles []string
 	for i := 0; i < len(text); i++ {
@@ -136,8 +136,8 @@ func extractMentionedHandles(text string) []string {
 			end++
 		}
 		if end-start <= 32 {
-			h := strings.ToLower(text[start:end])
-			if !slices.Contains(handles, h) {
+			h := text[start:end]
+			if !slices.ContainsFunc(handles, func(prior string) bool { return strings.EqualFold(prior, h) }) {
 				handles = append(handles, h)
 			}
 		}
@@ -201,6 +201,7 @@ func (m messageEvent) channelAudienceMatches() func(string) bool {
 // includes checks the saved exact recipients or the broadcast audience.
 func (a *messageAudience) includes(key string) bool {
 	return slices.Contains(a.Recipients, key) ||
+		slices.ContainsFunc(a.Unresolved, func(name string) bool { return strings.EqualFold(name, key) }) ||
 		a.Broadcast && !slices.Contains(a.BroadcastExcept, key)
 }
 
@@ -230,6 +231,9 @@ func (m messageEvent) addressees() []string {
 		return nil
 	}
 	handles := extractMentionedHandles(m.Text)
+	for i, handle := range handles {
+		handles[i] = strings.ToLower(handle)
+	}
 	if author := strings.ToLower(m.ReplyToSender); author != "" && !slices.Contains(handles, author) {
 		handles = append(handles, author)
 	}
@@ -242,27 +246,28 @@ func (m messageEvent) addressees() []string {
 func (s *swarmHandle) resolveMentions(ctx context.Context, m *messageEvent) (map[string][]string, error) {
 	m.Audience = &messageAudience{Recipients: []string{}}
 	named := make(map[string][]string)
-	var folded []string
+	ordinary := make(map[string]string)
 	senderLower := strings.ToLower(m.Sender)
 	for _, spelling := range extractMentionedHandles(m.Text) {
-		if spelling == "all" {
+		lower := strings.ToLower(spelling)
+		if lower == "all" {
 			m.Audience.Broadcast = true
 			continue
 		}
-		address, err := resolveAgentName(ctx, s.rdb, spelling, true)
+		address, err := resolveAgentName(ctx, s.rdb, lower, true)
 		if err != nil {
 			return nil, err
 		}
 		if address.Names.Swarm == s.name {
 			if address.Key != m.Sender {
-				named[spelling] = []string{address.Key}
+				named[lower] = []string{address.Key}
 			}
-		} else if spelling != senderLower {
-			folded = append(folded, spelling)
-			named[spelling] = nil
+		} else if lower != senderLower {
+			ordinary[lower] = spelling
+			named[lower] = nil
 		}
 	}
-	if m.Audience.Broadcast || len(folded) > 0 {
+	if m.Audience.Broadcast || len(ordinary) > 0 {
 		for _, key := range s.state.Keys() {
 			handle, ok := strings.CutPrefix(key, prefixAgent)
 			if !ok {
@@ -272,20 +277,35 @@ func (s *swarmHandle) resolveMentions(ctx context.Context, m *messageEvent) (map
 			if m.Audience.Broadcast && lower == senderLower && handle != m.Sender {
 				m.Audience.BroadcastExcept = append(m.Audience.BroadcastExcept, handle)
 			}
-			if slices.Contains(folded, lower) {
+			if _, mentioned := ordinary[lower]; mentioned {
 				named[lower] = append(named[lower], handle)
 			}
+		}
+	}
+	for lower, handles := range named {
+		written, ordinaryMention := ordinary[lower]
+		if !ordinaryMention {
+			m.Audience.Recipients = append(m.Audience.Recipients, handles...)
+			continue
+		}
+		count := len(m.Audience.Recipients)
+		for _, handle := range handles {
+			if s.isRegistered(handle) {
+				m.Audience.Recipients = append(m.Audience.Recipients, handle)
+			}
+		}
+		if len(m.Audience.Recipients) == count {
+			m.Audience.Unresolved = append(m.Audience.Unresolved, written)
 		}
 	}
 	if author := m.ReplyToSender; author != "" && author != m.Sender {
 		spelling := strings.ToLower(author)
 		named[spelling] = append(named[spelling], author)
-	}
-	for _, handles := range named {
-		m.Audience.Recipients = append(m.Audience.Recipients, handles...)
+		m.Audience.Recipients = append(m.Audience.Recipients, author)
 	}
 	slices.Sort(m.Audience.Recipients)
 	slices.Sort(m.Audience.BroadcastExcept)
+	slices.Sort(m.Audience.Unresolved)
 	m.Audience.Recipients = slices.Compact(m.Audience.Recipients)
 	return named, nil
 }
@@ -299,9 +319,12 @@ func (s *swarmHandle) resolveMentions(ctx context.Context, m *messageEvent) (map
 // that member's only in letter case.
 func (m messageEvent) wakes() []string {
 	if m.Audience != nil {
-		wake := make([]string, 0, len(m.Audience.Recipients)+1)
+		wake := make([]string, 0, len(m.Audience.Recipients)+len(m.Audience.Unresolved)+1)
 		for _, key := range m.Audience.Recipients {
 			wake = append(wake, strings.ToLower(key))
+		}
+		for _, spelling := range m.Audience.Unresolved {
+			wake = append(wake, strings.ToLower(spelling))
 		}
 		if m.Audience.Broadcast {
 			wake = append(wake, "all")

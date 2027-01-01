@@ -4,7 +4,7 @@
   "use strict";
 
   const { activeChannels, compareHandles, computeAttention: rawComputeAttention, questionKey, positionKey, matchesMember, viewShowsDMsTo, memberFilterLabel, mentionsHandle } = window.ChorusStream;
-  const { displayName, sentName } = window.ChorusStream;
+  const { displayName, sentName, matchesSearch } = window.ChorusStream;
   // SWARM_HASH_RE validates workspace identifiers in URL location hashes.
   const SWARM_HASH_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
   const conversationFilters = { all: "All", channels: "Channels", mine: "My DMs", team: "Team DMs" };
@@ -594,14 +594,6 @@
     pairs.sort((x, y) => y.messages.at(-1).sent_at_ms - x.messages.at(-1).sent_at_ms
       || compareHandles(x.pairKey, y.pairKey));
     return pairs;
-  }
-
-  // matchesSearch reports whether message matches the active text/sender search query.
-  function matchesSearch(target, message, query) {
-    if (!query) return true;
-    return `${target} @${message.sender} #${message.seq} ${message.text}`
-      .toLowerCase()
-      .includes(String(query).toLowerCase());
   }
 
   // readHashState parses validated swarm and target parameters from location.hash.
@@ -2055,7 +2047,7 @@
   // message into view.
   function revealSelectedMessage(target, seq, msg) {
     state.selectedMessage = { target, seq };
-    if (msg && !matchesSearch(target, msg, state.searchQuery)) {
+    if (msg && !matchesSearch(state.view, target, msg, state.searchQuery)) {
       state.searchQuery = "";
       const searchEl = document.getElementById("search-input");
       if (searchEl) searchEl.value = "";
@@ -2797,7 +2789,7 @@
           writeHashState();
         }
       }
-      if (msg && !matchesSearch(target, msg, state.searchQuery)) {
+      if (msg && !matchesSearch(state.view, target, msg, state.searchQuery)) {
         state.searchQuery = "";
         const searchEl = document.getElementById("search-input");
         if (searchEl) searchEl.value = "";
@@ -3494,7 +3486,7 @@
       if (state.conversationFilter !== "all" && state.conversationFilter !== group) return;
       const last = (messages || []).findLast((message) => !window.ChorusStream.writtenByChorus(message) &&
         matchesMember(target.name || message.target, message, state.memberFilter, handle) &&
-        matchesSearch(target.name || message.target, message, state.searchQuery));
+        matchesSearch(state.view, target.name || message.target, message, state.searchQuery));
       if (!last && (state.searchQuery || state.memberFilter)) return;
       rows.push({ target, key: sidebarTargetKey(target), label, group, last, question, time: last?.sent_at_ms || 0 });
     }
@@ -5443,7 +5435,6 @@
     resolveIdentity,
     handleBadge,
     svgIcon,
-    matchesSearch,
     composerTarget,
     currentUserHandle,
     dmPeer,

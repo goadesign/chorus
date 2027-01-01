@@ -96,6 +96,9 @@ type (
 	messageAudience struct {
 		// Recipients are the exact keys named by mentions, replies, or a DM.
 		Recipients []string `json:"recipients"`
+		// Unresolved keeps mention spellings for which publication found no
+		// recipient. A person can use a dashboard handle before registering.
+		Unresolved []string `json:"unresolved,omitempty"`
 		// Broadcast reports whether the message addresses everyone.
 		Broadcast bool `json:"broadcast,omitempty"`
 		// BroadcastExcept keeps the existing agent behavior for case variants

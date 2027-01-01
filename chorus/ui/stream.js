@@ -50,6 +50,7 @@
     compareHandles,
     displayName,
     sentName,
+    matchesSearch,
     localTime,
     refreshLocalTime,
   });
@@ -64,6 +65,16 @@
   // sentName keeps the name recorded when a message was posted.
   function sentName(message) {
     return message.sender_name || message.sender;
+  }
+
+  // matchesSearch accepts historical author names, current participant names,
+  // and stable addresses already used in searches.
+  function matchesSearch(view, target, message, query) {
+    if (!query) return true;
+    const recipient = target.startsWith("@") ? `@${displayName(view, target.slice(1))}` : "";
+    const author = `@${message.sender} @${sentName(message)} @${displayName(view, message.sender)}`;
+    return `${target} ${recipient} ${author} #${message.seq} ${message.text}`
+      .toLowerCase().includes(String(query).toLowerCase());
   }
 
   // HANDLE_COLLATOR sorts participant handles so multi-digit suffixes appear in
@@ -1254,8 +1265,12 @@
   // supply the written mention, which used folded handles.
   function mentionsHandle(message, handle) {
     if (!handle) return false;
-    if (message?.audience) return message.audience.recipients.includes(handle);
-    return mentionedHandles(message?.text).has(String(handle).toLowerCase());
+    const folded = String(handle).toLowerCase();
+    if (message?.audience) {
+      return message.audience.recipients.includes(handle) ||
+        (message.audience.unresolved || []).some((name) => name.toLowerCase() === folded);
+    }
+    return mentionedHandles(message?.text).has(folded);
   }
 
   // mentionedHandles returns the lowercase handles that text mentions as
@@ -1340,6 +1355,10 @@
         const mentions = m.audience ? lastMentionSeq : lastLegacyMentionSeq;
         for (const handle of keys) {
           mentions.set(handle, Math.max(mentions.get(handle) || 0, m.seq));
+        }
+        for (const name of m.audience?.unresolved || []) {
+          const key = name.toLowerCase();
+          lastLegacyMentionSeq.set(key, Math.max(lastLegacyMentionSeq.get(key) || 0, m.seq));
         }
       }
       for (const a of acceptedAnswers || []) {
@@ -1654,13 +1673,7 @@
   // caller looks viewer up once for all its entries.
   function matches(entry, state, viewer) {
     if (!matchesMember(entry.target, entry.message, state.memberFilter, viewer)) return false;
-    if (!state.searchQuery) return true;
-    if (window.ChorusUI?.matchesSearch) {
-      return window.ChorusUI.matchesSearch(entry.target, entry.message, state.searchQuery);
-    }
-    return `${entry.target} @${entry.message.sender} #${entry.message.seq} ${entry.message.text}`
-      .toLowerCase()
-      .includes(String(state.searchQuery).toLowerCase());
+    return matchesSearch(state.view, entry.target, entry.message, state.searchQuery);
   }
 
   // deriveScope computes the active target's ordered entries, filtered visible
@@ -2638,7 +2651,8 @@
         const isPendingQ = waitingKeys.has(coord);
         const dimmed = !overview && !matches(turn, state, viewer);
         const color = mapColorVar(m.sender, isFromHumanMessage(m));
-        const source = channel ? "" : target.startsWith("#") ? ` in ${target}` : ` to ${target}`;
+        const source = channel ? "" : target.startsWith("#") ? ` in ${target}`
+          : ` to @${displayName(state.view, target.slice(1))}`;
         const time = localTimes.clock(m.sent_at_ms);
         const preview = isPin ? cleanPinHeadline(m.text) : stripInlineMarkdown(m.text).slice(0, 120);
         const connection = connections.get(idx);
@@ -2659,7 +2673,7 @@
         } else if (connection) {
           description = connection.inferred
             ? `Dashed line: @${displayName(state.view, origin)} mentioned @${displayName(state.view, m.sender)} in the previous channel message.`
-            : `Solid line: reply to @${origin}.`;
+            : `Solid line: reply to @${displayName(state.view, origin)}.`;
         }
 
         const label = `#${m.seq} @${sentName(m)}${source} (${time}): ${preview.slice(0, 80)}`;
@@ -3114,16 +3128,19 @@
         delete root.dataset.pinKey;
         delete root.dataset.pinSeq;
         const close = iconButton("close", "Close terminal", "close-terminal", actions.closeTerminal);
-        const title = element("h2", "", `@${state.terminalHandle} terminal`);
+        const title = element("h2", "");
         title.id = "plan-pane-title";
         const heading = element("div", "terminal-heading", title, close);
         const body = element("div", "terminal-pane-body");
         shell.surface.replaceChildren(heading, body);
         shell.terminal = {
           key: terminalKey,
+          title,
           close: window.ChorusTerminal.mount(body, state.activeSwarm, state.terminalHandle),
         };
       }
+      const heading = `@${displayName(state.view, state.terminalHandle)} terminal`;
+      if (shell.terminal.title.textContent !== heading) shell.terminal.title.textContent = heading;
       return;
     }
     const channel = planChannel(state);
@@ -4089,15 +4106,21 @@
     const members = (channel?.positions || []).filter((position) => position.handle !== me);
     if (message.audience) {
       const { broadcast, recipients } = message.audience;
-      if (broadcast || (recipients.length === 0 && !message.reply_to)) {
+      const unresolved = message.audience.unresolved || [];
+      const namedCount = recipients.length + unresolved.length;
+      if (broadcast || (namedCount === 0 && !message.reply_to)) {
         const read = members.some((position) => position.read_seq >= message.seq);
         return { reader: read ? "Someone" : "", waitingFor: "agents" };
       }
-      const readers = members.filter(({ handle, read_seq }) =>
-        recipients.includes(handle) && read_seq >= message.seq);
+      const addressed = members.filter(({ handle }) => mentionsHandle(message, handle));
+      const readers = addressed.filter(({ read_seq }) => read_seq >= message.seq);
       if (readers.length > 1) return { reader: `${readers.length} recipients` };
       if (readers.length === 1) return { reader: `@${displayName(view, readers[0].handle)}` };
-      return { waitingFor: recipients.length === 1 ? `@${displayName(view, recipients[0])}` : "a reply" };
+      if (namedCount === 1 && addressed.length <= 1) {
+        const handle = addressed[0]?.handle || recipients[0] || unresolved[0];
+        return { waitingFor: `@${displayName(view, handle)}` };
+      }
+      return { waitingFor: "a reply" };
     }
     const mentions = new Map(Array.from(message.text.matchAll(MENTION_PATTERN), ([, , handle]) => [
       handle.toLowerCase(), handle,
@@ -4156,12 +4179,13 @@
   function renderParentContext(parent, actions, keyPrefix, state = null, me = "") {
     const parentSender = parent.message.sender;
     const name = displayName(state?.view, parentSender);
+    const originalName = sentName(parent.message);
     const parentFromHuman = isFromHumanMessage(parent.message);
     const viewer = me || (state ? personHandle(state) : "");
     const isSelfParent = Boolean(viewer) && parentSender === viewer;
     const senderBtn = element("button",
       `parent-quote-sender ${senderColorClass(parentSender, state, parentFromHuman)}`.trim(),
-      `@${sentName(parent.message)}`);
+      `@${originalName}`);
     senderBtn.type = "button";
     senderBtn.dataset.focusKey = `parent-sender:${keyPrefix}`;
     senderBtn.dataset.senderHandle = parentSender;
@@ -4178,8 +4202,8 @@
     jumpBtn.type = "button";
     jumpBtn.dataset.focusKey = `parent:${keyPrefix}`;
     jumpBtn.setAttribute("aria-label", parent.target.startsWith("#")
-      ? `Jump to message #${parent.message.seq} by @${parentSender}`
-      : `Jump to @${parentSender}’s message`);
+      ? `Jump to message #${parent.message.seq} by @${originalName}`
+      : `Jump to @${originalName}’s message`);
     jumpBtn.addEventListener("click", () => actions.jumpToQuoted(parent.target, parent.message.seq, jumpBtn.dataset.focusKey));
 
     const row = element("div", "message-parent-quote",

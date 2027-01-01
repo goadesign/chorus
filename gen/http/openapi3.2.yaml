@@ -1454,6 +1454,9 @@ paths:
                                             - Autem molestiae laudantium doloremque qui praesentium.
                                             - Reprehenderit earum ratione consequatur tenetur maiores.
                                             - Ex iure voluptates placeat.
+                                        unresolved:
+                                            - Dignissimos et consectetur ut qui.
+                                            - Magni eius.
                                     channel: '#h'
                                     channel_close:
                                         by: Fugit consequatur.
@@ -1912,6 +1915,9 @@ paths:
                                                 - Autem molestiae laudantium doloremque qui praesentium.
                                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                                 - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
                                           channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
@@ -1944,6 +1950,9 @@ paths:
                                                 - Autem molestiae laudantium doloremque qui praesentium.
                                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                                 - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
                                           channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
@@ -1976,159 +1985,9 @@ paths:
                                                 - Autem molestiae laudantium doloremque qui praesentium.
                                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                                 - Ex iure voluptates placeat.
-                                          channel: '#h'
-                                          channel_close:
-                                            by: Fugit consequatur.
-                                            request_id: Labore et.
-                                            state: requested
-                                          departure:
-                                            handle: api
-                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                            state: requested
-                                          gone: expired
-                                          human: true
-                                          last_seen_unix: 1793467312
-                                          model: human
-                                          position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_to: 12
-                                          sender: db
-                                          sender_name: Inventore quis.
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          standalone: true
-                                          text: migration 004 applied
-                                      name: '#arch'
-                                      pin:
-                                        human: true
-                                        lead: lead
-                                        model: human
-                                        sender: lead
-                                        sender_name: Ut quod consequatur et sunt laudantium maxime.
-                                        seq: 1
-                                        text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
-                                      positions:
-                                        - behind: 2
-                                          handle: api
-                                          mentioned: true
-                                          read_seq: 12
-                                        - behind: 2
-                                          handle: api
-                                          mentioned: true
-                                          read_seq: 12
-                                      topic: Schema and API contract decisions
-                                      undecoded: 0
-                                    - departures:
-                                        - by: you
-                                          channel: '#docs'
-                                          handle: api
-                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                          requested_unix: 1793467312
-                                          seq: 40
-                                          waiting_for: report
-                                        - by: you
-                                          channel: '#docs'
-                                          handle: api
-                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                          requested_unix: 1793467312
-                                          seq: 40
-                                          waiting_for: report
-                                        - by: you
-                                          channel: '#docs'
-                                          handle: api
-                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                          requested_unix: 1793467312
-                                          seq: 40
-                                          waiting_for: report
-                                        - by: you
-                                          channel: '#docs'
-                                          handle: api
-                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                          requested_unix: 1793467312
-                                          seq: 40
-                                          waiting_for: report
-                                      generation: "5"
-                                      head_seq: 14
-                                      lead_with_team: lead
-                                      lifecycle:
-                                        kind: archived
-                                        value:
-                                            archived_at_ms: 3460935443424399125
-                                      messages:
-                                        - audience:
-                                            broadcast: true
-                                            recipients:
-                                                - Autem molestiae laudantium doloremque qui praesentium.
-                                                - Reprehenderit earum ratione consequatur tenetur maiores.
-                                                - Ex iure voluptates placeat.
-                                          channel: '#h'
-                                          channel_close:
-                                            by: Fugit consequatur.
-                                            request_id: Labore et.
-                                            state: requested
-                                          departure:
-                                            handle: api
-                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                            state: requested
-                                          gone: expired
-                                          human: true
-                                          last_seen_unix: 1793467312
-                                          model: human
-                                          position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_to: 12
-                                          sender: db
-                                          sender_name: Inventore quis.
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          standalone: true
-                                          text: migration 004 applied
-                                        - audience:
-                                            broadcast: true
-                                            recipients:
-                                                - Autem molestiae laudantium doloremque qui praesentium.
-                                                - Reprehenderit earum ratione consequatur tenetur maiores.
-                                                - Ex iure voluptates placeat.
-                                          channel: '#h'
-                                          channel_close:
-                                            by: Fugit consequatur.
-                                            request_id: Labore et.
-                                            state: requested
-                                          departure:
-                                            handle: api
-                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                            state: requested
-                                          gone: expired
-                                          human: true
-                                          last_seen_unix: 1793467312
-                                          model: human
-                                          position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_to: 12
-                                          sender: db
-                                          sender_name: Inventore quis.
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          standalone: true
-                                          text: migration 004 applied
-                                        - audience:
-                                            broadcast: true
-                                            recipients:
-                                                - Autem molestiae laudantium doloremque qui praesentium.
-                                                - Reprehenderit earum ratione consequatur tenetur maiores.
-                                                - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
                                           channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
@@ -2218,6 +2077,9 @@ paths:
                                                 - Autem molestiae laudantium doloremque qui praesentium.
                                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                                 - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
                                           channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
@@ -2250,6 +2112,9 @@ paths:
                                                 - Autem molestiae laudantium doloremque qui praesentium.
                                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                                 - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
                                           channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
@@ -2282,6 +2147,171 @@ paths:
                                                 - Autem molestiae laudantium doloremque qui praesentium.
                                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                                 - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
+                                          channel: '#h'
+                                          channel_close:
+                                            by: Fugit consequatur.
+                                            request_id: Labore et.
+                                            state: requested
+                                          departure:
+                                            handle: api
+                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                            state: requested
+                                          gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_to: 12
+                                          sender: db
+                                          sender_name: Inventore quis.
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          standalone: true
+                                          text: migration 004 applied
+                                      name: '#arch'
+                                      pin:
+                                        human: true
+                                        lead: lead
+                                        model: human
+                                        sender: lead
+                                        sender_name: Ut quod consequatur et sunt laudantium maxime.
+                                        seq: 1
+                                        text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
+                                      positions:
+                                        - behind: 2
+                                          handle: api
+                                          mentioned: true
+                                          read_seq: 12
+                                        - behind: 2
+                                          handle: api
+                                          mentioned: true
+                                          read_seq: 12
+                                      topic: Schema and API contract decisions
+                                      undecoded: 0
+                                    - departures:
+                                        - by: you
+                                          channel: '#docs'
+                                          handle: api
+                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                          requested_unix: 1793467312
+                                          seq: 40
+                                          waiting_for: report
+                                        - by: you
+                                          channel: '#docs'
+                                          handle: api
+                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                          requested_unix: 1793467312
+                                          seq: 40
+                                          waiting_for: report
+                                        - by: you
+                                          channel: '#docs'
+                                          handle: api
+                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                          requested_unix: 1793467312
+                                          seq: 40
+                                          waiting_for: report
+                                        - by: you
+                                          channel: '#docs'
+                                          handle: api
+                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                          requested_unix: 1793467312
+                                          seq: 40
+                                          waiting_for: report
+                                      generation: "5"
+                                      head_seq: 14
+                                      lead_with_team: lead
+                                      lifecycle:
+                                        kind: archived
+                                        value:
+                                            archived_at_ms: 3460935443424399125
+                                      messages:
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
+                                          channel: '#h'
+                                          channel_close:
+                                            by: Fugit consequatur.
+                                            request_id: Labore et.
+                                            state: requested
+                                          departure:
+                                            handle: api
+                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                            state: requested
+                                          gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_to: 12
+                                          sender: db
+                                          sender_name: Inventore quis.
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          standalone: true
+                                          text: migration 004 applied
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
+                                          channel: '#h'
+                                          channel_close:
+                                            by: Fugit consequatur.
+                                            request_id: Labore et.
+                                            state: requested
+                                          departure:
+                                            handle: api
+                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                            state: requested
+                                          gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_to: 12
+                                          sender: db
+                                          sender_name: Inventore quis.
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          standalone: true
+                                          text: migration 004 applied
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
                                           channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
@@ -2363,6 +2393,9 @@ paths:
                                                 - Autem molestiae laudantium doloremque qui praesentium.
                                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                                 - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
                                           channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
@@ -2395,6 +2428,9 @@ paths:
                                                 - Autem molestiae laudantium doloremque qui praesentium.
                                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                                 - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
                                           channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
@@ -2427,107 +2463,9 @@ paths:
                                                 - Autem molestiae laudantium doloremque qui praesentium.
                                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                                 - Ex iure voluptates placeat.
-                                          channel: '#h'
-                                          channel_close:
-                                            by: Fugit consequatur.
-                                            request_id: Labore et.
-                                            state: requested
-                                          departure:
-                                            handle: api
-                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                            state: requested
-                                          gone: expired
-                                          human: true
-                                          last_seen_unix: 1793467312
-                                          model: human
-                                          position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_to: 12
-                                          sender: db
-                                          sender_name: Inventore quis.
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          standalone: true
-                                          text: migration 004 applied
-                                      read_seq: 2
-                                      recipient: api
-                                    - behind: 1
-                                      head_seq: 3
-                                      messages:
-                                        - audience:
-                                            broadcast: true
-                                            recipients:
-                                                - Autem molestiae laudantium doloremque qui praesentium.
-                                                - Reprehenderit earum ratione consequatur tenetur maiores.
-                                                - Ex iure voluptates placeat.
-                                          channel: '#h'
-                                          channel_close:
-                                            by: Fugit consequatur.
-                                            request_id: Labore et.
-                                            state: requested
-                                          departure:
-                                            handle: api
-                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                            state: requested
-                                          gone: expired
-                                          human: true
-                                          last_seen_unix: 1793467312
-                                          model: human
-                                          position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_to: 12
-                                          sender: db
-                                          sender_name: Inventore quis.
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          standalone: true
-                                          text: migration 004 applied
-                                        - audience:
-                                            broadcast: true
-                                            recipients:
-                                                - Autem molestiae laudantium doloremque qui praesentium.
-                                                - Reprehenderit earum ratione consequatur tenetur maiores.
-                                                - Ex iure voluptates placeat.
-                                          channel: '#h'
-                                          channel_close:
-                                            by: Fugit consequatur.
-                                            request_id: Labore et.
-                                            state: requested
-                                          departure:
-                                            handle: api
-                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                            state: requested
-                                          gone: expired
-                                          human: true
-                                          last_seen_unix: 1793467312
-                                          model: human
-                                          position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_to: 12
-                                          sender: db
-                                          sender_name: Inventore quis.
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          standalone: true
-                                          text: migration 004 applied
-                                        - audience:
-                                            broadcast: true
-                                            recipients:
-                                                - Autem molestiae laudantium doloremque qui praesentium.
-                                                - Reprehenderit earum ratione consequatur tenetur maiores.
-                                                - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
                                           channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
@@ -2565,6 +2503,9 @@ paths:
                                                 - Autem molestiae laudantium doloremque qui praesentium.
                                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                                 - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
                                           channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
@@ -2597,6 +2538,9 @@ paths:
                                                 - Autem molestiae laudantium doloremque qui praesentium.
                                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                                 - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
                                           channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
@@ -2629,6 +2573,9 @@ paths:
                                                 - Autem molestiae laudantium doloremque qui praesentium.
                                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                                 - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
                                           channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
@@ -2666,6 +2613,9 @@ paths:
                                                 - Autem molestiae laudantium doloremque qui praesentium.
                                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                                 - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
                                           channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
@@ -2698,6 +2648,9 @@ paths:
                                                 - Autem molestiae laudantium doloremque qui praesentium.
                                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                                 - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
                                           channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
@@ -2730,6 +2683,119 @@ paths:
                                                 - Autem molestiae laudantium doloremque qui praesentium.
                                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                                 - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
+                                          channel: '#h'
+                                          channel_close:
+                                            by: Fugit consequatur.
+                                            request_id: Labore et.
+                                            state: requested
+                                          departure:
+                                            handle: api
+                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                            state: requested
+                                          gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_to: 12
+                                          sender: db
+                                          sender_name: Inventore quis.
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          standalone: true
+                                          text: migration 004 applied
+                                      read_seq: 2
+                                      recipient: api
+                                    - behind: 1
+                                      head_seq: 3
+                                      messages:
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
+                                          channel: '#h'
+                                          channel_close:
+                                            by: Fugit consequatur.
+                                            request_id: Labore et.
+                                            state: requested
+                                          departure:
+                                            handle: api
+                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                            state: requested
+                                          gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_to: 12
+                                          sender: db
+                                          sender_name: Inventore quis.
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          standalone: true
+                                          text: migration 004 applied
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
+                                          channel: '#h'
+                                          channel_close:
+                                            by: Fugit consequatur.
+                                            request_id: Labore et.
+                                            state: requested
+                                          departure:
+                                            handle: api
+                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                            state: requested
+                                          gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_to: 12
+                                          sender: db
+                                          sender_name: Inventore quis.
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          standalone: true
+                                          text: migration 004 applied
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                            unresolved:
+                                                - Dignissimos et consectetur ut qui.
+                                                - Magni eius.
                                           channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
@@ -3786,6 +3852,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -3818,6 +3887,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -3850,6 +3922,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -3951,6 +4026,9 @@ components:
                             - Autem molestiae laudantium doloremque qui praesentium.
                             - Reprehenderit earum ratione consequatur tenetur maiores.
                             - Ex iure voluptates placeat.
+                        unresolved:
+                            - Dignissimos et consectetur ut qui.
+                            - Magni eius.
                       channel: '#h'
                       channel_close:
                         by: Fugit consequatur.
@@ -3983,6 +4061,9 @@ components:
                             - Autem molestiae laudantium doloremque qui praesentium.
                             - Reprehenderit earum ratione consequatur tenetur maiores.
                             - Ex iure voluptates placeat.
+                        unresolved:
+                            - Dignissimos et consectetur ut qui.
+                            - Magni eius.
                       channel: '#h'
                       channel_close:
                         by: Fugit consequatur.
@@ -4015,6 +4096,9 @@ components:
                             - Autem molestiae laudantium doloremque qui praesentium.
                             - Reprehenderit earum ratione consequatur tenetur maiores.
                             - Ex iure voluptates placeat.
+                        unresolved:
+                            - Dignissimos et consectetur ut qui.
+                            - Magni eius.
                       channel: '#h'
                       channel_close:
                         by: Fugit consequatur.
@@ -5098,6 +5182,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -5130,6 +5217,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -5162,6 +5252,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -5209,6 +5302,9 @@ components:
                             - Autem molestiae laudantium doloremque qui praesentium.
                             - Reprehenderit earum ratione consequatur tenetur maiores.
                             - Ex iure voluptates placeat.
+                        unresolved:
+                            - Dignissimos et consectetur ut qui.
+                            - Magni eius.
                       channel: '#h'
                       channel_close:
                         by: Fugit consequatur.
@@ -5241,6 +5337,9 @@ components:
                             - Autem molestiae laudantium doloremque qui praesentium.
                             - Reprehenderit earum ratione consequatur tenetur maiores.
                             - Ex iure voluptates placeat.
+                        unresolved:
+                            - Dignissimos et consectetur ut qui.
+                            - Magni eius.
                       channel: '#h'
                       channel_close:
                         by: Fugit consequatur.
@@ -5273,6 +5372,9 @@ components:
                             - Autem molestiae laudantium doloremque qui praesentium.
                             - Reprehenderit earum ratione consequatur tenetur maiores.
                             - Ex iure voluptates placeat.
+                        unresolved:
+                            - Dignissimos et consectetur ut qui.
+                            - Magni eius.
                       channel: '#h'
                       channel_close:
                         by: Fugit consequatur.
@@ -5409,6 +5511,9 @@ components:
                         - Autem molestiae laudantium doloremque qui praesentium.
                         - Reprehenderit earum ratione consequatur tenetur maiores.
                         - Ex iure voluptates placeat.
+                    unresolved:
+                        - Dignissimos et consectetur ut qui.
+                        - Magni eius.
                 channel: '#h'
                 channel_close:
                     by: Fugit consequatur.
@@ -5458,6 +5563,15 @@ components:
                         - Autem molestiae laudantium doloremque qui praesentium.
                         - Reprehenderit earum ratione consequatur tenetur maiores.
                         - Ex iure voluptates placeat.
+                unresolved:
+                    type: array
+                    items:
+                        type: string
+                        example: Dignissimos et consectetur ut qui.
+                    description: Written mention spellings that had no registered recipient at publication.
+                    example:
+                        - Dignissimos et consectetur ut qui.
+                        - Magni eius.
             description: An addressed message's recipients and whether it was broadcast.
             example:
                 broadcast: true
@@ -5465,6 +5579,9 @@ components:
                     - Autem molestiae laudantium doloremque qui praesentium.
                     - Reprehenderit earum ratione consequatur tenetur maiores.
                     - Ex iure voluptates placeat.
+                unresolved:
+                    - Dignissimos et consectetur ut qui.
+                    - Magni eius.
             required:
                 - recipients
                 - broadcast
@@ -5726,6 +5843,9 @@ components:
                             - Autem molestiae laudantium doloremque qui praesentium.
                             - Reprehenderit earum ratione consequatur tenetur maiores.
                             - Ex iure voluptates placeat.
+                        unresolved:
+                            - Dignissimos et consectetur ut qui.
+                            - Magni eius.
                     channel: '#h'
                     channel_close:
                         by: Fugit consequatur.
@@ -6213,6 +6333,9 @@ components:
                                     - Autem molestiae laudantium doloremque qui praesentium.
                                     - Reprehenderit earum ratione consequatur tenetur maiores.
                                     - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
                               channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
@@ -6245,6 +6368,9 @@ components:
                                     - Autem molestiae laudantium doloremque qui praesentium.
                                     - Reprehenderit earum ratione consequatur tenetur maiores.
                                     - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
                               channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
@@ -6277,159 +6403,9 @@ components:
                                     - Autem molestiae laudantium doloremque qui praesentium.
                                     - Reprehenderit earum ratione consequatur tenetur maiores.
                                     - Ex iure voluptates placeat.
-                              channel: '#h'
-                              channel_close:
-                                by: Fugit consequatur.
-                                request_id: Labore et.
-                                state: requested
-                              departure:
-                                handle: api
-                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                state: requested
-                              gone: expired
-                              human: true
-                              last_seen_unix: 1793467312
-                              model: human
-                              position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_to: 12
-                              sender: db
-                              sender_name: Inventore quis.
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              standalone: true
-                              text: migration 004 applied
-                          name: '#arch'
-                          pin:
-                            human: true
-                            lead: lead
-                            model: human
-                            sender: lead
-                            sender_name: Ut quod consequatur et sunt laudantium maxime.
-                            seq: 1
-                            text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
-                          positions:
-                            - behind: 2
-                              handle: api
-                              mentioned: true
-                              read_seq: 12
-                            - behind: 2
-                              handle: api
-                              mentioned: true
-                              read_seq: 12
-                          topic: Schema and API contract decisions
-                          undecoded: 0
-                        - departures:
-                            - by: you
-                              channel: '#docs'
-                              handle: api
-                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                              requested_unix: 1793467312
-                              seq: 40
-                              waiting_for: report
-                            - by: you
-                              channel: '#docs'
-                              handle: api
-                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                              requested_unix: 1793467312
-                              seq: 40
-                              waiting_for: report
-                            - by: you
-                              channel: '#docs'
-                              handle: api
-                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                              requested_unix: 1793467312
-                              seq: 40
-                              waiting_for: report
-                            - by: you
-                              channel: '#docs'
-                              handle: api
-                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                              requested_unix: 1793467312
-                              seq: 40
-                              waiting_for: report
-                          generation: "5"
-                          head_seq: 14
-                          lead_with_team: lead
-                          lifecycle:
-                            kind: archived
-                            value:
-                                archived_at_ms: 3460935443424399125
-                          messages:
-                            - audience:
-                                broadcast: true
-                                recipients:
-                                    - Autem molestiae laudantium doloremque qui praesentium.
-                                    - Reprehenderit earum ratione consequatur tenetur maiores.
-                                    - Ex iure voluptates placeat.
-                              channel: '#h'
-                              channel_close:
-                                by: Fugit consequatur.
-                                request_id: Labore et.
-                                state: requested
-                              departure:
-                                handle: api
-                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                state: requested
-                              gone: expired
-                              human: true
-                              last_seen_unix: 1793467312
-                              model: human
-                              position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_to: 12
-                              sender: db
-                              sender_name: Inventore quis.
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              standalone: true
-                              text: migration 004 applied
-                            - audience:
-                                broadcast: true
-                                recipients:
-                                    - Autem molestiae laudantium doloremque qui praesentium.
-                                    - Reprehenderit earum ratione consequatur tenetur maiores.
-                                    - Ex iure voluptates placeat.
-                              channel: '#h'
-                              channel_close:
-                                by: Fugit consequatur.
-                                request_id: Labore et.
-                                state: requested
-                              departure:
-                                handle: api
-                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                state: requested
-                              gone: expired
-                              human: true
-                              last_seen_unix: 1793467312
-                              model: human
-                              position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_to: 12
-                              sender: db
-                              sender_name: Inventore quis.
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              standalone: true
-                              text: migration 004 applied
-                            - audience:
-                                broadcast: true
-                                recipients:
-                                    - Autem molestiae laudantium doloremque qui praesentium.
-                                    - Reprehenderit earum ratione consequatur tenetur maiores.
-                                    - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
                               channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
@@ -6519,6 +6495,9 @@ components:
                                     - Autem molestiae laudantium doloremque qui praesentium.
                                     - Reprehenderit earum ratione consequatur tenetur maiores.
                                     - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
                               channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
@@ -6551,6 +6530,9 @@ components:
                                     - Autem molestiae laudantium doloremque qui praesentium.
                                     - Reprehenderit earum ratione consequatur tenetur maiores.
                                     - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
                               channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
@@ -6583,6 +6565,171 @@ components:
                                     - Autem molestiae laudantium doloremque qui praesentium.
                                     - Reprehenderit earum ratione consequatur tenetur maiores.
                                     - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
+                              channel: '#h'
+                              channel_close:
+                                by: Fugit consequatur.
+                                request_id: Labore et.
+                                state: requested
+                              departure:
+                                handle: api
+                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                state: requested
+                              gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_to: 12
+                              sender: db
+                              sender_name: Inventore quis.
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              standalone: true
+                              text: migration 004 applied
+                          name: '#arch'
+                          pin:
+                            human: true
+                            lead: lead
+                            model: human
+                            sender: lead
+                            sender_name: Ut quod consequatur et sunt laudantium maxime.
+                            seq: 1
+                            text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
+                          positions:
+                            - behind: 2
+                              handle: api
+                              mentioned: true
+                              read_seq: 12
+                            - behind: 2
+                              handle: api
+                              mentioned: true
+                              read_seq: 12
+                          topic: Schema and API contract decisions
+                          undecoded: 0
+                        - departures:
+                            - by: you
+                              channel: '#docs'
+                              handle: api
+                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                              requested_unix: 1793467312
+                              seq: 40
+                              waiting_for: report
+                            - by: you
+                              channel: '#docs'
+                              handle: api
+                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                              requested_unix: 1793467312
+                              seq: 40
+                              waiting_for: report
+                            - by: you
+                              channel: '#docs'
+                              handle: api
+                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                              requested_unix: 1793467312
+                              seq: 40
+                              waiting_for: report
+                            - by: you
+                              channel: '#docs'
+                              handle: api
+                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                              requested_unix: 1793467312
+                              seq: 40
+                              waiting_for: report
+                          generation: "5"
+                          head_seq: 14
+                          lead_with_team: lead
+                          lifecycle:
+                            kind: archived
+                            value:
+                                archived_at_ms: 3460935443424399125
+                          messages:
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
+                              channel: '#h'
+                              channel_close:
+                                by: Fugit consequatur.
+                                request_id: Labore et.
+                                state: requested
+                              departure:
+                                handle: api
+                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                state: requested
+                              gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_to: 12
+                              sender: db
+                              sender_name: Inventore quis.
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              standalone: true
+                              text: migration 004 applied
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
+                              channel: '#h'
+                              channel_close:
+                                by: Fugit consequatur.
+                                request_id: Labore et.
+                                state: requested
+                              departure:
+                                handle: api
+                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                state: requested
+                              gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_to: 12
+                              sender: db
+                              sender_name: Inventore quis.
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              standalone: true
+                              text: migration 004 applied
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
                               channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
@@ -6674,6 +6821,9 @@ components:
                                     - Autem molestiae laudantium doloremque qui praesentium.
                                     - Reprehenderit earum ratione consequatur tenetur maiores.
                                     - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
                               channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
@@ -6706,6 +6856,9 @@ components:
                                     - Autem molestiae laudantium doloremque qui praesentium.
                                     - Reprehenderit earum ratione consequatur tenetur maiores.
                                     - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
                               channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
@@ -6738,107 +6891,9 @@ components:
                                     - Autem molestiae laudantium doloremque qui praesentium.
                                     - Reprehenderit earum ratione consequatur tenetur maiores.
                                     - Ex iure voluptates placeat.
-                              channel: '#h'
-                              channel_close:
-                                by: Fugit consequatur.
-                                request_id: Labore et.
-                                state: requested
-                              departure:
-                                handle: api
-                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                state: requested
-                              gone: expired
-                              human: true
-                              last_seen_unix: 1793467312
-                              model: human
-                              position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_to: 12
-                              sender: db
-                              sender_name: Inventore quis.
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              standalone: true
-                              text: migration 004 applied
-                          read_seq: 2
-                          recipient: api
-                        - behind: 1
-                          head_seq: 3
-                          messages:
-                            - audience:
-                                broadcast: true
-                                recipients:
-                                    - Autem molestiae laudantium doloremque qui praesentium.
-                                    - Reprehenderit earum ratione consequatur tenetur maiores.
-                                    - Ex iure voluptates placeat.
-                              channel: '#h'
-                              channel_close:
-                                by: Fugit consequatur.
-                                request_id: Labore et.
-                                state: requested
-                              departure:
-                                handle: api
-                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                state: requested
-                              gone: expired
-                              human: true
-                              last_seen_unix: 1793467312
-                              model: human
-                              position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_to: 12
-                              sender: db
-                              sender_name: Inventore quis.
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              standalone: true
-                              text: migration 004 applied
-                            - audience:
-                                broadcast: true
-                                recipients:
-                                    - Autem molestiae laudantium doloremque qui praesentium.
-                                    - Reprehenderit earum ratione consequatur tenetur maiores.
-                                    - Ex iure voluptates placeat.
-                              channel: '#h'
-                              channel_close:
-                                by: Fugit consequatur.
-                                request_id: Labore et.
-                                state: requested
-                              departure:
-                                handle: api
-                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                state: requested
-                              gone: expired
-                              human: true
-                              last_seen_unix: 1793467312
-                              model: human
-                              position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_to: 12
-                              sender: db
-                              sender_name: Inventore quis.
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              standalone: true
-                              text: migration 004 applied
-                            - audience:
-                                broadcast: true
-                                recipients:
-                                    - Autem molestiae laudantium doloremque qui praesentium.
-                                    - Reprehenderit earum ratione consequatur tenetur maiores.
-                                    - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
                               channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
@@ -6876,6 +6931,9 @@ components:
                                     - Autem molestiae laudantium doloremque qui praesentium.
                                     - Reprehenderit earum ratione consequatur tenetur maiores.
                                     - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
                               channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
@@ -6908,6 +6966,9 @@ components:
                                     - Autem molestiae laudantium doloremque qui praesentium.
                                     - Reprehenderit earum ratione consequatur tenetur maiores.
                                     - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
                               channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
@@ -6940,6 +7001,9 @@ components:
                                     - Autem molestiae laudantium doloremque qui praesentium.
                                     - Reprehenderit earum ratione consequatur tenetur maiores.
                                     - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
                               channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
@@ -6977,6 +7041,9 @@ components:
                                     - Autem molestiae laudantium doloremque qui praesentium.
                                     - Reprehenderit earum ratione consequatur tenetur maiores.
                                     - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
                               channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
@@ -7009,6 +7076,9 @@ components:
                                     - Autem molestiae laudantium doloremque qui praesentium.
                                     - Reprehenderit earum ratione consequatur tenetur maiores.
                                     - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
                               channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
@@ -7041,6 +7111,119 @@ components:
                                     - Autem molestiae laudantium doloremque qui praesentium.
                                     - Reprehenderit earum ratione consequatur tenetur maiores.
                                     - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
+                              channel: '#h'
+                              channel_close:
+                                by: Fugit consequatur.
+                                request_id: Labore et.
+                                state: requested
+                              departure:
+                                handle: api
+                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                state: requested
+                              gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_to: 12
+                              sender: db
+                              sender_name: Inventore quis.
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              standalone: true
+                              text: migration 004 applied
+                          read_seq: 2
+                          recipient: api
+                        - behind: 1
+                          head_seq: 3
+                          messages:
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
+                              channel: '#h'
+                              channel_close:
+                                by: Fugit consequatur.
+                                request_id: Labore et.
+                                state: requested
+                              departure:
+                                handle: api
+                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                state: requested
+                              gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_to: 12
+                              sender: db
+                              sender_name: Inventore quis.
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              standalone: true
+                              text: migration 004 applied
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
+                              channel: '#h'
+                              channel_close:
+                                by: Fugit consequatur.
+                                request_id: Labore et.
+                                state: requested
+                              departure:
+                                handle: api
+                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                state: requested
+                              gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_to: 12
+                              sender: db
+                              sender_name: Inventore quis.
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              standalone: true
+                              text: migration 004 applied
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                                unresolved:
+                                    - Dignissimos et consectetur ut qui.
+                                    - Magni eius.
                               channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
@@ -7222,6 +7405,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -7254,6 +7440,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -7286,159 +7475,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
-                          channel: '#h'
-                          channel_close:
-                            by: Fugit consequatur.
-                            request_id: Labore et.
-                            state: requested
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sender_name: Inventore quis.
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                      name: '#arch'
-                      pin:
-                        human: true
-                        lead: lead
-                        model: human
-                        sender: lead
-                        sender_name: Ut quod consequatur et sunt laudantium maxime.
-                        seq: 1
-                        text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
-                      positions:
-                        - behind: 2
-                          handle: api
-                          mentioned: true
-                          read_seq: 12
-                        - behind: 2
-                          handle: api
-                          mentioned: true
-                          read_seq: 12
-                      topic: Schema and API contract decisions
-                      undecoded: 0
-                    - departures:
-                        - by: you
-                          channel: '#docs'
-                          handle: api
-                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                          requested_unix: 1793467312
-                          seq: 40
-                          waiting_for: report
-                        - by: you
-                          channel: '#docs'
-                          handle: api
-                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                          requested_unix: 1793467312
-                          seq: 40
-                          waiting_for: report
-                        - by: you
-                          channel: '#docs'
-                          handle: api
-                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                          requested_unix: 1793467312
-                          seq: 40
-                          waiting_for: report
-                        - by: you
-                          channel: '#docs'
-                          handle: api
-                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                          requested_unix: 1793467312
-                          seq: 40
-                          waiting_for: report
-                      generation: "5"
-                      head_seq: 14
-                      lead_with_team: lead
-                      lifecycle:
-                        kind: archived
-                        value:
-                            archived_at_ms: 3460935443424399125
-                      messages:
-                        - audience:
-                            broadcast: true
-                            recipients:
-                                - Autem molestiae laudantium doloremque qui praesentium.
-                                - Reprehenderit earum ratione consequatur tenetur maiores.
-                                - Ex iure voluptates placeat.
-                          channel: '#h'
-                          channel_close:
-                            by: Fugit consequatur.
-                            request_id: Labore et.
-                            state: requested
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sender_name: Inventore quis.
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                        - audience:
-                            broadcast: true
-                            recipients:
-                                - Autem molestiae laudantium doloremque qui praesentium.
-                                - Reprehenderit earum ratione consequatur tenetur maiores.
-                                - Ex iure voluptates placeat.
-                          channel: '#h'
-                          channel_close:
-                            by: Fugit consequatur.
-                            request_id: Labore et.
-                            state: requested
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sender_name: Inventore quis.
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                        - audience:
-                            broadcast: true
-                            recipients:
-                                - Autem molestiae laudantium doloremque qui praesentium.
-                                - Reprehenderit earum ratione consequatur tenetur maiores.
-                                - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -7528,6 +7567,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -7560,6 +7602,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -7592,6 +7637,171 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
+                          channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sender_name: Inventore quis.
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                      name: '#arch'
+                      pin:
+                        human: true
+                        lead: lead
+                        model: human
+                        sender: lead
+                        sender_name: Ut quod consequatur et sunt laudantium maxime.
+                        seq: 1
+                        text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
+                      positions:
+                        - behind: 2
+                          handle: api
+                          mentioned: true
+                          read_seq: 12
+                        - behind: 2
+                          handle: api
+                          mentioned: true
+                          read_seq: 12
+                      topic: Schema and API contract decisions
+                      undecoded: 0
+                    - departures:
+                        - by: you
+                          channel: '#docs'
+                          handle: api
+                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                          requested_unix: 1793467312
+                          seq: 40
+                          waiting_for: report
+                        - by: you
+                          channel: '#docs'
+                          handle: api
+                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                          requested_unix: 1793467312
+                          seq: 40
+                          waiting_for: report
+                        - by: you
+                          channel: '#docs'
+                          handle: api
+                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                          requested_unix: 1793467312
+                          seq: 40
+                          waiting_for: report
+                        - by: you
+                          channel: '#docs'
+                          handle: api
+                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                          requested_unix: 1793467312
+                          seq: 40
+                          waiting_for: report
+                      generation: "5"
+                      head_seq: 14
+                      lead_with_team: lead
+                      lifecycle:
+                        kind: archived
+                        value:
+                            archived_at_ms: 3460935443424399125
+                      messages:
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
+                          channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sender_name: Inventore quis.
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
+                          channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sender_name: Inventore quis.
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -7673,6 +7883,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -7705,6 +7918,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -7737,107 +7953,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
-                          channel: '#h'
-                          channel_close:
-                            by: Fugit consequatur.
-                            request_id: Labore et.
-                            state: requested
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sender_name: Inventore quis.
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                      read_seq: 2
-                      recipient: api
-                    - behind: 1
-                      head_seq: 3
-                      messages:
-                        - audience:
-                            broadcast: true
-                            recipients:
-                                - Autem molestiae laudantium doloremque qui praesentium.
-                                - Reprehenderit earum ratione consequatur tenetur maiores.
-                                - Ex iure voluptates placeat.
-                          channel: '#h'
-                          channel_close:
-                            by: Fugit consequatur.
-                            request_id: Labore et.
-                            state: requested
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sender_name: Inventore quis.
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                        - audience:
-                            broadcast: true
-                            recipients:
-                                - Autem molestiae laudantium doloremque qui praesentium.
-                                - Reprehenderit earum ratione consequatur tenetur maiores.
-                                - Ex iure voluptates placeat.
-                          channel: '#h'
-                          channel_close:
-                            by: Fugit consequatur.
-                            request_id: Labore et.
-                            state: requested
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sender_name: Inventore quis.
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                        - audience:
-                            broadcast: true
-                            recipients:
-                                - Autem molestiae laudantium doloremque qui praesentium.
-                                - Reprehenderit earum ratione consequatur tenetur maiores.
-                                - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -7875,6 +7993,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -7907,6 +8028,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -7939,6 +8063,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -7976,6 +8103,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -8008,6 +8138,9 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
@@ -8040,6 +8173,119 @@ components:
                                 - Autem molestiae laudantium doloremque qui praesentium.
                                 - Reprehenderit earum ratione consequatur tenetur maiores.
                                 - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
+                          channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sender_name: Inventore quis.
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                      read_seq: 2
+                      recipient: api
+                    - behind: 1
+                      head_seq: 3
+                      messages:
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
+                          channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sender_name: Inventore quis.
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
+                          channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sender_name: Inventore quis.
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                            unresolved:
+                                - Dignissimos et consectetur ut qui.
+                                - Magni eius.
                           channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
