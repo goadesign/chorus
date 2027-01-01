@@ -158,7 +158,10 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 			t.Fatal("a repeated Start waited for the launch")
 		}
 	}
-	assert.Equal(t, 1, desk.startCount())
+	// Duplicate requests can return while the consuming request reserves its
+	// name. Keep the launcher blocked until that request has actually entered.
+	require.Eventually(t, func() bool { return desk.startCount() == 1 },
+		5*time.Second, 10*time.Millisecond, "the consuming Start did not reach the launcher")
 	release()
 	select {
 	case got := <-replies:
