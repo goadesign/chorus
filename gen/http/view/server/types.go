@@ -36,8 +36,8 @@ type StartAgentRequestBody struct {
 	// Identifier of the Herdr team and checkout the person selected, from
 	// herdr_teams.
 	Team *string `form:"team,omitempty" json:"team,omitempty" xml:"team,omitempty"`
-	// Option of the chosen client, from agent_start_options.
-	Option *string `form:"option,omitempty" json:"option,omitempty" xml:"option,omitempty"`
+	// The chosen client's option, from agent_start_options.
+	ClientOption *string `form:"client_option,omitempty" json:"client_option,omitempty" xml:"client_option,omitempty"`
 	// Model the new agent starts with.
 	Model *ModelChoiceRequestBody `form:"model,omitempty" json:"model,omitempty" xml:"model,omitempty"`
 	// Effort level the new agent starts with.
@@ -151,10 +151,8 @@ type HerdrTeamsResponseBody struct {
 // "agent_start_options" endpoint HTTP response body.
 type AgentStartOptionsResponseBody struct {
 	// Attempt reserved by agent_start_options for one channel generation and team.
-	// It names the new agent's handle and its one start. Treat it as opaque.
+	// It names the new agent's one start, not its handle. Treat it as opaque.
 	Attempt string `form:"attempt" json:"attempt" xml:"attempt"`
-	// Chorus handle the new agent receives: peer- followed by the attempt.
-	Handle string `form:"handle" json:"handle" xml:"handle"`
 	// Installed clients that can start now, at most one per client family, in the
 	// order codex, claude, cursor, antigravity. A client that is not installed is
 	// left out.
@@ -1218,6 +1216,9 @@ type ClientSetupStepResponseBody struct {
 type LaunchedTerminalResponseBody struct {
 	// Herdr terminal address, such as t7.
 	Terminal string `form:"terminal" json:"terminal" xml:"terminal"`
+	// Chorus handle issued to this start's agent, such as peer-3. It joins, and is
+	// mentioned, by exactly this spelling.
+	Handle string `form:"handle" json:"handle" xml:"handle"`
 }
 
 // UnconfirmedStartResponseBody is used to define fields on response body types.
@@ -2690,7 +2691,6 @@ func NewHerdrTeamsResponseBody(res *view2.HerdrTeamsResult) *HerdrTeamsResponseB
 func NewAgentStartOptionsResponseBody(res *view2.AgentStartOptions) *AgentStartOptionsResponseBody {
 	body := &AgentStartOptionsResponseBody{
 		Attempt: res.Attempt,
-		Handle:  res.Handle,
 	}
 	if res.Clients != nil {
 		body.Clients = make([]*AgentClientResponseBody, len(res.Clients))
@@ -3721,7 +3721,7 @@ func NewStartAgentPayload(body *StartAgentRequestBody, swarm string, channel str
 	v := &view2.StartAgentPayload{
 		Generation:        *body.Generation,
 		Team:              *body.Team,
-		Option:            *body.Option,
+		ClientOption:      *body.ClientOption,
 		BypassPermissions: *body.BypassPermissions,
 	}
 	switch string(body.Model.Kind()) {
@@ -3988,8 +3988,8 @@ func ValidateStartAgentRequestBody(body *StartAgentRequestBody) (err error) {
 	if body.Team == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("team", "body"))
 	}
-	if body.Option == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("option", "body"))
+	if body.ClientOption == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("client_option", "body"))
 	}
 	if body.Model == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("model", "body"))
@@ -4006,8 +4006,8 @@ func ValidateStartAgentRequestBody(body *StartAgentRequestBody) (err error) {
 	if body.Team != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.team", *body.Team, "^[a-f0-9]{64}$"))
 	}
-	if body.Option != nil {
-		err = goa.MergeErrors(err, goa.ValidatePattern("body.option", *body.Option, "^[a-z2-7]{26}$"))
+	if body.ClientOption != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.client_option", *body.ClientOption, "^[a-z2-7]{26}$"))
 	}
 	if body.Model != nil {
 

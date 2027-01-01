@@ -2010,6 +2010,7 @@ func unmarshalClientDefaultRequestBodyToViewClientDefault(v *ClientDefaultReques
 func marshalViewLaunchedTerminalToLaunchedTerminalResponseBody(v *view2.LaunchedTerminal) *LaunchedTerminalResponseBody {
 	res := &LaunchedTerminalResponseBody{
 		Terminal: v.Terminal,
+		Handle:   v.Handle,
 	}
 
 	return res

@@ -28,20 +28,20 @@ type Service interface {
 	// empty list means the person must first open a subscribed team in Herdr.
 	// Reading teams runs no code in any checkout.
 	HerdrTeams(context.Context, *HerdrTeamsPayload) (res *HerdrTeamsResult, err error)
-	// Check the selected team again, reserve the new agent's attempt and handle,
-	// and ask each installed client in that checkout which models, efforts and
-	// permission flag it offers. Send only when the person picks a team: the check
-	// runs the clients' programs in the checkout's login shell.
+	// Check the selected team again, reserve the new agent's attempt, and ask each
+	// installed client in that checkout which models, efforts and permission flag
+	// it offers. Send only when the person picks a team: the check runs the
+	// clients' programs in the checkout's login shell.
 	AgentStartOptions(context.Context, *AgentStartOptionsPayload) (res *AgentStartOptions, err error)
 	// Start the chosen client beside the selected team. Clicking Start is the
 	// person's confirmation. The first Start of any attempt issued since the
 	// channel's last start uses up that chance to start. Chorus then checks the
-	// team, the option and the choices again, and opens one Herdr terminal that
-	// joins this channel as the reserved handle. That start continues when the
-	// browser disconnects. A Start the browser delivers again, or any later Start
-	// for an attempt that already started, only reads what the first one produced,
-	// as agent_start does. Never send it again for the same attempt: read
-	// agent_start instead.
+	// team again, issues the agent's handle, checks the option and the choices
+	// again, and opens one Herdr terminal that joins this channel as that handle.
+	// That start continues when the browser disconnects. A Start the browser
+	// delivers again, or any later Start for an attempt that already started, only
+	// reads what the first one produced, as agent_start does. Never send it again
+	// for the same attempt: read agent_start instead.
 	StartAgent(context.Context, *StartAgentPayload) (res *AgentStart, err error)
 	// Read what one start produced, for example after its reply was lost or the
 	// page reloaded. Chorus checks the team again, finds the terminal labeled for
@@ -234,10 +234,8 @@ type AgentStart struct {
 // method.
 type AgentStartOptions struct {
 	// Attempt reserved by agent_start_options for one channel generation and team.
-	// It names the new agent's handle and its one start. Treat it as opaque.
+	// It names the new agent's one start, not its handle. Treat it as opaque.
 	Attempt string
-	// Chorus handle the new agent receives: peer- followed by the attempt.
-	Handle string
 	// Installed clients that can start now, at most one per client family, in the
 	// order codex, claude, cursor, antigravity. A client that is not installed is
 	// left out.
@@ -268,7 +266,7 @@ type AgentStartPayload struct {
 	// Existing channel name without its leading number sign.
 	Channel string
 	// Attempt reserved by agent_start_options for one channel generation and team.
-	// It names the new agent's handle and its one start. Treat it as opaque.
+	// It names the new agent's one start, not its handle. Treat it as opaque.
 	Attempt string
 	// Pulse generation of the selected channel. Omit when first listing teams and
 	// return it unchanged in every later Add agent request.
@@ -604,6 +602,9 @@ type Inbox struct {
 type LaunchedTerminal struct {
 	// Herdr terminal address, such as t7.
 	Terminal string
+	// Chorus handle issued to this start's agent, such as peer-3. It joins, and is
+	// mentioned, by exactly this spelling.
+	Handle string
 }
 
 // A retained channel post or direct message.
@@ -871,7 +872,7 @@ type ShowAgentStartPayload struct {
 	// Existing channel name without its leading number sign.
 	Channel string
 	// Attempt reserved by agent_start_options for one channel generation and team.
-	// It names the new agent's handle and its one start. Treat it as opaque.
+	// It names the new agent's one start, not its handle. Treat it as opaque.
 	Attempt string
 	// Pulse generation of the selected channel. Omit when first listing teams and
 	// return it unchanged in every later Add agent request.
@@ -888,7 +889,7 @@ type StartAgentPayload struct {
 	// Existing channel name without its leading number sign.
 	Channel string
 	// Attempt reserved by agent_start_options for one channel generation and team.
-	// It names the new agent's handle and its one start. Treat it as opaque.
+	// It names the new agent's one start, not its handle. Treat it as opaque.
 	Attempt string
 	// Pulse generation of the selected channel. Omit when first listing teams and
 	// return it unchanged in every later Add agent request.
@@ -896,8 +897,8 @@ type StartAgentPayload struct {
 	// Identifier of the Herdr team and checkout the person selected, from
 	// herdr_teams.
 	Team string
-	// Option of the chosen client, from agent_start_options.
-	Option string
+	// The chosen client's option, from agent_start_options.
+	ClientOption string
 	// Model the new agent starts with.
 	Model ModelChoice
 	// Effort level the new agent starts with.
@@ -1376,10 +1377,8 @@ func validatejsonAgentClientTransport(value *jsonAgentClientTransport) (err erro
 // jsonAgentStartOptionsTransport stores JSON fields until they have been validated.
 type jsonAgentStartOptionsTransport struct {
 	// Attempt reserved by agent_start_options for one channel generation and team.
-	// It names the new agent's handle and its one start. Treat it as opaque.
+	// It names the new agent's one start, not its handle. Treat it as opaque.
 	Attempt *string `json:"attempt"`
-	// Chorus handle the new agent receives: peer- followed by the attempt.
-	Handle *string `json:"handle"`
 	// Installed clients that can start now, at most one per client family, in the
 	// order codex, claude, cursor, antigravity. A client that is not installed is
 	// left out.
@@ -1396,9 +1395,6 @@ func validatejsonAgentStartOptionsTransport(value *jsonAgentStartOptionsTranspor
 	if value.Attempt == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("attempt", "body"))
 	}
-	if value.Handle == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("handle", "body"))
-	}
 	if value.Clients == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("clients", "body"))
 	}
@@ -1407,9 +1403,6 @@ func validatejsonAgentStartOptionsTransport(value *jsonAgentStartOptionsTranspor
 	}
 	if value.Attempt != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.attempt", *value.Attempt, "^[a-z2-7]{26}$"))
-	}
-	if value.Handle != nil {
-		err = goa.MergeErrors(err, goa.ValidatePattern("body.handle", *value.Handle, "^peer-[a-z2-7]{26}$"))
 	}
 	for _, e := range value.Clients {
 		if e != nil {
@@ -2396,6 +2389,9 @@ func validatejsonInboxTransport(value *jsonInboxTransport) (err error) {
 type jsonLaunchedTerminalTransport struct {
 	// Herdr terminal address, such as t7.
 	Terminal *string `json:"terminal"`
+	// Chorus handle issued to this start's agent, such as peer-3. It joins, and is
+	// mentioned, by exactly this spelling.
+	Handle *string `json:"handle"`
 }
 
 // validatejsonLaunchedTerminalTransport checks decoded JSON before it becomes a service value.
@@ -2406,8 +2402,14 @@ func validatejsonLaunchedTerminalTransport(value *jsonLaunchedTerminalTransport)
 	if value.Terminal == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("terminal", "body"))
 	}
+	if value.Handle == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("handle", "body"))
+	}
 	if value.Terminal != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.terminal", *value.Terminal, "^t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}$"))
+	}
+	if value.Handle != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.handle", *value.Handle, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
 	}
 	return err
 }
@@ -3293,6 +3295,7 @@ func validateAgentStartOriginal(value *AgentStart) (err error) {
 // validateLaunchedTerminalOriginal checks the original typed value before JSON conversion.
 func validateLaunchedTerminalOriginal(value *LaunchedTerminal) (err error) {
 	err = goa.MergeErrors(err, goa.ValidatePattern("value.terminal", value.Terminal, "^t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}$"))
+	err = goa.MergeErrors(err, goa.ValidatePattern("value.handle", value.Handle, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
 	return err
 }
 
@@ -3305,7 +3308,6 @@ func validateAgentStartOptionsOriginal(value *AgentStartOptions) (err error) {
 		err = goa.MergeErrors(err, goa.MissingFieldError("unavailable", "value"))
 	}
 	err = goa.MergeErrors(err, goa.ValidatePattern("value.attempt", value.Attempt, "^[a-z2-7]{26}$"))
-	err = goa.MergeErrors(err, goa.ValidatePattern("value.handle", value.Handle, "^peer-[a-z2-7]{26}$"))
 	for _, e := range value.Clients {
 		if e != nil {
 			if err2 := validateAgentClientOriginal(e); err2 != nil {
@@ -4958,7 +4960,6 @@ func EncodeAgentStartOptions(in *AgentStartOptions) ([]byte, error) {
 	{
 		body = &jsonAgentStartOptionsTransport{
 			Attempt: &in.Attempt,
-			Handle:  &in.Handle,
 		}
 		body.Clients = make([]*jsonAgentClientTransport, len(in.Clients))
 		for i, val := range in.Clients {
@@ -5006,7 +5007,6 @@ func ValidateAgentStartOptionsValue(in *AgentStartOptions) error {
 	{
 		body = &jsonAgentStartOptionsTransport{
 			Attempt: &in.Attempt,
-			Handle:  &in.Handle,
 		}
 		body.Clients = make([]*jsonAgentClientTransport, len(in.Clients))
 		for i, val := range in.Clients {
@@ -5058,7 +5058,6 @@ func DecodeAgentStartOptions(data []byte) (out *AgentStartOptions, err error) {
 	{
 		out = &AgentStartOptions{
 			Attempt: *body.Attempt,
-			Handle:  *body.Handle,
 		}
 		out.Clients = make([]*AgentClient, len(body.Clients))
 		for i, val := range body.Clients {
@@ -7208,6 +7207,7 @@ func EncodeLaunchedTerminal(in *LaunchedTerminal) ([]byte, error) {
 	{
 		body = &jsonLaunchedTerminalTransport{
 			Terminal: &in.Terminal,
+			Handle:   &in.Handle,
 		}
 	}
 	if err := validatejsonLaunchedTerminalTransport(body); err != nil {
@@ -7239,6 +7239,7 @@ func ValidateLaunchedTerminalValue(in *LaunchedTerminal) error {
 	{
 		body = &jsonLaunchedTerminalTransport{
 			Terminal: &in.Terminal,
+			Handle:   &in.Handle,
 		}
 	}
 	if err := validatejsonLaunchedTerminalTransport(body); err != nil {
@@ -7274,6 +7275,7 @@ func DecodeLaunchedTerminal(data []byte) (out *LaunchedTerminal, err error) {
 	{
 		out = &LaunchedTerminal{
 			Terminal: *body.Terminal,
+			Handle:   *body.Handle,
 		}
 	}
 	return out, nil
@@ -9319,6 +9321,7 @@ func decodeInboxTransportToInbox(v *jsonInboxTransport) *Inbox {
 func decodeLaunchedTerminalTransportToLaunchedTerminal(v *jsonLaunchedTerminalTransport) *LaunchedTerminal {
 	res := &LaunchedTerminal{
 		Terminal: *v.Terminal,
+		Handle:   *v.Handle,
 	}
 
 	return res
@@ -9813,6 +9816,7 @@ func encodeInboxToInboxTransport(v *Inbox) *jsonInboxTransport {
 func encodeLaunchedTerminalToLaunchedTerminalTransport(v *LaunchedTerminal) *jsonLaunchedTerminalTransport {
 	res := &jsonLaunchedTerminalTransport{
 		Terminal: &v.Terminal,
+		Handle:   &v.Handle,
 	}
 
 	return res
@@ -9821,6 +9825,7 @@ func encodeLaunchedTerminalToLaunchedTerminalTransport(v *LaunchedTerminal) *jso
 func encodeLaunchedTerminalToLaunchedTerminalTransport2(v *LaunchedTerminal) *jsonLaunchedTerminalTransport {
 	res := &jsonLaunchedTerminalTransport{
 		Terminal: &v.Terminal,
+		Handle:   &v.Handle,
 	}
 
 	return res
@@ -10718,6 +10723,13 @@ func validateAgentStartJSONValue3(path string, value any, description string) er
 	sort.Strings(keys)
 	for _, key := range keys {
 		switch key {
+		case "handle":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Chorus handle issued to this start's agent, such as peer-3. It joins, and is mentioned, by exactly this spelling.",
+			); err != nil {
+				return err
+			}
 		case "terminal":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
@@ -10727,6 +10739,7 @@ func validateAgentStartJSONValue3(path string, value any, description string) er
 			}
 		default:
 			return unknownJSONFieldError(path, key, []string{
+				"handle",
 				"terminal",
 			})
 		}
@@ -10784,7 +10797,7 @@ func validateAgentStartOptionsJSONValue(path string, value any, description stri
 		case "attempt":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.",
+				typed[key], "Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's one start, not its handle. Treat it as opaque.",
 			); err != nil {
 				return err
 			}
@@ -10792,13 +10805,6 @@ func validateAgentStartOptionsJSONValue(path string, value any, description stri
 			if err := validateAgentStartOptionsJSONValue2(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Installed clients that can start now, at most one per client family, in the order codex, claude, cursor, antigravity. A client that is not installed is left out.",
-			); err != nil {
-				return err
-			}
-		case "handle":
-			if err := validateAgentJSONValue3(
-				generatedJSONChildPath(path, key, false),
-				typed[key], "Chorus handle the new agent receives: peer- followed by the attempt.",
 			); err != nil {
 				return err
 			}
@@ -10813,7 +10819,6 @@ func validateAgentStartOptionsJSONValue(path string, value any, description stri
 			return unknownJSONFieldError(path, key, []string{
 				"attempt",
 				"clients",
-				"handle",
 				"unavailable",
 			})
 		}
@@ -13580,6 +13585,9 @@ func checkAgentStartLaunchedTerminalValue(in *LaunchedTerminal, active map[any]b
 		if !utf8.ValidString(string(in.Terminal)) {
 			return generatedJSONChildPath("", "terminal", false), fmt.Errorf("invalid UTF-8")
 		}
+		if !utf8.ValidString(string(in.Handle)) {
+			return generatedJSONChildPath("", "handle", false), fmt.Errorf("invalid UTF-8")
+		}
 	}
 	return "", nil
 }
@@ -13624,9 +13632,6 @@ func checkAgentStartOptionsAgentStartOptionsValue(in *AgentStartOptions, active 
 	if in != nil {
 		if !utf8.ValidString(string(in.Attempt)) {
 			return generatedJSONChildPath("", "attempt", false), fmt.Errorf("invalid UTF-8")
-		}
-		if !utf8.ValidString(string(in.Handle)) {
-			return generatedJSONChildPath("", "handle", false), fmt.Errorf("invalid UTF-8")
 		}
 		for index1, item1 := range in.Clients {
 			_ = index1

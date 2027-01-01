@@ -123,7 +123,7 @@ func BuildStartAgentPayload(viewStartAgentBody *string, viewStartAgentSwarm *str
 		}
 		err = json.Unmarshal([]byte(*viewStartAgentBody), &body)
 		if err != nil {
-			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"bypass_permissions\": false,\n      \"effort\": {\n         \"kind\": \"client_default\",\n         \"value\": {}\n      },\n      \"generation\": \"883\",\n      \"model\": {\n         \"kind\": \"exact\",\n         \"value\": \"mvh\"\n      },\n      \"option\": \"xkykqhheus633pmn3votqrqxpc\",\n      \"team\": \"2327abf27bb8f51163546a7345a5e9e34d216be48324e4290fc541f1935d8d7b\"\n   }'")
+			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"bypass_permissions\": false,\n      \"client_option\": \"sctkltoccw4gnrit3zkyh2bcft\",\n      \"effort\": {\n         \"kind\": \"client_default\",\n         \"value\": {}\n      },\n      \"generation\": \"883\",\n      \"model\": {\n         \"kind\": \"exact\",\n         \"value\": \"mvh\"\n      },\n      \"team\": \"2327abf27bb8f51163546a7345a5e9e34d216be48324e4290fc541f1935d8d7b\"\n   }'")
 		}
 		if body.Model.Kind() == "" {
 			err = goa.MergeErrors(err, goa.MissingFieldError("model", "body"))
@@ -133,7 +133,7 @@ func BuildStartAgentPayload(viewStartAgentBody *string, viewStartAgentSwarm *str
 		}
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.generation", body.Generation, "^[1-9][0-9]*$"))
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.team", body.Team, "^[a-f0-9]{64}$"))
-		err = goa.MergeErrors(err, goa.ValidatePattern("body.option", body.Option, "^[a-z2-7]{26}$"))
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.client_option", body.ClientOption, "^[a-z2-7]{26}$"))
 
 		if err2 := body.Model.Validate(); err2 != nil {
 			err = goa.MergeErrors(err, err2)
@@ -198,7 +198,7 @@ func BuildStartAgentPayload(viewStartAgentBody *string, viewStartAgentSwarm *str
 	v := &view2.StartAgentPayload{
 		Generation:        body.Generation,
 		Team:              body.Team,
-		Option:            body.Option,
+		ClientOption:      body.ClientOption,
 		BypassPermissions: body.BypassPermissions,
 	}
 	if body.Model.Kind() != "" {

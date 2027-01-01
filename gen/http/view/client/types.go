@@ -36,8 +36,8 @@ type StartAgentRequestBody struct {
 	// Identifier of the Herdr team and checkout the person selected, from
 	// herdr_teams.
 	Team string `form:"team" json:"team" xml:"team"`
-	// Option of the chosen client, from agent_start_options.
-	Option string `form:"option" json:"option" xml:"option"`
+	// The chosen client's option, from agent_start_options.
+	ClientOption string `form:"client_option" json:"client_option" xml:"client_option"`
 	// Model the new agent starts with.
 	Model ModelChoiceRequestBody `form:"model" json:"model" xml:"model"`
 	// Effort level the new agent starts with.
@@ -151,10 +151,8 @@ type HerdrTeamsResponseBody struct {
 // "agent_start_options" endpoint HTTP response body.
 type AgentStartOptionsResponseBody struct {
 	// Attempt reserved by agent_start_options for one channel generation and team.
-	// It names the new agent's handle and its one start. Treat it as opaque.
+	// It names the new agent's one start, not its handle. Treat it as opaque.
 	Attempt *string `form:"attempt,omitempty" json:"attempt,omitempty" xml:"attempt,omitempty"`
-	// Chorus handle the new agent receives: peer- followed by the attempt.
-	Handle *string `form:"handle,omitempty" json:"handle,omitempty" xml:"handle,omitempty"`
 	// Installed clients that can start now, at most one per client family, in the
 	// order codex, claude, cursor, antigravity. A client that is not installed is
 	// left out.
@@ -1218,6 +1216,9 @@ type ClientSetupStepResponseBody struct {
 type LaunchedTerminalResponseBody struct {
 	// Herdr terminal address, such as t7.
 	Terminal *string `form:"terminal,omitempty" json:"terminal,omitempty" xml:"terminal,omitempty"`
+	// Chorus handle issued to this start's agent, such as peer-3. It joins, and is
+	// mentioned, by exactly this spelling.
+	Handle *string `form:"handle,omitempty" json:"handle,omitempty" xml:"handle,omitempty"`
 }
 
 // UnconfirmedStartResponseBody is used to define fields on response body types.
@@ -2680,7 +2681,7 @@ func NewStartAgentRequestBody(p *view2.StartAgentPayload) *StartAgentRequestBody
 	body := &StartAgentRequestBody{
 		Generation:        p.Generation,
 		Team:              p.Team,
-		Option:            p.Option,
+		ClientOption:      p.ClientOption,
 		BypassPermissions: p.BypassPermissions,
 	}
 	if p.Model.Kind() != "" {
@@ -2917,7 +2918,6 @@ func NewHerdrTeamsUnavailable(body *HerdrTeamsUnavailableResponseBody) *goa.Serv
 func NewAgentStartOptionsAgentStartOptionsOK(body *AgentStartOptionsResponseBody) *view2.AgentStartOptions {
 	v := &view2.AgentStartOptions{
 		Attempt: *body.Attempt,
-		Handle:  *body.Handle,
 	}
 	v.Clients = make([]*view2.AgentClient, len(body.Clients))
 	for i, val := range body.Clients {
@@ -3924,9 +3924,6 @@ func ValidateAgentStartOptionsResponseBody(body *AgentStartOptionsResponseBody) 
 	if body.Attempt == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("attempt", "body"))
 	}
-	if body.Handle == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("handle", "body"))
-	}
 	if body.Clients == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("clients", "body"))
 	}
@@ -3935,9 +3932,6 @@ func ValidateAgentStartOptionsResponseBody(body *AgentStartOptionsResponseBody) 
 	}
 	if body.Attempt != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.attempt", *body.Attempt, "^[a-z2-7]{26}$"))
-	}
-	if body.Handle != nil {
-		err = goa.MergeErrors(err, goa.ValidatePattern("body.handle", *body.Handle, "^peer-[a-z2-7]{26}$"))
 	}
 	for _, e := range body.Clients {
 		if e != nil {
@@ -5853,8 +5847,14 @@ func ValidateLaunchedTerminalResponseBody(body *LaunchedTerminalResponseBody) (e
 	if body.Terminal == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("terminal", "body"))
 	}
+	if body.Handle == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("handle", "body"))
+	}
 	if body.Terminal != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.terminal", *body.Terminal, "^t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}$"))
+	}
+	if body.Handle != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.handle", *body.Handle, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
 	}
 	return
 }
@@ -5865,8 +5865,14 @@ func validateLaunchedTerminalResponseBody(body *LaunchedTerminalResponseBody, pa
 	if body.Terminal == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("terminal", path))
 	}
+	if body.Handle == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("handle", path))
+	}
 	if body.Terminal != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern(path+".terminal", *body.Terminal, "^t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}$"))
+	}
+	if body.Handle != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern(path+".handle", *body.Handle, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
 	}
 	return
 }

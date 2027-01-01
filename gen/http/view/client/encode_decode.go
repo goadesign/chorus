@@ -2939,6 +2939,7 @@ func marshalClientDefaultRequestBodyToViewClientDefault(v *ClientDefaultRequestB
 func unmarshalLaunchedTerminalResponseBodyToViewLaunchedTerminal(v *LaunchedTerminalResponseBody) *view2.LaunchedTerminal {
 	res := &view2.LaunchedTerminal{
 		Terminal: *v.Terminal,
+		Handle:   *v.Handle,
 	}
 
 	return res

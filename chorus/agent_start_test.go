@@ -49,7 +49,8 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 	t.Cleanup(release)
 	servers := []string{c.replicas[0].httpServer.URL, c.replicas[1].httpServer.URL}
 	client := c.replicas[0].httpServer.Client()
-	client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: "t1"}
+	transport := client.Transport
+	client.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t1"}
 	anchor := c.newAgent(0, swarm, "builder")
 	anchor.call("join", map[string]any{"channels": []string{"#reports"}})
 
@@ -226,20 +227,28 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 	assert.Equal(t, uncertain, reply(send(0, http.MethodGet, path+query, nil)))
 	launched := testAgentTerminal("t9", 19)
 	launched.Labels = map[string]string{
-		"chorus.swarm": swarm, "chorus.handle": "peer-1", "chorus.row": "peer-" + a, hcdriver.AssignedIdentityLabel: "true",
+		"chorus.swarm": swarm, "chorus.handle": "peer-1", "chorus.row": "peer-" + b, hcdriver.AssignedIdentityLabel: "true",
 	}
 	inventory.mu.Lock()
 	inventory.records["t9"] = launched
 	inventory.mu.Unlock()
-	prepare, err := http.NewRequestWithContext(t.Context(), http.MethodPost, servers[0]+"/swarms/payments/channels/reports/prepare-agent-join",
-		strings.NewReader(`{"agent":"peer-1","generation":"`+generation+`"}`))
-	require.NoError(t, err)
-	prepare.Header.Set("Content-Type", "application/json")
-	prepare.Header.Set(chorus.TerminalHeader, "t9")
-	prepared, err := http.DefaultClient.Do(prepare)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusNoContent, prepared.StatusCode)
-	assert.NoError(t, prepared.Body.Close())
+	prepare := func(want int) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, servers[0]+"/swarms/payments/channels/reports/prepare-agent-join",
+			strings.NewReader(`{"agent":"peer-1","generation":"`+generation+`"}`))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(chorus.TerminalHeader, "t9")
+		res, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer func() { assert.NoError(t, res.Body.Close()) }()
+		raw, err := io.ReadAll(res.Body)
+		require.NoError(t, err)
+		require.Equal(t, want, res.StatusCode, string(raw))
+	}
+	prepare(http.StatusConflict)
+	require.NoError(t, inventory.SetLabels(t.Context(), "t9", map[string]string{"chorus.row": "peer-" + a}))
+	prepare(http.StatusNoContent)
 	assert.Equal(t, agentStartReply{status: http.StatusOK, state: "running", terminal: "t9", handle: "peer-1"},
 		reply(send(0, http.MethodGet, path+query, nil)))
 	status, raw := send(0, http.MethodPost, path+"/show", map[string]string{"generation": generation, "team": team})
@@ -251,6 +260,20 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 	desk.mu.Lock()
 	assert.Equal(t, []string{"t9"}, desk.shown)
 	desk.mu.Unlock()
+
+	// The MCP caller comes from the prepared terminal and uses the issued
+	// handle without a manual claim. Its default channel cannot redirect Join.
+	client.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t9"}
+	peer := c.newAgent(0, swarm, "peer-1")
+	joined := peer.call("join", map[string]any{"channels": []string{"#payments"}})
+	assert.Contains(t, joined, "joined #reports")
+	assert.NotContains(t, joined, "#payments")
+	view, _ := getView(t, servers[1], swarm, "", 0, http.StatusOK)
+	require.Len(t, view.Agents, 2)
+	assert.Equal(t, "peer-1", view.Agents[1].Handle)
+	assert.Equal(t, []string{"#reports"}, view.Agents[1].Channels)
+	peer.call("leave", map[string]any{"channels": []string{"#reports"}})
+	client.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t1"}
 
 	// Removing the channel removes its epoch.
 	field := "launch-epoch:#reports"

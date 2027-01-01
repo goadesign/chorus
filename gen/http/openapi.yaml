@@ -75,7 +75,7 @@ paths:
             tags:
                 - view
             summary: agent_start_options view
-            description: 'Check the selected team again, reserve the new agent''s attempt and handle, and ask each installed client in that checkout which models, efforts and permission flag it offers. Send only when the person picks a team: the check runs the clients'' programs in the checkout''s login shell.'
+            description: 'Check the selected team again, reserve the new agent''s attempt, and ask each installed client in that checkout which models, efforts and permission flag it offers. Send only when the person picks a team: the check runs the clients'' programs in the checkout''s login shell.'
             operationId: view#agent_start_options
             parameters:
                 - name: swarm
@@ -105,7 +105,6 @@ paths:
                         $ref: '#/definitions/AgentStartOptions'
                         required:
                             - attempt
-                            - handle
                             - clients
                             - unavailable
                 "404":
@@ -180,7 +179,7 @@ paths:
                   pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
                 - name: attempt
                   in: path
-                  description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.
+                  description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's one start, not its handle. Treat it as opaque.
                   required: true
                   type: string
                   pattern: ^[a-z2-7]{26}$
@@ -233,7 +232,7 @@ paths:
             tags:
                 - view
             summary: start_agent view
-            description: 'Start the chosen client beside the selected team. Clicking Start is the person''s confirmation. The first Start of any attempt issued since the channel''s last start uses up that chance to start. Chorus then checks the team, the option and the choices again, and opens one Herdr terminal that joins this channel as the reserved handle. That start continues when the browser disconnects. A Start the browser delivers again, or any later Start for an attempt that already started, only reads what the first one produced, as agent_start does. Never send it again for the same attempt: read agent_start instead.'
+            description: 'Start the chosen client beside the selected team. Clicking Start is the person''s confirmation. The first Start of any attempt issued since the channel''s last start uses up that chance to start. Chorus then checks the team again, issues the agent''s handle, checks the option and the choices again, and opens one Herdr terminal that joins this channel as that handle. That start continues when the browser disconnects. A Start the browser delivers again, or any later Start for an attempt that already started, only reads what the first one produced, as agent_start does. Never send it again for the same attempt: read agent_start instead.'
             operationId: view#start_agent
             parameters:
                 - name: swarm
@@ -250,7 +249,7 @@ paths:
                   pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
                 - name: attempt
                   in: path
-                  description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.
+                  description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's one start, not its handle. Treat it as opaque.
                   required: true
                   type: string
                   pattern: ^[a-z2-7]{26}$
@@ -262,7 +261,7 @@ paths:
                     required:
                         - generation
                         - team
-                        - option
+                        - client_option
                         - model
                         - effort
                         - bypass_permissions
@@ -305,7 +304,7 @@ paths:
                             temporary: false
                             timeout: false
                 "503":
-                    description: 'unavailable: The local launcher is unavailable, does not match this Chorus release, or Herdr could not answer before the start. Nothing was started.'
+                    description: 'unavailable: The local launcher is unavailable, does not match this Chorus release, Herdr could not answer before the start, or Chorus could not issue the agent''s handle. Nothing was started.'
                     schema:
                         $ref: '#/definitions/ViewStartAgentUnavailableResponseBody'
                     examples:
@@ -340,7 +339,7 @@ paths:
                   pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
                 - name: attempt
                   in: path
-                  description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.
+                  description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's one start, not its handle. Treat it as opaque.
                   required: true
                   type: string
                   pattern: ^[a-z2-7]{26}$
@@ -1483,6 +1482,7 @@ definitions:
                 example:
                     kind: running
                     value:
+                        handle: ej
                         terminal: t6
                 anyOf:
                     - type: object
@@ -1523,6 +1523,7 @@ definitions:
             state:
                 kind: running
                 value:
+                    handle: ej
                     terminal: t6
         required:
             - state
@@ -1532,7 +1533,7 @@ definitions:
         properties:
             attempt:
                 type: string
-                description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.
+                description: Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's one start, not its handle. Treat it as opaque.
                 example: tvzcpqps73m35r4laizdfyee3m
                 pattern: ^[a-z2-7]{26}$
             clients:
@@ -1685,11 +1686,6 @@ definitions:
                       permission_bypass:
                         available: false
                         effect: c
-            handle:
-                type: string
-                description: 'Chorus handle the new agent receives: peer- followed by the attempt.'
-                example: peer-xk5sspwsyklsy65cuii4h5ejal
-                pattern: ^peer-[a-z2-7]{26}$
             unavailable:
                 type: array
                 items:
@@ -1711,7 +1707,7 @@ definitions:
                       problem:
                         kind: issue
                         value: connection_required
-        description: The clients that can start beside the selected team, and the identity reserved for the new agent.
+        description: The clients that can start beside the selected team, and the attempt reserved for one start. The new agent gets its handle when Start is accepted.
         example:
             attempt: tvzcpqps73m35r4laizdfyee3m
             clients:
@@ -1859,7 +1855,6 @@ definitions:
                   permission_bypass:
                     available: false
                     effect: c
-            handle: peer-xk5sspwsyklsy65cuii4h5ejal
             unavailable:
                 - client: antigravity
                   name: 0c
@@ -1878,7 +1873,6 @@ definitions:
                     value: connection_required
         required:
             - attempt
-            - handle
             - clients
             - unavailable
     ArchivedChannel:
@@ -3113,6 +3107,11 @@ definitions:
         title: LaunchedTerminal
         type: object
         properties:
+            handle:
+                type: string
+                description: Chorus handle issued to this start's agent, such as peer-3. It joins, and is mentioned, by exactly this spelling.
+                example: ej
+                pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
             terminal:
                 type: string
                 description: Herdr terminal address, such as t7.
@@ -3120,9 +3119,11 @@ definitions:
                 pattern: ^t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}$
         description: The local Herdr terminal opened for this start, proven by its labels and its first join in the selected channel.
         example:
+            handle: ej
             terminal: t6
         required:
             - terminal
+            - handle
     Message:
         title: Message
         type: object
@@ -7428,6 +7429,11 @@ definitions:
                 type: boolean
                 description: True to start the client with its flag for skipping permission prompts. Chorus supplies no default.
                 example: false
+            client_option:
+                type: string
+                description: The chosen client's option, from agent_start_options.
+                example: sctkltoccw4gnrit3zkyh2bcft
+                pattern: ^[a-z2-7]{26}$
             effort:
                 type: object
                 description: Effort level the new agent starts with.
@@ -7494,11 +7500,6 @@ definitions:
                       required:
                         - kind
                         - value
-            option:
-                type: string
-                description: Option of the chosen client, from agent_start_options.
-                example: xkykqhheus633pmn3votqrqxpc
-                pattern: ^[a-z2-7]{26}$
             team:
                 type: string
                 description: Identifier of the Herdr team and checkout the person selected, from herdr_teams.
@@ -7506,6 +7507,7 @@ definitions:
                 pattern: ^[a-f0-9]{64}$
         example:
             bypass_permissions: false
+            client_option: sctkltoccw4gnrit3zkyh2bcft
             effort:
                 kind: client_default
                 value: {}
@@ -7513,12 +7515,11 @@ definitions:
             model:
                 kind: exact
                 value: mvh
-            option: xkykqhheus633pmn3votqrqxpc
             team: 2327abf27bb8f51163546a7345a5e9e34d216be48324e4290fc541f1935d8d7b
         required:
             - generation
             - team
-            - option
+            - client_option
             - model
             - effort
             - bypass_permissions
