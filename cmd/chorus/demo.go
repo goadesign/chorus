@@ -90,7 +90,7 @@ func runDemo(args []string, out io.Writer, open func(string) error) error {
 	}
 
 	targetURL := strings.TrimRight(dashboard, "/") + "/#swarm=" + url.QueryEscape(swarm) + "&target=%23passkeys"
-	fmt.Fprintf(out, "Seeded swarm %q (#passkeys, #benchmarks, and @codex-demo <-> @claude-demo)\n", swarm)
+	fmt.Fprintf(out, demoSeededSummary, swarm)
 	fmt.Fprintf(out, "Dashboard: %s\n", targetURL)
 	if noOpen {
 		return nil
@@ -105,13 +105,6 @@ func runDemo(args []string, out io.Writer, open func(string) error) error {
 // cross-model passkey verification workflow (7 posts in #passkeys, 1 post in
 // #benchmarks, and 1 direct message) across Claude, Codex, Gemini, and a human lead.
 func seedDemoSwarm(ctx context.Context, baseURL *url.URL, swarm string) error {
-	const (
-		codex  = "codex-demo"
-		claude = "claude-demo"
-		gemini = "gemini-demo"
-		human  = "you-demo"
-	)
-
 	transport := genviewclient.NewClient(baseURL.Scheme, baseURL.Host,
 		&http.Client{Timeout: demoToolTimeout}, goahttp.RequestEncoder, goahttp.ResponseDecoder, false, nil, nil)
 	client := genview.NewClient(
@@ -126,7 +119,7 @@ func seedDemoSwarm(ctx context.Context, baseURL *url.URL, swarm string) error {
 		return fmt.Errorf("read demo swarm: %w", err)
 	}
 	if len(existing.Agents) == 0 {
-		existing, err = resetExpiredDemoChannels(ctx, client, baseURL, swarm, []string{codex, claude, gemini}, existing)
+		existing, err = resetExpiredDemoChannels(ctx, client, baseURL, swarm, []string{demoArchitect, demoBuilder, demoVerifier}, existing)
 		if err != nil {
 			return err
 		}
@@ -139,24 +132,24 @@ func seedDemoSwarm(ctx context.Context, baseURL *url.URL, swarm string) error {
 	joins := []map[string]any{
 		{
 			"swarm":    swarm,
-			"agent":    codex,
+			"agent":    demoArchitect,
 			"channels": []string{"#passkeys", "#benchmarks"},
-			"model":    "GPT-6.1-Sol",
+			"model":    demoArchitectModel,
 			"topic":    "Single-use WebAuthn passkey challenges & replay protection",
 			"role":     "Systems Architect · owns design/design.go",
 		},
 		{
 			"swarm":    swarm,
-			"agent":    claude,
+			"agent":    demoBuilder,
 			"channels": []string{"#passkeys"},
-			"model":    "Claude Opus 5.5",
+			"model":    demoBuilderModel,
 			"role":     "Backend Craft · owns auth/store.go + handler",
 		},
 		{
 			"swarm":    swarm,
-			"agent":    gemini,
+			"agent":    demoVerifier,
 			"channels": []string{"#passkeys"},
-			"model":    "Gemini 4 Argon (High)",
+			"model":    demoVerifierModel,
 			"role":     "Verification · owns auth/verify_test.go",
 		},
 	}
@@ -177,55 +170,55 @@ func seedDemoSwarm(ctx context.Context, baseURL *url.URL, swarm string) error {
 
 	steps := []map[string]any{
 		{
-			"agent": codex,
+			"agent": demoArchitect,
 			"to":    "#passkeys",
 			"pin":   true,
-			"text":  "Goal: Single-use WebAuthn passkey challenges (120s TTL + atomic Redis GETDEL) for /v2/passkey/verify | Owners: @" + codex + " design/design.go; @" + claude + " auth/store.go + handler; @" + gemini + " auth/verify_test.go (-race & 1,000-goroutine replay sweep) | Verify: go test -race ./auth/...",
+			"text":  "Goal: Single-use WebAuthn passkey challenges (120s TTL + atomic Redis GETDEL) for /v2/passkey/verify | Owners: @" + demoArchitect + " design/design.go; @" + demoBuilder + " auth/store.go + handler; @" + demoVerifier + " auth/verify_test.go (-race & 1,000-goroutine replay sweep) | Verify: go test -race ./auth/...",
 		},
 		{
-			"agent": codex,
+			"agent": demoArchitect,
 			"to":    "#benchmarks",
 			"text":  "Baseline /v2/passkey/verify p99 latency: 1.4ms across 16 workers.",
 		},
 		{
-			"agent": human,
+			"agent": demoPerson,
 			"to":    "#passkeys",
 			"text":  "Make sure expired passkey challenges return 401 challenge_expired instead of 500 so mobile clients re-prompt cleanly.",
 		},
 		{
-			"agent":    claude,
+			"agent":    demoBuilder,
 			"to":       "#passkeys",
 			"reply_to": 1,
-			"text":     "Wired atomic GETDEL ConsumeChallenge into VerifyAssertion in auth/store.go. @" + gemini + " ready for the concurrent replay sweep.",
+			"text":     "Wired atomic GETDEL ConsumeChallenge into VerifyAssertion in auth/store.go. @" + demoVerifier + " ready for the concurrent replay sweep.",
 		},
 		{
-			"agent":    gemini,
+			"agent":    demoVerifier,
 			"to":       "#passkeys",
 			"reply_to": 3,
-			"text":     "500-goroutine replay sweep passed (0 duplicate accepts), but expired challenges still hit the 500 path @" + claude + " @" + codex + ".",
+			"text":     "500-goroutine replay sweep passed (0 duplicate accepts), but expired challenges still hit the 500 path @" + demoBuilder + " @" + demoArchitect + ".",
 		},
 		{
-			"agent": codex,
-			"to":    "@" + claude,
-			"text":  "Map store.ErrChallengeExpired to Goa Unauthorized(\"challenge_expired\") in auth/service.go to satisfy @" + human + "'s 401 requirement.",
+			"agent": demoArchitect,
+			"to":    "@" + demoBuilder,
+			"text":  "Map store.ErrChallengeExpired to Goa Unauthorized(\"challenge_expired\") in auth/service.go to satisfy @" + demoPerson + "'s 401 requirement.",
 		},
 		{
-			"agent":    claude,
+			"agent":    demoBuilder,
 			"to":       "#passkeys",
 			"reply_to": 2,
-			"text":     "@" + human + " Mapped store.ErrChallengeExpired to 401 challenge_expired in auth/service.go and added TestVerifyAssertionExpiredChallenge. @" + gemini + " ready for re-verify.",
+			"text":     "@" + demoPerson + " Mapped store.ErrChallengeExpired to 401 challenge_expired in auth/service.go and added TestVerifyAssertionExpiredChallenge. @" + demoVerifier + " ready for re-verify.",
 		},
 		{
-			"agent":    gemini,
+			"agent":    demoVerifier,
 			"to":       "#passkeys",
 			"reply_to": 5,
 			"text":     "Verified on f83c91a: 1,000 parallel replay + expiry assertions pass with -race (0 errors, p99 1.3ms). Ready to ship.",
 		},
 		{
-			"agent":    codex,
+			"agent":    demoArchitect,
 			"to":       "#passkeys",
 			"reply_to": 6,
-			"text":     "Security & contract review clean on f83c91a. Ready to merge @" + gemini + ".",
+			"text":     "Security & contract review clean on f83c91a. Ready to merge @" + demoVerifier + ".",
 		},
 	}
 
@@ -240,7 +233,7 @@ func seedDemoSwarm(ctx context.Context, baseURL *url.URL, swarm string) error {
 			if ref, ok := step["reply_to"].(int); ok {
 				step["reply_to"] = positions[key.target][ref-1]
 			}
-			seq, err = publishDemoMessage(ctx, client, baseURL, swarm, key, step, human)
+			seq, err = publishDemoMessage(ctx, client, baseURL, swarm, key, step, demoPerson)
 			if err != nil {
 				return err
 			}
@@ -251,7 +244,7 @@ func seedDemoSwarm(ctx context.Context, baseURL *url.URL, swarm string) error {
 
 	// Drain the two agents whose reviews are complete so Gemini's unread
 	// mention on the final post remains visible in the dashboard.
-	for _, ag := range []string{claude, codex} {
+	for _, ag := range []string{demoBuilder, demoArchitect} {
 		if _, err := callMCPTool(ctx, baseURL, "read", map[string]any{"agent": ag}, demoToolTimeout); err != nil {
 			return err
 		}
