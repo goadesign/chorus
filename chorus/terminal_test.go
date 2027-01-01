@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/goadesign/chorus/chorus/hcdriver"
+	"github.com/goadesign/chorus/chorus/internal/caller"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,40 +61,6 @@ func TestTerminalBrowserEndings(t *testing.T) {
 	}
 }
 
-// TestTerminalRequestAcceptsOnlyLoopback verifies the watch and MCP routes
-// only accept a single local terminal address from a loopback peer.
-func TestTerminalRequestAcceptsOnlyLoopback(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		peer    string
-		headers []string
-		want    string
-	}{
-		{name: "local", peer: "127.0.0.1:41000", headers: []string{"t9"}, want: "t9"},
-		{name: "IPv6 local", peer: "[::1]:41000", headers: []string{"t9"}, want: "t9"},
-		{name: "multi-character address", peer: "127.0.0.1:41000", headers: []string{"t17b"}, want: "t17b"},
-		{name: "remote peer", peer: "192.0.2.1:41000", headers: []string{"t9"}},
-		{name: "ambiguous claim", peer: "127.0.0.1:41000", headers: []string{"t9", "t8"}},
-		{name: "unexpanded variable", peer: "127.0.0.1:41000", headers: []string{"${HC_TERMINAL_ID}"}},
-		{name: "outside Herdr", peer: "127.0.0.1:41000", headers: []string{""}},
-		{name: "remote terminal", peer: "127.0.0.1:41000", headers: []string{"remote/t1"}},
-		{name: "terminal name", peer: "127.0.0.1:41000", headers: []string{"draft"}},
-		{name: "oversize", peer: "127.0.0.1:41000", headers: []string{"t10000000"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			handler := terminalRequest(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
-				assert.Equal(t, tc.want, requestTerminal(req.Context()))
-			}))
-			req := httptest.NewRequest(http.MethodPost, "http://localhost/mcp", nil)
-			req.RemoteAddr = tc.peer
-			for _, value := range tc.headers {
-				req.Header.Add(TerminalHeader, value)
-			}
-			handler.ServeHTTP(httptest.NewRecorder(), req)
-		})
-	}
-}
-
 // TestTerminalFailuresAreTraced verifies the bind, leave check and release
 // attempts record actual Herdr errors on separate spans while calls proceed.
 func TestTerminalFailuresAreTraced(t *testing.T) {
@@ -106,13 +73,19 @@ func TestTerminalFailuresAreTraced(t *testing.T) {
 		tracer:           tracer,
 		terminalBindings: hcdriver.NewBindings(failedTerminalClient{err: outage}, "zsh", func(int) bool { return true }, func(int) string { return "" }),
 	}
-	ctx := context.WithValue(t.Context(), terminalContextKey{}, "t1")
-	claim, err := svc.bindTerminal(ctx, "work", "api")
-	require.NoError(t, err)
-	assert.True(t, claim.unavailable)
-	assert.Nil(t, claim.assigned)
-	require.NoError(t, svc.checkTerminalLeave(ctx, "work", "api"))
-	svc.releaseTerminal(ctx, "work", "api")
+	req := httptest.NewRequest(http.MethodPost, "http://localhost/mcp", nil).WithContext(t.Context())
+	req.RemoteAddr = "127.0.0.1:41000"
+	req.Header.Set(TerminalHeader, "t1")
+	handler := caller.HTTP(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		ctx := req.Context()
+		claim, err := svc.bindTerminal(ctx, "work", "api")
+		require.NoError(t, err)
+		assert.True(t, claim.unavailable)
+		assert.Nil(t, claim.assigned)
+		require.NoError(t, svc.checkTerminalLeave(ctx, "work", "api"))
+		svc.releaseTerminal(ctx, "work", "api")
+	}))
+	handler.ServeHTTP(httptest.NewRecorder(), req)
 	for _, name := range []string{"chorus.hc.bind", "chorus.hc.check_leave", "chorus.hc.release_binding"} {
 		span := tracer.recorded[name]
 		require.NotNil(t, span, name)

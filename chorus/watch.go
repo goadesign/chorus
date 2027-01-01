@@ -24,7 +24,8 @@ type watchService struct {
 }
 
 // watchAnnouncement is the latest position a CLI watcher printed or offered
-// to Codex, or the baseline after join. Only a printed signal has a signal time.
+// to a local conversation, or the baseline after join. Only a printed signal
+// has a signal time.
 type watchAnnouncement struct {
 	sequence     int
 	signalledAt  time.Time

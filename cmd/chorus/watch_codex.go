@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/goadesign/chorus/chorus"
+	"github.com/goadesign/chorus/cmd/chorus/internal/wake"
 	genwatchclient "github.com/goadesign/chorus/gen/http/watch/client"
 	genwatch "github.com/goadesign/chorus/gen/watch"
 	"github.com/google/uuid"
@@ -22,23 +24,28 @@ import (
 )
 
 const (
-	// codexWakeCue tells the intended conversation to fetch its own unread messages.
-	codexWakeCue = "[Chorus notification] Check your unread messages with Chorus read."
-	// codexQueueTimeout bounds startup and the single queue submission.
-	codexQueueTimeout = 30 * time.Second
 	// codexOwnerRetryDelay gives Herdr time to recover before another claim
 	// starts a terminal lookup.
 	codexOwnerRetryDelay = time.Second
 )
 
-// runCodexWatch claims one notification for the invoking conversation, then
+// registerIdleWakeFlag exposes the coding client's opt-in flag to chorus watch.
+func registerIdleWakeFlag(fs *flag.FlagSet, enabled *bool) {
+	fs.BoolVar(enabled, "codex", false, "Wake this local Codex session for a direct message, mention, or reply after its turn ends")
+}
+
+// runIdleWatch claims one notification for the invoking conversation, then
 // exits after attempting to queue the fixed cue. It reconnects only while
 // waiting for a grant. A lost grant stays recorded by Chorus and cannot lead
 // to a second offer for that position. Queue submission is attempted once.
-func runCodexWatch(
+func runIdleWatch(
 	ctx context.Context, baseURL *url.URL, agent, from string, wait time.Duration,
-	rearmCommand string, out io.Writer,
+	mentionsOnly bool, limit int, rearmCommand string, out io.Writer,
 ) error {
+	if wait == 0 || !mentionsOnly || limit != 20 {
+		return errors.New("chorus watch -codex requires a positive -wait and only accepts the default -mentions and -limit")
+	}
+	rearmCommand += " -codex"
 	if !chorus.IsLoopbackHost(baseURL.Host) {
 		return errors.New("chorus watch -codex requires a local Chorus server")
 	}
@@ -125,14 +132,8 @@ func runCodexWatch(
 		}
 	}
 
-	// The grant may already be durable even if the subprocess or its reply fails.
-	queueCtx, cancel := context.WithTimeout(ctx, codexQueueTimeout)
-	defer cancel()
-	if err := exec.CommandContext(queueCtx, codex, "queue", "--thread", thread, "--message", codexWakeCue).Run(); err != nil {
-		if queueCtx.Err() != nil {
-			err = errors.Join(err, queueCtx.Err())
-		}
-		return fmt.Errorf("Codex queue acceptance could not be confirmed. Use Chorus read to recover messages: %w", err)
+	if err := wake.QueueCodex(ctx, codex, thread); err != nil {
+		return err
 	}
 	return writeWatchOutput(out, "Codex accepted a Chorus notification. Messages stay unread until Chorus read.")
 }
