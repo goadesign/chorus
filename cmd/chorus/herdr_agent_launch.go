@@ -92,7 +92,8 @@ type (
 			Clients     []*genviewclient.AgentClientResponseBody       `json:"clients"`
 			Unavailable []*genviewclient.UnavailableClientResponseBody `json:"unavailable"`
 		} `json:"options"`
-		// Running and Ended name the attempt's proven terminal.
+		// Running and Ended name the attempt's terminal and the handle on its
+		// label, which the server checks against its own agent record.
 		Running *genview.LaunchedTerminal `json:"running"`
 		Ended   *genview.LaunchedTerminal `json:"ended"`
 		// Uncertain means the launcher cannot prove what the attempt produced.
@@ -201,10 +202,8 @@ func (h *herdrAgentLauncher) Options(
 	if reply.Options == nil {
 		return chorus.AgentStartOffer{}, errors.New("the Herdr launcher did not list options")
 	}
-	handle := "peer-" + target.Attempt
 	body := &genviewclient.AgentStartOptionsResponseBody{
-		Attempt: &target.Attempt, Handle: &handle,
-		Clients: reply.Options.Clients, Unavailable: reply.Options.Unavailable,
+		Attempt: &target.Attempt, Clients: reply.Options.Clients, Unavailable: reply.Options.Unavailable,
 	}
 	if err := genviewclient.ValidateAgentStartOptionsResponseBody(body); err != nil {
 		return chorus.AgentStartOffer{}, fmt.Errorf("read the Herdr launcher's options: %w", err)
@@ -225,14 +224,15 @@ func (h *herdrAgentLauncher) Options(
 	return chorus.AgentStartOffer{Clients: offer.Clients, Unavailable: offer.Unavailable}, nil
 }
 
-// Start asks the launcher to check the choice again and open the terminal.
-// Once the launcher has run, a failure is uncertain: it may have opened one.
+// Start asks the launcher to check the choice again and open the terminal
+// whose agent joins as handle. Once the launcher has run, a failure is
+// uncertain: it may have opened one.
 func (h *herdrAgentLauncher) Start(
-	ctx context.Context, target chorus.AgentStartTarget, choice chorus.AgentChoice,
+	ctx context.Context, target chorus.AgentStartTarget, handle string, choice chorus.AgentChoice,
 ) (genview.AgentStartState, error) {
 	_, connection, _ := inspectAntigravityConnection(h.home, target.Team.Folder, h.origin, h.relay)
 	reply, err := h.run(ctx, "dashboard-start", map[string]any{
-		"target": h.target(target), "antigravity_connection": connection,
+		"target": h.target(target), "handle": handle, "antigravity_connection": connection,
 		"choice": herdrStartChoice{
 			Option: choice.Option, Model: choice.Model, Effort: choice.Effort,
 			BypassPermissions: choice.BypassPermissions,
@@ -363,9 +363,9 @@ var launcherRefusals = []chorus.AgentStartRefusalReason{
 // state returns a status reply's state.
 func (r herdrStartReply) state() (genview.AgentStartState, error) {
 	switch {
-	case r.Running != nil && r.Running.Terminal != "":
+	case r.Running != nil && r.Running.Terminal != "" && r.Running.Handle != "":
 		return genview.NewAgentStartStateRunning(r.Running), nil
-	case r.Ended != nil && r.Ended.Terminal != "":
+	case r.Ended != nil && r.Ended.Terminal != "" && r.Ended.Handle != "":
 		return genview.NewAgentStartStateEnded(r.Ended), nil
 	case r.Uncertain != nil:
 		return genview.NewAgentStartStateUncertain(r.Uncertain), nil

@@ -147,41 +147,43 @@ func TestHerdrLauncherReadsDashboardReplies(t *testing.T) {
 	// Start: a refusal proves nothing was claimed; the choice reaches the
 	// launcher exactly as the person made it.
 	reply(`{"refused":{"reason":"busy"}}`, 0)
-	_, err = launcher.Start(t.Context(), target, choice)
+	_, err = launcher.Start(t.Context(), target, "peer-3", choice)
 	assert.Equal(t, chorus.AgentStartRefusal{Reason: chorus.RefusedBusy}, err)
 	raw, err = os.ReadFile(filepath.Join(replies, "dashboard-start.request"))
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `"choice":{"option":"r2d2c3pobb4ee5ff6gg7hh2iij",`+
 		`"model":{"kind":"exact","value":"gpt-6.1-sol"},"effort":{"kind":"client_default","value":{}},"bypass_permissions":true}`)
-	reply(`{"running":{"terminal":"t9"}}`, 0)
-	state, err := launcher.Start(t.Context(), target, choice)
+	assert.Contains(t, string(raw), `"handle":"peer-3"`)
+	reply(`{"running":{"terminal":"t9","handle":"peer-3"}}`, 0)
+	state, err := launcher.Start(t.Context(), target, "peer-3", choice)
 	require.NoError(t, err)
 	running, ok := state.AsRunning()
 	require.True(t, ok)
-	assert.Equal(t, "t9", running.Terminal)
+	assert.Equal(t, &genview.LaunchedTerminal{Terminal: "t9", Handle: "peer-3"}, running)
 	// Once the launcher ran, a failure or a report of an ended terminal may
 	// hide an opened one: the start is uncertain, and stderr goes nowhere.
 	for _, failed := range []struct {
 		text string
 		exit int
 	}{
-		{`{"running":{"terminal":"t9"}}`, 1}, {`not json`, 0}, {`{"ended":{"terminal":"t9"}}`, 0},
-		{`{"running":{"terminal":""}}`, 0}, {`{"options":{"clients":[],"unavailable":[]}}`, 0},
+		{`{"running":{"terminal":"t9","handle":"peer-3"}}`, 1}, {`not json`, 0},
+		{`{"ended":{"terminal":"t9","handle":"peer-3"}}`, 0}, {`{"running":{"terminal":"","handle":"peer-3"}}`, 0},
+		{`{"running":{"terminal":"t9"}}`, 0}, {`{"options":{"clients":[],"unavailable":[]}}`, 0},
 	} {
 		reply(failed.text, failed.exit)
-		state, err := launcher.Start(t.Context(), target, choice)
+		state, err := launcher.Start(t.Context(), target, "peer-3", choice)
 		require.NoError(t, err)
 		assert.Equal(t, genview.AgentStartStateKindUncertain, state.Kind(), failed.text)
 	}
 
 	// Status reports an ended terminal; a failed status read is an error.
-	reply(`{"ended":{"terminal":"t9"}}`, 0)
+	reply(`{"ended":{"terminal":"t9","handle":"peer-3"}}`, 0)
 	state, err = launcher.Status(t.Context(), target)
 	require.NoError(t, err)
 	ended, ok := state.AsEnded()
 	require.True(t, ok)
-	assert.Equal(t, "t9", ended.Terminal)
-	reply(`{"running":{"terminal":"t9"}}`, 1)
+	assert.Equal(t, &genview.LaunchedTerminal{Terminal: "t9", Handle: "peer-3"}, ended)
+	reply(`{"running":{"terminal":"t9","handle":"peer-3"}}`, 1)
 	_, err = launcher.Status(t.Context(), target)
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "secret")
@@ -189,7 +191,7 @@ func TestHerdrLauncherReadsDashboardReplies(t *testing.T) {
 	// A launcher from another release never runs.
 	require.NoError(t, os.Remove(filepath.Join(replies, "dashboard-start.request")))
 	require.NoError(t, os.WriteFile(filepath.Join(appHome, launcherFolder, "add_agent.py"), []byte("# edited\n"), 0o600))
-	_, err = launcher.Start(t.Context(), target, choice)
+	_, err = launcher.Start(t.Context(), target, "peer-3", choice)
 	assert.Equal(t, chorus.AgentStartRefusal{Reason: chorus.RefusedLauncherOutdated}, err)
 	assert.NoFileExists(t, filepath.Join(replies, "dashboard-start.request"))
 }

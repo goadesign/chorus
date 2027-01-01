@@ -105,14 +105,11 @@ var UnavailableClient = Type("UnavailableClient", func() {
 
 // AgentStartOptions is what the person can choose for one new agent.
 var AgentStartOptions = Type("AgentStartOptions", func() {
-	Description("The clients that can start beside the selected team, and the identity reserved for the new agent.")
+	Description("The clients that can start beside the selected team, and the attempt reserved for one start. The new agent gets its handle when Start is accepted.")
 	launchAttempt()
-	Attribute("handle", String, "Chorus handle the new agent receives: peer- followed by the attempt.", func() {
-		Pattern(`^peer-[a-z2-7]{26}$`)
-	})
 	Attribute("clients", ArrayOf(AgentClient), "Installed clients that can start now, at most one per client family, in the order codex, claude, cursor, antigravity. A client that is not installed is left out.")
 	Attribute("unavailable", ArrayOf(UnavailableClient), "Installed clients that need setup first.")
-	Required("attempt", "handle", "clients", "unavailable")
+	Required("attempt", "clients", "unavailable")
 })
 
 // ClientDefault selects the client's own configured value.
@@ -126,7 +123,10 @@ var LaunchedTerminal = Type("LaunchedTerminal", func() {
 	Attribute("terminal", String, "Herdr terminal address, such as t7.", func() {
 		Pattern(`^t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}$`)
 	})
-	Required("terminal")
+	Attribute("handle", String, "Chorus handle issued to this start's agent, such as peer-3. It joins, and is mentioned, by exactly this spelling.", func() {
+		Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
+	})
+	Required("terminal", "handle")
 })
 
 // UnconfirmedStart is a start Chorus can neither prove nor rule out.
@@ -174,7 +174,7 @@ func agentLaunchMethods() {
 		})
 	})
 	Method("agent_start_options", func() {
-		Description("Check the selected team again, reserve the new agent's attempt and handle, and ask each installed client in that checkout which models, efforts and permission flag it offers. Send only when the person picks a team: the check runs the clients' programs in the checkout's login shell.")
+		Description("Check the selected team again, reserve the new agent's attempt, and ask each installed client in that checkout which models, efforts and permission flag it offers. Send only when the person picks a team: the check runs the clients' programs in the checkout's login shell.")
 		Payload(func() {
 			launchChannel()
 			launchGeneration()
@@ -194,13 +194,13 @@ func agentLaunchMethods() {
 		})
 	})
 	Method("start_agent", func() {
-		Description("Start the chosen client beside the selected team. Clicking Start is the person's confirmation. The first Start of any attempt issued since the channel's last start uses up that chance to start. Chorus then checks the team, the option and the choices again, and opens one Herdr terminal that joins this channel as the reserved handle. That start continues when the browser disconnects. A Start the browser delivers again, or any later Start for an attempt that already started, only reads what the first one produced, as agent_start does. Never send it again for the same attempt: read agent_start instead.")
+		Description("Start the chosen client beside the selected team. Clicking Start is the person's confirmation. The first Start of any attempt issued since the channel's last start uses up that chance to start. Chorus then checks the team again, issues the agent's handle, checks the option and the choices again, and opens one Herdr terminal that joins this channel as that handle. That start continues when the browser disconnects. A Start the browser delivers again, or any later Start for an attempt that already started, only reads what the first one produced, as agent_start does. Never send it again for the same attempt: read agent_start instead.")
 		Payload(func() {
 			launchChannel()
 			launchAttempt()
 			launchGeneration()
 			launchTeam()
-			Attribute("option", String, "Option of the chosen client, from agent_start_options.", func() {
+			Attribute("client_option", String, "The chosen client's option, from agent_start_options.", func() {
 				Pattern(`^[a-z2-7]{26}$`)
 			})
 			OneOf("model", "Model the new agent starts with.", func() {
@@ -218,7 +218,7 @@ func agentLaunchMethods() {
 				Attribute("client_default", ClientDefault, "The client's own default effort.")
 			})
 			Attribute("bypass_permissions", Boolean, "True to start the client with its flag for skipping permission prompts. Chorus supplies no default.")
-			Required("attempt", "generation", "team", "option", "model", "effort", "bypass_permissions")
+			Required("attempt", "generation", "team", "client_option", "model", "effort", "bypass_permissions")
 		})
 		Result(AgentStart)
 		Error("not_found", ErrorResult, "The channel is no longer available.")
@@ -226,7 +226,7 @@ func agentLaunchMethods() {
 		Error("option_changed", ErrorResult, "The chosen client's program, setup or choices changed after the options were read. Nothing was started; read the options again when the person asks.")
 		Error("offer_used", ErrorResult, "Another Add agent dialog in this channel started first. Nothing was started for this attempt; read the options again when the person asks.")
 		Error("busy", ErrorResult, "Another agent or team is starting in Herdr. Nothing was started for this attempt; read the options again when the person asks.")
-		Error("unavailable", ErrorResult, "The local launcher is unavailable, does not match this Chorus release, or Herdr could not answer before the start. Nothing was started.")
+		Error("unavailable", ErrorResult, "The local launcher is unavailable, does not match this Chorus release, Herdr could not answer before the start, or Chorus could not issue the agent's handle. Nothing was started.")
 		HTTP(func() {
 			POST("/swarms/{swarm}/channels/{channel}/agent-starts/{attempt}")
 			Response(StatusOK)
@@ -345,7 +345,7 @@ func launchTeam() {
 
 // launchAttempt names the one start reserved by agent_start_options.
 func launchAttempt() {
-	Attribute("attempt", String, "Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's handle and its one start. Treat it as opaque.", func() {
+	Attribute("attempt", String, "Attempt reserved by agent_start_options for one channel generation and team. It names the new agent's one start, not its handle. Treat it as opaque.", func() {
 		Pattern(`^[a-z2-7]{26}$`)
 	})
 }

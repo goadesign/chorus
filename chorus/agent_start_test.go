@@ -27,6 +27,7 @@ type agentStartReply struct {
 	status   int
 	state    string
 	terminal string
+	handle   string
 	err      string
 }
 
@@ -89,13 +90,13 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 		require.Equal(t, http.StatusOK, status, string(raw))
 		var result genviewsrv.AgentStartOptionsResponseBody
 		require.NoError(t, json.Unmarshal(raw, &result))
-		assert.Equal(t, "peer-"+result.Attempt, result.Handle)
+		assert.NotContains(t, string(raw), `"handle"`, "Chorus names the agent only once Start is accepted")
 		assert.Regexp(t, regexp.MustCompile(`^[a-z2-7]{26}$`), result.Attempt)
 		return result.Attempt
 	}
 	choice := func(edit func(map[string]any)) map[string]any {
 		body := map[string]any{
-			"generation": generation, "team": team, "option": "r2d2c3pobb4ee5ff6gg7hh2iij",
+			"generation": generation, "team": team, "client_option": "r2d2c3pobb4ee5ff6gg7hh2iij",
 			"model":              map[string]any{"kind": "exact", "value": "gpt-6.1-sol"},
 			"effort":             map[string]any{"kind": "level", "value": "high"},
 			"bypass_permissions": false,
@@ -112,11 +113,15 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 				Kind  string `json:"kind"`
 				Value struct {
 					Terminal string `json:"terminal"`
+					Handle   string `json:"handle"`
 				} `json:"value"`
 			} `json:"state"`
 		}
 		require.NoError(t, json.Unmarshal(raw, &body), string(raw))
-		return agentStartReply{status: status, state: body.State.Kind, terminal: body.State.Value.Terminal, err: body.Name}
+		return agentStartReply{
+			status: status, state: body.State.Kind, terminal: body.State.Value.Terminal,
+			handle: body.State.Value.Handle, err: body.Name,
+		}
 	}
 	start := func(server int, attempt string, body map[string]any) agentStartReply {
 		t.Helper()
@@ -128,6 +133,15 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 	// first eligible, with its own attempt and handle.
 	a, b := options(), options()
 	require.NotEqual(t, a, b)
+
+	// A page loaded before this contract names the client "option". It is
+	// refused before the attempt or a name is used.
+	old := start(0, a, choice(func(body map[string]any) {
+		body["option"] = body["client_option"]
+		delete(body, "client_option")
+	}))
+	assert.Equal(t, http.StatusBadRequest, old.status)
+	assert.Equal(t, 0, desk.startCount())
 
 	// The browser delivers one Start seven times. Only one copy reaches the
 	// launcher; the others report what they can prove while it runs.
@@ -147,15 +161,16 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 	release()
 	select {
 	case got := <-replies:
-		assert.Equal(t, agentStartReply{status: http.StatusOK, state: "running", terminal: "t9"}, got)
+		assert.Equal(t, agentStartReply{status: http.StatusOK, state: "running", terminal: "t9", handle: "peer-1"}, got)
 	case <-time.After(10 * time.Second):
 		t.Fatal("the consuming Start did not finish")
 	}
 	desk.mu.Lock()
-	started, choices := desk.started, desk.choices
+	started, choices, handles := desk.started, desk.choices, desk.handles
 	desk.mu.Unlock()
 	require.Len(t, started, 1)
 	assert.Equal(t, a, started[0].Attempt)
+	assert.Equal(t, []string{"peer-1"}, handles, "seven deliveries use one name")
 	assert.Equal(t, chorus.ChannelLifetime{Name: "#reports", Generation: generation}, started[0].Channel)
 	model, ok := choices[0].Model.AsExact()
 	require.True(t, ok)
@@ -204,20 +219,20 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 	// Status and Show require the agent record to prove the terminal
 	// prepared its join in this channel, not only the launcher's label.
 	desk.mu.Lock()
-	desk.status = genview.NewAgentStartStateRunning(&genview.LaunchedTerminal{Terminal: "t9"})
+	desk.status = genview.NewAgentStartStateRunning(&genview.LaunchedTerminal{Terminal: "t9", Handle: "peer-1"})
 	desk.mu.Unlock()
 	path := "reports/agent-starts/" + a
 	query := "?generation=" + generation + "&team=" + team
 	assert.Equal(t, uncertain, reply(send(0, http.MethodGet, path+query, nil)))
 	launched := testAgentTerminal("t9", 19)
 	launched.Labels = map[string]string{
-		"chorus.swarm": swarm, "chorus.handle": "peer-" + a, hcdriver.AssignedIdentityLabel: "true",
+		"chorus.swarm": swarm, "chorus.handle": "peer-1", "chorus.row": "peer-" + a, hcdriver.AssignedIdentityLabel: "true",
 	}
 	inventory.mu.Lock()
 	inventory.records["t9"] = launched
 	inventory.mu.Unlock()
 	prepare, err := http.NewRequestWithContext(t.Context(), http.MethodPost, servers[0]+"/swarms/payments/channels/reports/prepare-agent-join",
-		strings.NewReader(`{"agent":"peer-`+a+`","generation":"`+generation+`"}`))
+		strings.NewReader(`{"agent":"peer-1","generation":"`+generation+`"}`))
 	require.NoError(t, err)
 	prepare.Header.Set("Content-Type", "application/json")
 	prepare.Header.Set(chorus.TerminalHeader, "t9")
@@ -225,10 +240,12 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNoContent, prepared.StatusCode)
 	assert.NoError(t, prepared.Body.Close())
-	assert.Equal(t, agentStartReply{status: http.StatusOK, state: "running", terminal: "t9"},
+	assert.Equal(t, agentStartReply{status: http.StatusOK, state: "running", terminal: "t9", handle: "peer-1"},
 		reply(send(0, http.MethodGet, path+query, nil)))
 	status, raw := send(0, http.MethodPost, path+"/show", map[string]string{"generation": generation, "team": team})
 	assert.Equal(t, http.StatusNoContent, status, string(raw))
+	// The launcher reports t9 for b as well, so only the saved attempt tells them apart.
+	assert.Equal(t, uncertain, reply(send(0, http.MethodGet, "reports/agent-starts/"+b+query, nil)))
 	status, raw = send(0, http.MethodPost, "reports/agent-starts/"+b+"/show", map[string]string{"generation": generation, "team": team})
 	assert.Equal(t, http.StatusConflict, status, "the other dialog must not claim this terminal: %s", raw)
 	desk.mu.Lock()

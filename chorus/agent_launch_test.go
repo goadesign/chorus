@@ -29,6 +29,8 @@ type launchDesktop struct {
 	offered, started, checked []chorus.AgentStartTarget
 	// choices records each Start's choice.
 	choices []chorus.AgentChoice
+	// handles records the name Chorus issued to each Start.
+	handles []string
 	// shown records Show's terminals.
 	shown []string
 	// gate, when set, holds every Start until it is closed.
@@ -68,11 +70,12 @@ func (d *launchDesktop) Options(_ context.Context, target chorus.AgentStartTarge
 }
 
 func (d *launchDesktop) Start(
-	_ context.Context, target chorus.AgentStartTarget, choice chorus.AgentChoice,
+	_ context.Context, target chorus.AgentStartTarget, handle string, choice chorus.AgentChoice,
 ) (genview.AgentStartState, error) {
 	d.mu.Lock()
 	d.started = append(d.started, target)
 	d.choices = append(d.choices, choice)
+	d.handles = append(d.handles, handle)
 	gate, err := d.gate, d.startErr
 	d.mu.Unlock()
 	if gate != nil {
@@ -81,7 +84,7 @@ func (d *launchDesktop) Start(
 	if err != nil {
 		return genview.AgentStartState{}, err
 	}
-	return genview.NewAgentStartStateRunning(&genview.LaunchedTerminal{Terminal: "t9"}), nil
+	return genview.NewAgentStartStateRunning(&genview.LaunchedTerminal{Terminal: "t9", Handle: handle}), nil
 }
 
 func (d *launchDesktop) Status(_ context.Context, target chorus.AgentStartTarget) (genview.AgentStartState, error) {

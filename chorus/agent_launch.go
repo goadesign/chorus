@@ -34,9 +34,11 @@ type (
 		Teams(context.Context, []hcdriver.Terminal) ([]HerdrTeam, error)
 		// Options lists the clients target's checkout can start now.
 		Options(context.Context, AgentStartTarget) (AgentStartOffer, error)
-		// Start opens one terminal for target's attempt with choice.
-		Start(context.Context, AgentStartTarget, AgentChoice) (genview.AgentStartState, error)
-		// Status reports the terminal labeled for target's attempt in its tab.
+		// Start opens one terminal for target's attempt with choice. Its agent
+		// joins as handle, which Chorus issued for this attempt.
+		Start(ctx context.Context, target AgentStartTarget, handle string, choice AgentChoice) (genview.AgentStartState, error)
+		// Status reports the terminal labeled for target's attempt in its tab
+		// and the handle on its label, which proves nothing by itself.
 		Status(context.Context, AgentStartTarget) (genview.AgentStartState, error)
 		// Show shows terminal's agent in the desktop app and raises its window.
 		Show(context.Context, string) error

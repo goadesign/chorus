@@ -13,10 +13,10 @@ the dialog stays open with completed panes marked read-only so you can retry the
 rest.
 
 Agents with roles from a roster join under their assigned handles. When a new
-agent has no role, it asks you to choose one in its pane before joining. Handles
-chosen for these panes end in a short suffix so two panes with the same role
-can receive messages independently. The pane shows the role and model, for
-example **Lead - Astra 6.3**.
+agent has no role, it asks you to choose one in its pane before joining. Chorus
+then gives it the next free handle for that role, such as `reviewer-2`, so two
+panes with the same role can receive messages independently. The pane shows
+the role and model, for example **Lead - Astra 6.3**.
 
 The project is the Git checkout containing the focused terminal's live folder,
 including a linked worktree. A space's display name does not choose the folder.
@@ -86,10 +86,12 @@ prints how to undo the change. If Antigravity already has a custom Chorus
 connection or a competing workspace entry, resolve it in Antigravity before
 trying again. The relay requires the selected local Chorus server to be running.
 
-The agent appears in the channel roster once it joins. If you
-need to sign in, approve the project, or check the client's output, choose
-**Open in Herdr** for the new terminal. If Chorus could not confirm the start,
-check the selected team tab for the new terminal. Once you have checked it,
+Chorus names the agent when you select **Start agent**, for example `peer-3`,
+and it keeps that name. Cancelling the picker uses no name, and a start that
+fails only skips a number. The agent appears in the channel roster once it
+joins. If you need to sign in, approve the project, or check the client's
+output, choose **Open in Herdr** for the new terminal. If Chorus could not
+confirm the start, check the selected team tab for the new terminal. Once you have checked it,
 **Add another agent** lets you start a different one. The first may still
 open, so close its terminal in Herdr if you no longer want it.
 

@@ -1902,7 +1902,7 @@ test('Add agent explains Antigravity setup for the selected dashboard', async ()
     if (url.endsWith('/herdr-teams')) return launcherReply({ generation: '7', teams: [launchFixtureTeam] });
     assert.ok(url.endsWith('/agent-start-options'));
     return launcherReply({
-      attempt: 'attempt-setup', handle: 'peer-setup', clients: [launchFixtureClient],
+      attempt: 'attempt-setup', clients: [launchFixtureClient],
       unavailable: [{ client: 'antigravity', name: 'Antigravity', problem }],
     });
   });
@@ -1934,14 +1934,14 @@ test('Add agent keeps compatible choices through definitive refusals and reports
     if (url.endsWith('/herdr-teams')) return launcherReply({ generation: '7', teams: [launchFixtureTeam] });
     if (opts.method !== 'POST') {
       checks.push(url);
-      return launcherReply({ state: { kind: 'running', value: { terminal: 't7' } } });
+      return launcherReply({ state: { kind: 'running', value: { terminal: 't7', handle: 'peer-5' } } });
     }
     const payload = JSON.parse(opts.body);
     if (url.endsWith('/agent-start-options')) {
       discovery += 1;
       assert.deepEqual(payload, { generation: '7', team: 'target' });
       return launcherReply({
-        attempt: 'attempt-' + discovery, handle: 'peer-' + discovery,
+        attempt: 'attempt-' + discovery,
         clients: [{ ...launchFixtureClient, option: 'verified-option-' + discovery, may_ask_approval: true }], unavailable: [],
       });
     }
@@ -1952,7 +1952,7 @@ test('Add agent keeps compatible choices through definitive refusals and reports
     starts.push([url, payload]);
     const refusal = refusals[starts.length - 1];
     if (refusal) return launcherReply({ name: refusal[0] }, refusal[2]);
-    return launcherReply({ state: { kind: 'running', value: { terminal: 't7' } } });
+    return launcherReply({ state: { kind: 'running', value: { terminal: 't7', handle: 'peer-5' } } });
   });
   await h.flush();
   assert.equal(discovery, 0);
@@ -1991,7 +1991,7 @@ test('Add agent keeps compatible choices through definitive refusals and reports
   await dialog.querySelector('.agent-launch-start').click();
   await h.flush();
   assert.deepEqual(starts, [1, 2, 3, 4, 5].map(n => [launchFixtureRoute + '/agent-starts/attempt-' + n, {
-    generation: '7', team: 'target', option: 'verified-option-' + n, bypass_permissions: false,
+    generation: '7', team: 'target', client_option: 'verified-option-' + n, bypass_permissions: false,
     model: { kind: 'exact', value: 'specific' }, effort: { kind: 'level', value: 'high' },
   }]));
   const notice = h.document.body.querySelector('.agent-launch-notice');
@@ -2030,16 +2030,111 @@ test('an ambiguous Start reply and reload reconcile the same attempt without rep
   await t.test('an unrecognized conflict', () => assertUncertainStartReply(launcherReply({ name: 'unknown_conflict' }, 409)));
 });
 
+test('a start follows the name Chorus gives it, even when the agent joins before the reply', async (t) => {
+  const joined = (...handles) => ({
+    ...launchFixtureView, agents: handles.map(handle => ({ handle, channels: ['#reports'], model: 'specific' })),
+  });
+  const running = { state: { kind: 'running', value: { terminal: 't7', handle: 'peer-3' } } };
+  const uncertain = { state: { kind: 'uncertain', value: {} } };
+  const open = async (startReply, statuses, storage) => {
+    const checks = [];
+    const h = launchHarness(async (url, opts) => {
+      if (url.endsWith('/herdr-teams')) return launcherReply({ generation: '7', teams: [launchFixtureTeam] });
+      if (url.endsWith('/agent-start-options')) return launcherReply({ attempt: 'named', clients: [launchFixtureClient], unavailable: [] });
+      if (opts.method === 'POST') return startReply();
+      checks.push(url);
+      return statuses[checks.length - 1]();
+    }, storage);
+    await h.flush();
+    return { h, checks, notice: () => nodeText(h.document.body.querySelector('.agent-launch-notice')) };
+  };
+  const start = async ({ h }) => {
+    await h.byId.get('add-channel-agent').click();
+    await h.flush();
+    const pressed = h.document.body.querySelector('.agent-launch-start').click();
+    await h.flush();
+    return { pressed };
+  };
+  const lost = async () => { throw new TypeError('response lost'); };
+
+  await t.test('the Start reply arrives after the join', async () => {
+    let reply;
+    const page = await open(() => new Promise((resolve) => { reply = resolve; }), []);
+    const { pressed } = await start(page);
+    page.h.pushLiveView(joined('peer-3'));
+    await page.h.flush();
+    reply(launcherReply(running));
+    await pressed;
+    await page.h.flush();
+    assert.match(page.notice(), /@peer-3 joined #reports/);
+    assert.equal(page.checks.length, 0);
+  });
+
+  await t.test('an arrival after a lost reply is checked once, and other updates are not', async () => {
+    const page = await open(lost, [async () => launcherReply(uncertain), async () => launcherReply(uncertain), async () => launcherReply(running)]);
+    await start(page);
+    await page.h.flush();
+    assert.equal(page.checks.length, 1, 'the lost reply is checked at once');
+    page.h.pushLiveView(joined('reviewer'));
+    await page.h.flush();
+    assert.equal(page.checks.length, 2, 'an arrival may be the started agent');
+    page.h.pushLiveView({ ...joined('reviewer'), channels: [{ ...launchFixtureView.channels[0], head_seq: 1 }] });
+    await page.h.flush();
+    assert.equal(page.checks.length, 2, 'an unrelated update asks nothing');
+    page.h.pushLiveView(joined('reviewer', 'peer-3'));
+    await page.h.flush();
+    assert.equal(page.checks.length, 3);
+    assert.match(page.notice(), /@peer-3 joined #reports/);
+  });
+
+  await t.test('an arrival during a check is checked afterward', async () => {
+    let first;
+    const page = await open(lost, [() => new Promise((resolve) => { first = resolve; }), async () => launcherReply(running)]);
+    await start(page);
+    page.h.pushLiveView(joined('peer-3'));
+    await page.h.flush();
+    assert.equal(page.checks.length, 1);
+    first(launcherReply(uncertain));
+    await page.h.flush();
+    assert.equal(page.checks.length, 2);
+    assert.match(page.notice(), /@peer-3 joined #reports/);
+  });
+
+  await t.test('an agent that joined and then finished still counts as joined', async () => {
+    let first;
+    const page = await open(lost, [() => new Promise((resolve) => { first = resolve; })]);
+    await start(page);
+    page.h.pushLiveView(joined('peer-3'));
+    await page.h.flush();
+    first(launcherReply({ state: { kind: 'ended', value: { terminal: 't7', handle: 'peer-3' } } }));
+    await page.h.flush();
+    assert.match(page.notice(), /@peer-3 joined #reports/);
+  });
+
+  await t.test('a reload keeps following a start saved without a name', async () => {
+    const storage = new Map();
+    await start(await open(lost, [async () => launcherReply(uncertain)], storage));
+    const page = await open(lost, [async () => launcherReply(running)], storage);
+    await page.h.flush();
+    assert.match(page.notice(), /@peer-3 hasn’t joined #reports yet/);
+    assert.equal(JSON.parse(storage.get('chorus:agent-start:' + launchFixtureRoute)).handle, 'peer-3');
+    page.h.pushLiveView(joined('peer-3'));
+    await page.h.flush();
+    assert.match(page.notice(), /@peer-3 joined #reports/);
+    assert.equal(page.checks.length, 1, 'a known name needs no further check');
+  });
+});
+
 test('a client without permission bypass cannot inherit the fresh Add default', async () => {
   const h = launchHarness(async (url, opts) => {
     if (url.endsWith('/herdr-teams')) return launcherReply({ generation: '7', teams: [launchFixtureTeam] });
     if (url.endsWith('/agent-start-options')) return launcherReply({
-      attempt: 'single', handle: 'peer-single', unavailable: [],
+      attempt: 'single', unavailable: [],
       clients: [{ ...launchFixtureClient, permission_bypass: { available: false, effect: '' } }],
     });
     assert.equal(opts.method, 'POST', 'an ended result does not need another status request');
     assert.equal(JSON.parse(opts.body).bypass_permissions, false);
-    return launcherReply({ state: { kind: 'ended', value: { terminal: 't7' } } });
+    return launcherReply({ state: { kind: 'ended', value: { terminal: 't7', handle: 'peer-2' } } });
   });
   await h.flush();
   await h.byId.get('add-channel-agent').click();
@@ -2063,7 +2158,7 @@ async function assertUncertainStartReply(startReply) {
     if (url.endsWith('/agent-start-options')) {
       options += 1;
       return launcherReply({
-        attempt: options === 1 ? 'pending' : 'fresh', handle: 'peer-' + options, clients: [launchFixtureClient], unavailable: [],
+        attempt: options === 1 ? 'pending' : 'fresh', clients: [launchFixtureClient], unavailable: [],
       });
     }
     if (opts.method === 'POST') {
@@ -2143,7 +2238,7 @@ test('Add agent checks only the chosen tab in the channel being read and never p
     agentLaunchFetch: async (url, opts) => {
       if (opts.method === 'POST') {
         opened.push([url, JSON.parse(opts.body)]);
-        return launcherReply({ attempt: 'test', handle: 'peer-test', clients: [launchFixtureClient], unavailable: [] });
+        return launcherReply({ attempt: 'test', clients: [launchFixtureClient], unavailable: [] });
       }
       reads.push(url);
       if (reads.length === 1) return launcherReply(null, 503);
@@ -2332,7 +2427,7 @@ test('closing the dialog during Start preserves focus when a late result arrives
   const h = launchHarness(async (url, opts) => {
     if (url.endsWith('/herdr-teams')) return launcherReply({ generation: '7', teams: [launchFixtureTeam] });
     if (url.endsWith('/agent-start-options')) return launcherReply({
-      attempt: 'active-start', handle: 'peer-active', clients: [launchFixtureClient], unavailable: [],
+      attempt: 'active-start', clients: [launchFixtureClient], unavailable: [],
     });
     assert.equal(opts.method, 'POST');
     assert.equal(JSON.parse(opts.body).bypass_permissions, true);
@@ -2353,7 +2448,7 @@ test('closing the dialog during Start preserves focus when a late result arrives
   assert.equal(h.document.activeElement, add);
   const composer = h.byId.get('send-text');
   composer.focus();
-  finish(launcherReply({ state: { kind: 'running', value: { terminal: 't7' } } }));
+  finish(launcherReply({ state: { kind: 'running', value: { terminal: 't7', handle: 'peer-active' } } }));
   await started;
   await h.flush();
   assert.equal(dialog.open, false);
@@ -2390,7 +2485,7 @@ test('on a phone, More adds an agent to the channel being read, where the drawer
     agentLaunchFetch: async (url, opts) => {
       if (opts.method === 'POST') {
         opened.push([url, JSON.parse(opts.body)]);
-        return launcherReply({ attempt: 'test', handle: 'peer-test', clients: [launchFixtureClient], unavailable: [] });
+        return launcherReply({ attempt: 'test', clients: [launchFixtureClient], unavailable: [] });
       }
       reads.push(url);
       return { ok: true, status: 200, json: async () => ({
