@@ -218,7 +218,8 @@ func (s *swarmHandle) joinChannel(
 	if err != nil {
 		return joinedChannel{}, err
 	}
-	if close.readOnly() && (!close.closing() || initial != nil || !slices.Contains(subs, channel)) {
+	returning := slices.Contains(subs, channel)
+	if !close.allowsJoin(returning && initial == nil) {
 		return joinedChannel{}, errChannelClosed
 	}
 	if close.readOnly() {
@@ -256,7 +257,7 @@ func (s *swarmHandle) joinChannel(
 	}
 	snap := s.state.Map()
 	jc := joinChannelContext(ctx, agent, channel, tail, snap, events)
-	if slices.Contains(subs, channel) {
+	if returning {
 		return jc, nil
 	}
 	jc.unread = 0

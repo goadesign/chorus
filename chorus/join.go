@@ -81,6 +81,9 @@ func (s *Service) Join(ctx context.Context, p *genchorus.JoinPayload) (res *genc
 	}
 	name := participantName{handle: handle}
 	if handle == "" {
+		if err := s.checkFirstJoinChannels(ctx, swarm, p.Channels); err != nil {
+			return nil, err
+		}
 		handle, err = s.reserveAgentName(ctx, agentNameStem(joinText(p.Role)), swarm, nil)
 		if err != nil {
 			return nil, err
@@ -106,15 +109,9 @@ func (s *Service) joinFromTerminal(
 	raw, _ := sw.state.Get(agentMapKey(handle))
 	if raw == "" && !terminal.Assigned && p.Swarm != nil && *p.Swarm == sw.name &&
 		(p.Agent == nil || *p.Agent == handle) && len(p.Channels) > 0 {
-		state, err := readIssuedName(ctx, s.rdb, handle)
-		if err != nil {
-			return nil, err
-		}
-		if state == awaitingFirstJoin {
-			// The label update may have taken effect before Herdr reported an
-			// error. The verified terminal can finish that first assignment.
-			return s.joinParticipant(ctx, p, sw.name, participantName{handle: handle, firstJoin: true})
-		}
+		// Herdr may have saved the verified label without returning a reply,
+		// leaving an issued name without a registration record.
+		return s.resumeJoin(ctx, p, sw, handle, nil, terminal)
 	}
 	record, valid := parseAgentRecord(raw)
 	if !valid || record.ended() && record.InitialChannel == nil || record.Forgetting {
@@ -140,12 +137,7 @@ func (s *Service) joinFromTerminal(
 	if !assigned && (p.Swarm == nil || len(p.Channels) == 0) {
 		return nil, nil
 	}
-	if record.InitialChannel != nil {
-		// The registration lease checks the launcher proof and the original
-		// channel generation again before subscribing.
-		return s.joinParticipant(ctx, p, sw.name, participantName{handle: handle})
-	}
-	return s.resumeJoin(ctx, p, sw, handle, record, terminal)
+	return s.resumeJoin(ctx, p, sw, handle, &record, terminal)
 }
 
 // joinFromConversation recovers the one registration that saved this local
@@ -169,7 +161,8 @@ func (s *Service) joinFromConversation(
 			continue
 		}
 		record, valid := parseAgentRecord(raw)
-		if !valid || record.ended() || record.Origin == nil || record.Origin.ThreadID != thread {
+		if !valid || record.Forgetting || (record.ended() && record.InitialChannel == nil) ||
+			record.Origin == nil || record.Origin.ThreadID != thread {
 			continue
 		}
 		bound, err := agentBinding(ctx, s.rdb, candidate)
@@ -187,33 +180,26 @@ func (s *Service) joinFromConversation(
 	if selected.Origin == nil {
 		return nil, nil
 	}
-	if selected.Origin.Terminal != "" {
-		name := participantName{handle: handle}
-		if p.Agent == nil {
-			name.resumeRegistration = selected.RegistrationID
-		}
-		return s.joinParticipant(ctx, p, swarm, name)
-	}
-	return s.resumeJoin(ctx, p, sw, handle, selected, nil)
+	return s.resumeJoin(ctx, p, sw, handle, &selected, nil)
 }
 
 // resumeJoin finishes an interrupted assignment or reads a completed one
 // without changing its profile, subscriptions, or message positions. An
 // explicit request by its caller can still change the profile or channels.
+// Only a verified terminal label can reach this decision without a record.
 func (s *Service) resumeJoin(
 	ctx context.Context, p *genchorus.JoinPayload, sw *swarmHandle, handle string,
-	record agentRecord, terminal *hcdriver.TerminalRegistration,
+	record *agentRecord, terminal *hcdriver.TerminalRegistration,
 ) (*genchorus.TextResult, error) {
 	trace.SpanFromContext(ctx).SetAttributes(
 		attribute.String("chorus.swarm", sw.name), attribute.String("chorus.agent", handle),
 	)
-	// An explicit legacy registration can finish departure work interrupted
-	// by an earlier Join, or establish terminal proof that Join could not
-	// obtain during a terminal outage.
-	if p.Agent != nil && !record.IssuedName && (record.Origin == nil || !record.Origin.AssignedLaunch) {
+	if record != nil && record.InitialChannel != nil {
+		// Check the launch proof and the original channel generation under
+		// the registration and channel leases before subscribing.
 		return s.joinParticipant(ctx, p, sw.name, participantName{handle: handle})
 	}
-	if record.IssuedName {
+	if record == nil || record.IssuedName {
 		state, err := readIssuedName(ctx, s.rdb, handle)
 		if err != nil {
 			return nil, err
@@ -221,6 +207,22 @@ func (s *Service) resumeJoin(
 		if state == awaitingFirstJoin {
 			return s.joinParticipant(ctx, p, sw.name, participantName{handle: handle, firstJoin: true})
 		}
+		if record == nil {
+			return nil, nil
+		}
+	}
+	if terminal == nil && record.Origin != nil && record.Origin.Terminal != "" {
+		// Reclaim a stopped program before reading the saved subscriptions.
+		name := participantName{handle: handle}
+		if p.Agent == nil {
+			name.resumeRegistration = record.RegistrationID
+		}
+		return s.joinParticipant(ctx, p, sw.name, name)
+	}
+	// An explicit legacy registration may still have unfinished departure
+	// work or need to establish proof after an earlier terminal outage.
+	if p.Agent != nil && !record.IssuedName && (record.Origin == nil || !record.Origin.AssignedLaunch) {
+		return s.joinParticipant(ctx, p, sw.name, participantName{handle: handle})
 	}
 	channels, _ := sw.state.GetValues(subMapKey(handle))
 	canUpdate := terminal == nil || record.Origin == nil || record.Origin.ThreadID == "" || caller.Thread(ctx) != ""

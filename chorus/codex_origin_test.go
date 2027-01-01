@@ -113,6 +113,96 @@ func TestJoinRecoversFromTheSameTerminal(t *testing.T) {
 	assert.Contains(t, codexCall(t, retry, codexChild, "join", args, false), "Use @reviewer-2")
 }
 
+// TestJoinFinishesInterruptedAssignmentAfterRestart drives the channel and
+// registration APIs through a failed subscription and an owning Codex restart.
+func TestJoinFinishesInterruptedAssignmentAfterRestart(t *testing.T) {
+	const swarm, address, handle = "orders", "t3", "reviewer-1"
+	const stateKey = "map:chorus:" + swarm + ":state:content"
+	for _, failure := range []string{"archived before join", "archived during join", "Redis subscription failure"} {
+		t.Run(failure, func(t *testing.T) {
+			var generation atomic.Int32
+			terminal := testAgentTerminal(address, 17)
+			inventory := &terminalInventory{records: map[string]hcdriver.Terminal{address: terminal}}
+			bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string {
+				return strings.Repeat(string(rune('a'+generation.Load())), 64)
+			})
+			c := newTestCluster(t, 3, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+			for _, replica := range c.replicas[:2] {
+				client := replica.httpServer.Client()
+				client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: address}
+			}
+			first := c.newAgent(0, swarm, "unused")
+			retry := c.newAgent(1, swarm, handle)
+			guide := c.newAgent(2, swarm, "guide")
+			base := guide.replica.httpServer.URL
+			guide.call("join", map[string]any{"channels": []string{"#review"}})
+			postLocalMessage(t, base, swarm, "publisher", "service", "#archive", "Earlier work", "")
+			current := readCloseChannel(t, base, swarm, "#archive")
+			archived := make(chan string, 1)
+			archive := func() {
+				phase := closeChannelAction(t, base, "/swarms/"+swarm+"/channels/archive/close", "sara",
+					map[string]string{"revision": current.Lifecycle.Value.Revision}, http.StatusOK)
+				archived <- phase.Kind
+			}
+			channels := []string{"#review", "#archive"}
+			wantError := "the channel is closing or archived"
+			switch failure {
+			case "archived before join":
+				archive()
+			case "archived during join":
+				beforeNextRedisCommand(c, "agent:"+handle, archive)
+			case "Redis subscription failure":
+				channels = []string{"#review"}
+				failNextRedisCommand(c, "sub:"+handle)
+				wantError = "injected Redis failure"
+			}
+			args := map[string]any{"agent": nil, "channels": channels, "role": "Reviewer"}
+			refusal, refused := codexTool(t, first, codexRoot, "join", args)
+			require.True(t, refused, refusal)
+			require.Contains(t, refusal, wantError)
+			if failure != "Redis subscription failure" {
+				select {
+				case phase := <-archived:
+					require.Equal(t, "archived", phase)
+				default:
+					t.Fatal("the selected channel was never closed")
+				}
+			}
+			issued, err := c.rdb.Exists(t.Context(), "chorus:agent-name-counter:reviewer").Result()
+			require.NoError(t, err)
+			saved, err := c.rdb.HExists(t.Context(), stateKey, "agent:"+handle).Result()
+			require.NoError(t, err)
+			if failure == "archived before join" {
+				assert.Zero(t, issued)
+				assert.False(t, saved)
+				return
+			}
+			require.EqualValues(t, 1, issued)
+			require.True(t, saved)
+			pending, err := c.rdb.HGet(t.Context(), "chorus:agent-name-exceptions", handle).Result()
+			require.NoError(t, err)
+			require.Equal(t, "awaiting-join", pending)
+			guide.send("#review", "A review arrived between Join attempts", 0)
+			generation.Add(1)
+			result := codexCall(t, retry, codexRoot, "join", map[string]any{
+				"agent": nil, "channels": []string{"#review"}, "role": "Reviewer",
+			}, false)
+			assert.Contains(t, result, "Use @"+handle)
+			assert.Contains(t, result, "joined #review")
+			assert.NotContains(t, result, "joined #archive")
+			pendingCount, err := c.rdb.HExists(t.Context(), "chorus:agent-name-exceptions", handle).Result()
+			require.NoError(t, err)
+			assert.False(t, pendingCount)
+			if failure == "archived during join" {
+				assert.Contains(t, result, "1 unread. Call read", "the completed subscription keeps its old position")
+				assert.Contains(t, codexCall(t, retry, codexRoot, "read", nil, false), "A review arrived between Join attempts")
+			}
+			guide.send("@"+handle, "Assignment after the recovered join", 0)
+			assert.Contains(t, codexCall(t, retry, codexRoot, "read", nil, false), "Assignment after the recovered join")
+		})
+	}
+}
+
 // TestLiveTerminalRefusesDifferentThreadRegistration checks that discovery
 // followed by Join cannot take over a manually named agent that still runs.
 func TestLiveTerminalRefusesDifferentThreadRegistration(t *testing.T) {

@@ -114,14 +114,18 @@ func TestTerminalClaimsFollowMCPMembership(t *testing.T) {
 	assert.Empty(t, labels("t1"))
 
 	// A participant that first joined over plain HTTP can identify its terminal
-	// on any subsequent tool call or on its first CLI watch.
-	for _, operation := range []string{"who", "send", "read", "watch"} {
+	// on Join, Send, Read, or its first CLI watch. Who only reads the roster.
+	for _, operation := range []string{"join", "send", "read", "watch"} {
 		t.Run(operation, func(t *testing.T) {
 			client.Transport = underlying
 			api.call("join", map[string]any{"channels": []string{"#work"}})
 			require.Empty(t, labels("t1"))
 			selectTerminal("t1")
+			assert.Contains(t, api.call("who", nil), "@api")
+			assert.Empty(t, labels("t1"))
 			switch operation {
+			case "join":
+				api.call("join", map[string]any{"channels": []string{"#work"}})
 			case "send":
 				api.call("send", map[string]any{"to": "#work", "text": "ready"})
 			case "watch":

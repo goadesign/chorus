@@ -27,12 +27,24 @@ var (
 func (s *Service) Who(ctx context.Context, p *genchorus.WhoPayload) (res *genchorus.TextResult, err error) {
 	ctx, span := startToolSpan(ctx, s.tracer, "who", p.Swarm, "")
 	defer func() { finishSpan(span, err) }()
-	sw, err := openSwarm(ctx, s.rdb, p.Swarm, s.swarmTTL, s.streamMaxLen, s.onlineWindow,
-		s.clock, s.releaseTerminal, s.verifyBoundProcess, s.ownerIdentity)
-	if err != nil {
-		return nil, err
+	// An open handle includes the blocking watchers served by this process.
+	// A read of an unopened swarm should not open it for the service lifetime.
+	s.mu.Lock()
+	sw, closed := s.swarms[p.Swarm], s.closed
+	s.mu.Unlock()
+	if closed {
+		return nil, errors.New("chorus: service is closed")
 	}
-	defer sw.close()
+	if sw == nil {
+		sw, err = openSwarm(ctx, s.rdb, p.Swarm, s.swarmTTL, s.streamMaxLen, s.onlineWindow,
+			s.clock, s.releaseTerminal, s.verifyBoundProcess, s.ownerIdentity)
+		if err != nil {
+			return nil, err
+		}
+		defer sw.close()
+	} else if err := sw.state.Sync(ctx); err != nil {
+		return nil, fmt.Errorf("sync roster for %q: %w", p.Swarm, err)
+	}
 	directory, err := sw.directory(ctx)
 	if err != nil {
 		return nil, err
