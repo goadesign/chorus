@@ -207,16 +207,14 @@ func TestJoinFinishesInterruptedAssignmentAfterRestart(t *testing.T) {
 
 // TestLiveTerminalRefusesDifferentThreadRegistration checks that discovery
 // followed by Join cannot take over a manually named agent that still runs.
+// Once its program stops, another conversation can reclaim the unread mail.
 func TestLiveTerminalRefusesDifferentThreadRegistration(t *testing.T) {
 	const swarm, address = "orders", "t3"
-	var restarted atomic.Bool
+	var generation atomic.Int32
 	terminal := testAgentTerminal(address, 17)
 	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{address: terminal}}
 	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string {
-		if restarted.Load() {
-			return strings.Repeat("b", 64)
-		}
-		return strings.Repeat("a", 64)
+		return strings.Repeat(string(rune('a'+generation.Load())), 64)
 	})
 	c := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
 	client := c.replicas[0].httpServer.Client()
@@ -229,10 +227,17 @@ func TestLiveTerminalRefusesDifferentThreadRegistration(t *testing.T) {
 	require.True(t, failed, refusal)
 	assert.Contains(t, refusal, "Resume the owning Codex conversation or use Add agent")
 	assert.Contains(t, codexCall(t, peer, codexRoot, "read", nil, false), "none")
-	restarted.Store(true)
+	generation.Add(1)
 	assert.Contains(t, codexCall(t, peer, codexRoot, "join", map[string]any{
 		"agent": nil, "channels": []string{"#review"},
 	}, false), "Use @reviewer in swarm")
+
+	postLocalMessage(t, c.replicas[0].httpServer.URL, swarm, "guide", "service", "@reviewer", "Check the return", "")
+	generation.Add(1)
+	refusal = codexCall(t, peer, codexChild, "read", nil, true)
+	assert.Contains(t, refusal, `If the original program stopped, call Chorus join with agent "reviewer"`)
+	assert.Contains(t, codexCall(t, peer, codexChild, "join", args, false), "1 unread")
+	assert.Contains(t, codexCall(t, peer, codexChild, "read", nil, false), "Check the return")
 }
 
 const (
@@ -398,6 +403,8 @@ func TestNativeCodexOriginAllowsReclaimAfterManagedProgramStops(t *testing.T) {
 	delete(inventory.records, "t1")
 	inventory.mu.Unlock()
 	stopped.Store(true)
+	refusal := codexCall(t, replacement, codexChild, "read", nil, true)
+	assert.Contains(t, refusal, `If the original program stopped, call Chorus join with agent "api"`)
 	replacement.call("join", join)
 	assert.Equal(t, "none", replacement.call("read", nil))
 	codexCall(t, api, codexRoot, "read", nil, true)

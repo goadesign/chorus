@@ -24,8 +24,8 @@ func (o *registrationOrigin) correlatesConversation() bool {
 }
 
 // checkThread checks the conversation from a tool call or wake request.
-// Only native wake requires a thread on every call. On a mismatch, suggest
-// joining again only for a name this conversation can take over.
+// Only native wake requires a thread on every call. A saved owner identifies
+// the original program. Join checks whether that program still runs.
 func (r *agentRecord) checkThread(handle, thread string) error {
 	o := r.Origin
 	if o == nil || thread == "" && !o.NativeWake {
@@ -37,7 +37,9 @@ func (r *agentRecord) checkThread(handle, thread string) error {
 	switch {
 	case o.AssignedLaunch:
 		return caller.LaunchRequired(handle)
-	case o.NativeWake || r.IssuedName || o.Owner != "" && o.ThreadID != "":
+	case !r.IssuedName && o.Owner != "" && o.ThreadID != "":
+		return caller.RejoinAfterStop(handle)
+	case o.NativeWake || r.IssuedName:
 		return caller.Refused(handle)
 	default:
 		return caller.JoinRequired(handle)

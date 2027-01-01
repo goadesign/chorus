@@ -26,6 +26,14 @@ func LaunchRequired(handle string) error {
 		ErrInvalidState, errOriginChanged, handle)
 }
 
+// RejoinAfterStop explains when a caller can recover a self-chosen name
+// without assuming that the registered program is still running.
+func RejoinAfterStop(handle string) error {
+	return fmt.Errorf("%w: %w. If the original program stopped, call Chorus join with agent %q to keep its inbox. "+
+		"If it is running, return to the original conversation or join under another name in a separate terminal.",
+		ErrInvalidState, errOriginChanged, handle)
+}
+
 // TerminalAlreadyJoined explains how to resume the earlier conversation or
 // start a separate agent without changing the live terminal's registration.
 func TerminalAlreadyJoined(handle string) error {
