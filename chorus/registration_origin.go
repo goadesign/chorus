@@ -35,15 +35,23 @@ func (r *agentRecord) checkThread(handle, thread string) error {
 		return nil
 	}
 	switch {
-	case o.AssignedLaunch:
-		return caller.LaunchRequired(handle)
-	case !r.IssuedName && o.Owner != "" && o.ThreadID != "":
-		return caller.RejoinAfterStop(handle)
+	case o.AssignedLaunch || !r.IssuedName && o.Owner != "" && o.ThreadID != "":
+		return o.programMismatch(handle)
 	case o.NativeWake || r.IssuedName:
 		return caller.Refused(handle)
 	default:
 		return caller.JoinRequired(handle)
 	}
+}
+
+// programMismatch explains how to recover a name tied to a verified program.
+// A dashboard launch always needs the original program. For other launches,
+// Join can recover an issued name only from the conversation that received it.
+func (o *registrationOrigin) programMismatch(handle string) error {
+	if o.AssignedLaunch {
+		return caller.LaunchRequired(handle)
+	}
+	return caller.RejoinAfterStop(handle)
 }
 
 // prepareRegistrationOrigin allows Join to take over a plain
@@ -161,7 +169,7 @@ func (s *Service) checkNativeTerminal(
 	ctx context.Context, sw *swarmHandle, handle string, origin *registrationOrigin,
 ) error {
 	if origin.Terminal != "" && caller.Terminal(ctx) != origin.Terminal {
-		return caller.Refused(handle)
+		return origin.programMismatch(handle)
 	}
 	return s.checkNativeTerminalOwner(ctx, sw, handle, origin)
 }
@@ -179,7 +187,7 @@ func (s *Service) checkNativeTerminalOwner(
 		return err
 	}
 	if owner != origin.Owner {
-		return caller.Refused(handle)
+		return origin.programMismatch(handle)
 	}
 	return nil
 }

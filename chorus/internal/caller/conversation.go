@@ -26,7 +26,7 @@ func LaunchRequired(handle string) error {
 		ErrInvalidState, errOriginChanged, handle)
 }
 
-// RejoinAfterStop explains when a caller can recover a self-chosen name
+// RejoinAfterStop explains when a caller can recover an independent registration
 // without assuming that the registered program is still running.
 func RejoinAfterStop(handle string) error {
 	return fmt.Errorf("%w: %w. If the original program stopped, call Chorus join with agent %q to keep its inbox. "+

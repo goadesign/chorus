@@ -207,7 +207,7 @@ func TestJoinFinishesInterruptedAssignmentAfterRestart(t *testing.T) {
 
 // TestLiveTerminalRefusesDifferentThreadRegistration checks that discovery
 // followed by Join cannot take over a manually named agent that still runs.
-// Once its program stops, another conversation can reclaim the unread mail.
+// Once its program stops, a new or resumed conversation can reclaim unread mail.
 func TestLiveTerminalRefusesDifferentThreadRegistration(t *testing.T) {
 	const swarm, address = "orders", "t3"
 	var generation atomic.Int32
@@ -238,6 +238,20 @@ func TestLiveTerminalRefusesDifferentThreadRegistration(t *testing.T) {
 	assert.Contains(t, refusal, `If the original program stopped, call Chorus join with agent "reviewer"`)
 	assert.Contains(t, codexCall(t, peer, codexChild, "join", args, false), "1 unread")
 	assert.Contains(t, codexCall(t, peer, codexChild, "read", nil, false), "Check the return")
+
+	// With native wake enabled, even the same conversation needs to rejoin
+	// when a new program takes over the terminal.
+	owner, matched, err := bindings.OwnerIdentity(t.Context(), address, swarm, "reviewer")
+	require.NoError(t, err)
+	require.True(t, matched)
+	require.NotEmpty(t, owner)
+	saveNativeOrigin(t, c, swarm, "reviewer", codexChild, address, owner)
+	postLocalMessage(t, c.replicas[0].httpServer.URL, swarm, "guide", "service", "@reviewer", "Review the receipt", "")
+	generation.Add(1)
+	refusal = codexCall(t, peer, codexChild, "read", nil, true)
+	assert.Contains(t, refusal, `If the original program stopped, call Chorus join with agent "reviewer"`)
+	assert.Contains(t, codexCall(t, peer, codexChild, "join", args, false), "1 unread")
+	assert.Contains(t, codexCall(t, peer, codexChild, "read", nil, false), "Review the receipt")
 }
 
 const (
