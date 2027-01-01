@@ -7,6 +7,68 @@ servers:
     - url: http://localhost:80
       description: Default server for chorus
 paths:
+    /agent-names/rename:
+        post:
+            tags:
+                - agent_names
+            summary: rename agent_names
+            description: Use a new name for a registered agent. Earlier names still reach the agent. The registration, subscriptions, messages and running watch keep their positions.
+            operationId: agent_names#rename
+            parameters:
+                - name: Chorus-Thread
+                  in: header
+                  description: Local conversation identifier, supplied by the CLI when its runtime has one.
+                  schema:
+                    type: string
+                    description: Local conversation identifier, supplied by the CLI when its runtime has one.
+                    example: 4457b63a-5a2c-f06d-9b76-5838ae515de0
+                    pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                  example: 4457b63a-5a2c-f06d-9b76-5838ae515de0
+            requestBody:
+                description: Request body for rename.
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/RenameRequestBody'
+                        example:
+                            current: k
+                            new_name: 6Ec
+            responses:
+                "200":
+                    description: OK response.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RenameResponseBody'
+                            example:
+                                name: Modi at provident voluptatum modi hic.
+                "409":
+                    description: |-
+                        invalid_caller: The agent is not registered, the caller belongs to a different registration, or the current name changed.
+
+                        name_in_use: The requested name is reserved for someone else or Chorus still retains its history.
+                    content:
+                        application/vnd.goa.error:
+                            schema:
+                                $ref: '#/components/schemas/Error'
+                            examples:
+                                invalid_caller:
+                                    value:
+                                        fault: false
+                                        id: 123abc
+                                        message: parameter 'p' must be an integer
+                                        name: invalid_caller
+                                        temporary: false
+                                        timeout: false
+                                name_in_use:
+                                    value:
+                                        fault: false
+                                        id: 123abc
+                                        message: parameter 'p' must be an integer
+                                        name: name_in_use
+                                        temporary: false
+                                        timeout: false
     /swarms:
         get:
             tags:
@@ -1401,11 +1463,13 @@ paths:
                                     position:
                                         anchor: 9-0
                                         generation: "1"
+                                    recipient_name: Voluptatem eum maxime.
                                     reply_position:
                                         anchor: 9-0
                                         generation: "1"
                                     reply_to: 12
                                     sender: db
+                                    sender_name: Inventore quis.
                                     sent_at_ms: 1793467612968
                                     seq: 14
                                     standalone: true
@@ -1702,6 +1766,7 @@ paths:
                                       handle: api
                                       last_seen_unix: 1793467612
                                       model: Claude Opus 5.5
+                                      name: Et necessitatibus tempore.
                                       oldest_unread_mention_ms: 1793467612345
                                       registration_id: 8d3f6a10-2c4b-4e7a-b1f9-5a6c7d8e9f01
                                       role: API Engineer
@@ -1714,6 +1779,7 @@ paths:
                                       handle: api
                                       last_seen_unix: 1793467612
                                       model: Claude Opus 5.5
+                                      name: Et necessitatibus tempore.
                                       oldest_unread_mention_ms: 1793467612345
                                       registration_id: 8d3f6a10-2c4b-4e7a-b1f9-5a6c7d8e9f01
                                       role: API Engineer
@@ -1726,6 +1792,7 @@ paths:
                                       handle: api
                                       last_seen_unix: 1793467612
                                       model: Claude Opus 5.5
+                                      name: Et necessitatibus tempore.
                                       oldest_unread_mention_ms: 1793467612345
                                       registration_id: 8d3f6a10-2c4b-4e7a-b1f9-5a6c7d8e9f01
                                       role: API Engineer
@@ -1849,11 +1916,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -1874,11 +1943,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -1899,11 +1970,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -1914,6 +1987,7 @@ paths:
                                         lead: lead
                                         model: human
                                         sender: lead
+                                        sender_name: Ut quod consequatur et sunt laudantium maxime.
                                         seq: 1
                                         text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
                                       positions:
@@ -1980,11 +2054,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -2005,11 +2081,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -2030,11 +2108,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -2045,6 +2125,7 @@ paths:
                                         lead: lead
                                         model: human
                                         sender: lead
+                                        sender_name: Ut quod consequatur et sunt laudantium maxime.
                                         seq: 1
                                         text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
                                       positions:
@@ -2111,11 +2192,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -2136,11 +2219,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -2161,11 +2246,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -2176,6 +2263,7 @@ paths:
                                         lead: lead
                                         model: human
                                         sender: lead
+                                        sender_name: Ut quod consequatur et sunt laudantium maxime.
                                         seq: 1
                                         text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
                                       positions:
@@ -2194,6 +2282,7 @@ paths:
                                       handle: qa
                                       last_seen_unix: 1793467612
                                       model: Claude Opus 5.5
+                                      name: Sit molestias eveniet.
                                       oldest_unread_mention_ms: 1793467612345
                                       role: QA Engineer
                                       unread_mentions: 6
@@ -2201,6 +2290,7 @@ paths:
                                       handle: qa
                                       last_seen_unix: 1793467612
                                       model: Claude Opus 5.5
+                                      name: Sit molestias eveniet.
                                       oldest_unread_mention_ms: 1793467612345
                                       role: QA Engineer
                                       unread_mentions: 6
@@ -2208,6 +2298,7 @@ paths:
                                       handle: qa
                                       last_seen_unix: 1793467612
                                       model: Claude Opus 5.5
+                                      name: Sit molestias eveniet.
                                       oldest_unread_mention_ms: 1793467612345
                                       role: QA Engineer
                                       unread_mentions: 6
@@ -2231,11 +2322,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -2256,11 +2349,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -2281,91 +2376,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          standalone: true
-                                          text: migration 004 applied
-                                      read_seq: 2
-                                      recipient: api
-                                    - behind: 1
-                                      head_seq: 3
-                                      messages:
-                                        - channel: '#h'
-                                          channel_close:
-                                            by: Fugit consequatur.
-                                            request_id: Labore et.
-                                            state: requested
-                                          departure:
-                                            handle: api
-                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                            state: requested
-                                          gone: expired
-                                          human: true
-                                          last_seen_unix: 1793467312
-                                          model: human
-                                          position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_to: 12
-                                          sender: db
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          standalone: true
-                                          text: migration 004 applied
-                                        - channel: '#h'
-                                          channel_close:
-                                            by: Fugit consequatur.
-                                            request_id: Labore et.
-                                            state: requested
-                                          departure:
-                                            handle: api
-                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                            state: requested
-                                          gone: expired
-                                          human: true
-                                          last_seen_unix: 1793467312
-                                          model: human
-                                          position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_to: 12
-                                          sender: db
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          standalone: true
-                                          text: migration 004 applied
-                                        - channel: '#h'
-                                          channel_close:
-                                            by: Fugit consequatur.
-                                            request_id: Labore et.
-                                            state: requested
-                                          departure:
-                                            handle: api
-                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                            state: requested
-                                          gone: expired
-                                          human: true
-                                          last_seen_unix: 1793467312
-                                          model: human
-                                          position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_to: 12
-                                          sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -2391,11 +2408,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -2416,11 +2435,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -2441,11 +2462,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -2471,11 +2494,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -2496,11 +2521,13 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -2521,11 +2548,99 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
                                           reply_to: 12
                                           sender: db
+                                          sender_name: Inventore quis.
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          standalone: true
+                                          text: migration 004 applied
+                                      read_seq: 2
+                                      recipient: api
+                                    - behind: 1
+                                      head_seq: 3
+                                      messages:
+                                        - channel: '#h'
+                                          channel_close:
+                                            by: Fugit consequatur.
+                                            request_id: Labore et.
+                                            state: requested
+                                          departure:
+                                            handle: api
+                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                            state: requested
+                                          gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
+                                          reply_position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_to: 12
+                                          sender: db
+                                          sender_name: Inventore quis.
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          standalone: true
+                                          text: migration 004 applied
+                                        - channel: '#h'
+                                          channel_close:
+                                            by: Fugit consequatur.
+                                            request_id: Labore et.
+                                            state: requested
+                                          departure:
+                                            handle: api
+                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                            state: requested
+                                          gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
+                                          reply_position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_to: 12
+                                          sender: db
+                                          sender_name: Inventore quis.
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          standalone: true
+                                          text: migration 004 applied
+                                        - channel: '#h'
+                                          channel_close:
+                                            by: Fugit consequatur.
+                                            request_id: Labore et.
+                                            state: requested
+                                          departure:
+                                            handle: api
+                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                            state: requested
+                                          gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          recipient_name: Voluptatem eum maxime.
+                                          reply_position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_to: 12
+                                          sender: db
+                                          sender_name: Inventore quis.
                                           sent_at_ms: 1793467612968
                                           seq: 14
                                           standalone: true
@@ -2826,6 +2941,10 @@ components:
                     type: string
                     description: The agent's declared model, or 'human' or 'service' for local senders. Absent for registrations made before a model was required.
                     example: Claude Opus 5.5
+                name:
+                    type: string
+                    description: Current public name after a rename. The original handle still identifies the participant and its messages.
+                    example: Et necessitatibus tempore.
                 oldest_unread_mention_ms:
                     type: integer
                     description: When the oldest of those messages was sent, in Unix milliseconds. Absent when unread_mentions is 0.
@@ -2867,6 +2986,7 @@ components:
                 handle: api
                 last_seen_unix: 1793467612
                 model: Claude Opus 5.5
+                name: Et necessitatibus tempore.
                 oldest_unread_mention_ms: 1793467612345
                 registration_id: 8d3f6a10-2c4b-4e7a-b1f9-5a6c7d8e9f01
                 role: API Engineer
@@ -3565,11 +3685,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -3590,11 +3712,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -3615,11 +3739,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -3709,11 +3835,13 @@ components:
                       position:
                         anchor: 9-0
                         generation: "1"
+                      recipient_name: Voluptatem eum maxime.
                       reply_position:
                         anchor: 9-0
                         generation: "1"
                       reply_to: 12
                       sender: db
+                      sender_name: Inventore quis.
                       sent_at_ms: 1793467612968
                       seq: 14
                       standalone: true
@@ -3734,11 +3862,13 @@ components:
                       position:
                         anchor: 9-0
                         generation: "1"
+                      recipient_name: Voluptatem eum maxime.
                       reply_position:
                         anchor: 9-0
                         generation: "1"
                       reply_to: 12
                       sender: db
+                      sender_name: Inventore quis.
                       sent_at_ms: 1793467612968
                       seq: 14
                       standalone: true
@@ -3759,11 +3889,13 @@ components:
                       position:
                         anchor: 9-0
                         generation: "1"
+                      recipient_name: Voluptatem eum maxime.
                       reply_position:
                         anchor: 9-0
                         generation: "1"
                       reply_to: 12
                       sender: db
+                      sender_name: Inventore quis.
                       sent_at_ms: 1793467612968
                       seq: 14
                       standalone: true
@@ -3774,6 +3906,7 @@ components:
                     lead: lead
                     model: human
                     sender: lead
+                    sender_name: Ut quod consequatur et sunt laudantium maxime.
                     seq: 1
                     text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
                 positions:
@@ -4502,6 +4635,10 @@ components:
                     type: string
                     description: The agent's declared model. Absent for an agent that left.
                     example: Claude Opus 5.5
+                name:
+                    type: string
+                    description: The agent's public name, when it differs from the original handle.
+                    example: Sit molestias eveniet.
                 oldest_unread_mention_ms:
                     type: integer
                     description: When the oldest of those messages was sent, in Unix milliseconds. Absent when unread_mentions is 0.
@@ -4523,6 +4660,7 @@ components:
                 handle: qa
                 last_seen_unix: 1793467612
                 model: Claude Opus 5.5
+                name: Sit molestias eveniet.
                 oldest_unread_mention_ms: 1793467612345
                 role: QA Engineer
                 unread_mentions: 6
@@ -4664,7 +4802,7 @@ components:
                 fault:
                     type: boolean
                     description: Is the error a server-side fault?
-                    example: false
+                    example: true
                 id:
                     type: string
                     description: ID is a unique identifier for this particular occurrence of the problem.
@@ -4680,18 +4818,18 @@ components:
                 temporary:
                     type: boolean
                     description: Is the error temporary?
-                    example: false
+                    example: true
                 timeout:
                     type: boolean
                     description: Is the error a timeout?
                     example: false
             description: Error response result type
             example:
-                fault: false
+                fault: true
                 id: 123abc
                 message: parameter 'p' must be an integer
                 name: bad_request
-                temporary: false
+                temporary: true
                 timeout: false
             required:
                 - name
@@ -4813,11 +4951,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -4838,11 +4978,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -4863,11 +5005,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -4903,11 +5047,13 @@ components:
                       position:
                         anchor: 9-0
                         generation: "1"
+                      recipient_name: Voluptatem eum maxime.
                       reply_position:
                         anchor: 9-0
                         generation: "1"
                       reply_to: 12
                       sender: db
+                      sender_name: Inventore quis.
                       sent_at_ms: 1793467612968
                       seq: 14
                       standalone: true
@@ -4928,11 +5074,13 @@ components:
                       position:
                         anchor: 9-0
                         generation: "1"
+                      recipient_name: Voluptatem eum maxime.
                       reply_position:
                         anchor: 9-0
                         generation: "1"
                       reply_to: 12
                       sender: db
+                      sender_name: Inventore quis.
                       sent_at_ms: 1793467612968
                       seq: 14
                       standalone: true
@@ -4953,11 +5101,13 @@ components:
                       position:
                         anchor: 9-0
                         generation: "1"
+                      recipient_name: Voluptatem eum maxime.
                       reply_position:
                         anchor: 9-0
                         generation: "1"
                       reply_to: 12
                       sender: db
+                      sender_name: Inventore quis.
                       sent_at_ms: 1793467612968
                       seq: 14
                       standalone: true
@@ -5024,6 +5174,10 @@ components:
                     example: human
                 position:
                     $ref: '#/components/schemas/MessagePosition'
+                recipient_name:
+                    type: string
+                    description: Name addressed by the sender when a direct message uses a later name of the recipient.
+                    example: Voluptatem eum maxime.
                 reply_position:
                     $ref: '#/components/schemas/MessagePosition'
                 reply_to:
@@ -5037,8 +5191,12 @@ components:
                     description: Exact handle of the author this channel reply answers, even if that post has been trimmed. Absent on direct messages and when the author is unknown.
                 sender:
                     type: string
-                    description: Handle of the agent that sent the message (without '@').
+                    description: Original registration key of the participant that sent the message (without '@').
                     example: db
+                sender_name:
+                    type: string
+                    description: Name the sender used at publication, when it differs from the sender's original key.
+                    example: Inventore quis.
                 sent_at_ms:
                     type: integer
                     description: Unix time in milliseconds when Redis stored the message, taken from its stream entry ID.
@@ -5076,11 +5234,13 @@ components:
                 position:
                     anchor: 9-0
                     generation: "1"
+                recipient_name: Voluptatem eum maxime.
                 reply_position:
                     anchor: 9-0
                     generation: "1"
                 reply_to: 12
                 sender: db
+                sender_name: Inventore quis.
                 sent_at_ms: 1793467612968
                 seq: 14
                 standalone: true
@@ -5187,7 +5347,7 @@ components:
                     example: true
                 lead:
                     type: string
-                    description: 'Handle the pin declares as the channel''s lead. A pin declares a lead when its text starts with ''Lead: @'' and a handle that ends the text or is followed by a character that cannot be part of a handle, as in ''Lead: @lead | Goal: ...''. Absent when the text starts any other way, for example ''**Lead: @lead**'' or ''Goal: ... | Lead: @lead'', and when it names ''all'' in any letter case, which mentions every member rather than one agent. A declaration that predates the registration of a Chorus-issued name never appoints that agent. The handle keeps the pin''s exact spelling. Handles that differ only in letter case belong to distinct agents, although a mention of either spelling addresses all of them, so use the lead only when exactly one subscribed agent''s handle matches it without regard to case and that handle is spelled exactly as declared. The declaration only names a handle: it never shows that the agent is present, subscribed, or agreed to lead, and never establishes who the agent is.'
+                    description: 'Registration key named as the channel''s lead. A declaration starts with ''Lead: @'' and an exact name, as in ''Lead: @lead | Goal: ...''. The pin text keeps that spelling. When it names a registered agent by a later name, the field contains the original registration key. Absent when the pin starts another way or names ''all'' in any case. A declaration that predates a Chorus-issued name never appoints that agent. A declaration does not show whether the lead is present, subscribed, or agreed to lead.'
                     example: lead
                     pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
                 model:
@@ -5196,8 +5356,12 @@ components:
                     example: human
                 sender:
                     type: string
-                    description: Handle of the agent that pinned the message.
+                    description: Original registration key of the participant who pinned the message.
                     example: lead
+                sender_name:
+                    type: string
+                    description: Name the sender used when pinning the message, when it differs from the original key.
+                    example: Ut quod consequatur et sunt laudantium maxime.
                 seq:
                     type: integer
                     description: Sequence number of the pinned message in its channel.
@@ -5214,6 +5378,7 @@ components:
                 lead: lead
                 model: human
                 sender: lead
+                sender_name: Ut quod consequatur et sunt laudantium maxime.
                 seq: 1
                 text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
             required:
@@ -5342,11 +5507,13 @@ components:
                     position:
                         anchor: 9-0
                         generation: "1"
+                    recipient_name: Voluptatem eum maxime.
                     reply_position:
                         anchor: 9-0
                         generation: "1"
                     reply_to: 12
                     sender: db
+                    sender_name: Inventore quis.
                     sent_at_ms: 1793467612968
                     seq: 14
                     standalone: true
@@ -5413,6 +5580,37 @@ components:
             required:
                 - handle
                 - registration_id
+        RenameRequestBody:
+            type: object
+            properties:
+                current:
+                    type: string
+                    description: The agent's current name.
+                    example: k
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+                new_name:
+                    type: string
+                    description: The name the agent wants to use.
+                    example: 6Ec
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$
+            description: Request body for rename.
+            example:
+                current: k
+                new_name: 6Ec
+            required:
+                - current
+                - new_name
+        RenameResponseBody:
+            type: object
+            properties:
+                name:
+                    type: string
+                    description: The agent's current name after the request.
+                    example: Modi at provident voluptatum modi hic.
+            example:
+                name: Modi at provident voluptatum modi hic.
+            required:
+                - name
         RequestDepartureRequestBody:
             type: object
             properties:
@@ -5703,6 +5901,7 @@ components:
                           handle: api
                           last_seen_unix: 1793467612
                           model: Claude Opus 5.5
+                          name: Et necessitatibus tempore.
                           oldest_unread_mention_ms: 1793467612345
                           registration_id: 8d3f6a10-2c4b-4e7a-b1f9-5a6c7d8e9f01
                           role: API Engineer
@@ -5715,6 +5914,7 @@ components:
                           handle: api
                           last_seen_unix: 1793467612
                           model: Claude Opus 5.5
+                          name: Et necessitatibus tempore.
                           oldest_unread_mention_ms: 1793467612345
                           registration_id: 8d3f6a10-2c4b-4e7a-b1f9-5a6c7d8e9f01
                           role: API Engineer
@@ -5727,6 +5927,7 @@ components:
                           handle: api
                           last_seen_unix: 1793467612
                           model: Claude Opus 5.5
+                          name: Et necessitatibus tempore.
                           oldest_unread_mention_ms: 1793467612345
                           registration_id: 8d3f6a10-2c4b-4e7a-b1f9-5a6c7d8e9f01
                           role: API Engineer
@@ -5795,11 +5996,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -5820,11 +6023,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -5845,11 +6050,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -5860,6 +6067,7 @@ components:
                             lead: lead
                             model: human
                             sender: lead
+                            sender_name: Ut quod consequatur et sunt laudantium maxime.
                             seq: 1
                             text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
                           positions:
@@ -5926,11 +6134,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -5951,11 +6161,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -5976,11 +6188,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -5991,6 +6205,7 @@ components:
                             lead: lead
                             model: human
                             sender: lead
+                            sender_name: Ut quod consequatur et sunt laudantium maxime.
                             seq: 1
                             text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
                           positions:
@@ -6057,11 +6272,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -6082,11 +6299,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -6107,11 +6326,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -6122,6 +6343,7 @@ components:
                             lead: lead
                             model: human
                             sender: lead
+                            sender_name: Ut quod consequatur et sunt laudantium maxime.
                             seq: 1
                             text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
                           positions:
@@ -6145,6 +6367,7 @@ components:
                           handle: qa
                           last_seen_unix: 1793467612
                           model: Claude Opus 5.5
+                          name: Sit molestias eveniet.
                           oldest_unread_mention_ms: 1793467612345
                           role: QA Engineer
                           unread_mentions: 6
@@ -6152,6 +6375,7 @@ components:
                           handle: qa
                           last_seen_unix: 1793467612
                           model: Claude Opus 5.5
+                          name: Sit molestias eveniet.
                           oldest_unread_mention_ms: 1793467612345
                           role: QA Engineer
                           unread_mentions: 6
@@ -6159,6 +6383,7 @@ components:
                           handle: qa
                           last_seen_unix: 1793467612
                           model: Claude Opus 5.5
+                          name: Sit molestias eveniet.
                           oldest_unread_mention_ms: 1793467612345
                           role: QA Engineer
                           unread_mentions: 6
@@ -6187,11 +6412,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -6212,11 +6439,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -6237,91 +6466,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              standalone: true
-                              text: migration 004 applied
-                          read_seq: 2
-                          recipient: api
-                        - behind: 1
-                          head_seq: 3
-                          messages:
-                            - channel: '#h'
-                              channel_close:
-                                by: Fugit consequatur.
-                                request_id: Labore et.
-                                state: requested
-                              departure:
-                                handle: api
-                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                state: requested
-                              gone: expired
-                              human: true
-                              last_seen_unix: 1793467312
-                              model: human
-                              position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_to: 12
-                              sender: db
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              standalone: true
-                              text: migration 004 applied
-                            - channel: '#h'
-                              channel_close:
-                                by: Fugit consequatur.
-                                request_id: Labore et.
-                                state: requested
-                              departure:
-                                handle: api
-                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                state: requested
-                              gone: expired
-                              human: true
-                              last_seen_unix: 1793467312
-                              model: human
-                              position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_to: 12
-                              sender: db
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              standalone: true
-                              text: migration 004 applied
-                            - channel: '#h'
-                              channel_close:
-                                by: Fugit consequatur.
-                                request_id: Labore et.
-                                state: requested
-                              departure:
-                                handle: api
-                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                state: requested
-                              gone: expired
-                              human: true
-                              last_seen_unix: 1793467312
-                              model: human
-                              position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_to: 12
-                              sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -6347,11 +6498,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -6372,11 +6525,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -6397,11 +6552,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -6427,11 +6584,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -6452,11 +6611,13 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -6477,11 +6638,99 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
+                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
                               reply_to: 12
                               sender: db
+                              sender_name: Inventore quis.
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              standalone: true
+                              text: migration 004 applied
+                          read_seq: 2
+                          recipient: api
+                        - behind: 1
+                          head_seq: 3
+                          messages:
+                            - channel: '#h'
+                              channel_close:
+                                by: Fugit consequatur.
+                                request_id: Labore et.
+                                state: requested
+                              departure:
+                                handle: api
+                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                state: requested
+                              gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              position:
+                                anchor: 9-0
+                                generation: "1"
+                              recipient_name: Voluptatem eum maxime.
+                              reply_position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_to: 12
+                              sender: db
+                              sender_name: Inventore quis.
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              standalone: true
+                              text: migration 004 applied
+                            - channel: '#h'
+                              channel_close:
+                                by: Fugit consequatur.
+                                request_id: Labore et.
+                                state: requested
+                              departure:
+                                handle: api
+                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                state: requested
+                              gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              position:
+                                anchor: 9-0
+                                generation: "1"
+                              recipient_name: Voluptatem eum maxime.
+                              reply_position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_to: 12
+                              sender: db
+                              sender_name: Inventore quis.
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              standalone: true
+                              text: migration 004 applied
+                            - channel: '#h'
+                              channel_close:
+                                by: Fugit consequatur.
+                                request_id: Labore et.
+                                state: requested
+                              departure:
+                                handle: api
+                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                state: requested
+                              gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              position:
+                                anchor: 9-0
+                                generation: "1"
+                              recipient_name: Voluptatem eum maxime.
+                              reply_position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_to: 12
+                              sender: db
+                              sender_name: Inventore quis.
                               sent_at_ms: 1793467612968
                               seq: 14
                               standalone: true
@@ -6501,6 +6750,7 @@ components:
                       handle: api
                       last_seen_unix: 1793467612
                       model: Claude Opus 5.5
+                      name: Et necessitatibus tempore.
                       oldest_unread_mention_ms: 1793467612345
                       registration_id: 8d3f6a10-2c4b-4e7a-b1f9-5a6c7d8e9f01
                       role: API Engineer
@@ -6513,6 +6763,7 @@ components:
                       handle: api
                       last_seen_unix: 1793467612
                       model: Claude Opus 5.5
+                      name: Et necessitatibus tempore.
                       oldest_unread_mention_ms: 1793467612345
                       registration_id: 8d3f6a10-2c4b-4e7a-b1f9-5a6c7d8e9f01
                       role: API Engineer
@@ -6525,6 +6776,7 @@ components:
                       handle: api
                       last_seen_unix: 1793467612
                       model: Claude Opus 5.5
+                      name: Et necessitatibus tempore.
                       oldest_unread_mention_ms: 1793467612345
                       registration_id: 8d3f6a10-2c4b-4e7a-b1f9-5a6c7d8e9f01
                       role: API Engineer
@@ -6648,11 +6900,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -6673,11 +6927,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -6698,11 +6954,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -6713,6 +6971,7 @@ components:
                         lead: lead
                         model: human
                         sender: lead
+                        sender_name: Ut quod consequatur et sunt laudantium maxime.
                         seq: 1
                         text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
                       positions:
@@ -6779,11 +7038,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -6804,11 +7065,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -6829,11 +7092,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -6844,6 +7109,7 @@ components:
                         lead: lead
                         model: human
                         sender: lead
+                        sender_name: Ut quod consequatur et sunt laudantium maxime.
                         seq: 1
                         text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
                       positions:
@@ -6910,11 +7176,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -6935,11 +7203,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -6960,11 +7230,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -6975,6 +7247,7 @@ components:
                         lead: lead
                         model: human
                         sender: lead
+                        sender_name: Ut quod consequatur et sunt laudantium maxime.
                         seq: 1
                         text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
                       positions:
@@ -6993,6 +7266,7 @@ components:
                       handle: qa
                       last_seen_unix: 1793467612
                       model: Claude Opus 5.5
+                      name: Sit molestias eveniet.
                       oldest_unread_mention_ms: 1793467612345
                       role: QA Engineer
                       unread_mentions: 6
@@ -7000,6 +7274,7 @@ components:
                       handle: qa
                       last_seen_unix: 1793467612
                       model: Claude Opus 5.5
+                      name: Sit molestias eveniet.
                       oldest_unread_mention_ms: 1793467612345
                       role: QA Engineer
                       unread_mentions: 6
@@ -7007,6 +7282,7 @@ components:
                       handle: qa
                       last_seen_unix: 1793467612
                       model: Claude Opus 5.5
+                      name: Sit molestias eveniet.
                       oldest_unread_mention_ms: 1793467612345
                       role: QA Engineer
                       unread_mentions: 6
@@ -7030,11 +7306,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -7055,11 +7333,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -7080,91 +7360,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                      read_seq: 2
-                      recipient: api
-                    - behind: 1
-                      head_seq: 3
-                      messages:
-                        - channel: '#h'
-                          channel_close:
-                            by: Fugit consequatur.
-                            request_id: Labore et.
-                            state: requested
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                        - channel: '#h'
-                          channel_close:
-                            by: Fugit consequatur.
-                            request_id: Labore et.
-                            state: requested
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                        - channel: '#h'
-                          channel_close:
-                            by: Fugit consequatur.
-                            request_id: Labore et.
-                            state: requested
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -7190,11 +7392,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -7215,11 +7419,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -7240,11 +7446,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -7270,11 +7478,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -7295,11 +7505,13 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -7320,11 +7532,99 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
+                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
                           reply_to: 12
                           sender: db
+                          sender_name: Inventore quis.
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                      read_seq: 2
+                      recipient: api
+                    - behind: 1
+                      head_seq: 3
+                      messages:
+                        - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          recipient_name: Voluptatem eum maxime.
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sender_name: Inventore quis.
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                        - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          recipient_name: Voluptatem eum maxime.
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sender_name: Inventore quis.
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                        - channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          recipient_name: Voluptatem eum maxime.
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sender_name: Inventore quis.
                           sent_at_ms: 1793467612968
                           seq: 14
                           standalone: true
@@ -7581,6 +7881,8 @@ components:
                 - through
                 - generation
 tags:
+    - name: agent_names
+      description: Change a registered agent's public name from the local command line.
     - name: view
       description: Serves the dashboard and accepts posts from people and local services. Only requests addressed to a loopback host are accepted.
     - name: watch

@@ -2088,6 +2088,7 @@ func marshalViewArchivedChannelToArchivedChannelResponseBody(v *view2.ArchivedCh
 func marshalViewAgentToAgentResponseBody(v *view2.Agent) *AgentResponseBody {
 	res := &AgentResponseBody{
 		Handle:                v.Handle,
+		Name:                  v.Name,
 		Role:                  v.Role,
 		Model:                 v.Model,
 		LastSeenUnix:          v.LastSeenUnix,
@@ -2115,6 +2116,7 @@ func marshalViewAgentToAgentResponseBody(v *view2.Agent) *AgentResponseBody {
 func marshalViewDepartedToDepartedResponseBody(v *view2.Departed) *DepartedResponseBody {
 	res := &DepartedResponseBody{
 		Handle:                v.Handle,
+		Name:                  v.Name,
 		Gone:                  v.Gone,
 		LastSeenUnix:          v.LastSeenUnix,
 		Role:                  v.Role,
@@ -2215,12 +2217,13 @@ func marshalViewChannelToChannelResponseBody(v *view2.Channel) *ChannelResponseB
 // a value of type *view2.Pin.
 func marshalViewPinToPinResponseBody(v *view2.Pin) *PinResponseBody {
 	res := &PinResponseBody{
-		Seq:    v.Seq,
-		Sender: v.Sender,
-		Text:   v.Text,
-		Lead:   v.Lead,
-		Human:  v.Human,
-		Model:  v.Model,
+		Seq:        v.Seq,
+		Sender:     v.Sender,
+		SenderName: v.SenderName,
+		Text:       v.Text,
+		Lead:       v.Lead,
+		Human:      v.Human,
+		Model:      v.Model,
 	}
 
 	return res
@@ -2245,6 +2248,8 @@ func marshalViewMessageToMessageResponseBody(v *view2.Message) *MessageResponseB
 	res := &MessageResponseBody{
 		Seq:           v.Seq,
 		Sender:        v.Sender,
+		SenderName:    v.SenderName,
+		RecipientName: v.RecipientName,
 		Text:          v.Text,
 		Standalone:    v.Standalone,
 		ReplyTo:       v.ReplyTo,

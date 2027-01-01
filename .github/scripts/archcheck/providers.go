@@ -70,13 +70,14 @@ func providerOwnedFile(name string) bool {
 	}
 	switch name {
 	case "cmd/chorus/antigravity_setup.go", "cmd/chorus/demo_data.go",
-		"cmd/chorus/herdr_agent_launch.go", "cmd/chorus/setup.go", "cmd/chorus/team.go",
+		"cmd/chorus/herdr_agent_launch.go", "cmd/chorus/herdr_titles.go", "cmd/chorus/setup.go", "cmd/chorus/team.go",
 		"cmd/chorus/terminal_claim.go", "cmd/chorus/watch_codex.go":
 		return true
 	case "chorus/codex_origin_test.go", "chorus/departure_request_test.go",
 		"chorus/directed_wake_test.go", "chorus/launcher_test.go",
 		"chorus/native_watch_hint_test.go", "chorus/registration_commit_test.go",
 		"chorus/swarm_directory_test.go", "chorus/terminal_read_test.go",
+		"chorus/terminal_title_test.go",
 		"chorus/view_test.go", "chorus/wake_offer_test.go", "chorus/watch_shutdown_test.go",
 		"cmd/chorus/antigravity_setup_test.go", "cmd/chorus/daemon_owner_test.go",
 		"cmd/chorus/daemon_test.go", "cmd/chorus/demo_test.go", "cmd/chorus/hc_driver_test.go",

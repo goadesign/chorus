@@ -444,6 +444,17 @@ test('the message box draws mentions of participants as sent messages do, and st
   assert.equal(h.painted, '​');
 });
 
+test('a renamed participant appears once and choosing the old handle inserts its current name', () => {
+  const h = harness({
+    agents: [{ handle: 'reviewer-1', name: 'release-reviewer', channels: ['#build'] }],
+    target: '#build',
+  });
+  h.type('Ask @reviewer-1');
+  assert.deepEqual(h.listed, ['release-reviewer']);
+  h.key('Enter');
+  assert.equal(h.box.value, 'Ask @release-reviewer ');
+});
+
 test('ranks exact handle ahead of prefix, contains, and role, sorts numbered ties numerically, preserves warnings, and never silently switches @peer-1 to @peer-10', () => {
   const numbered = [
     { handle: 'peer-10', role: 'Build worker', model: 'GPT-6', channels: ['#build'] },

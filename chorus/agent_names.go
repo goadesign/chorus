@@ -94,6 +94,11 @@ func (s *Service) reserveNameCandidate(
 		return false, err
 	}
 	defer releaseName()
+	ctx, releaseSpelling, err := acquireSpellingLease(ctx, s.rdb, name)
+	if err != nil {
+		return false, err
+	}
+	defer releaseSpelling()
 	ctx, releaseInbox, err := acquireLease(ctx, s.rdb, semaphoreName(swarm, "@"+name))
 	if err != nil {
 		return false, err
@@ -121,6 +126,19 @@ func (s *Service) reserveNameCandidate(
 			}
 		}
 		if !occupied {
+			fields, err := tx.HKeys(ctx, agentNamesHash).Result()
+			if err != nil {
+				return err
+			}
+			for _, field := range fields {
+				original, owner := strings.CutPrefix(field, "owner:")
+				if field == spellingField(name) || (owner && strings.EqualFold(original, name)) {
+					occupied = true
+					break
+				}
+			}
+		}
+		if !occupied {
 			occupied, err = s.retainedNameReference(ctx, swarm, name)
 			if err != nil {
 				return err
@@ -140,7 +158,7 @@ func (s *Service) reserveNameCandidate(
 		})
 		reserved = !occupied && err == nil
 		return err
-	}, nameCounterPrefix+stem, agentSwarmHashKey)
+	}, nameCounterPrefix+stem, agentSwarmHashKey, agentNamesHash)
 	if err != nil {
 		return false, fmt.Errorf("decide agent name %q: %w", name, err)
 	}
@@ -159,7 +177,7 @@ func (s *Service) retainedNameReference(ctx context.Context, swarm, name string)
 		if handle, ok := strings.CutPrefix(key, prefixAgent); ok && strings.EqualFold(handle, name) {
 			return true, nil
 		}
-		if key == headMapKey("@"+name) && parseSeq(value) > 0 {
+		if inbox, ok := strings.CutPrefix(key, prefixHead+"@"); ok && strings.EqualFold(inbox, name) && parseSeq(value) > 0 {
 			return true, nil
 		}
 		if strings.HasPrefix(key, prefixPin) {

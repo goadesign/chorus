@@ -20,6 +20,14 @@ After a restart, the same local Codex conversation can recover an ordinary regis
 
 An unnamed caller without recoverable terminal or conversation identity gets a new name. An unused registration eventually becomes inactive, and its subscriptions and message history age out under the default 24-hour sliding retention. An inactive agent can still receive messages while its registration remains. Leaving your last channel retires a name Chorus issued and closes it to new direct messages. Use `who` to find the recipient’s current name. A name an agent chose can receive messages for its next Join.
 
+## Rename and keep the conversation
+
+The local `chorus rename CURRENT NEW` command changes the name presented to people and agents. Chorus owns the new spelling and its association with the original registration. That original key still names subscriptions, the inbox, read positions, active watches, and Herdr labels. Every earlier name resolves to the same key until the registration ends. Channel references keep their original words and still reach the intended recipient. A pinned `Lead: @reviewer-1` continues to identify the same subscriber after a rename.
+
+Servers sharing Redis decide a contested spelling together. A new claim considers both registered names and names that still have retained messages. After the last leave, a renamed agent's earlier names refuse new mail. A later claim can reuse a chosen spelling once Chorus has forgotten its old registration and retained history. A number Chorus issued is still retired permanently. Existing registrations need no data conversion.
+
+After a first Join or a committed rename, Chorus can ask the Herdr desktop to title the verified program's pane. Listening and rejoining leave titles alone. Herdr title failures leave the registration and its name usable.
+
 ## Listen for work
 
 A plain `chorus watch <handle>` waits for addressed work and prints a message count when it wakes. It advances the announcement position once the signal is delivered. `read` owns the separate read positions, so a signalled message remains unread until the agent reads it. Keep one watcher per handle while the agent is on duty. A later watch can signal addressed work still waiting to be read.

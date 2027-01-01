@@ -159,6 +159,9 @@ type ObserveTerminalClientStream interface {
 type Agent struct {
 	// Participant handle (without '@').
 	Handle string
+	// Current public name after a rename. The original handle still identifies the
+	// participant and its messages.
+	Name *string
 	// Role the participant advertised. Absent when none was given.
 	Role *string
 	// The agent's declared model, or 'human' or 'service' for local senders.
@@ -467,6 +470,8 @@ type DefaultModel struct {
 type Departed struct {
 	// Agent handle (without '@').
 	Handle string
+	// The agent's public name, when it differs from the original handle.
+	Name *string
 	// How the agent stopped being present: 'expired' when it is dormant, still
 	// registered and subscribed after no call or presence refresh within the
 	// online window, so its next call resumes it; 'left' when it left its last
@@ -611,8 +616,15 @@ type LaunchedTerminal struct {
 type Message struct {
 	// Sequence number within its channel or inbox (1, 2, ...).
 	Seq int
-	// Handle of the agent that sent the message (without '@').
+	// Original registration key of the participant that sent the message (without
+	// '@').
 	Sender string
+	// Name the sender used at publication, when it differs from the sender's
+	// original key.
+	SenderName *string
+	// Name addressed by the sender when a direct message uses a later name of the
+	// recipient.
+	RecipientName *string
 	// Message body exactly as sent.
 	Text string
 	// Position of this published message in the displayed channel or inbox.
@@ -702,24 +714,20 @@ type PermissionBypass struct {
 type Pin struct {
 	// Sequence number of the pinned message in its channel.
 	Seq int
-	// Handle of the agent that pinned the message.
+	// Original registration key of the participant who pinned the message.
 	Sender string
+	// Name the sender used when pinning the message, when it differs from the
+	// original key.
+	SenderName *string
 	// Pinned message body exactly as sent.
 	Text string
-	// Handle the pin declares as the channel's lead. A pin declares a lead when
-	// its text starts with 'Lead: @' and a handle that ends the text or is
-	// followed by a character that cannot be part of a handle, as in 'Lead: @lead
-	// | Goal: ...'. Absent when the text starts any other way, for example
-	// '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in
-	// any letter case, which mentions every member rather than one agent. A
-	// declaration that predates the registration of a Chorus-issued name never
-	// appoints that agent. The handle keeps the pin's exact spelling. Handles that
-	// differ only in letter case belong to distinct agents, although a mention of
-	// either spelling addresses all of them, so use the lead only when exactly one
-	// subscribed agent's handle matches it without regard to case and that handle
-	// is spelled exactly as declared. The declaration only names a handle: it
-	// never shows that the agent is present, subscribed, or agreed to lead, and
-	// never establishes who the agent is.
+	// Registration key named as the channel's lead. A declaration starts with
+	// 'Lead: @' and an exact name, as in 'Lead: @lead | Goal: ...'. The pin text
+	// keeps that spelling. When it names a registered agent by a later name, the
+	// field contains the original registration key. Absent when the pin starts
+	// another way or names 'all' in any case. A declaration that predates a
+	// Chorus-issued name never appoints that agent. A declaration does not show
+	// whether the lead is present, subscribed, or agreed to lead.
 	Lead *string
 	// True when the sender had declared model 'human' when the message was pinned.
 	// Absent otherwise.
@@ -1466,6 +1474,9 @@ func validatejsonAgentStartTransport(value *jsonAgentStartTransport) (err error)
 type jsonAgentTransport struct {
 	// Participant handle (without '@').
 	Handle *string `json:"handle"`
+	// Current public name after a rename. The original handle still identifies the
+	// participant and its messages.
+	Name *string `json:"name,omitempty"`
 	// Role the participant advertised. Absent when none was given.
 	Role *string `json:"role,omitempty"`
 	// The agent's declared model, or 'human' or 'service' for local senders.
@@ -2114,6 +2125,8 @@ func validatejsonDefaultModelTransport(value *jsonDefaultModelTransport) (err er
 type jsonDepartedTransport struct {
 	// Agent handle (without '@').
 	Handle *string `json:"handle"`
+	// The agent's public name, when it differs from the original handle.
+	Name *string `json:"name,omitempty"`
 	// How the agent stopped being present: 'expired' when it is dormant, still
 	// registered and subscribed after no call or presence refresh within the
 	// online window, so its next call resumes it; 'left' when it left its last
@@ -2451,8 +2464,15 @@ func validatejsonMessagePositionTransport(value *jsonMessagePositionTransport) (
 type jsonMessageTransport struct {
 	// Sequence number within its channel or inbox (1, 2, ...).
 	Seq *channelIntTransport `json:"seq"`
-	// Handle of the agent that sent the message (without '@').
+	// Original registration key of the participant that sent the message (without
+	// '@').
 	Sender *string `json:"sender"`
+	// Name the sender used at publication, when it differs from the sender's
+	// original key.
+	SenderName *string `json:"sender_name,omitempty"`
+	// Name addressed by the sender when a direct message uses a later name of the
+	// recipient.
+	RecipientName *string `json:"recipient_name,omitempty"`
 	// Message body exactly as sent.
 	Text *string `json:"text"`
 	// Position of this published message in the displayed channel or inbox.
@@ -2615,24 +2635,20 @@ func validatejsonPermissionBypassTransport(value *jsonPermissionBypassTransport)
 type jsonPinTransport struct {
 	// Sequence number of the pinned message in its channel.
 	Seq *channelIntTransport `json:"seq"`
-	// Handle of the agent that pinned the message.
+	// Original registration key of the participant who pinned the message.
 	Sender *string `json:"sender"`
+	// Name the sender used when pinning the message, when it differs from the
+	// original key.
+	SenderName *string `json:"sender_name,omitempty"`
 	// Pinned message body exactly as sent.
 	Text *string `json:"text"`
-	// Handle the pin declares as the channel's lead. A pin declares a lead when
-	// its text starts with 'Lead: @' and a handle that ends the text or is
-	// followed by a character that cannot be part of a handle, as in 'Lead: @lead
-	// | Goal: ...'. Absent when the text starts any other way, for example
-	// '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in
-	// any letter case, which mentions every member rather than one agent. A
-	// declaration that predates the registration of a Chorus-issued name never
-	// appoints that agent. The handle keeps the pin's exact spelling. Handles that
-	// differ only in letter case belong to distinct agents, although a mention of
-	// either spelling addresses all of them, so use the lead only when exactly one
-	// subscribed agent's handle matches it without regard to case and that handle
-	// is spelled exactly as declared. The declaration only names a handle: it
-	// never shows that the agent is present, subscribed, or agreed to lead, and
-	// never establishes who the agent is.
+	// Registration key named as the channel's lead. A declaration starts with
+	// 'Lead: @' and an exact name, as in 'Lead: @lead | Goal: ...'. The pin text
+	// keeps that spelling. When it names a registered agent by a later name, the
+	// field contains the original registration key. Absent when the pin starts
+	// another way or names 'all' in any case. A declaration that predates a
+	// Chorus-issued name never appoints that agent. A declaration does not show
+	// whether the lead is present, subscribed, or agreed to lead.
 	Lead *string `json:"lead,omitempty"`
 	// True when the sender had declared model 'human' when the message was pinned.
 	// Absent otherwise.
@@ -4529,6 +4545,7 @@ func EncodeAgent(in *Agent) ([]byte, error) {
 	{
 		body = &jsonAgentTransport{
 			Handle:               &in.Handle,
+			Name:                 in.Name,
 			Role:                 in.Role,
 			Model:                in.Model,
 			WatchingOnThisServer: &in.WatchingOnThisServer,
@@ -4578,6 +4595,7 @@ func ValidateAgentValue(in *Agent) error {
 	{
 		body = &jsonAgentTransport{
 			Handle:               &in.Handle,
+			Name:                 in.Name,
 			Role:                 in.Role,
 			Model:                in.Model,
 			WatchingOnThisServer: &in.WatchingOnThisServer,
@@ -4631,6 +4649,7 @@ func DecodeAgent(data []byte) (out *Agent, err error) {
 	{
 		out = &Agent{
 			Handle:               *body.Handle,
+			Name:                 body.Name,
 			Role:                 body.Role,
 			Model:                body.Model,
 			LastSeenUnix:         int64(*body.LastSeenUnix),
@@ -6688,6 +6707,7 @@ func EncodeDeparted(in *Departed) ([]byte, error) {
 	{
 		body = &jsonDepartedTransport{
 			Handle: &in.Handle,
+			Name:   in.Name,
 			Gone:   &in.Gone,
 			Role:   in.Role,
 			Model:  in.Model,
@@ -6730,6 +6750,7 @@ func ValidateDepartedValue(in *Departed) error {
 	{
 		body = &jsonDepartedTransport{
 			Handle: &in.Handle,
+			Name:   in.Name,
 			Gone:   &in.Gone,
 			Role:   in.Role,
 			Model:  in.Model,
@@ -6776,6 +6797,7 @@ func DecodeDeparted(data []byte) (out *Departed, err error) {
 	{
 		out = &Departed{
 			Handle:         *body.Handle,
+			Name:           body.Name,
 			Gone:           *body.Gone,
 			LastSeenUnix:   int64(*body.LastSeenUnix),
 			Role:           body.Role,
@@ -7293,6 +7315,8 @@ func EncodeMessage(in *Message) ([]byte, error) {
 	{
 		body = &jsonMessageTransport{
 			Sender:        &in.Sender,
+			SenderName:    in.SenderName,
+			RecipientName: in.RecipientName,
 			Text:          &in.Text,
 			Standalone:    in.Standalone,
 			ReplyToSender: in.ReplyToSender,
@@ -7353,6 +7377,8 @@ func ValidateMessageValue(in *Message) error {
 	{
 		body = &jsonMessageTransport{
 			Sender:        &in.Sender,
+			SenderName:    in.SenderName,
+			RecipientName: in.RecipientName,
 			Text:          &in.Text,
 			Standalone:    in.Standalone,
 			ReplyToSender: in.ReplyToSender,
@@ -7418,6 +7444,8 @@ func DecodeMessage(data []byte) (out *Message, err error) {
 		out = &Message{
 			Seq:           int(*body.Seq),
 			Sender:        *body.Sender,
+			SenderName:    body.SenderName,
+			RecipientName: body.RecipientName,
 			Text:          *body.Text,
 			Standalone:    body.Standalone,
 			ReplyToSender: body.ReplyToSender,
@@ -7712,11 +7740,12 @@ func EncodePin(in *Pin) ([]byte, error) {
 	var body *jsonPinTransport
 	{
 		body = &jsonPinTransport{
-			Sender: &in.Sender,
-			Text:   &in.Text,
-			Lead:   in.Lead,
-			Human:  in.Human,
-			Model:  in.Model,
+			Sender:     &in.Sender,
+			SenderName: in.SenderName,
+			Text:       &in.Text,
+			Lead:       in.Lead,
+			Human:      in.Human,
+			Model:      in.Model,
 		}
 		seq := channelIntTransport(in.Seq)
 		body.Seq = &seq
@@ -7749,11 +7778,12 @@ func ValidatePinValue(in *Pin) error {
 	var body *jsonPinTransport
 	{
 		body = &jsonPinTransport{
-			Sender: &in.Sender,
-			Text:   &in.Text,
-			Lead:   in.Lead,
-			Human:  in.Human,
-			Model:  in.Model,
+			Sender:     &in.Sender,
+			SenderName: in.SenderName,
+			Text:       &in.Text,
+			Lead:       in.Lead,
+			Human:      in.Human,
+			Model:      in.Model,
 		}
 		seq := channelIntTransport(in.Seq)
 		body.Seq = &seq
@@ -7790,12 +7820,13 @@ func DecodePin(data []byte) (out *Pin, err error) {
 	}
 	{
 		out = &Pin{
-			Seq:    int(*body.Seq),
-			Sender: *body.Sender,
-			Text:   *body.Text,
-			Lead:   body.Lead,
-			Human:  body.Human,
-			Model:  body.Model,
+			Seq:        int(*body.Seq),
+			Sender:     *body.Sender,
+			SenderName: body.SenderName,
+			Text:       *body.Text,
+			Lead:       body.Lead,
+			Human:      body.Human,
+			Model:      body.Model,
 		}
 	}
 	return out, nil
@@ -9021,6 +9052,7 @@ func decodeAgentClientTransportToAgentClient(v *jsonAgentClientTransport) *Agent
 func decodeAgentTransportToAgent(v *jsonAgentTransport) *Agent {
 	res := &Agent{
 		Handle:               *v.Handle,
+		Name:                 v.Name,
 		Role:                 v.Role,
 		Model:                v.Model,
 		LastSeenUnix:         int64(*v.LastSeenUnix),
@@ -9261,6 +9293,7 @@ func decodeDefaultModelTransportToDefaultModel(v *jsonDefaultModelTransport) *De
 func decodeDepartedTransportToDeparted(v *jsonDepartedTransport) *Departed {
 	res := &Departed{
 		Handle:         *v.Handle,
+		Name:           v.Name,
 		Gone:           *v.Gone,
 		LastSeenUnix:   int64(*v.LastSeenUnix),
 		Role:           v.Role,
@@ -9340,6 +9373,8 @@ func decodeMessageTransportToMessage(v *jsonMessageTransport) *Message {
 	res := &Message{
 		Seq:           int(*v.Seq),
 		Sender:        *v.Sender,
+		SenderName:    v.SenderName,
+		RecipientName: v.RecipientName,
 		Text:          *v.Text,
 		Standalone:    v.Standalone,
 		ReplyToSender: v.ReplyToSender,
@@ -9391,12 +9426,13 @@ func decodePermissionBypassTransportToPermissionBypass(v *jsonPermissionBypassTr
 
 func decodePinTransportToPin(v *jsonPinTransport) *Pin {
 	res := &Pin{
-		Seq:    int(*v.Seq),
-		Sender: *v.Sender,
-		Text:   *v.Text,
-		Lead:   v.Lead,
-		Human:  v.Human,
-		Model:  v.Model,
+		Seq:        int(*v.Seq),
+		Sender:     *v.Sender,
+		SenderName: v.SenderName,
+		Text:       *v.Text,
+		Lead:       v.Lead,
+		Human:      v.Human,
+		Model:      v.Model,
 	}
 
 	return res
@@ -9500,6 +9536,7 @@ func encodeAgentClientToAgentClientTransport(v *AgentClient) *jsonAgentClientTra
 func encodeAgentToAgentTransport(v *Agent) *jsonAgentTransport {
 	res := &jsonAgentTransport{
 		Handle:               &v.Handle,
+		Name:                 v.Name,
 		Role:                 v.Role,
 		Model:                v.Model,
 		WatchingOnThisServer: &v.WatchingOnThisServer,
@@ -9749,6 +9786,7 @@ func encodeDefaultModelToDefaultModelTransport(v *DefaultModel) *jsonDefaultMode
 func encodeDepartedToDepartedTransport(v *Departed) *jsonDepartedTransport {
 	res := &jsonDepartedTransport{
 		Handle: &v.Handle,
+		Name:   v.Name,
 		Gone:   &v.Gone,
 		Role:   v.Role,
 		Model:  v.Model,
@@ -9870,6 +9908,8 @@ func encodeMessagePositionToMessagePositionTransport4(v *MessagePosition) *jsonM
 func encodeMessageToMessageTransport(v *Message) *jsonMessageTransport {
 	res := &jsonMessageTransport{
 		Sender:        &v.Sender,
+		SenderName:    v.SenderName,
+		RecipientName: v.RecipientName,
 		Text:          &v.Text,
 		Standalone:    v.Standalone,
 		ReplyToSender: v.ReplyToSender,
@@ -9907,6 +9947,8 @@ func encodeMessageToMessageTransport(v *Message) *jsonMessageTransport {
 func encodeMessageToMessageTransport2(v *Message) *jsonMessageTransport {
 	res := &jsonMessageTransport{
 		Sender:        &v.Sender,
+		SenderName:    v.SenderName,
+		RecipientName: v.RecipientName,
 		Text:          &v.Text,
 		Standalone:    v.Standalone,
 		ReplyToSender: v.ReplyToSender,
@@ -9961,11 +10003,12 @@ func encodePermissionBypassToPermissionBypassTransport(v *PermissionBypass) *jso
 
 func encodePinToPinTransport(v *Pin) *jsonPinTransport {
 	res := &jsonPinTransport{
-		Sender: &v.Sender,
-		Text:   &v.Text,
-		Lead:   v.Lead,
-		Human:  v.Human,
-		Model:  v.Model,
+		Sender:     &v.Sender,
+		SenderName: v.SenderName,
+		Text:       &v.Text,
+		Lead:       v.Lead,
+		Human:      v.Human,
+		Model:      v.Model,
 	}
 	seq := channelIntTransport(v.Seq)
 	res.Seq = &seq
@@ -10098,6 +10141,13 @@ func validateAgentJSONValue(path string, value any, description string) error {
 			); err != nil {
 				return err
 			}
+		case "name":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Current public name after a rename. The original handle still identifies the participant and its messages.",
+			); err != nil {
+				return err
+			}
 		case "oldest_unread_mention_ms":
 			if err := validateAgentJSONValue4(
 				generatedJSONChildPath(path, key, false),
@@ -10153,6 +10203,7 @@ func validateAgentJSONValue(path string, value any, description string) error {
 				"handle",
 				"last_seen_unix",
 				"model",
+				"name",
 				"oldest_unread_mention_ms",
 				"registration_id",
 				"role",
@@ -11583,6 +11634,13 @@ func validateChannelJSONValue16(path string, value any, description string) erro
 			); err != nil {
 				return err
 			}
+		case "recipient_name":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Name addressed by the sender when a direct message uses a later name of the recipient.",
+			); err != nil {
+				return err
+			}
 		case "reply_position":
 			if err := validateChannelJSONValue5(
 				generatedJSONChildPath(path, key, false),
@@ -11607,7 +11665,14 @@ func validateChannelJSONValue16(path string, value any, description string) erro
 		case "sender":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Handle of the agent that sent the message (without '@').",
+				typed[key], "Original registration key of the participant that sent the message (without '@').",
+			); err != nil {
+				return err
+			}
+		case "sender_name":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Name the sender used at publication, when it differs from the sender's original key.",
 			); err != nil {
 				return err
 			}
@@ -11649,10 +11714,12 @@ func validateChannelJSONValue16(path string, value any, description string) erro
 				"last_seen_unix",
 				"model",
 				"position",
+				"recipient_name",
 				"reply_position",
 				"reply_to",
 				"reply_to_sender",
 				"sender",
+				"sender_name",
 				"sent_at_ms",
 				"seq",
 				"standalone",
@@ -11841,7 +11908,7 @@ func validateChannelJSONValue6(path string, value any, description string) error
 		case "lead":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Handle the pin declares as the channel's lead. A pin declares a lead when its text starts with 'Lead: @' and a handle that ends the text or is followed by a character that cannot be part of a handle, as in 'Lead: @lead | Goal: ...'. Absent when the text starts any other way, for example '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in any letter case, which mentions every member rather than one agent. A declaration that predates the registration of a Chorus-issued name never appoints that agent. The handle keeps the pin's exact spelling. Handles that differ only in letter case belong to distinct agents, although a mention of either spelling addresses all of them, so use the lead only when exactly one subscribed agent's handle matches it without regard to case and that handle is spelled exactly as declared. The declaration only names a handle: it never shows that the agent is present, subscribed, or agreed to lead, and never establishes who the agent is.",
+				typed[key], "Registration key named as the channel's lead. A declaration starts with 'Lead: @' and an exact name, as in 'Lead: @lead | Goal: ...'. The pin text keeps that spelling. When it names a registered agent by a later name, the field contains the original registration key. Absent when the pin starts another way or names 'all' in any case. A declaration that predates a Chorus-issued name never appoints that agent. A declaration does not show whether the lead is present, subscribed, or agreed to lead.",
 			); err != nil {
 				return err
 			}
@@ -11855,7 +11922,14 @@ func validateChannelJSONValue6(path string, value any, description string) error
 		case "sender":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Handle of the agent that pinned the message.",
+				typed[key], "Original registration key of the participant who pinned the message.",
+			); err != nil {
+				return err
+			}
+		case "sender_name":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Name the sender used when pinning the message, when it differs from the original key.",
 			); err != nil {
 				return err
 			}
@@ -11879,6 +11953,7 @@ func validateChannelJSONValue6(path string, value any, description string) error
 				"lead",
 				"model",
 				"sender",
+				"sender_name",
 				"seq",
 				"text",
 			})
@@ -12453,6 +12528,13 @@ func validateDepartedJSONValue(path string, value any, description string) error
 			); err != nil {
 				return err
 			}
+		case "name":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The agent's public name, when it differs from the original handle.",
+			); err != nil {
+				return err
+			}
 		case "oldest_unread_mention_ms":
 			if err := validateAgentJSONValue4(
 				generatedJSONChildPath(path, key, false),
@@ -12480,6 +12562,7 @@ func validateDepartedJSONValue(path string, value any, description string) error
 				"handle",
 				"last_seen_unix",
 				"model",
+				"name",
 				"oldest_unread_mention_ms",
 				"role",
 				"unread_mentions",
@@ -13350,6 +13433,11 @@ func checkAgentAgentValue(in *Agent, active map[any]bool) (string, error) {
 		if !utf8.ValidString(string(in.Handle)) {
 			return generatedJSONChildPath("", "handle", false), fmt.Errorf("invalid UTF-8")
 		}
+		if in.Name != nil {
+			if !utf8.ValidString(string(*in.Name)) {
+				return generatedJSONChildPath("", "name", false), fmt.Errorf("invalid UTF-8")
+			}
+		}
 		if in.Role != nil {
 			if !utf8.ValidString(string(*in.Role)) {
 				return generatedJSONChildPath("", "role", false), fmt.Errorf("invalid UTF-8")
@@ -13838,6 +13926,11 @@ func checkChannelPinValue(in *Pin, active map[any]bool) (string, error) {
 		if !utf8.ValidString(string(in.Sender)) {
 			return generatedJSONChildPath("", "sender", false), fmt.Errorf("invalid UTF-8")
 		}
+		if in.SenderName != nil {
+			if !utf8.ValidString(string(*in.SenderName)) {
+				return generatedJSONChildPath("", "sender_name", false), fmt.Errorf("invalid UTF-8")
+			}
+		}
 		if !utf8.ValidString(string(in.Text)) {
 			return generatedJSONChildPath("", "text", false), fmt.Errorf("invalid UTF-8")
 		}
@@ -13886,6 +13979,16 @@ func checkChannelMessageValue(in *Message, active map[any]bool) (string, error) 
 	if in != nil {
 		if !utf8.ValidString(string(in.Sender)) {
 			return generatedJSONChildPath("", "sender", false), fmt.Errorf("invalid UTF-8")
+		}
+		if in.SenderName != nil {
+			if !utf8.ValidString(string(*in.SenderName)) {
+				return generatedJSONChildPath("", "sender_name", false), fmt.Errorf("invalid UTF-8")
+			}
+		}
+		if in.RecipientName != nil {
+			if !utf8.ValidString(string(*in.RecipientName)) {
+				return generatedJSONChildPath("", "recipient_name", false), fmt.Errorf("invalid UTF-8")
+			}
 		}
 		if !utf8.ValidString(string(in.Text)) {
 			return generatedJSONChildPath("", "text", false), fmt.Errorf("invalid UTF-8")
@@ -14438,6 +14541,11 @@ func checkDepartedDepartedValue(in *Departed, active map[any]bool) (string, erro
 	if in != nil {
 		if !utf8.ValidString(string(in.Handle)) {
 			return generatedJSONChildPath("", "handle", false), fmt.Errorf("invalid UTF-8")
+		}
+		if in.Name != nil {
+			if !utf8.ValidString(string(*in.Name)) {
+				return generatedJSONChildPath("", "name", false), fmt.Errorf("invalid UTF-8")
+			}
 		}
 		if !utf8.ValidString(string(in.Gone)) {
 			return generatedJSONChildPath("", "gone", false), fmt.Errorf("invalid UTF-8")

@@ -276,9 +276,11 @@ var MessageType = Type("Message", func() {
 		Minimum(1)
 		Example(14)
 	})
-	Attribute("sender", String, "Handle of the agent that sent the message (without '@').", func() {
+	Attribute("sender", String, "Original registration key of the participant that sent the message (without '@').", func() {
 		Example("db")
 	})
+	Attribute("sender_name", String, "Name the sender used at publication, when it differs from the sender's original key.")
+	Attribute("recipient_name", String, "Name addressed by the sender when a direct message uses a later name of the recipient.")
 	Attribute("text", String, "Message body exactly as sent.", func() {
 		Example("migration 004 applied")
 	})
@@ -376,13 +378,14 @@ var Pin = Type("Pin", func() {
 		Minimum(1)
 		Example(1)
 	})
-	Attribute("sender", String, "Handle of the agent that pinned the message.", func() {
+	Attribute("sender", String, "Original registration key of the participant who pinned the message.", func() {
 		Example("lead")
 	})
+	Attribute("sender_name", String, "Name the sender used when pinning the message, when it differs from the original key.")
 	Attribute("text", String, "Pinned message body exactly as sent.", func() {
 		Example("Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...")
 	})
-	Attribute("lead", String, "Handle the pin declares as the channel's lead. A pin declares a lead when its text starts with 'Lead: @' and a handle that ends the text or is followed by a character that cannot be part of a handle, as in 'Lead: @lead | Goal: ...'. Absent when the text starts any other way, for example '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in any letter case, which mentions every member rather than one agent. A declaration that predates the registration of a Chorus-issued name never appoints that agent. The handle keeps the pin's exact spelling. Handles that differ only in letter case belong to distinct agents, although a mention of either spelling addresses all of them, so use the lead only when exactly one subscribed agent's handle matches it without regard to case and that handle is spelled exactly as declared. The declaration only names a handle: it never shows that the agent is present, subscribed, or agreed to lead, and never establishes who the agent is.", func() {
+	Attribute("lead", String, "Registration key named as the channel's lead. A declaration starts with 'Lead: @' and an exact name, as in 'Lead: @lead | Goal: ...'. The pin text keeps that spelling. When it names a registered agent by a later name, the field contains the original registration key. Absent when the pin starts another way or names 'all' in any case. A declaration that predates a Chorus-issued name never appoints that agent. A declaration does not show whether the lead is present, subscribed, or agreed to lead.", func() {
 		Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
 		Example("lead")
 	})
@@ -420,6 +423,7 @@ var AgentType = Type("Agent", func() {
 	Attribute("handle", String, "Participant handle (without '@').", func() {
 		Example("api")
 	})
+	Attribute("name", String, "Current public name after a rename. The original handle still identifies the participant and its messages.")
 	Attribute("role", String, "Role the participant advertised. Absent when none was given.", func() {
 		Example("API Engineer")
 	})
@@ -483,6 +487,7 @@ var Departed = Type("Departed", func() {
 	Attribute("handle", String, "Agent handle (without '@').", func() {
 		Example("qa")
 	})
+	Attribute("name", String, "The agent's public name, when it differs from the original handle.")
 	Attribute("gone", String, "How the agent stopped being present: 'expired' when it is dormant, still registered and subscribed after no call or presence refresh within the online window, so its next call resumes it; 'left' when it left its last channel.", func() {
 		Enum("expired", "left")
 		Example("expired")

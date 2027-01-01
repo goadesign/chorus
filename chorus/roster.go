@@ -18,6 +18,8 @@ type (
 	handleState struct {
 		// handle is the spelling the participant registered with.
 		handle string
+		// name is the participant's current public name if it has changed.
+		name string
 		// agent is true for an MCP agent and false for a person or local
 		// service, whose presence only reflects when they last posted.
 		agent bool
@@ -152,6 +154,7 @@ func (s *swarmHandle) members(
 	ctx context.Context, snap map[string]string, now time.Time, bindings map[string]string,
 ) (present, departed []handleState, err error) {
 	var agents []string
+	var named []string
 	for key := range snap {
 		handle, ok := strings.CutPrefix(key, prefixAgent)
 		if !ok {
@@ -164,18 +167,25 @@ func (s *swarmHandle) members(
 			present = append(present, member)
 			if member.agent {
 				agents = append(agents, handle)
+				named = append(named, handle)
 			}
 		case member.agent:
 			departed = append(departed, member)
+			named = append(named, handle)
 		}
 	}
 	leases, err := s.watchLeases(ctx, agents)
 	if err != nil {
 		return nil, nil, err
 	}
+	names, err := s.swarmDisplayNames(ctx, named)
+	if err != nil {
+		return nil, nil, err
+	}
 	for i := range present {
 		member := &present[i]
 		if member.agent {
+			member.name = names[member.handle]
 			member.watchRemaining = leases[member.handle]
 			// A one-shot watch can exit after signalling while the agent is
 			// still responding to that signal. Keep its lease status separate.
@@ -188,10 +198,22 @@ func (s *swarmHandle) members(
 			}
 		}
 	}
-	byHandle := func(a, b handleState) int { return strings.Compare(a.handle, b.handle) }
-	slices.SortFunc(present, byHandle)
-	slices.SortFunc(departed, byHandle)
+	for i := range departed {
+		departed[i].name = names[departed[i].handle]
+	}
+	byName := func(a, b handleState) int { return strings.Compare(a.displayName(), b.displayName()) }
+	slices.SortFunc(present, byName)
+	slices.SortFunc(departed, byName)
 	return present, departed, nil
+}
+
+// displayName gives an older record its original name and shows the current
+// public name for a record that has been renamed.
+func (s handleState) displayName() string {
+	if s.name != "" {
+		return s.name
+	}
+	return s.handle
 }
 
 // firstUnreadSignalDeadline finds the first confirmed watch signal due for a

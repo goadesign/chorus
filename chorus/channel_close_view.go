@@ -47,17 +47,21 @@ func (v *viewService) RemoveChannelClosingMember(
 		finishSpan(span, err)
 		err = channelCloseViewError(err)
 	}()
-	sw, err := v.openCloseSwarm(ctx, p.Swarm, p.Viewer, p.Handle)
+	address, err := resolveAgentName(ctx, v.svc.rdb, p.Handle, false)
 	if err != nil {
 		return nil, err
 	}
-	ctx, unlock, err := acquireHandleLease(ctx, sw.rdb, p.Handle)
+	sw, err := v.openCloseSwarm(ctx, p.Swarm, p.Viewer, address.Key)
+	if err != nil {
+		return nil, err
+	}
+	ctx, unlock, err := acquireHandleLease(ctx, sw.rdb, address.Key)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 	channel := "#" + p.Channel
-	if err := sw.leaveClosingChannel(ctx, p.Handle, channel, channelCloseReference(p.RequestID, p.Handle, p.RegistrationID), p.Viewer, nil); err != nil {
+	if err := sw.leaveClosingChannel(ctx, address.Key, channel, channelCloseReference(p.RequestID, address.Key, p.RegistrationID), p.Viewer, nil); err != nil {
 		return nil, err
 	}
 	generation, rec, err := sw.currentChannelClose(ctx, channel)
@@ -137,7 +141,11 @@ func (s *swarmHandle) checkChannelCloseViewer(ctx context.Context, viewer string
 	if err != nil {
 		return err
 	}
-	if s.dashboardViewerClaimed(snap, viewer, s.clock(), bindings) {
+	claimed, err := s.dashboardViewerClaimed(ctx, snap, viewer, s.clock(), bindings)
+	if err != nil {
+		return err
+	}
+	if claimed {
 		return errInvalidViewer
 	}
 	return nil

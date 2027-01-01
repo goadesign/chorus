@@ -13,8 +13,14 @@ type (
 		// Seq is the dense, strictly monotonic sequence number (1, 2, ...)
 		// assigned to this message within its target stream.
 		Seq int `json:"seq"`
-		// Sender is the handle of the agent that sent the message (without '@').
+		// Sender is the original registration key of the agent who sent it.
 		Sender string `json:"sender"`
+		// SenderName preserves the name shown when a renamed agent posted.
+		// For earlier messages and unrenamed senders, Sender is also the name.
+		SenderName string `json:"sender_name,omitempty"`
+		// RecipientName preserves the spelling used for a direct message when
+		// the sender addressed the inbox by a later name.
+		RecipientName string `json:"recipient_name,omitempty"`
 		// Human is true when the sender had declared model "human" when the
 		// message was published. It is saved with the message and never
 		// recomputed, so a later registration under the same handle cannot
@@ -28,9 +34,13 @@ type (
 		Model string `json:"model,omitempty"`
 		// Text is the raw message body authored by the sender.
 		Text string `json:"text"`
-		// IssuedLead records a verified subscriber named by a pin. A pin
-		// written before an issued agent joined cannot appoint it later.
+		// IssuedLead records the original key of a verified issued or renamed
+		// subscriber named by a pin. A pin written before an issued agent
+		// joined cannot appoint it later.
 		IssuedLead string `json:"issued_lead,omitempty"`
+		// Addressed saves the original keys when the channel text mentions a
+		// renamed agent. Otherwise the spellings in the text are already keys.
+		Addressed []string `json:"addressed,omitempty"`
 		// ReplyTo is the optional sequence number supplied by the sender. A
 		// channel reply names a message in that channel; a direct-message
 		// number does not identify which inbox contains its parent. Zero
@@ -137,6 +147,14 @@ func (r *messageReply) complete() bool {
 		r.Position.Generation != "" && r.Position.Anchor != ""
 }
 
+// displaySender returns the name this message was sent with.
+func (m messageEvent) displaySender() string {
+	if m.SenderName == "" {
+		return m.Sender
+	}
+	return m.SenderName
+}
+
 // readChannelPin loads a published pin from the swarm's saved state.
 func readChannelPin(raw string) (messageEvent, bool) {
 	var pin messageEvent
@@ -153,8 +171,11 @@ func pinnedLead(pin messageEvent, snap map[string]string) (string, bool) {
 	if !ok {
 		return "", false
 	}
+	if pin.IssuedLead != "" {
+		return pin.IssuedLead, true
+	}
 	record, _ := parseAgentRecord(snap[agentMapKey(lead)])
-	if record.IssuedName && pin.IssuedLead != lead {
+	if record.IssuedName {
 		return "", false
 	}
 	return lead, true

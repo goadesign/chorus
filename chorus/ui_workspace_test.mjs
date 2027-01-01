@@ -11167,6 +11167,33 @@ test('dashboard display sort orders numbered handles naturally while preserving 
   assert.equal(h.window.ChorusUI.state.composeDestination.pairKey, 'peer-1↔sam');
 });
 
+test('a renamed participant opens the same conversation while past messages keep their authors', async () => {
+  const baseMs = Date.UTC(2027, 0, 1, 14, 0, 0);
+  const initialView = {
+    swarm: 'orders',
+    agents: [{ handle: 'reviewer', name: 'release-lead', model: 'gpt-6.2-sol', channels: ['#orders'],
+      last_seen_unix: Math.floor(baseMs / 1000), watching_on_this_server: true }],
+    channels: [{ name: '#orders', head_seq: 2, positions: [], messages: [
+      { seq: 1, sender: 'reviewer', sent_at_ms: baseMs, text: 'Before rename' },
+      { seq: 2, sender: 'reviewer', sender_name: 'release-lead', sent_at_ms: baseMs + 1000, text: 'After rename' },
+    ] }],
+    inboxes: [],
+  };
+  const h = createWorkspaceHarness({ initialView, handle: 'sam', swarms: ['orders'], hash: '#target=%23orders' });
+  await h.flush();
+  const names = h.byId.get('message-stream').querySelectorAll('.message-sender-btn');
+  assert.deepEqual([...names].map((button) => button.textContent), ['@reviewer', '@release-lead']);
+
+  h.window.ChorusUI.actions.inspectAgent('release-lead', names[1]);
+  const details = h.byId.get('agent-details');
+  assert.equal(details.getAttribute('aria-label'), 'Participant @release-lead');
+  const dm = details.querySelector('[data-focus-key="dm:reviewer"]');
+  assert.match(dm.textContent, /@release-lead/);
+  await dm.click();
+  assert.equal(h.window.ChorusUI.state.selectedTarget.pairKey, 'reviewer↔sam');
+  assert.equal(h.byId.get('active-title').textContent, '@release-lead');
+});
+
 test('compact 4-char timeline lane labels stay distinct while clicks, tooltips, cards, and inline mentions always use the full handle', async () => {
   const handles = ['platform-reviewer-1', 'platform-reviewer-2', 'platform-reviewer-10', 'platform-reviewer-12'];
   const baseMs = Date.UTC(2027, 0, 1, 14, 0, 0);

@@ -366,7 +366,14 @@ func (s *swarmHandle) dropRegistration(ctx context.Context, handle, raw string) 
 		if err != nil {
 			return err
 		}
-		_, _, updated, err := s.state.TestAndSetEx(ctx, agentMapKey(handle), raw, encoded)
+		// A send either stores its message before retirement or discovers
+		// the marked registration while holding the same inbox lease.
+		inboxCtx, release, err := s.acquireTargetLease(ctx, "@"+handle)
+		if err != nil {
+			return err
+		}
+		_, _, updated, err := s.state.TestAndSetEx(inboxCtx, agentMapKey(handle), raw, encoded)
+		release()
 		if err != nil {
 			return fmt.Errorf("mark %q as being forgotten: %w", handle, err)
 		}

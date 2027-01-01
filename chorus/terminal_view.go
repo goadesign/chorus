@@ -86,7 +86,11 @@ func (v *viewService) ObserveTerminal(
 	if !ok {
 		return errors.New("terminal route lacks its WebSocket request middleware")
 	}
-	bound, err := agentBinding(ctx, v.svc.rdb, p.Handle)
+	address, err := resolveAgentName(ctx, v.svc.rdb, p.Handle, false)
+	if err != nil {
+		return err
+	}
+	bound, err := agentBinding(ctx, v.svc.rdb, address.Key)
 	if err != nil {
 		return err
 	}
@@ -100,7 +104,7 @@ func (v *viewService) ObserveTerminal(
 	changes := sw.state.Subscribe()
 	defer sw.state.Unsubscribe(changes)
 	ownerPresent := func() bool {
-		member, _ := sw.handleState(sw.clock(), p.Handle, map[string]string{p.Handle: bound})
+		member, _ := sw.handleState(sw.clock(), address.Key, map[string]string{address.Key: bound})
 		return member.agent && member.present
 	}
 	if !ownerPresent() {
@@ -130,7 +134,7 @@ func (v *viewService) ObserveTerminal(
 			result = errors.Join(result, fmt.Errorf("close Herdr terminal: %w", err))
 		}
 	}()
-	observation, size, err := v.svc.terminalBindings.Observe(conn, p.Swarm, p.Handle)
+	observation, size, err := v.svc.terminalBindings.Observe(conn, p.Swarm, address.Key)
 	timer.Stop()
 	if cause := context.Cause(ctx); cause != nil {
 		return cause

@@ -4,6 +4,7 @@ package chorus
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -175,6 +176,10 @@ func (s *swarmHandle) joinSummary(ctx context.Context, agent string, snap map[st
 		return "", err
 	}
 	subsByAgent := s.channelSubscriptions(snap, s.clock(), bindings)
+	names, err := s.swarmDisplayNames(ctx, slices.Collect(maps.Keys(subsByAgent)))
+	if err != nil {
+		return "", err
+	}
 	sections := make([]string, 0, len(joined)+1)
 
 	for _, ch := range joined {
@@ -183,13 +188,17 @@ func (s *swarmHandle) joinSummary(ctx context.Context, agent string, snap map[st
 		if effectiveTopic != "" {
 			header += " - " + effectiveTopic
 		}
-		header += "\n" + formatChannelMembers(ch.name, snap, subsByAgent)
+		header += "\n" + formatChannelMembers(ch.name, snap, subsByAgent, names)
 		if len(ch.lines) > 0 {
 			header += "\n" + strings.Join(ch.lines, "\n")
 		}
 		sections = append(sections, header)
 	}
-	sections = append(sections, fmt.Sprintf("Use @%s in swarm %q.", agent, s.name))
+	name := names[agent]
+	if name == "" {
+		name = agent
+	}
+	sections = append(sections, fmt.Sprintf("Use @%s in swarm %q.", name, s.name))
 	return formatJoinOutput(strings.Join(sections, "\n"), agent, snap, subsByAgent[agent]), nil
 }
 

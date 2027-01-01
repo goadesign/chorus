@@ -104,7 +104,7 @@ func main() {
 }
 
 // dispatch routes CLI subcommands ("up", "down", "status", "ui", "demo", "stdio",
-// "setup", "watch", "team", "update", "version", "serve") or defaults to running
+// "setup", "watch", "rename", "team", "update", "version", "serve") or defaults to running
 // the foreground server when invoked with server flags or no arguments.
 func dispatch(args []string, out io.Writer) error {
 	if len(args) > 0 {
@@ -130,6 +130,8 @@ func dispatch(args []string, out io.Writer) error {
 				return runSetup(args[1:], out)
 			case "watch":
 				return runWatch(args[1:], out)
+			case "rename":
+				return runRename(args[1:], out)
 			case "team":
 				return runTeam(args[1:], os.Stdin, out)
 			case "update":
@@ -144,7 +146,7 @@ func dispatch(args []string, out io.Writer) error {
 				if slices.Contains(genchorus.MethodNames[:], args[0]) {
 					return fmt.Errorf("%q is a Chorus MCP tool, not a CLI subcommand; call the %q Chorus MCP tool directly and follow the wake instructions in the join result", args[0], args[0])
 				}
-				return fmt.Errorf("unknown subcommand %q (expected: up, down, status, ui, demo, stdio, setup, watch, team, update, version, serve)", args[0])
+				return fmt.Errorf("unknown subcommand %q (expected: up, down, status, ui, demo, stdio, setup, watch, rename, team, update, version, serve)", args[0])
 			}
 		}
 	}
@@ -217,6 +219,9 @@ func runServe(args []string, releases releaseSource, exe string) (*restartTarget
 	}
 	if bindings != nil && chorus.IsLoopbackHost(cfg.addr) {
 		serviceOptions = append(serviceOptions, chorus.WithTerminalObservation(hc.observeConnection))
+		if titles := localHerdrTitles(); titles != nil {
+			serviceOptions = append(serviceOptions, chorus.WithTerminalTitles(titles))
+		}
 		if launcher := localHerdrAgentLauncher(homeDir, cfg.addr); launcher != nil {
 			serviceOptions = append(serviceOptions, chorus.WithAgentLauncher(launcher))
 		}

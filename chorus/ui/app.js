@@ -243,7 +243,7 @@
   // live registration, or retained message/pin history.
   function declaredModel(handle, model) {
     if (model != null && model !== "") return String(model);
-    const reg = (state.view?.agents || []).find((a) => a.handle === handle);
+    const reg = (state.view?.agents || []).find((a) => a.handle === handle || a.name === handle);
     if (reg?.model) return reg.model;
     let latestMs = -1;
     let latestModel = "";
@@ -272,9 +272,18 @@
   // isKnownParticipant reports whether handle appears in live presence or retained messages.
   function isKnownParticipant(handle) {
     if (!handle || !state.view) return false;
-    if ((state.view.agents || []).some((a) => a.handle === handle)) return true;
+    if ((state.view.agents || []).some((a) => a.handle === handle || a.name === handle)) return true;
     if ((state.view.inboxes || []).some((ib) => ib.recipient === handle || (ib.messages || []).some((m) => m.sender === handle))) return true;
     return (state.view.channels || []).some((ch) => (ch.messages || []).some((m) => m.sender === handle));
+  }
+
+  // participantKey resolves a displayed name to the key used by the profile
+  // and its conversations, including messages sent before a rename.
+  function participantKey(name) {
+    const handle = String(name || "").replace(/^@/, "");
+    const participant = [...(state.view?.agents || []), ...(state.view?.departed || [])]
+      .find((agent) => agent.handle === handle || agent.name === handle);
+    return participant?.handle || handle;
   }
 
   // resolveIdentity maps a participant handle and model string onto its provider
@@ -988,19 +997,21 @@
     for (const agent of state.view.agents || []) {
       if (agent.handle === me || agent.handle.toLowerCase() === "all" || seenHandles.has(agent.handle)) continue;
       seenHandles.add(agent.handle);
-      dmHandles.push({ handle: agent.handle, present: true, role: agent.role || "", model: agent.model });
+      dmHandles.push({ handle: agent.handle, name: agent.name || agent.handle, present: true, role: agent.role || "", model: agent.model });
     }
     const departed = new Map((state.view.departed || []).map((agent) => [agent.handle, agent]));
     for (const pair of state.pairedDMs || []) {
       const peer = dmPeer(pair, me);
       if (!peer || peer === me || seenHandles.has(peer)) continue;
       seenHandles.add(peer);
-      dmHandles.push({ handle: peer, present: false, role: "", model: departed.get(peer)?.model });
+      const former = departed.get(peer);
+      dmHandles.push({ handle: peer, name: former?.name || peer, present: false, role: "", model: former?.model });
     }
-    dmHandles.sort((a, b) => Number(b.present) - Number(a.present) || compareHandles(a.handle, b.handle));
+    dmHandles.sort((a, b) => Number(b.present) - Number(a.present) || compareHandles(a.name, b.name));
     const dmEntries = dmHandles.map((entry) => ({
       target: pairForHandles(me, entry.handle),
       address: `@${entry.handle}`,
+      label: `@${entry.name}`,
       kindLabel: "Direct message",
       note: entry.role,
       knownAgent: hasDeclaredAgentModel(entry.model),
@@ -1013,7 +1024,7 @@
     const query = sendtoMenu.query.trim().toLowerCase();
     if (!query) return all;
     return all.filter((item) =>
-      `${item.address} ${item.kindLabel} ${item.note}`.toLowerCase().includes(query)
+      `${item.address} ${item.label || ""} ${item.kindLabel} ${item.note}`.toLowerCase().includes(query)
     );
   }
 
@@ -1191,7 +1202,7 @@
         className: `sendto-option${active ? " is-active" : ""}${selected ? " is-chosen" : ""}`,
         dataset: { sendtoTarget: item.address },
         "aria-selected": String(active),
-        "aria-label": `${item.address} · ${item.kindLabel}${isLead ? " · Project lead" : ""}${hasDraft ? " · Draft" : ""}`,
+        "aria-label": `${item.label || item.address} · ${item.kindLabel}${isLead ? " · Project lead" : ""}${hasDraft ? " · Draft" : ""}`,
         onPointerMove: (ev) => {
           if (ev?.pointerType === "touch" || sendtoMenu.activeAddress === item.address) return;
           sendtoMenu.activeAddress = item.address;
@@ -1204,7 +1215,7 @@
         onClick: (ev) => selectComposeDestination(item.target, { viaTouch: isTouchActivation(ev) }),
       },
       item.target.kind === "channel" ? null : svgIcon("direct", "icon icon-xs sendto-option-icon"),
-      el("span", { className: "sendto-option-address" }, item.address,
+      el("span", { className: "sendto-option-address" }, item.label || item.address,
         isLead ? el("span", { className: "sendto-lead" }, "Lead") : null),
       hasDraft ? el("span", { className: "sendto-option-draft" }, "Draft") : null,
       el("span", { className: "sendto-option-kind" }, item.kindLabel));
@@ -2959,7 +2970,7 @@
 
     // composeDM opens the 1:1 direct-message conversation with @handle and focuses #send-text.
     composeDM(handle, opts = {}) {
-      const clean = String(handle || "").replace(/^@/, "");
+      const clean = participantKey(handle);
       if (!clean || clean.toLowerCase() === "all") return;
       state.mobileNavOpen = false;
       state.planOpen = false;
@@ -2986,7 +2997,7 @@
     // 1-on-1 DM view. Clicking the viewer's own exact-case handle opens their
     // profile card instead of creating an invalid self-DM.
     addressDM(handle, { anchor = null, event = null } = {}) {
-      const clean = String(handle || "").replace(/^@/, "");
+      const clean = participantKey(handle);
       if (!clean || clean.toLowerCase() === "all") return;
       const me = currentUserHandle();
       if (me && clean === me) {
@@ -3007,7 +3018,7 @@
 
     // inspectAgent opens or toggles the participant details popover anchored to anchorEl.
     inspectAgent(handle, anchorEl) {
-      const clean = String(handle || "").replace(/^@/, "");
+      const clean = participantKey(handle);
       if (!clean) return;
       window.ChorusStream?.inspectAgent?.(document.getElementById("agent-details"), clean, state, actions, anchorEl);
     },
@@ -3818,6 +3829,7 @@
   // a line of its own. Inactive members show their last activity. Members
   // who left are dimmed and show when they left.
   function teamRow(member) {
+    const name = member.name || member.handle;
     const isHuman = member.model === "human";
     const identity = resolveIdentity(member.handle, member.model || "", isHuman);
     const left = member.gone === "left";
@@ -3845,10 +3857,10 @@
       img.className = `agent-brand-logo provider-${identity.provider}`.trim();
       img.src = identity.iconUrl;
       img.alt = "";
-      img.addEventListener("error", () => { avatar.textContent = member.handle.slice(0, 2); });
+      img.addEventListener("error", () => { avatar.textContent = name.slice(0, 2); });
       avatar.appendChild(img);
     } else {
-      avatar.textContent = member.handle.slice(0, 2);
+      avatar.textContent = name.slice(0, 2);
     }
 
     const button = el("button", {
@@ -3869,7 +3881,7 @@
       avatar,
       el("span", { className: "team-row-main" },
         el("span", { className: "team-row-top" },
-          el("span", { className: "team-handle" }, `@${member.handle}`),
+          el("span", { className: "team-handle" }, `@${name}`),
           el("span", { className: `team-status ${statusClass}`, title: statusTitle },
             el("span", { className: "team-status-dot", "aria-hidden": "true" }))),
         membershipStatus ? el("span", { className: "team-role", title: membershipStatus }, membershipStatus) : null,
@@ -4550,12 +4562,14 @@
     if ([...text].length > MAX_MESSAGE_CHARS) {
       throw new Error(`Message exceeds ${MAX_MESSAGE_CHARS.toLocaleString()} character limit.`);
     }
+    const recipient = to.startsWith("@") && (state.view.agents || []).find((a) => a.handle === to.slice(1));
+    const address = recipient?.name ? `@${recipient.name}` : to;
 
     const postAs = async (handle) => {
       const res = await fetch(`/swarms/${encodeURIComponent(swarm)}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ sender: handle, kind: "human", to, text, pin: false, reply_to, reply_position }),
+        body: JSON.stringify({ sender: handle, kind: "human", to: address, text, pin: false, reply_to, reply_position }),
       }).catch(() => { throw new DeliveryUnconfirmed(); });
       const payload = await res.json().catch(() => null);
       return { res, payload };

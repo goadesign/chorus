@@ -74,8 +74,12 @@ func (w *watchService) ClaimWake(
 	if p.From != nil {
 		from = *p.From
 	}
+	address, err := resolveAgentName(ctx, w.svc.rdb, p.Agent, false)
+	if err != nil {
+		return nil, err
+	}
 	ctx = caller.WithWatchProcess(ctx, p.ProcessLifetime)
-	sw, registrationID, err := w.wakeRegistration(ctx, p.Agent, from, p.ThreadID)
+	sw, registrationID, err := w.wakeRegistration(ctx, address.Key, from, p.ThreadID)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +88,7 @@ func (w *watchService) ClaimWake(
 	claim := func(ctx context.Context, agent, from string, _ int, _ bool) (unreadBatch, error) {
 		return w.collectWakeOffer(ctx, lease, agent, from, p.ThreadID, registrationID)
 	}
-	batch, err := sw.readOrWait(ctx, p.Agent, from, p.WaitSec, defaultReadLimit, true, claim, nil, &lease)
+	batch, err := sw.readOrWait(ctx, address.Key, from, p.WaitSec, defaultReadLimit, true, claim, nil, &lease)
 	if err != nil {
 		return nil, err
 	}

@@ -64,7 +64,11 @@ func (v *viewService) dismissQuestions(
 	if err != nil {
 		return err
 	}
-	if sw.dashboardViewerClaimed(snap, viewer, sw.clock(), bindings) {
+	claimed, err := sw.dashboardViewerClaimed(ctx, snap, viewer, sw.clock(), bindings)
+	if err != nil {
+		return err
+	}
+	if claimed {
 		return errInvalidViewer
 	}
 	for _, source := range slices.Sorted(maps.Keys(bySource)) {

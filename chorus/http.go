@@ -7,7 +7,9 @@ import (
 	"net/http"
 
 	"github.com/goadesign/chorus/chorus/internal/caller"
+	genagentnames "github.com/goadesign/chorus/gen/agent_names"
 	genchorus "github.com/goadesign/chorus/gen/chorus"
+	genagentnamessrv "github.com/goadesign/chorus/gen/http/agent_names/server"
 	genviewsrv "github.com/goadesign/chorus/gen/http/view/server"
 	genwatchsrv "github.com/goadesign/chorus/gen/http/watch/server"
 	genmcpchorussrv "github.com/goadesign/chorus/gen/jsonrpc/mcp_chorus/server"
@@ -51,6 +53,17 @@ func NewHTTPHandler(svc *Service, origins ...string) http.Handler {
 	watchSrv.ClaimWake = localDashboardPeer(caller.HTTP(watchSrv.ClaimWake))
 	watchSrv.Use(watchOriginPolicy(origins))
 	genwatchsrv.Mount(mux, watchSrv)
+	nameSrv := genagentnamessrv.New(
+		genagentnames.NewEndpoints(&nameService{svc: svc}),
+		mux,
+		goahttp.RequestDecoder,
+		goahttp.ResponseEncoder,
+		defaultErrorHandler,
+		nil,
+	)
+	nameSrv.Rename = localDashboardPeer(caller.HTTP(nameSrv.Rename))
+	nameSrv.Use(LocalOnly(origins...))
+	genagentnamessrv.Mount(mux, nameSrv)
 	viewSrv := genviewsrv.New(
 		genview.NewEndpoints(&viewService{svc: svc}),
 		mux,

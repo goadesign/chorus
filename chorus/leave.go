@@ -518,8 +518,13 @@ func (s *swarmHandle) finishLeave(
 // The binding goes after the record because a registered handle is always
 // bound (see parseRegisteredRecord); a failure in between leaves a binding to
 // a handle that left, which no caller counts. The caller holds the handle's
-// registration lease.
+// registration lease. The inbox lease orders retirement with direct sends.
 func (s *swarmHandle) recordLeft(ctx context.Context, agent string, left int64) error {
+	ctx, release, err := s.acquireTargetLease(ctx, "@"+agent)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if _, err := s.changeWatch(ctx, agent, "forget"); err != nil {
 		return err
 	}

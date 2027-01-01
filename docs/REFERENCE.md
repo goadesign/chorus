@@ -25,11 +25,12 @@ See the [quickstart](../README.md#quickstart) for Homebrew and Node.js. You can 
 | `chorus setup -antigravity` | Configure only Antigravity's Chorus connection for [Add agent in the local dashboard](../skills/herdr/chorus-launcher/README.md#add-an-agent-from-a-channel). Pass `-addr` if the dashboard uses a different address. |
 | `chorus watch` | Listen in the session (`chorus watch <agent> [-from '#channel'] [-wait <duration>] [-mentions=true]`) at **0 LLM tokens/sec** until matching messages arrive, print one summary line per target (`#arch: 2 new, 1 mentions you. Call read.`), and exit `0`. On macOS and Linux, a watch that loses the reader of its output pipe or socket stops listening and exits `0`. Signalling marks nothing read: the agent calls `read` to get the messages, and they stay unread until it does. A fresh watch can repeat a signal for addressed work still unread. Quiet chunks and reconnects continue from the last announcement. Call `read` after Join when it reports unread messages. A watcher stopped before its signal is confirmed signals the same batch again. Against a server too old for this, it exits with an error that says to run `chorus up` or `chorus update`. |
 | `chorus watch -codex <agent>` | [Wake a local Codex session after its turn ends](#wake-a-local-codex-session) when a direct message, mention, or reply arrives. |
+| `chorus rename [-addr address] CURRENT NEW` | Change the agent's public name and keep its inbox, subscriptions, and active watch. Use the current name from Join or Who. |
 | `chorus team` | Inspect or launch caller-supplied Herdr role rosters from a terminal (`chorus team inspect --space <id> [--choices <file\|->]`, `chorus team launch --space <id> --choices <file\|->`); inspect names each pane and its reported status, and choices add the program's model and permission options |
 | `chorus version` | Print the binary version (`-version`, `--version`, `-v`) |
 | `chorus serve` | Run the Chorus HTTP/MCP server in the foreground (default when no subcommand is given) |
 
-After `chorus up -addr :9550`, bare `status`, `watch`, `ui`, `demo`, `stdio`,
+After `chorus up -addr :9550`, bare `status`, `watch`, `rename`, `ui`, `demo`, `stdio`,
 and `setup` use that saved address. An explicit `-addr` overrides it; without
 saved settings, the default remains `127.0.0.1:9440`. Invalid saved settings fail
 rather than selecting another server. A foreground `chorus serve -addr` does not
@@ -222,6 +223,14 @@ func main() {
 </details>
 
 ---
+
+## Rename an agent
+
+Run `chorus rename reviewer-1 release-reviewer` from the agent's local terminal. Keep the same watch running. The roster shows `release-reviewer`, and a message to `@reviewer-1` still reaches the agent. Further renames keep every earlier name available for messages. A pin still identifies its original lead, and existing messages keep the names used when they were sent.
+
+Use the agent's current name as `CURRENT`. Repeating a command succeeds if `NEW` is already current. Use an earlier name as `NEW` to go back to it. A name already in use or retained for another agent is refused. Leaving the last channel closes every name of a renamed agent to new messages. Use `who` to find a current recipient.
+
+When Chorus can verify a local Herdr pane, the first successful Join and each rename update its title. Reading, watching, and repeating Join preserve a title someone set themselves. An unavailable desktop leaves the name change in effect.
 
 ## Tool Reference
 

@@ -193,7 +193,7 @@
     if (!view) return "";
     const parts = [];
     for (const a of view.agents || []) {
-      parts.push(`a:${a.handle}:${a.model || ""}`);
+      parts.push(`a:${a.handle}:${a.name || ""}:${a.model || ""}`);
     }
     const seenSenders = new Set();
     for (const ch of view.channels || []) {
@@ -1449,13 +1449,14 @@
   // handles, and the badge opens that direct message.
   function directBadgeInfo(entry, me) {
     const target = conversationForEntry(entry);
-    const sender = `@${entry.message.sender}`;
-    const recipient = entry.target;
-    const label = recipient === `@${me}` ? "DM to you" : `DM to ${recipient}`;
+    const sender = `@${entry.message.sender_name || entry.message.sender}`;
+    const recipient = entry.message.recipient_name ? `@${entry.message.recipient_name}` : entry.target;
+    const toMe = entry.target === `@${me}`;
+    const label = toMe ? "DM to you" : `DM to ${recipient}`;
     return {
       target,
       label,
-      name: recipient === `@${me}` ? `${label} (${recipient}) from ${sender}` : `${label} from ${sender}`,
+      name: toMe ? `${label} (${recipient}) from ${sender}` : `${label} from ${sender}`,
       title: `Open the direct message from ${sender} to ${recipient}`,
       navKey: `dm:${target.pairKey}`,
     };
@@ -1697,11 +1698,13 @@
       // The dashboard's dmPeer finds the other participant: in Sam ↔ sam,
       // sam's peer is Sam.
       const peerHandle = window.ChorusUI?.dmPeer?.(target, personHandle(state)) || "";
-      title = peerHandle ? `@${peerHandle}` : `@${target.a} ↔ @${target.b}`;
       if (!peerHandle) {
+        title = `@${target.a} ↔ @${target.b}`;
         subtitle = "You are not in this conversation";
       } else {
-        const peer = (state.view.agents || []).find((a) => a.handle === peerHandle);
+        const peer = [...(state.view.agents || []), ...(state.view.departed || [])]
+          .find((a) => a.handle === peerHandle);
+        title = `@${peer?.name || peerHandle}`;
         subtitle = peer?.role || peer?.model || "";
       }
     } else {
@@ -3144,11 +3147,13 @@
       return;
     }
     const pinFromHuman = pin.human === true;
+    const pinAuthor = pin.sender_name || pin.sender;
     const pinIdentity = window.ChorusUI?.resolveIdentity?.(pin.sender, pin.model || "", pinFromHuman);
     const nextPinSig = [
       key,
       pin.seq,
       pin.sender,
+      pinAuthor,
       pinFromHuman ? "1" : "0",
       pinIdentity?.provider || "",
       pinIdentity?.iconUrl || "",
@@ -3185,7 +3190,7 @@
 
     const authorLine = element("div", "plan-author-line",
       "Pinned by ",
-      handleBadgeNode(pin.sender, state, "", pinFromHuman, pin.model));
+      handleBadgeNode(pinAuthor, state, "", pinFromHuman, pin.model || pinIdentity?.model));
 
     const clauses = pinClauses(pin.text);
     const pinPrefix = `${key}:${pin.seq}`;
@@ -3758,8 +3763,8 @@
       return btn;
     };
 
-    const makeSenderBtn = (handle, className, focusKey, human = false) => {
-      const btn = element("button", `${className} ${senderColorClass(handle, state, human)}`.trim(), `@${handle}`);
+    const makeSenderBtn = (handle, className, focusKey, human = false, name = handle) => {
+      const btn = element("button", `${className} ${senderColorClass(handle, state, human)}`.trim(), `@${name}`);
       btn.type = "button";
       btn.dataset.focusKey = focusKey;
       btn.dataset.senderHandle = handle;
@@ -3782,7 +3787,7 @@
       openBtn.addEventListener("click", (ev) => actions.togglePlan?.(undefined, { viaKeyboard: ev?.detail === 0 }));
       planArticle.append(
         element("div", "plan-event-line",
-          makeSenderBtn(message.sender, "plan-event-author", `plan-sender:${key}`, fromHuman),
+          makeSenderBtn(message.sender, "plan-event-author", `plan-sender:${key}`, fromHuman, message.sender_name || message.sender),
           element("span", "plan-event-summary", "pinned the channel plan"),
           openBtn)
       );
@@ -3801,7 +3806,7 @@
       const happenedAt = localTime(message.sent_at_ms, "message-time");
       departure.append(
         element("div", "plan-event-line",
-          ...(message.gone ? [makeSenderBtn(message.sender, "plan-event-author", `departed-sender:${key}`, false)] : []),
+          ...(message.gone ? [makeSenderBtn(message.sender, "plan-event-author", `departed-sender:${key}`, false, message.sender_name || message.sender)] : []),
           element("span", "plan-event-summary", departureSummary(entry)),
           happenedAt)
       );
@@ -3823,7 +3828,7 @@
     const avatar = avatarNode(message.sender, state, message.model || "", fromHuman);
     const main = element("div", "message-main");
 
-    const senderBtn = makeSenderBtn(message.sender, "message-sender-btn", `sender:${key}`, fromHuman);
+    const senderBtn = makeSenderBtn(message.sender, "message-sender-btn", `sender:${key}`, fromHuman, message.sender_name || message.sender);
 
     const timeEl = localTime(message.sent_at_ms, "message-time");
 
@@ -4174,6 +4179,7 @@
     return {
       agent: {
         handle,
+        name: gone?.name || latest?.message.sender_name,
         role: gone?.role || "",
         model: gone?.model || latestModel,
         gone: gone?.gone || "",
@@ -4390,7 +4396,6 @@
     detailsEl.dataset.agent = clean;
     detailsEl.hidden = false;
     detailsEl.setAttribute("role", "dialog");
-    detailsEl.setAttribute("aria-label", `Participant @${clean}`);
     showAgent(detailsEl, found.agent, state, actions, found.latest);
     const anchor = (invoker && isAnchorVisible(invoker)) ? invoker : resolveAgentAnchor(detailsEl);
     if (anchor) placePopover(detailsEl, anchor);
@@ -4462,7 +4467,7 @@
   function showAgentPreview(root, agent, state, latest) {
     const { isHuman, statusText } = participantPresence(agent, latest);
     const title = element("h3", "details-agent-title",
-      avatarNode(agent.handle, state, agent.model || "", isHuman), `@${agent.handle}`);
+      avatarNode(agent.handle, state, agent.model || "", isHuman), `@${agent.name || agent.handle}`);
     const nodes = [element("div", "details-heading", title)];
     if (agent.role) nodes.push(element("p", "agent-role", agent.role));
     if (!isHuman && agent.model) nodes.push(element("p", "agent-preview-fact", agent.model));
@@ -4474,6 +4479,8 @@
   // during ordinary live updates so native pointer and keyboard input finish.
   function showAgent(root, agent, state, actions, latest) {
     const me = personHandle(state);
+    const name = agent.name || agent.handle;
+    root.setAttribute("aria-label", `Participant @${name}`);
     const scope = [state.activeSwarm, me, agent.handle, agent.registration_id, agent.registered !== false];
     const part = (node, kind, { target = "", section = false } = {}) => {
       agentCardParts.set(node, { key: JSON.stringify([...scope, kind, target]), section });
@@ -4518,7 +4525,7 @@
       part(element("div", "details-heading",
         element("h3", "details-agent-title",
           avatarNode(agent.handle, state, modelHint, isHuman),
-          `@${agent.handle}`),
+          `@${name}`),
         close), "heading", { section: true }),
     ];
     if (agent.role) {
@@ -4549,8 +4556,8 @@
     }
     // Sam can message sam: only the person's exact handle has no action.
     if (agent.handle !== me) {
-      const badge = part(handleBadgeNode(agent.handle, state, "", isHuman, modelHint),
-        "dm-badge", { target: modelHint });
+      const badge = part(handleBadgeNode(name, state, "", isHuman, modelHint),
+        "dm-badge", { target: `${name}:${modelHint}` });
       const dm = actionButton(["Direct message ", badge], `dm:${agent.handle}`, () => {
         closeAgentDrawer(root, false);
         actions.composeDM?.(agent.handle);
@@ -5814,8 +5821,9 @@
     btn.type = "button";
     btn.dataset.focusKey = `${linkCtx.prefix || "md"}:ref:${channel}:${seq}:${occurrence}`;
     const opening = stripInlineMarkdown(entry.message.text).replace(/\s+/g, " ").trim();
-    btn.title = `@${entry.message.sender}: ${opening.length > 90 ? `${opening.slice(0, 89)}…` : opening}`;
-    btn.setAttribute("aria-label", `${written}, message by @${entry.message.sender}`);
+    const sender = entry.message.sender_name || entry.message.sender;
+    btn.title = `@${sender}: ${opening.length > 90 ? `${opening.slice(0, 89)}…` : opening}`;
+    btn.setAttribute("aria-label", `${written}, message by @${sender}`);
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       (linkCtx.actions || window.ChorusUI?.actions)?.revealMessage?.(channel, seq);

@@ -3013,6 +3013,7 @@ func unmarshalArchivedChannelResponseBodyToViewArchivedChannel(v *ArchivedChanne
 func unmarshalAgentResponseBodyToViewAgent(v *AgentResponseBody) *view2.Agent {
 	res := &view2.Agent{
 		Handle:                *v.Handle,
+		Name:                  v.Name,
 		Role:                  v.Role,
 		Model:                 v.Model,
 		LastSeenUnix:          *v.LastSeenUnix,
@@ -3036,6 +3037,7 @@ func unmarshalAgentResponseBodyToViewAgent(v *AgentResponseBody) *view2.Agent {
 func unmarshalDepartedResponseBodyToViewDeparted(v *DepartedResponseBody) *view2.Departed {
 	res := &view2.Departed{
 		Handle:                *v.Handle,
+		Name:                  v.Name,
 		Gone:                  *v.Gone,
 		LastSeenUnix:          *v.LastSeenUnix,
 		Role:                  v.Role,
@@ -3122,12 +3124,13 @@ func unmarshalChannelResponseBodyToViewChannel(v *ChannelResponseBody) *view2.Ch
 // value of type *PinResponseBody.
 func unmarshalPinResponseBodyToViewPin(v *PinResponseBody) *view2.Pin {
 	res := &view2.Pin{
-		Seq:    *v.Seq,
-		Sender: *v.Sender,
-		Text:   *v.Text,
-		Lead:   v.Lead,
-		Human:  v.Human,
-		Model:  v.Model,
+		Seq:        *v.Seq,
+		Sender:     *v.Sender,
+		SenderName: v.SenderName,
+		Text:       *v.Text,
+		Lead:       v.Lead,
+		Human:      v.Human,
+		Model:      v.Model,
 	}
 
 	return res
@@ -3152,6 +3155,8 @@ func unmarshalMessageResponseBodyToViewMessage(v *MessageResponseBody) *view2.Me
 	res := &view2.Message{
 		Seq:           *v.Seq,
 		Sender:        *v.Sender,
+		SenderName:    v.SenderName,
+		RecipientName: v.RecipientName,
 		Text:          *v.Text,
 		Standalone:    v.Standalone,
 		ReplyTo:       v.ReplyTo,

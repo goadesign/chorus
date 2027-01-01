@@ -12,6 +12,13 @@ import (
 )
 
 type (
+	// messageTarget keeps the written address separate from its stream key.
+	messageTarget struct {
+		Key  string
+		Text string
+		Name agentNames
+	}
+
 	// publishedMessage pairs the stored message with its position in the stream.
 	publishedMessage struct {
 		// event is the model and content saved in the stream.
@@ -79,16 +86,20 @@ func (s *swarmHandle) publish(
 	var reportNote string
 	var placement directPlacement
 	if err := guard(ctx, nil, func(ctx context.Context) error {
-		if strings.HasPrefix(target, "#") {
-			if err := s.requireChannelMember(ctx, sender, target); err != nil {
+		ctx, destination, releaseSpelling, err := s.claimMessageTarget(ctx, target)
+		if err != nil {
+			return err
+		}
+		defer releaseSpelling()
+		if strings.HasPrefix(destination.Key, "#") {
+			if err := s.requireChannelMember(ctx, sender, destination.Key); err != nil {
 				return err
 			}
 		} else {
 			// The guard holds sender's registration lease, so a channel
 			// sender is subscribed to now cannot be removed before the
 			// message is stored.
-			var err error
-			placement, err = s.placeDirectMessage(ctx, sender, strings.TrimPrefix(target, "@"), channel)
+			placement, err = s.placeDirectMessage(ctx, sender, strings.TrimPrefix(destination.Key, "@"), channel)
 			if err != nil {
 				return err
 			}
@@ -115,7 +126,7 @@ func (s *swarmHandle) publish(
 			placement.notice = notice
 		}
 		var appendErr error
-		sent, appendErr = s.appendUnderSemaphore(leaseCtx, target, event, nil, pin, "agent", advanceOwnSend)
+		sent, appendErr = s.appendUnderSemaphore(leaseCtx, destination, event, nil, pin, "agent", advanceOwnSend)
 		unlock()
 		if appendErr != nil {
 			return appendErr
@@ -123,7 +134,7 @@ func (s *swarmHandle) publish(
 		// The message is published, so a failure to record it as a handoff
 		// report changes only that note; the agent can reply again.
 		var reportErr error
-		if reportNote, reportErr = s.recordDepartureReport(ctx, sender, target, sent); reportErr != nil {
+		if reportNote, reportErr = s.recordDepartureReport(ctx, sender, destination.Key, sent); reportErr != nil {
 			recordDepartureError(ctx, reportErr)
 			reportNote = fmt.Sprintf("! %s#%d: your handoff report could not be recorded. Reply again.", target, replyTo)
 		}
@@ -133,7 +144,7 @@ func (s *swarmHandle) publish(
 			if advanceOwnSend {
 				for i := range pending.cursors {
 					position := &pending.cursors[i]
-					if position.target == target && position.through == sent.event.Seq-1 {
+					if position.target == destination.Key && position.through == sent.event.Seq-1 {
 						position.through = sent.event.Seq
 						break
 					}
@@ -174,6 +185,29 @@ func (s *swarmHandle) publish(
 	return formatSendOutput(target, sent.event.Seq, sent.event.Channel, absent, unread), nil
 }
 
+// claimMessageTarget holds the addressed spelling while the caller stores a
+// direct message. A rename cannot claim that spelling while a sender writes
+// into its earlier inbox. A channel pin saves the lead its lookup identified
+// at publication, and does not block names still being assigned.
+func (s *swarmHandle) claimMessageTarget(ctx context.Context, target string) (context.Context, messageTarget, func(), error) {
+	destination := messageTarget{Key: target, Text: target}
+	name, direct := strings.CutPrefix(target, "@")
+	if !direct {
+		return ctx, destination, func() {}, nil
+	}
+	ctx, release, err := acquireSpellingLease(ctx, s.rdb, name)
+	if err != nil {
+		return nil, messageTarget{}, nil, err
+	}
+	address, err := resolveAgentName(ctx, s.rdb, name, false)
+	if err != nil {
+		release()
+		return nil, messageTarget{}, nil, err
+	}
+	destination.Key, destination.Name = "@"+address.Key, address.Names
+	return ctx, destination, release, nil
+}
+
 // appendUnderSemaphore acquires the 1-slot publication semaphore for target,
 // increments the target sequence number, appends the message event to the
 // target's Pulse stream, advances a plain sender's own cursor when caught
@@ -186,13 +220,14 @@ func (s *swarmHandle) publish(
 // already visible.
 func (s *swarmHandle) appendUnderSemaphore(
 	ctx context.Context,
-	target string,
+	destination messageTarget,
 	event messageEvent,
 	parent *messagePosition,
 	pin bool,
 	kind string,
 	advanceSender bool,
 ) (*publishedMessage, error) {
+	target := destination.Key
 	ctx, release, err := s.acquireTargetLease(ctx, target)
 	if err != nil {
 		return nil, err
@@ -214,6 +249,13 @@ func (s *swarmHandle) appendUnderSemaphore(
 	}
 	event.Model = senderModel
 	event.Human = senderModel == humanModel
+	senderNames, err := namesOf(ctx, s.rdb, event.Sender)
+	if err != nil {
+		return nil, err
+	}
+	if senderNames.Current != event.Sender {
+		event.SenderName = senderNames.Current
+	}
 
 	channel := strings.HasPrefix(target, "#")
 	if channel {
@@ -221,16 +263,33 @@ func (s *swarmHandle) appendUnderSemaphore(
 			return nil, err
 		}
 		if lead, ok := declaredLead(event.Text); pin && ok {
-			issued, err := s.acceptIssuedRecipient(ctx, lead, target)
+			address, err := resolveAgentName(ctx, s.rdb, lead, false)
 			if err != nil {
 				return nil, err
 			}
-			if issued {
-				event.IssuedLead = lead
+			issued, err := s.acceptIssuedRecipient(ctx, address.Key, target)
+			if err != nil {
+				return nil, err
+			}
+			if address.Names.FirstID != "" {
+				if address.Names.Swarm != s.name || !s.isRegistered(address.Key) {
+					return nil, fmt.Errorf("%w: %q has no active registration here", errInvalidCallerState, lead)
+				}
+				if err := s.requireChannelMember(ctx, address.Key, target); err != nil {
+					return nil, err
+				}
+			}
+			if issued || address.Names.FirstID != "" {
+				event.IssuedLead = address.Key
 			}
 		}
-	} else if _, err := s.acceptIssuedRecipient(ctx, strings.TrimPrefix(target, "@"), ""); err != nil {
-		return nil, err
+	} else {
+		if err := s.acceptDirectRecipient(ctx, destination); err != nil {
+			return nil, err
+		}
+		if target != destination.Text {
+			event.RecipientName = strings.TrimPrefix(destination.Text, "@")
+		}
 	}
 	if parent != nil {
 		event.Reply, _, err = s.resolveDashboardReply(ctx, event.Sender, target, *parent)
@@ -258,7 +317,10 @@ func (s *swarmHandle) appendUnderSemaphore(
 				return nil, err
 			}
 		}
-		mentions = event.addressees()
+		mentions, err = s.resolveMentions(ctx, &event)
+		if err != nil {
+			return nil, err
+		}
 	}
 	// Observe reachability before storing the message. Publishing the head
 	// can finish a waiting watch, even before the sender starts its reply wait.
@@ -325,6 +387,30 @@ func (s *swarmHandle) appendUnderSemaphore(
 		}
 	}
 	return published, nil
+}
+
+// acceptDirectRecipient checks a renamed destination under its inbox lease.
+// It cannot silently retarget a direct message if the name's history ended
+// after resolution. Older addresses keep the normal issued-name rules.
+func (s *swarmHandle) acceptDirectRecipient(ctx context.Context, to messageTarget) error {
+	key := strings.TrimPrefix(to.Key, "@")
+	if to.Name.FirstID == "" {
+		_, err := s.acceptIssuedRecipient(ctx, key, "")
+		return err
+	}
+	current, err := namesOf(ctx, s.rdb, key)
+	if err != nil {
+		return err
+	}
+	bound, err := agentBinding(ctx, s.rdb, key)
+	if err != nil {
+		return err
+	}
+	if current.FirstID != to.Name.FirstID || current.Swarm != s.name || bound != s.name || !s.isRegistered(key) {
+		return fmt.Errorf("%w: %s cannot receive messages here. Check who for an agent to contact", errInvalidCallerState, to.Text)
+	}
+	_, err = s.acceptIssuedRecipient(ctx, key, "")
+	return err
 }
 
 // commitMessage publishes message seq of target, already stored by

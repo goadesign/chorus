@@ -76,7 +76,7 @@ func formatDirectory(
 		b.WriteString("(none)\n")
 	}
 	for _, member := range present {
-		writeHandle(&b, member.handle, snap)
+		writeHandle(&b, member.handle, member.displayName(), snap)
 		var notes []string
 		if backlog := backlogs[member.handle]; backlog.count > 0 {
 			notes = append(notes, formatBacklog(now, backlog))
@@ -99,7 +99,7 @@ func formatDirectory(
 		b.WriteString("not reachable (still subscribed):\n")
 	}
 	for _, member := range dormant {
-		writeHandle(&b, member.handle, snap)
+		writeHandle(&b, member.handle, member.displayName(), snap)
 		fmt.Fprintf(&b, " [last seen %s ago", formatAge(now.Sub(member.lastSeen)))
 		if backlog := backlogs[member.handle]; backlog.count > 0 {
 			b.WriteString(", ")
@@ -111,7 +111,7 @@ func formatDirectory(
 		b.WriteString("departed:\n")
 	}
 	for _, member := range left {
-		fmt.Fprintf(&b, "@%s [%s, last seen %s ago", member.handle, member.gone, formatAge(now.Sub(member.lastSeen)))
+		fmt.Fprintf(&b, "@%s [%s, last seen %s ago", member.displayName(), member.gone, formatAge(now.Sub(member.lastSeen)))
 		if backlog := backlogs[member.handle]; backlog.count > 0 {
 			b.WriteString(", ")
 			b.WriteString(formatBacklog(now, backlog))
@@ -162,6 +162,7 @@ func formatChannelMembers(
 	channel string,
 	snap map[string]string,
 	subsByAgent map[string][]string,
+	names map[string]string,
 ) string {
 	var members []string
 	for agent, subs := range subsByAgent {
@@ -181,7 +182,11 @@ func formatChannelMembers(
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		writeHandle(&b, handle, snap)
+		name := names[handle]
+		if name == "" {
+			name = handle
+		}
+		writeHandle(&b, handle, name, snap)
 	}
 	return b.String()
 }
@@ -211,7 +216,7 @@ func formatMessageLine(target, reader, channel string, msg messageEvent) string 
 	}
 	if msg.Gone != "" {
 		if msg.Gone == goneExpired {
-			fmt.Fprintf(&b, "%s#%d ! %s", target, msg.Seq, formatDepartureText(msg.Sender, msg.Gone, target))
+			fmt.Fprintf(&b, "%s#%d ! %s", target, msg.Seq, formatDepartureText(msg.displaySender(), msg.Gone, target))
 			return b.String()
 		}
 		fmt.Fprintf(&b, "%s#%d ! %s", target, msg.Seq, msg.Text)
@@ -232,7 +237,7 @@ func formatMessageLine(target, reader, channel string, msg messageEvent) string 
 			b.WriteString(strconv.Itoa(msg.ReplyTo))
 		}
 		b.WriteString(" @")
-		b.WriteString(msg.Sender)
+		b.WriteString(msg.displaySender())
 		if msg.Human {
 			b.WriteString(" (human)")
 		}
@@ -241,7 +246,7 @@ func formatMessageLine(target, reader, channel string, msg messageEvent) string 
 		return b.String()
 	}
 	b.WriteByte('@')
-	b.WriteString(msg.Sender)
+	b.WriteString(msg.displaySender())
 	if msg.Human {
 		b.WriteString(" (human)")
 	}
@@ -267,7 +272,7 @@ func writeReplyBody(b *strings.Builder, target, reader string, msg messageEvent)
 	if reply := msg.Reply; reply.complete() && reply.Sender == reader {
 		source := target
 		if strings.HasPrefix(target, "@") {
-			source = "@" + msg.Sender
+			source = "@" + msg.displaySender()
 		}
 		fmt.Fprintf(b, "Original message %s#%d from @%s (quoted): %s\n  Answer: ",
 			source, reply.Seq, reply.Sender, strconv.Quote(reply.Text))
@@ -440,12 +445,12 @@ func textResult(text string) *genchorus.TextResult {
 // and "human @raphael (Reviewer)" for a person. The kind comes only from the
 // declared model and is written outside the parentheses, so no role text can
 // make an agent read as a person.
-func writeHandle(b *strings.Builder, handle string, snap map[string]string) {
+func writeHandle(b *strings.Builder, handle, name string, snap map[string]string) {
 	if snap[modelMapKey(handle)] == humanModel {
 		b.WriteString("human ")
 	}
 	b.WriteByte('@')
-	b.WriteString(handle)
+	b.WriteString(name)
 	if role := snap[roleMapKey(handle)]; role != "" {
 		b.WriteString(" (")
 		b.WriteString(role)

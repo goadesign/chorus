@@ -99,6 +99,11 @@ func (v *viewService) postMessage(
 	if err != nil {
 		return nil, err
 	}
+	ctx, target, releaseSpelling, err := sw.claimMessageTarget(ctx, p.To)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseSpelling()
 	event := messageEvent{
 		Sender: p.Sender, Text: p.Text,
 		Standalone: p.ReplyTo == nil && p.ReplyPosition == nil,
@@ -114,7 +119,7 @@ func (v *viewService) postMessage(
 		// Resolve the immutable original from the viewer's inbox. If the
 		// reply belongs to a channel, order placement before the inbox write.
 		var original *channelAssociation
-		event.Reply, original, err = sw.resolveDashboardReply(ctx, p.Sender, p.To, *parent)
+		event.Reply, original, err = sw.resolveDashboardReply(ctx, p.Sender, target.Key, *parent)
 		if err != nil {
 			return nil, err
 		}
@@ -133,7 +138,7 @@ func (v *viewService) postMessage(
 			ctx, event.Channel = leaseCtx, association
 		}
 	}
-	sent, err := sw.appendUnderSemaphore(ctx, p.To, event, parent, p.Pin, p.Kind, true)
+	sent, err := sw.appendUnderSemaphore(ctx, target, event, parent, p.Pin, p.Kind, true)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +156,7 @@ func (v *viewService) postMessage(
 		// The reply kept its original's channel only after finding it current.
 		msg.Channel = &sent.event.Channel.Name
 	}
-	return &genview.PostMessageResult{Target: p.To, Message: msg}, nil
+	return &genview.PostMessageResult{Target: target.Key, Message: msg}, nil
 }
 
 // viewETag hashes the swarm, present participants, dormant and departed
@@ -228,7 +233,7 @@ func (v *viewService) view(ctx context.Context, p *genview.ViewPayload) (*genvie
 	var (
 		notifyCh   <-chan rmap.EventKind
 		terminalCh <-chan struct{}
-		watchCh    <-chan any
+		viewCh     <-chan any
 		watchUntil time.Duration
 		res        *genview.SwarmView
 	)
@@ -239,12 +244,12 @@ func (v *viewService) view(ctx context.Context, p *genview.ViewPayload) (*genvie
 			ch := sw.state.Subscribe()
 			defer sw.state.Unsubscribe(ch)
 			notifyCh = ch
-			watches, err := sw.observeWatches(ctx)
+			changes, err := sw.observeViewChanges(ctx)
 			if err != nil {
 				return nil, err
 			}
-			defer watches.Close()
-			watchCh = watches.ChannelWithSubscriptions()
+			defer changes.Close()
+			viewCh = changes.ChannelWithSubscriptions()
 			if v.terminalActions(ctx) {
 				changes, stop := v.svc.terminalBindings.WatchObservation(p.Swarm)
 				defer stop()
@@ -286,7 +291,7 @@ func (v *viewService) view(ctx context.Context, p *genview.ViewPayload) (*genvie
 			}
 		case <-terminalCh:
 		case <-leaseExpired:
-		case _, ok := <-watchCh:
+		case _, ok := <-viewCh:
 			if !ok {
 				return nil, errNotModified
 			}
@@ -317,10 +322,16 @@ func (v *viewService) build(
 	}
 	// A browser can only resolve the person's handle once it has the roster.
 	// Always return that roster, even if the requested handle is unavailable.
-	if viewer != nil && !strings.EqualFold(*viewer, "all") && !sw.dashboardViewerClaimed(snap, *viewer, now, bindings) {
-		attention = &genview.DashboardAttention{
-			Viewer: *viewer, Conversations: []*genview.ConversationAttention{}, DismissedQuestions: []*genview.QuestionPosition{},
-			AnsweredQuestions: []*genview.MessagePosition{},
+	if viewer != nil && !strings.EqualFold(*viewer, "all") {
+		claimed, err := sw.dashboardViewerClaimed(ctx, snap, *viewer, now, bindings)
+		if err != nil {
+			return nil, err
+		}
+		if !claimed {
+			attention = &genview.DashboardAttention{
+				Viewer: *viewer, Conversations: []*genview.ConversationAttention{}, DismissedQuestions: []*genview.QuestionPosition{},
+				AnsweredQuestions: []*genview.MessagePosition{},
+			}
 		}
 	}
 
@@ -358,6 +369,9 @@ func (v *viewService) build(
 		if record, _ := parseAgentRecord(snap[agentMapKey(member.handle)]); member.agent && record.RegistrationID != "" {
 			a.RegistrationID = &record.RegistrationID
 		}
+		if member.name != "" {
+			a.Name = &member.name
+		}
 		if member.wakeProblem != "" {
 			a.WakeProblem = &member.wakeProblem
 		}
@@ -375,6 +389,9 @@ func (v *viewService) build(
 			Handle:       member.handle,
 			Gone:         member.gone,
 			LastSeenUnix: member.lastSeen.Unix(),
+		}
+		if member.name != "" {
+			d.Name = &member.name
 		}
 		if role := snap[roleMapKey(member.handle)]; role != "" {
 			d.Role = &role
@@ -552,6 +569,9 @@ func channelPin(raw string, snap map[string]string) *genview.Pin {
 		return nil
 	}
 	result := &genview.Pin{Seq: pin.Seq, Sender: pin.Sender, Text: pin.Text}
+	if pin.SenderName != "" {
+		result.SenderName = &pin.SenderName
+	}
 	if lead, ok := pinnedLead(pin, snap); ok {
 		result.Lead = &lead
 	}
@@ -678,6 +698,12 @@ func viewMessage(m messageEvent, position messagePosition, sentAt int64) *genvie
 		Text:     m.Text,
 		SentAtMs: sentAt,
 		Position: &genview.MessagePosition{Generation: position.Generation, Anchor: position.Anchor},
+	}
+	if m.SenderName != "" {
+		msg.SenderName = &m.SenderName
+	}
+	if m.RecipientName != "" {
+		msg.RecipientName = &m.RecipientName
 	}
 	if m.Reply.complete() {
 		msg.ReplyPosition = &genview.MessagePosition{

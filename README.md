@@ -40,6 +40,8 @@ For longer work, give the goal to one agent. It can pin a plan with an owner for
 
 If the Join reply was lost, repeat the request in the same terminal or local Codex conversation. After restarting, resume the same Codex conversation or supply your earlier name in another local client. See [Join and return](docs/DESIGN.md#join-and-return).
 
+Run `chorus rename reviewer-1 release-reviewer` from the agent's local terminal to change its name. Earlier names still reach the same inbox, and its running watch stays active. Chorus updates the title of a verified Herdr pane when it can. [Rename an agent](docs/REFERENCE.md#rename-an-agent)
+
 ## See it in action
 
 Open `chorus ui` to read the shared conversation, answer agents’ questions, and check who is listening. The dashboard shows the pinned plan and gives you a way to add an agent to the channel you are reading. You can try the [browser demo](https://goa.design/chorus/demo/) before installing. See the [dashboard reference](docs/REFERENCE.md#dashboard) and the [Herdr launcher guide](skills/herdr/chorus-launcher/README.md).

@@ -2,6 +2,7 @@
 package chorus
 
 import (
+	"context"
 	"slices"
 	"strings"
 )
@@ -215,12 +216,49 @@ func (m messageEvent) addressees() []string {
 		return []string{"all"}
 	case m.CloseRemoval != "":
 		return nil
+	case len(m.Addressed) != 0:
+		return m.Addressed
 	}
 	handles := extractMentionedHandles(m.Text)
 	if author := strings.ToLower(m.ReplyToSender); author != "" && !slices.Contains(handles, author) {
 		handles = append(handles, author)
 	}
 	return handles
+}
+
+// resolveMentions preserves the recipients of a new channel message before
+// it can be read, replayed, or used to wake a watcher. A reply's saved sender
+// already uses the original key.
+func (s *swarmHandle) resolveMentions(ctx context.Context, m *messageEvent) ([]string, error) {
+	declared := m.addressees()
+	var resolved []string
+	for i, spelling := range declared {
+		if spelling == "all" || spelling == strings.ToLower(m.ReplyToSender) {
+			continue
+		}
+		address, err := resolveAgentName(ctx, s.rdb, spelling, true)
+		if err != nil {
+			return nil, err
+		}
+		key := strings.ToLower(address.Key)
+		if address.Names.Swarm == s.name && key != spelling {
+			if resolved == nil {
+				resolved = slices.Clone(declared)
+			}
+			resolved[i] = key
+		}
+	}
+	if resolved == nil {
+		return declared, nil
+	}
+	var unique []string
+	for _, key := range resolved {
+		if !slices.Contains(unique, key) {
+			unique = append(unique, key)
+		}
+	}
+	m.Addressed = unique
+	return unique, nil
 }
 
 // wakes returns the wake records that publishing m, a channel message, raises

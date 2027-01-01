@@ -160,7 +160,11 @@ func (v *viewService) WithdrawDeparture(ctx context.Context, p *genview.Withdraw
 func (v *viewService) requestDeparture(
 	ctx context.Context, p *genview.RequestDeparturePayload,
 ) (*genview.DepartureRequest, error) {
-	if strings.EqualFold(p.Viewer, "all") || strings.EqualFold(p.Viewer, p.Handle) {
+	address, err := resolveAgentName(ctx, v.svc.rdb, p.Handle, false)
+	if err != nil {
+		return nil, err
+	}
+	if strings.EqualFold(p.Viewer, "all") || strings.EqualFold(p.Viewer, address.Key) {
 		return nil, errInvalidViewer
 	}
 	// An unknown swarm has no agent to ask; registering the person would
@@ -176,7 +180,7 @@ func (v *viewService) requestDeparture(
 		return nil, err
 	}
 	lifetime := ChannelLifetime{Name: p.Channel, Generation: p.Generation}
-	return sw.requestDeparture(ctx, p.Viewer, p.Handle, p.RegistrationID, lifetime)
+	return sw.requestDeparture(ctx, p.Viewer, address.Key, p.RegistrationID, lifetime)
 }
 
 // withdrawDeparture registers the viewer as a person and, under the agent's

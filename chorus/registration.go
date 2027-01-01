@@ -113,28 +113,44 @@ func (s *Service) checkAgentSwarmAvailable(
 // recordAgentSwarm writes the binding before making the participant visible.
 // An explicit claim to a numbered spelling must still be valid when this
 // write commits, even if an allocation raced a caller whose lease was lost.
-func (s *Service) recordAgentSwarm(ctx context.Context, agent, swarmName string, issued bool) error {
+func (s *Service) recordAgentSwarm(ctx context.Context, agent, swarmName string, issued, newRegistration bool) error {
 	write := func(pipe redis.Pipeliner) error {
 		pipe.HSet(ctx, agentSwarmHashKey, agent, swarmName)
 		pipe.Expire(ctx, agentSwarmHashKey, s.swarmTTL)
 		return nil
 	}
+	stem, _, numbered := numberedAgentName(agent)
+	checkIssued := numbered && !issued
+	var keys []string
+	if checkIssued {
+		keys = append(keys, nameCounterPrefix+stem)
+	}
+	if newRegistration {
+		keys = append(keys, agentNamesHash)
+	}
 	var err error
-	if stem, _, numbered := numberedAgentName(agent); issued || !numbered {
+	if len(keys) == 0 {
 		_, err = s.rdb.TxPipelined(ctx, write)
 	} else {
 		for {
 			err = s.rdb.Watch(ctx, func(tx *redis.Tx) error {
-				state, err := readIssuedName(ctx, s.rdb, agent)
-				if err != nil {
-					return err
+				if newRegistration {
+					if err := checkNewParticipantSpelling(ctx, tx, agent); err != nil {
+						return err
+					}
 				}
-				if state != unissuedName {
-					return fmt.Errorf("%w: %q is a name issued by Chorus; use your own assigned name", errHandleInUse, agent)
+				if checkIssued {
+					state, err := readIssuedName(ctx, s.rdb, agent)
+					if err != nil {
+						return err
+					}
+					if state != unissuedName {
+						return fmt.Errorf("%w: %q is a name issued by Chorus; use your own assigned name", errHandleInUse, agent)
+					}
 				}
 				_, err = tx.TxPipelined(ctx, write)
 				return err
-			}, nameCounterPrefix+stem)
+			}, keys...)
 			if !errors.Is(err, redis.TxFailedErr) {
 				break
 			}
@@ -283,6 +299,9 @@ func (s *Service) registerParticipant(
 	if err == nil {
 		err = sw.supersedeLeaves(leaseCtx, handle, s.clock())
 	}
+	if err == nil && enter != nil && claim.firstTitle {
+		s.refreshTerminalTitle(leaseCtx, sw, handle, handle, caller.Terminal(leaseCtx), claim.owner)
+	}
 	release()
 	if err != nil {
 		return nil, err
@@ -324,6 +343,27 @@ func (s *Service) claimParticipant(
 		return nil, terminalClaim{}, fmt.Errorf("%w: the agent prepared for %s must call join first",
 			errInvalidCallerState, record.InitialChannel.Name)
 	}
+	registered := bound == swarm && sw.isRegistered(handle)
+	newRegistration := !registered
+	if newRegistration {
+		leaseCtx, release, err := acquireSpellingLease(ctx, s.rdb, handle)
+		if err != nil {
+			return nil, terminalClaim{}, err
+		}
+		defer release()
+		ctx = leaseCtx
+		if err := checkNewParticipantSpelling(ctx, s.rdb, handle); err != nil {
+			if !errors.Is(err, errHandleInUse) {
+				return nil, terminalClaim{}, err
+			}
+			if err := s.releaseUnusedNames(ctx, handle); err != nil {
+				return nil, terminalClaim{}, err
+			}
+			if err := checkNewParticipantSpelling(ctx, s.rdb, handle); err != nil {
+				return nil, terminalClaim{}, err
+			}
+		}
+	}
 	issued, err := s.admitName(ctx, name, model, record)
 	if err != nil {
 		return nil, terminalClaim{}, err
@@ -332,11 +372,9 @@ func (s *Service) claimParticipant(
 		if err := sw.dropRegistration(ctx, handle, raw); err != nil {
 			return nil, terminalClaim{}, err
 		}
-		bound = ""
 		record.InitialChannel = nil
 	}
 	current, _ := sw.state.Get(modelMapKey(handle))
-	registered := bound == swarm && sw.isRegistered(handle)
 	if name.resumeRegistration != "" && (!registered || record.RegistrationID != name.resumeRegistration) {
 		return nil, terminalClaim{}, fmt.Errorf("%w: @%s's registration changed; call join again", errInvalidCallerState, handle)
 	}
@@ -362,6 +400,7 @@ func (s *Service) claimParticipant(
 	}
 	claim.initialChannel = record.InitialChannel
 	claim.issuedName = issued
+	claim.firstTitle = name.firstJoin || record.InitialChannel != nil || (newRegistration && raw == "")
 	rememberOriginTerminal(ctx, record.Origin, claim.owner, issued)
 	if !registered {
 		if _, err := sw.changeWatch(ctx, handle, "forget"); err != nil {
@@ -392,7 +431,7 @@ func (s *Service) claimParticipant(
 	if role != nil {
 		roleText = *role
 	}
-	if err := s.recordAgentSwarm(ctx, handle, swarm, issued); err != nil {
+	if err := s.recordAgentSwarm(ctx, handle, swarm, issued, newRegistration); err != nil {
 		return nil, terminalClaim{}, err
 	}
 	if name.resumeRegistration == "" {

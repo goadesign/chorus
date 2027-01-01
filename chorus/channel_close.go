@@ -63,24 +63,28 @@ func (s *Service) CompleteChannelClose(
 ) (res *genchorus.TextResult, err error) {
 	ctx, span := startToolSpan(ctx, s.tracer, "complete_channel_close", "", p.Agent)
 	defer func() { finishSpan(span, err) }()
-	ctx, unlock, err := acquireHandleLease(ctx, s.rdb, p.Agent)
+	address, err := resolveAgentName(ctx, s.rdb, p.Agent, false)
+	if err != nil {
+		return nil, err
+	}
+	ctx, unlock, err := acquireHandleLease(ctx, s.rdb, address.Key)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	sw, err := s.resolveMCPAgentSwarm(ctx, p.Agent)
+	sw, err := s.resolveMCPAgentSwarm(ctx, address.Key)
 	if err != nil {
 		return nil, err
 	}
-	raw, _ := sw.state.Get(agentMapKey(p.Agent))
+	raw, _ := sw.state.Get(agentMapKey(address.Key))
 	agent, _ := parseAgentRecord(raw)
-	if err := s.checkRegistrationOrigin(ctx, sw, p.Agent, agent.Origin); err != nil {
+	if err := s.checkRegistrationOrigin(ctx, sw, address.Key, agent.Origin); err != nil {
 		return nil, terminalRetryError(err, "close request not completed by this call", "complete_channel_close")
 	}
-	if err := s.checkTerminalLeave(ctx, sw.name, p.Agent); err != nil {
+	if err := s.checkTerminalLeave(ctx, sw.name, address.Key); err != nil {
 		return nil, err
 	}
-	if err := sw.leaveClosingChannel(ctx, p.Agent, p.Channel, p.Request, "", p.Note); err != nil {
+	if err := sw.leaveClosingChannel(ctx, address.Key, p.Channel, p.Request, "", p.Note); err != nil {
 		return nil, err
 	}
 	return textResult("left " + p.Channel), nil
