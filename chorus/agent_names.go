@@ -46,15 +46,27 @@ type (
 		firstJoin   bool
 		reservation *nameReservation
 	}
+
+	// issuedNameState tells registration whether Chorus issued a spelling and
+	// whether its first join has saved the participant's subscriptions.
+	issuedNameState string
 )
 
 const (
 	// nameCounterPrefix keeps the last decided number for each stem across swarms.
 	nameCounterPrefix = "chorus:agent-name-counter:"
-	// nameSkips keeps only numbers the allocator left to legacy callers.
-	nameSkips = "chorus:agent-name-skips"
+	// nameExceptions records only skipped numbers and issued names still
+	// waiting for first use. Completed names need no entry beyond the counter.
+	nameExceptions = "chorus:agent-name-exceptions"
 	// nameReservationPrefix stores each first-use record for one online window.
 	nameReservationPrefix = "chorus:agent-name-reservation:"
+	// unissuedName and skippedName leave the spelling to existing explicit callers.
+	unissuedName issuedNameState = ""
+	skippedName  issuedNameState = "skipped"
+	// awaitingFirstJoin requires a private claim or a prepared terminal.
+	awaitingFirstJoin issuedNameState = "awaiting-join"
+	// issuedAndJoined allows ordinary registration under the exact issued spelling.
+	issuedAndJoined issuedNameState = "joined"
 )
 
 // reserveLaunchName holds a spelling for the accepted dashboard attempt. It
@@ -154,8 +166,9 @@ func (s *Service) reserveNameCandidate(
 		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 			pipe.Set(ctx, nameCounterPrefix+stem, last+1, 0)
 			if occupied {
-				pipe.SAdd(ctx, nameSkips, name)
+				pipe.HSet(ctx, nameExceptions, name, string(skippedName))
 			} else {
+				pipe.HSet(ctx, nameExceptions, name, string(awaitingFirstJoin))
 				pipe.Set(ctx, nameReservationPrefix+name, reservation, s.onlineWindow)
 			}
 			return nil
@@ -197,28 +210,41 @@ func (s *Service) retainedNameReference(ctx context.Context, swarm, name string)
 	return false, nil
 }
 
-// issuedAgentName distinguishes a number Chorus handed out from a spelling
-// it skipped. Case variants of an issued name cannot claim another identity.
-func issuedAgentName(ctx context.Context, rdb *redis.Client, handle string) (bool, error) {
+// readIssuedName checks the global decision for a spelling. Swarm records can
+// expire independently of the decision, including when its agent already joined.
+func readIssuedName(ctx context.Context, rdb *redis.Client, handle string) (issuedNameState, error) {
 	stem, number, ok := numberedAgentName(handle)
 	if !ok {
-		return false, nil
+		return unissuedName, nil
 	}
 	pipe := rdb.TxPipeline()
 	last := pipe.Get(ctx, nameCounterPrefix+stem)
-	skipped := pipe.SIsMember(ctx, nameSkips, strings.ToLower(handle))
+	exception := pipe.HGet(ctx, nameExceptions, strings.ToLower(handle))
 	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-		return false, err
+		return unissuedName, err
 	}
 	decided, err := last.Int64()
-	if errors.Is(err, redis.Nil) {
-		return false, nil
+	if errors.Is(err, redis.Nil) || err == nil && number > decided {
+		return unissuedName, nil
 	}
 	if err != nil {
-		return false, err
+		return unissuedName, err
 	}
-	wasSkipped, err := skipped.Result()
-	return number <= decided && !wasSkipped, err
+	value, err := exception.Result()
+	if errors.Is(err, redis.Nil) {
+		return issuedAndJoined, nil
+	}
+	if err != nil {
+		return unissuedName, err
+	}
+	switch issuedNameState(value) {
+	case skippedName:
+		return unissuedName, nil
+	case awaitingFirstJoin:
+		return awaitingFirstJoin, nil
+	default:
+		return unissuedName, fmt.Errorf("unexpected agent name state for %q", handle)
+	}
 }
 
 // numberedAgentName recognizes exactly the spellings the allocator can use.
@@ -265,9 +291,9 @@ func (r nameReservation) accepts(swarm, claim string) bool {
 // Direct messages may reach a joined agent that is still retained after
 // departure. A lead must also be a current subscriber of the named channel.
 func (s *swarmHandle) acceptIssuedRecipient(ctx context.Context, handle, channel string) (bool, error) {
-	issued, err := issuedAgentName(ctx, s.rdb, handle)
-	if err != nil || !issued {
-		return issued, err
+	state, err := readIssuedName(ctx, s.rdb, handle)
+	if err != nil || state == unissuedName {
+		return false, err
 	}
 	raw, _ := s.state.Get(agentMapKey(handle))
 	record, _ := parseAgentRecord(raw)
@@ -283,26 +309,26 @@ func (s *swarmHandle) acceptIssuedRecipient(ctx context.Context, handle, channel
 	return true, nil
 }
 
-// admitName checks an issued spelling against its first-use proof or an
-// existing issued registration in this swarm. A supplied claim never gains
-// permission to act as an explicit or differently registered participant.
+// admitName checks a first-use proof or admits an established issued spelling.
+// A supplied claim never permits an explicit or differently registered name.
 func (s *Service) admitName(
 	ctx context.Context, handle, swarm, model, claim string, record agentRecord, joining bool,
 ) (nameAdmission, error) {
-	issued, err := issuedAgentName(ctx, s.rdb, handle)
+	state, err := readIssuedName(ctx, s.rdb, handle)
 	if err != nil {
 		return nameAdmission{}, err
 	}
-	if !issued && claim == "" {
+	if state == unissuedName && claim == "" {
 		return nameAdmission{}, nil
 	}
-	if !issued || strings.ToLower(handle) != handle || isHTTPParticipant(model) {
+	if state == unissuedName || strings.ToLower(handle) != handle || isHTTPParticipant(model) {
 		return nameAdmission{}, fmt.Errorf("%w: use the exact agent name that Chorus reserved", errInvalidCallerState)
 	}
+	pending := !record.Forgetting && (record.InitialChannel != nil || record.NameJoinPending)
 	if claim != "" {
 		reserved, err := readNameReservation(ctx, s.rdb, handle)
 		if errors.Is(err, redis.Nil) {
-			if record.IssuedName && !record.Forgetting {
+			if state == issuedAndJoined {
 				return nameAdmission{}, fmt.Errorf("%w: the name claim expired; join again with the same name and omit the claim", errInvalidCallerState)
 			}
 			return nameAdmission{}, fmt.Errorf("%w: the name claim expired; allocate a new name before joining", errInvalidCallerState)
@@ -314,12 +340,15 @@ func (s *Service) admitName(
 			(reserved.Registration != "" && reserved.Registration != record.RegistrationID) {
 			return nameAdmission{}, fmt.Errorf("%w: the name claim does not permit this registration", errInvalidCallerState)
 		}
-		return nameAdmission{issued: true, firstJoin: !record.IssuedName, reservation: &reserved}, nil
+		return nameAdmission{issued: true, firstJoin: state == awaitingFirstJoin || pending, reservation: &reserved}, nil
 	}
-	if record.IssuedName && !record.Forgetting {
-		return nameAdmission{issued: true}, nil
+	if state == issuedAndJoined {
+		if pending && !joining {
+			return nameAdmission{}, fmt.Errorf("%w: this agent must complete join first", errInvalidCallerState)
+		}
+		return nameAdmission{issued: true, firstJoin: pending}, nil
 	}
-	if joining && record.InitialChannel != nil && record.Origin != nil && record.Origin.LaunchAttempt != "" {
+	if joining && pending && record.InitialChannel != nil && record.Origin != nil && record.Origin.LaunchAttempt != "" {
 		return nameAdmission{issued: true, firstJoin: true}, nil
 	}
 	return nameAdmission{}, fmt.Errorf("%w: this issued name has not joined here; use its original claim or allocate a new name", errInvalidCallerState)

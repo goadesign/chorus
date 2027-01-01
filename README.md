@@ -491,6 +491,8 @@ even when `send` waits for a reply before returning.
 Upgrade every Chorus server that writes to the shared Redis database before
 using issued names. Each writer must recognize a name that has been issued but
 has yet to join. Reconnect MCP clients to load the new tool definitions.
+Once an agent joins with an issued name, it can keep using that name after
+leaving or after Chorus forgets its old roster entry.
 To appoint an agent with a Chorus-issued name as lead, pin the plan after the
 agent has joined that channel. Earlier plans keep their text.
 

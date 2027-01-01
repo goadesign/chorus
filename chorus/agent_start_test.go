@@ -41,7 +41,7 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 		return strings.Repeat("a", 64)
 	})
 	c := newTestCluster(t, 2, []chorus.Option{
-		chorus.WithTerminalBindings(bindings), chorus.WithAgentLauncher(desk),
+		chorus.WithTerminalBindings(bindings), chorus.WithAgentLauncher(desk), chorus.WithSwarmTTL(time.Hour),
 	})
 	// A failing assertion must not leave held Starts blocking the servers'
 	// shutdown, so cleanup releases them before the cluster stops.
@@ -271,6 +271,7 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 	// handle without a manual claim. Its default channel cannot redirect Join.
 	client.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t9"}
 	peer := c.newAgent(0, swarm, "peer-1")
+	assert.Contains(t, peer.callExpectingError("who", nil), "the agent prepared for #reports must call join first")
 	joined := peer.call("join", map[string]any{"channels": []string{"#payments"}})
 	assert.Contains(t, joined, "joined #reports")
 	assert.NotContains(t, joined, "#payments")
@@ -292,4 +293,12 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 		saved, err := c.rdb.HExists(t.Context(), "map:chorus:payments:state:content", field).Result()
 		return err == nil && !saved
 	}, 10*time.Second, 50*time.Millisecond, "the removed channel left its launch epoch behind")
+
+	c.advanceClock(2 * time.Hour)
+	c.replicas[0].svc.CheckDepartures(t.Context())
+	saved, err = c.rdb.HExists(t.Context(), "map:chorus:payments:state:content", "agent:peer-1").Result()
+	require.NoError(t, err)
+	require.False(t, saved, "the old roster entry expired while the terminal stayed open")
+	client.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t9"}
+	assert.Contains(t, peer.call("join", map[string]any{"channels": []string{"#reports"}}), "joined #reports")
 }

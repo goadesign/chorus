@@ -759,11 +759,11 @@ func (s *Service) recordAgentSwarm(ctx context.Context, agent, swarmName string,
 	} else {
 		for {
 			err = s.rdb.Watch(ctx, func(tx *redis.Tx) error {
-				issued, err := issuedAgentName(ctx, s.rdb, agent)
+				state, err := readIssuedName(ctx, s.rdb, agent)
 				if err != nil {
 					return err
 				}
-				if issued {
+				if state != unissuedName {
 					return fmt.Errorf("%w: %q is a name issued by Chorus; use your own assigned name", errHandleInUse, agent)
 				}
 				_, err = tx.TxPipelined(ctx, write)

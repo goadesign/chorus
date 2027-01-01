@@ -150,6 +150,10 @@ func (s *Service) claimParticipant(
 	// into the new registration.
 	raw, _ := sw.state.Get(agentMapKey(handle))
 	record, _ := parseAgentRecord(raw)
+	if record.InitialChannel != nil && !record.Forgetting && !joining {
+		return nil, terminalClaim{}, fmt.Errorf("%w: the agent prepared for %s must call join first",
+			errInvalidCallerState, record.InitialChannel.Name)
+	}
 	admission, err := s.admitName(ctx, handle, swarm, model, nameClaim, record, joining)
 	if err != nil {
 		return nil, terminalClaim{}, err
@@ -160,10 +164,7 @@ func (s *Service) claimParticipant(
 		}
 		bound = ""
 		record.InitialChannel = nil
-	}
-	if record.InitialChannel != nil && !joining {
-		return nil, terminalClaim{}, fmt.Errorf("%w: the agent prepared for %s must call join first",
-			errInvalidCallerState, record.InitialChannel.Name)
+		record.NameJoinPending = false
 	}
 	current, _ := sw.state.Get(modelMapKey(handle))
 	registered := bound == swarm && sw.isRegistered(handle)
@@ -223,6 +224,7 @@ func (s *Service) claimParticipant(
 		return nil, terminalClaim{}, err
 	}
 	record.NameJoinPending = admission.firstJoin
+	record.IssuedName = admission.issued && !admission.firstJoin
 	if err := sw.registerPresence(ctx, handle, record, now); err != nil {
 		return nil, terminalClaim{}, err
 	}

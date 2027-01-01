@@ -144,10 +144,11 @@ func (v *viewService) PrepareAgentJoin(ctx context.Context, p *genview.PrepareAg
 		return err
 	}
 	origin := registrationOrigin{Terminal: address, Owner: process, AssignedLaunch: true}
-	issued, err := issuedAgentName(ctx, v.svc.rdb, p.Agent)
+	nameState, err := readIssuedName(ctx, v.svc.rdb, p.Agent)
 	if err != nil {
 		return err
 	}
+	issued := nameState != unissuedName
 	bound, err := agentBinding(ctx, v.svc.rdb, p.Agent)
 	if err != nil {
 		return err
@@ -174,6 +175,9 @@ func (v *viewService) PrepareAgentJoin(ctx context.Context, p *genview.PrepareAg
 		return genview.MakeConflict(errors.New("This agent handle already has a registration."))
 	}
 	if issued {
+		if nameState != awaitingFirstJoin {
+			return genview.MakeConflict(errors.New("This agent name has already joined. Rejoin from its terminal."))
+		}
 		reserved, err := readNameReservation(ctx, v.svc.rdb, p.Agent)
 		if err != nil && !errors.Is(err, redis.Nil) {
 			return err
@@ -251,6 +255,11 @@ func (s *swarmHandle) completeInitialJoin(ctx context.Context, agent string, nam
 			if _, err := s.state.SetAndWait(ctx, cursorMapKey(agent, "@"+agent), strconv.Itoa(seq)); err != nil {
 				return err
 			}
+		}
+		// The proof and subscriptions are saved. Consume the durable exception
+		// first, so a return can finish publishing even if the profile write fails.
+		if err := s.rdb.HDel(ctx, nameExceptions, agent).Err(); err != nil {
+			return fmt.Errorf("record the first join of %q: %w", agent, err)
 		}
 		record.IssuedName = true
 	}

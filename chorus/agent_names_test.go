@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/goadesign/chorus/chorus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -75,7 +76,9 @@ func TestAPinCannotAppointAnAgentItPredates(t *testing.T) {
 // TestIssuedNamesProtectTheFirstJoin checks old inbox and lead references,
 // first-use refusal, replay, and an ordinary return after the claim expires.
 func TestIssuedNamesProtectTheFirstJoin(t *testing.T) {
-	cluster := newTestCluster(t, 2, nil)
+	cluster := newTestCluster(t, 2, []chorus.Option{
+		chorus.WithOnlineWindow(2 * time.Minute), chorus.WithSwarmTTL(time.Hour),
+	})
 	leader := cluster.newAgent(0, "library", "lead")
 	leader.call("join", map[string]any{"channels": []string{"#library"}})
 	leader.call("send", map[string]any{"to": "@peer-1", "text": "Mail for the explicit handle"})
@@ -115,6 +118,17 @@ func TestIssuedNamesProtectTheFirstJoin(t *testing.T) {
 	}), "has not joined")
 
 	join := map[string]any{"channels": []string{"#library"}, "name_claim": allocation.NameClaim}
+	// Losing a subscription write has yet to establish the issued name.
+	failNextRedisCommand(cluster, "sub:peer-2")
+	unnamed.callExpectingError("join", join)
+	assert.Contains(t, unnamed.callExpectingError("join", map[string]any{"channels": []string{"#library"}}), "original claim")
+	// Once the proven subscriptions commit, a failed presence write must
+	// leave the agent hidden and let a retry finish publishing the same name.
+	beforeNextRedisCommand(cluster, "chorus:agent-name-exceptions", func() {
+		failNextRedisCommand(cluster, "agent:peer-2")
+	})
+	assert.Contains(t, unnamed.callExpectingError("join", join), "complete initial join")
+	assert.NotContains(t, visitor.call("swarm_directory", nil), "@peer-2")
 	assert.Contains(t, unnamed.call("join", join), "@peer-2")
 	assert.Contains(t, unnamed.call("join", join), "@peer-2")
 	leader.call("send", map[string]any{"to": "@peer-2", "text": "Mail after the first join"})
@@ -127,17 +141,29 @@ func TestIssuedNamesProtectTheFirstJoin(t *testing.T) {
 	require.NoError(t, cluster.rdb.Del(context.Background(), "chorus:agent-name-reservation:peer-2").Err())
 	assert.Contains(t, unnamed.callExpectingError("join", join), "omit the claim")
 	unnamed.call("leave", map[string]any{"channels": []string{"#library"}})
+	cluster.advanceClock(2 * time.Hour)
+	leader.call("who", nil)
+	assert.NotContains(t, visitor.call("swarm_directory", nil), "@peer-2", "the swarm forgot its old roster entry")
 	assert.Contains(t, unnamed.call("join", map[string]any{"channels": []string{"#library"}}), "@peer-2")
+	assert.Contains(t, caseVariant.callExpectingError("join", map[string]any{"channels": []string{"#library"}}), "exact agent name")
+	unnamed.call("leave", map[string]any{"channels": []string{"#library"}})
+	moved := cluster.newAgent(1, "another-library", allocation.Agent)
+	assert.Contains(t, moved.call("join", map[string]any{"channels": []string{"#reports"}}), "joined #reports")
+	guide := cluster.newAgent(0, "another-library", "guide")
+	guide.call("join", map[string]any{"channels": []string{"#reports"}})
+	guide.call("send", map[string]any{"to": "@peer-2", "text": "First message in the new swarm"})
+	assert.Contains(t, moved.call("read", nil), "First message in the new swarm")
 }
 
 // TestAnExpiredUnusedNameCannotRegisterExplicitly proves that the issued
 // number remains unavailable after only its first-use proof is removed.
 func TestAnExpiredUnusedNameCannotRegisterExplicitly(t *testing.T) {
-	cluster := newTestCluster(t, 1, nil)
+	cluster := newTestCluster(t, 1, []chorus.Option{chorus.WithSwarmTTL(time.Hour)})
 	visitor := cluster.newAgent(0, "library", "visitor")
 	var allocation testNameAllocation
 	require.NoError(t, json.Unmarshal([]byte(visitor.call("allocate_agent_name", nil)), &allocation))
 	require.NoError(t, cluster.rdb.Del(context.Background(), "chorus:agent-name-reservation:peer-1").Err())
+	cluster.advanceClock(2 * time.Hour)
 	unused := cluster.newAgent(0, "library", allocation.Agent)
 	assert.Contains(t, unused.callExpectingError("join", map[string]any{
 		"channels": []string{"#library"}, "name_claim": allocation.NameClaim,
