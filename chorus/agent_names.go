@@ -3,10 +3,6 @@ package chorus
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,37 +10,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/redis/go-redis/v9"
 	"goa.design/pulse/rmap"
 )
 
 type (
-	// allocatedAgentName tells the requesting MCP client exactly what to pass
-	// to its first Join. The claim is private to that tool exchange.
-	allocatedAgentName struct {
-		Agent     string    `json:"agent"`
-		NameClaim string    `json:"name_claim"`
-		ExpiresAt time.Time `json:"expires_at"`
-	}
-
-	// nameReservation authorizes a manual caller or an assigned terminal to
-	// join the named swarm during the first-use window. After a successful
-	// Join, Registration identifies the only registration eligible for replay.
+	// nameReservation ties an issued name to a dashboard start in one swarm.
 	nameReservation struct {
-		Swarm        string `json:"swarm"`
-		ClaimDigest  string `json:"claim_digest,omitempty"`
-		Attempt      string `json:"attempt,omitempty"`
-		Registration string `json:"registration,omitempty"`
-	}
-
-	// nameAdmission records whether this caller proved an issued name and
-	// whether Join still has to publish its first registration.
-	nameAdmission struct {
-		issued      bool
-		firstJoin   bool
-		reservation *nameReservation
+		Swarm   string `json:"swarm"`
+		Attempt string `json:"attempt"`
 	}
 
 	// issuedNameState tells registration whether Chorus issued a spelling and
@@ -63,37 +38,18 @@ const (
 	// unissuedName and skippedName leave the spelling to existing explicit callers.
 	unissuedName issuedNameState = ""
 	skippedName  issuedNameState = "skipped"
-	// awaitingFirstJoin requires a private claim or a prepared terminal.
+	// awaitingFirstJoin requires a prepared terminal.
 	awaitingFirstJoin issuedNameState = "awaiting-join"
 	// issuedAndJoined allows ordinary registration under the exact issued spelling.
 	issuedAndJoined issuedNameState = "joined"
 )
 
 // reserveLaunchName holds a spelling for the accepted dashboard attempt. It
-// creates no participant; the assigned terminal prepares it through the
-// existing launch path before the coding client runs.
+// advances the counter with each reservation or skip. The assigned terminal
+// prepares the participant before the coding client runs.
 func (s *Service) reserveLaunchName(ctx context.Context, swarm, attempt string) (string, error) {
-	return s.reserveAgentName(ctx, "peer", nameReservation{Swarm: swarm, Attempt: attempt})
-}
-
-// reserveManualName returns a private claim because a manual caller can use
-// Chorus without a terminal or a client-specific conversation identifier.
-func (s *Service) reserveManualName(ctx context.Context, swarm, stem string) (allocatedAgentName, error) {
-	claim := rand.Text()
-	agent, err := s.reserveAgentName(ctx, stem, nameReservation{
-		Swarm: swarm, ClaimDigest: nameClaimDigest(claim),
-	})
-	if err != nil {
-		return allocatedAgentName{}, err
-	}
-	return allocatedAgentName{Agent: agent, NameClaim: claim, ExpiresAt: s.clock().UTC().Add(s.onlineWindow)}, nil
-}
-
-// reserveAgentName decides one candidate at a time. The counter advances
-// together with either the reservation or an explicit record that the number
-// was skipped. A skipped number remains available to an explicit caller.
-func (s *Service) reserveAgentName(ctx context.Context, stem string, wanted nameReservation) (string, error) {
-	encoded, err := json.Marshal(wanted)
+	const stem = "peer"
+	encoded, err := json.Marshal(nameReservation{Swarm: swarm, Attempt: attempt})
 	if err != nil {
 		return "", err
 	}
@@ -103,10 +59,10 @@ func (s *Service) reserveAgentName(ctx context.Context, stem string, wanted name
 			return "", fmt.Errorf("read the last decided agent name: %w", err)
 		}
 		if last == math.MaxInt64 {
-			return "", fmt.Errorf("%w: this role has no remaining names; choose another short role", errInvalidCallerState)
+			return "", fmt.Errorf("%w: no dashboard agent names remain", errInvalidCallerState)
 		}
 		name := stem + "-" + strconv.FormatInt(last+1, 10)
-		reserved, err := s.reserveNameCandidate(ctx, stem, name, last, wanted.Swarm, encoded)
+		reserved, err := s.reserveNameCandidate(ctx, stem, name, last, swarm, encoded)
 		if errors.Is(err, redis.TxFailedErr) {
 			continue
 		}
@@ -264,7 +220,7 @@ func numberedAgentName(handle string) (stem string, number int64, valid bool) {
 	return stem, number, err == nil && number > 0 && strconv.FormatInt(number, 10) == suffix
 }
 
-// readNameReservation loads a live first-use claim or its replay record.
+// readNameReservation loads the dashboard start that may claim this name.
 func readNameReservation(ctx context.Context, rdb *redis.Client, handle string) (nameReservation, error) {
 	raw, err := rdb.Get(ctx, nameReservationPrefix+handle).Bytes()
 	if err != nil {
@@ -273,18 +229,6 @@ func readNameReservation(ctx context.Context, rdb *redis.Client, handle string) 
 	var reservation nameReservation
 	err = json.Unmarshal(raw, &reservation)
 	return reservation, err
-}
-
-// nameClaimDigest keeps the first-use proof itself out of Redis.
-func nameClaimDigest(claim string) string {
-	digest := sha256.Sum256([]byte(claim))
-	return hex.EncodeToString(digest[:])
-}
-
-// accepts proves that the manual caller holds this reservation for its swarm.
-func (r nameReservation) accepts(swarm, claim string) bool {
-	return r.Swarm == swarm && r.ClaimDigest != "" &&
-		subtle.ConstantTimeCompare([]byte(r.ClaimDigest), []byte(nameClaimDigest(claim))) == 1
 }
 
 // acceptIssuedRecipient refuses a provisional or forgotten issued name.
@@ -309,82 +253,27 @@ func (s *swarmHandle) acceptIssuedRecipient(ctx context.Context, handle, channel
 	return true, nil
 }
 
-// admitName checks a first-use proof or admits an established issued spelling.
-// A supplied claim never permits an explicit or differently registered name.
+// admitName reports whether Chorus issued the name. Only Join from the
+// prepared dashboard launch can register a name that has never joined.
 func (s *Service) admitName(
-	ctx context.Context, handle, swarm, model, claim string, record agentRecord, joining bool,
-) (nameAdmission, error) {
+	ctx context.Context, handle, model string, record agentRecord,
+) (bool, error) {
 	state, err := readIssuedName(ctx, s.rdb, handle)
 	if err != nil {
-		return nameAdmission{}, err
+		return false, err
 	}
-	if state == unissuedName && claim == "" {
-		return nameAdmission{}, nil
+	if state == unissuedName {
+		return false, nil
 	}
-	if state == unissuedName || strings.ToLower(handle) != handle || isHTTPParticipant(model) {
-		return nameAdmission{}, fmt.Errorf("%w: use the exact agent name that Chorus reserved", errInvalidCallerState)
-	}
-	pending := !record.Forgetting && (record.InitialChannel != nil || record.NameJoinPending)
-	if claim != "" {
-		reserved, err := readNameReservation(ctx, s.rdb, handle)
-		if errors.Is(err, redis.Nil) {
-			if state == issuedAndJoined {
-				return nameAdmission{}, fmt.Errorf("%w: the name claim expired; join again with the same name and omit the claim", errInvalidCallerState)
-			}
-			return nameAdmission{}, fmt.Errorf("%w: the name claim expired; allocate a new name before joining", errInvalidCallerState)
-		}
-		if err != nil {
-			return nameAdmission{}, err
-		}
-		if !joining || !reserved.accepts(swarm, claim) || record.Forgetting ||
-			(reserved.Registration != "" && reserved.Registration != record.RegistrationID) {
-			return nameAdmission{}, fmt.Errorf("%w: the name claim does not permit this registration", errInvalidCallerState)
-		}
-		return nameAdmission{issued: true, firstJoin: state == awaitingFirstJoin || pending, reservation: &reserved}, nil
+	if strings.ToLower(handle) != handle || isHTTPParticipant(model) {
+		return false, fmt.Errorf("%w: use the exact agent name that Chorus reserved", errInvalidCallerState)
 	}
 	if state == issuedAndJoined {
-		if pending && !joining {
-			return nameAdmission{}, fmt.Errorf("%w: this agent must complete join first", errInvalidCallerState)
-		}
-		return nameAdmission{issued: true, firstJoin: pending}, nil
+		return true, nil
 	}
-	if joining && pending && record.InitialChannel != nil && record.Origin != nil && record.Origin.LaunchAttempt != "" {
-		return nameAdmission{issued: true, firstJoin: true}, nil
+	if !record.Forgetting && record.InitialChannel != nil &&
+		record.Origin != nil && record.Origin.LaunchAttempt != "" {
+		return true, nil
 	}
-	return nameAdmission{}, fmt.Errorf("%w: this issued name has not joined here; use its original claim or allocate a new name", errInvalidCallerState)
-}
-
-// redeemNameReservation limits retries to the original registration and
-// retains the original deadline. The first registration can be published only
-// after this comparison and update commit together.
-func (s *swarmHandle) redeemNameReservation(
-	ctx context.Context, handle, registration string, expected nameReservation,
-) error {
-	key := nameReservationPrefix + handle
-	return s.rdb.Watch(ctx, func(tx *redis.Tx) error {
-		raw, err := tx.Get(ctx, key).Bytes()
-		if errors.Is(err, redis.Nil) {
-			return fmt.Errorf("%w: the name claim expired; allocate a new name before joining", errInvalidCallerState)
-		}
-		if err != nil {
-			return err
-		}
-		var current nameReservation
-		if err = json.Unmarshal(raw, &current); err != nil {
-			return err
-		}
-		if current != expected {
-			return fmt.Errorf("%w: the name claim no longer permits this registration", errInvalidCallerState)
-		}
-		current.Registration = registration
-		encoded, err := json.Marshal(current)
-		if err != nil {
-			return err
-		}
-		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-			pipe.SetArgs(ctx, key, encoded, redis.SetArgs{Mode: "XX", KeepTTL: true})
-			return nil
-		})
-		return err
-	}, key)
+	return false, fmt.Errorf("%w: this issued name has not joined here; use the terminal opened for it or choose a different name", errInvalidCallerState)
 }

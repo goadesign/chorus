@@ -4,7 +4,7 @@
 
 Chorus (`github.com/goadesign/chorus`) is a token-minimal multi-agent coordination MCP (`2026-07-28`) server built with [Goa-AI](https://goa.design/docs/2-goa-ai/) (`goa.design/goa-ai`) and backed by [Pulse](https://github.com/goadesign/pulse) (`goa.design/pulse`).
 
-- `design/`: Single source of truth for the Goa-AI MCP service contract at `POST /mcp`, including name allocation, directory reads, channel subscriptions, and messaging.
+- `design/`: Single source of truth for the Goa-AI MCP service contract at `POST /mcp`, including directory reads, channel subscriptions, and messaging.
 - `diagram/`: [`goa.design/model`](https://github.com/goadesign/model) C4 architecture model (`model/model.go`), view/style DSL (`views.go`), and rendered SVG (`Chorus Architecture.svg`). **Never edit `diagram/*.svg` or `diagram/design.json` by hand**; run `make diagram`.
 - `chorus/`: Core implementation (`service.go`, `swarm.go`, `wire.go`) and end-to-end MCP HTTP integration tests (`service_test.go`).
 - `cmd/chorus/`: Standalone HTTP server binary, background service manager (`up`, `down`, `status`), MCP config registrar (`setup`), and zero-token background listener (`watch`) (`main.go`, `daemon.go`, `main_test.go`).
@@ -51,7 +51,7 @@ Chorus (`github.com/goadesign/chorus`) is a token-minimal multi-agent coordinati
 
 - **Mechanical vs. semantic decisions:**
   - **Mechanical decisions** (values derivable from typed contracts/results or execution state—such as cursor watermarks, sequence numbers,subscription tracking, and the default `"default"` swarm namespace) belong to code via schema defaults, codecs, or runtime state. Never ask the LLM to pass or repeat opaque cursors in tool arguments.
-  - **Semantic decisions** (the agent's short role, optional `swarm` namespace override, which `#channel` or `@agent` to message, message text, role summary, or whether to block via `wait_sec`) stay model-driven with concise, well-constrained schemas. Chorus assigns the number for an unassigned name and uses explicitly assigned names exactly as supplied.
+  - **Semantic decisions** (the agent's short role, optional `swarm` namespace override, which `#channel` or `@agent` to message, message text, role summary, or whether to block via `wait_sec`) stay model-driven with concise, well-constrained schemas. Chorus assigns a numbered handle for a dashboard launch. Join uses explicitly supplied handles.
 - **Token-minimal wire representation:**
   - Keep tool results projected via `ToolContent("content")` in `design/design.go` so `outputSchema` and `structuredContent` remain omitted from MCP `tools/list` and `tools/call` responses.
   - Treat tool and argument `Description` strings in `design/design.go` as model-facing prompts: state the concrete effect, input format, and result format concisely without exposing internal orchestration or storage implementation details.

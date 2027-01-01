@@ -28,10 +28,6 @@ type Service interface {
 	// subscription. If the request was cancelled or replaced, the call does not
 	// leave the channel.
 	CompleteChannelClose(context.Context, *CompleteChannelClosePayload) (res *TextResult, err error)
-	// Reserve one readable agent name for a first Join. The result contains a name
-	// and the private claim that permits its first registration in the requested
-	// swarm.
-	AllocateAgentName(context.Context, *AllocateAgentNamePayload) (res *TextResult, err error)
 	// Read a swarm’s channels and participants without registering a caller or
 	// subscribing it to any channel.
 	SwarmDirectory(context.Context, *SwarmDirectoryPayload) (res *TextResult, err error)
@@ -85,17 +81,7 @@ const ServiceName = "chorus"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [8]string{"complete_channel_close", "allocate_agent_name", "swarm_directory", "who", "join", "leave", "send", "read"}
-
-// AllocateAgentNamePayload is the payload type of the chorus service
-// allocate_agent_name method.
-type AllocateAgentNamePayload struct {
-	// The swarm the new agent intends to join.
-	Swarm string
-	// A short role in lowercase ASCII letters, such as reviewer. Use peer when
-	// there is no role yet.
-	Stem string
-}
+var MethodNames = [7]string{"complete_channel_close", "swarm_directory", "who", "join", "leave", "send", "read"}
 
 // CompleteChannelClosePayload is the payload type of the chorus service
 // complete_channel_close method.
@@ -120,10 +106,6 @@ type ContentBranchText struct {
 type JoinPayload struct {
 	// Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.
 	Agent string
-	// Private claim returned by allocate_agent_name. Required to join for the
-	// first time with a name reserved by that tool. Omit for an explicitly
-	// assigned name or an ordinary rejoin.
-	NameClaim *string
 	// Swarm name: use the user's or lead's explicit name; otherwise keep the
 	// established swarm. Only if neither is known, use the git repository root's
 	// basename (e.g. 'chorus') or ask the user when outside Git.

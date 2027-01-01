@@ -8,14 +8,6 @@
 package chorus
 
 type (
-	// AllocateAgentNamePayload defines the JSON payload for the chorus.allocate_agent_name tool.
-	AllocateAgentNamePayload = struct {
-		// The swarm the new agent intends to join.
-		Swarm string
-		// A short role in lowercase ASCII letters, such as reviewer. Use peer when
-		// there is no role yet.
-		Stem string
-	}
 	// CompleteChannelClosePayload defines the JSON payload for the chorus.complete_channel_close tool.
 	CompleteChannelClosePayload = struct {
 		// Your registered agent handle without its leading @.
@@ -31,10 +23,6 @@ type (
 	JoinPayload = struct {
 		// Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.
 		Agent string
-		// Private claim returned by allocate_agent_name. Required to join for the
-		// first time with a name reserved by that tool. Omit for an explicitly
-		// assigned name or an ordinary rejoin.
-		NameClaim *string
 		// Swarm name: use the user's or lead's explicit name; otherwise keep the
 		// established swarm. Only if neither is known, use the git repository root's
 		// basename (e.g. 'chorus') or ask the user when outside Git.

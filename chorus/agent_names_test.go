@@ -1,8 +1,10 @@
 package chorus_test
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -10,25 +12,29 @@ import (
 	"time"
 
 	"github.com/goadesign/chorus/chorus"
+	"github.com/goadesign/chorus/chorus/hcdriver"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	genmcpchorus "github.com/goadesign/chorus/gen/mcp_chorus"
 )
 
-// testNameAllocation decodes the single JSON text result seen by an MCP host.
-type testNameAllocation struct {
-	Agent     string    `json:"agent"`
-	NameClaim string    `json:"name_claim"`
-	ExpiresAt time.Time `json:"expires_at"`
-}
-
-// TestAPinCannotAppointAnAgentItPredates pauses publication after the old
-// pin checks its recipient. A name reserved in between must not take over
-// the plan when it joins, even though the original pin remains legible.
+// TestAPinCannotAppointAnAgentItPredates pauses publication after the old pin
+// checks its recipient. A name reserved in between cannot take over the plan
+// when it joins, and the original pin stays readable.
 func TestAPinCannotAppointAnAgentItPredates(t *testing.T) {
-	cluster := newTestCluster(t, 2, nil)
-	leader := cluster.newAgent(0, "library", "lead")
+	const swarm, handle, address, attempt = "library", "peer-1", "t3", "first"
+	terminal := testAgentTerminal(address, 17)
+	terminal.Labels = map[string]string{
+		"chorus.swarm": swarm, "chorus.handle": handle, "chorus.row": "peer-" + attempt,
+		hcdriver.AssignedIdentityLabel: "true",
+	}
+	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{address: terminal}}
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string {
+		return strings.Repeat("a", 64)
+	})
+	cluster := newTestCluster(t, 2, []chorus.Option{
+		chorus.WithTerminalBindings(bindings), chorus.WithAgentLauncher(&launchDesktop{}),
+	})
+	leader := cluster.newAgent(0, swarm, "lead")
 	leader.call("join", map[string]any{"channels": []string{"#library"}})
 
 	ready, publish, sent := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -48,19 +54,38 @@ func TestAPinCannotAppointAnAgentItPredates(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("pin did not reach publication")
 	}
-	visitor := cluster.newAgent(1, "library", "visitor")
-	var allocation testNameAllocation
-	require.NoError(t, json.Unmarshal([]byte(visitor.call("allocate_agent_name", nil)), &allocation))
-	require.Equal(t, "peer-1", allocation.Agent)
+	reserved, err := cluster.replicas[1].svc.ReserveLaunchNameForTest(t.Context(), swarm, attempt)
+	require.NoError(t, err)
+	require.Equal(t, handle, reserved)
 	finish()
 	select {
 	case <-sent:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the pin did not publish")
 	}
-	issued := cluster.newAgent(1, "library", allocation.Agent)
-	issued.call("join", map[string]any{"channels": []string{"#library"}, "name_claim": allocation.NameClaim})
-	view, _ := getView(t, cluster.replicas[1].httpServer.URL, "library", "", 0, http.StatusOK)
+
+	server := cluster.replicas[1].httpServer
+	view, _ := getView(t, server.URL, swarm, "", 0, http.StatusOK)
+	require.Len(t, view.Channels, 1)
+	body, err := json.Marshal(map[string]string{"agent": handle, "generation": view.Channels[0].Generation})
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+		server.URL+"/swarms/library/channels/library/prepare-agent-join", bytes.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(chorus.TerminalHeader, address)
+	resp, err := server.Client().Do(req)
+	require.NoError(t, err)
+	raw, readErr := io.ReadAll(resp.Body)
+	require.NoError(t, resp.Body.Close())
+	require.NoError(t, readErr)
+	require.Equal(t, http.StatusNoContent, resp.StatusCode, string(raw))
+
+	client := server.Client()
+	client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: address}
+	issued := cluster.newAgent(1, swarm, handle)
+	issued.call("join", map[string]any{"channels": []string{"#library"}})
+	view, _ = getView(t, server.URL, swarm, "", 0, http.StatusOK)
 	require.Len(t, view.Channels, 1)
 	require.NotNil(t, view.Channels[0].Pin)
 	assert.Equal(t, plan, view.Channels[0].Pin.Text)
@@ -68,139 +93,86 @@ func TestAPinCannotAppointAnAgentItPredates(t *testing.T) {
 	assert.Nil(t, view.Channels[0].LeadWithTeam)
 
 	leader.call("send", map[string]any{"to": "#library", "text": "Lead: @peer-1 | New plan", "pin": true})
-	view, _ = getView(t, cluster.replicas[1].httpServer.URL, "library", "", 0, http.StatusOK)
+	view, _ = getView(t, server.URL, swarm, "", 0, http.StatusOK)
+	require.NotNil(t, view.Channels[0].Pin)
 	require.NotNil(t, view.Channels[0].Pin.Lead)
-	assert.Equal(t, allocation.Agent, *view.Channels[0].Pin.Lead)
+	assert.Equal(t, handle, *view.Channels[0].Pin.Lead)
 }
 
-// TestIssuedNamesProtectTheFirstJoin checks old inbox and lead references,
-// first-use refusal, replay, and an ordinary return after the claim expires.
-func TestIssuedNamesProtectTheFirstJoin(t *testing.T) {
-	cluster := newTestCluster(t, 2, []chorus.Option{
-		chorus.WithOnlineWindow(2 * time.Minute), chorus.WithSwarmTTL(time.Hour),
-	})
+// TestSwarmDirectoryDoesNotRegisterTheCaller compares discovery with the
+// inbox and subscription status returned to an agent under its own name.
+func TestSwarmDirectoryDoesNotRegisterTheCaller(t *testing.T) {
+	cluster := newTestCluster(t, 2, nil)
 	leader := cluster.newAgent(0, "library", "lead")
 	leader.call("join", map[string]any{"channels": []string{"#library"}})
 	leader.call("send", map[string]any{"to": "@peer-1", "text": "Mail for the explicit handle"})
-	leader.call("send", map[string]any{"to": "#library", "text": "Lead: @peer-1 | Earlier plan", "pin": true})
 
 	visitor := cluster.newAgent(1, "library", "visitor")
-	var allocation testNameAllocation
-	require.NoError(t, json.Unmarshal([]byte(visitor.call("allocate_agent_name", nil)), &allocation))
-	assert.Equal(t, "peer-2", allocation.Agent)
-	assert.NotEmpty(t, allocation.NameClaim)
-	assert.True(t, allocation.ExpiresAt.After(cluster.currentTime()))
 	roster := visitor.call("swarm_directory", nil)
 	assert.Contains(t, roster, "@lead")
 	assert.Contains(t, roster, "#library")
 	assert.NotContains(t, roster, "me:")
 	assert.NotContains(t, roster, "dm:")
 	assert.NotContains(t, roster, "[unsub,")
+	assert.NotContains(t, visitor.call("swarm_directory", nil), "@visitor")
 	leaderDirectory := leader.call("who", nil)
 	assert.Contains(t, leaderDirectory, "me: @lead")
 	assert.Contains(t, leaderDirectory, "dm: 0 unread")
 	assert.Contains(t, leaderDirectory, "#library [sub,")
-	assert.NotContains(t, roster, "@visitor")
-	assert.NotContains(t, roster, "@peer-2")
-	assert.False(t, strings.Contains(roster, allocation.NameClaim))
 
-	first := cluster.newAgent(1, "library", "peer-1")
-	firstJoin := first.call("join", map[string]any{"channels": []string{"#library"}})
-	assert.Contains(t, firstJoin, "Mail for the explicit handle")
-
-	unnamed := cluster.newAgent(1, "library", "peer-2")
-	assert.Contains(t, unnamed.callExpectingError("who", nil), "has not joined")
-	caseVariant := cluster.newAgent(0, "library", "Peer-2")
-	assert.Contains(t, caseVariant.callExpectingError("join", map[string]any{"channels": []string{"#library"}}), "exact agent name")
-	assert.Contains(t, leader.callExpectingError("send", map[string]any{"to": "@peer-2", "text": "Too early"}), "has not joined")
-	assert.Contains(t, leader.callExpectingError("send", map[string]any{
-		"to": "#library", "text": "Lead: @peer-2 | Too early", "pin": true,
-	}), "has not joined")
-
-	join := map[string]any{"channels": []string{"#library"}, "name_claim": allocation.NameClaim}
-	// Losing a subscription write has yet to establish the issued name.
-	failNextRedisCommand(cluster, "sub:peer-2")
-	unnamed.callExpectingError("join", join)
-	assert.Contains(t, unnamed.callExpectingError("join", map[string]any{"channels": []string{"#library"}}), "original claim")
-	// Once the proven subscriptions commit, a failed presence write must
-	// leave the agent hidden and let a retry finish publishing the same name.
-	beforeNextRedisCommand(cluster, "chorus:agent-name-exceptions", func() {
-		failNextRedisCommand(cluster, "agent:peer-2")
-	})
-	assert.Contains(t, unnamed.callExpectingError("join", join), "complete initial join")
-	assert.NotContains(t, visitor.call("swarm_directory", nil), "@peer-2")
-	assert.Contains(t, unnamed.call("join", join), "@peer-2")
-	assert.Contains(t, unnamed.call("join", join), "@peer-2")
-	leader.call("send", map[string]any{"to": "@peer-2", "text": "Mail after the first join"})
-	unread := unnamed.call("read", nil)
-	assert.Contains(t, unread, "Mail after the first join")
-	assert.NotContains(t, unread, "Too early")
-
-	// Expiring the proof removes only first-use authorization. The established
-	// participant still has the right to rejoin in its original swarm.
-	require.NoError(t, cluster.rdb.Del(context.Background(), "chorus:agent-name-reservation:peer-2").Err())
-	assert.Contains(t, unnamed.callExpectingError("join", join), "omit the claim")
-	unnamed.call("leave", map[string]any{"channels": []string{"#library"}})
-	cluster.advanceClock(2 * time.Hour)
-	leader.call("who", nil)
-	assert.NotContains(t, visitor.call("swarm_directory", nil), "@peer-2", "the swarm forgot its old roster entry")
-	assert.Contains(t, unnamed.call("join", map[string]any{"channels": []string{"#library"}}), "@peer-2")
-	assert.Contains(t, caseVariant.callExpectingError("join", map[string]any{"channels": []string{"#library"}}), "exact agent name")
-	unnamed.call("leave", map[string]any{"channels": []string{"#library"}})
-	moved := cluster.newAgent(1, "another-library", allocation.Agent)
-	assert.Contains(t, moved.call("join", map[string]any{"channels": []string{"#reports"}}), "joined #reports")
-	guide := cluster.newAgent(0, "another-library", "guide")
-	guide.call("join", map[string]any{"channels": []string{"#reports"}})
-	guide.call("send", map[string]any{"to": "@peer-2", "text": "First message in the new swarm"})
-	assert.Contains(t, moved.call("read", nil), "First message in the new swarm")
+	reserved, err := cluster.replicas[1].svc.ReserveLaunchNameForTest(t.Context(), "library", "first")
+	require.NoError(t, err)
+	assert.Equal(t, "peer-2", reserved, "the earlier inbox belongs to the explicit handle")
+	explicit := cluster.newAgent(1, "library", "peer-1")
+	joined := explicit.call("join", map[string]any{"channels": []string{"#library"}})
+	assert.Contains(t, joined, "Mail for the explicit handle")
 }
 
-// TestAnExpiredUnusedNameCannotRegisterExplicitly proves that the issued
-// number remains unavailable after only its first-use proof is removed.
+// TestAnExpiredUnusedNameCannotRegisterExplicitly proves that an assigned
+// number cannot be used again after its first-use record expires.
 func TestAnExpiredUnusedNameCannotRegisterExplicitly(t *testing.T) {
 	cluster := newTestCluster(t, 1, []chorus.Option{chorus.WithSwarmTTL(time.Hour)})
-	visitor := cluster.newAgent(0, "library", "visitor")
-	var allocation testNameAllocation
-	require.NoError(t, json.Unmarshal([]byte(visitor.call("allocate_agent_name", nil)), &allocation))
-	require.NoError(t, cluster.rdb.Del(context.Background(), "chorus:agent-name-reservation:peer-1").Err())
+	service := cluster.replicas[0].svc
+	handle, err := service.ReserveLaunchNameForTest(t.Context(), "library", "first")
+	require.NoError(t, err)
+	require.Equal(t, "peer-1", handle)
+	require.NoError(t, cluster.rdb.Del(t.Context(), "chorus:agent-name-reservation:"+handle).Err())
 	cluster.advanceClock(2 * time.Hour)
-	unused := cluster.newAgent(0, "library", allocation.Agent)
+	unused := cluster.newAgent(0, "library", handle)
 	assert.Contains(t, unused.callExpectingError("join", map[string]any{
-		"channels": []string{"#library"}, "name_claim": allocation.NameClaim,
-	}), "allocate a new name")
+		"channels": []string{"#library"},
+	}), "has not joined")
 	assert.Contains(t, unused.callExpectingError("who", nil), "has not joined")
+	visitor := cluster.newAgent(0, "library", "visitor")
 	assert.NotContains(t, visitor.call("swarm_directory", nil), "@peer-1")
 
-	var next testNameAllocation
-	require.NoError(t, json.Unmarshal([]byte(visitor.call("allocate_agent_name", nil)), &next))
-	assert.Equal(t, "peer-2", next.Agent)
+	next, err := service.ReserveLaunchNameForTest(t.Context(), "library", "second")
+	require.NoError(t, err)
+	assert.Equal(t, "peer-2", next)
 }
 
-// TestNameAllocationSkipsPinsAndLegacyCaseAcrossReplicas verifies separately
-// that a pin and an existing case variant are enough to skip a number, then
-// starts two allocations for the same stem at the same time.
+// TestNameAllocationSkipsPinsAndLegacyCaseAcrossReplicas checks that a pin
+// and an existing case variant each skip a number and that two dashboard
+// reservations on different servers cannot receive the same handle.
 func TestNameAllocationSkipsPinsAndLegacyCaseAcrossReplicas(t *testing.T) {
 	cluster := newTestCluster(t, 2, nil)
 	leader := cluster.newAgent(0, "library", "lead")
 	leader.call("join", map[string]any{"channels": []string{"#library"}})
-	leader.call("send", map[string]any{"to": "#library", "text": "Lead: @reviewer-1 | Earlier plan", "pin": true})
-	legacy := cluster.newAgent(1, "elsewhere", "Reviewer-2")
+	leader.call("send", map[string]any{"to": "#library", "text": "Lead: @peer-1 | Earlier plan", "pin": true})
+	legacy := cluster.newAgent(1, "elsewhere", "Peer-2")
 	legacy.call("who", nil)
 
-	type callResult struct {
-		result any
+	type reservationResult struct {
+		handle string
 		err    error
 	}
-	results := make(chan callResult, len(cluster.replicas))
+	results := make(chan reservationResult, len(cluster.replicas))
 	start := make(chan struct{})
-	for _, replica := range cluster.replicas {
+	for i, replica := range cluster.replicas {
 		go func() {
 			<-start
-			result, err := replica.mcpClient.ToolsCall()(context.Background(), &genmcpchorus.ToolsCallPayload{
-				Name:      "allocate_agent_name",
-				Arguments: json.RawMessage(`{"swarm":"library","stem":"reviewer"}`),
-			})
-			results <- callResult{result: result, err: err}
+			handle, err := replica.svc.ReserveLaunchNameForTest(t.Context(), "library", fmt.Sprintf("attempt-%d", i))
+			results <- reservationResult{handle: handle, err: err}
 		}()
 	}
 	close(start)
@@ -208,17 +180,10 @@ func TestNameAllocationSkipsPinsAndLegacyCaseAcrossReplicas(t *testing.T) {
 	for range cluster.replicas {
 		outcome := <-results
 		require.NoError(t, outcome.err)
-		result := outcome.result.(*genmcpchorus.ToolsCallResult)
-		complete, ok := result.Outcome.AsComplete()
-		require.True(t, ok)
-		require.Len(t, complete.Content, 1)
-		require.NotNil(t, complete.Content[0].Text)
-		var allocation testNameAllocation
-		require.NoError(t, json.Unmarshal([]byte(*complete.Content[0].Text), &allocation))
-		names = append(names, allocation.Agent)
+		names = append(names, outcome.handle)
 	}
-	assert.ElementsMatch(t, []string{"reviewer-3", "reviewer-4"}, names)
-	assert.Contains(t, legacy.call("who", nil), "@Reviewer-2")
-	explicit := cluster.newAgent(1, "library", "reviewer-1")
-	assert.Contains(t, explicit.call("join", map[string]any{"channels": []string{"#library"}}), "@reviewer-1")
+	assert.ElementsMatch(t, []string{"peer-3", "peer-4"}, names)
+	assert.Contains(t, legacy.call("who", nil), "@Peer-2")
+	explicit := cluster.newAgent(1, "library", "peer-1")
+	assert.Contains(t, explicit.call("join", map[string]any{"channels": []string{"#library"}}), "@peer-1")
 }

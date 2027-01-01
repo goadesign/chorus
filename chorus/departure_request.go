@@ -172,7 +172,7 @@ func (v *viewService) requestDeparture(
 	if sw == nil {
 		return nil, errDepartureAgentUnavailable
 	}
-	if sw, err = v.svc.registerParticipant(ctx, p.Viewer, p.Swarm, humanModel, nil, "", nil); err != nil {
+	if sw, err = v.svc.registerParticipant(ctx, p.Viewer, p.Swarm, humanModel, nil, nil); err != nil {
 		return nil, err
 	}
 	lifetime := ChannelLifetime{Name: p.Channel, Generation: p.Generation}
@@ -201,7 +201,7 @@ func (v *viewService) withdrawDeparture(ctx context.Context, swarm, viewer, id s
 	if !found {
 		return errDepartureRequestEnded
 	}
-	if sw, err = v.svc.registerParticipant(ctx, viewer, swarm, humanModel, nil, "", nil); err != nil {
+	if sw, err = v.svc.registerParticipant(ctx, viewer, swarm, humanModel, nil, nil); err != nil {
 		return err
 	}
 	return sw.withdrawDeparture(ctx, viewer, key, id)

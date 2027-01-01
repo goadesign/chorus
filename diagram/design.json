@@ -138,8 +138,8 @@
                 "tags": "Element,Software System,Agent",
                 "relationships": [
                     {
-                        "id": "r8nejy",
-                        "description": "Reserves agent names, finds teammates, joins channels, and exchanges messages",
+                        "id": "idouai",
+                        "description": "Finds teammates, joins channels, and exchanges messages",
                         "tags": "Relationship",
                         "sourceId": "1gl0uzg",
                         "destinationId": "1fnj5rf",
@@ -222,12 +222,12 @@
                         "description": "Replicates swarm state and shares CLI watch leases"
                     },
                     {
-                        "id": "lb5btz",
-                        "description": "Confirms text signals and claims Codex notifications while leaving messages unread"
+                        "id": "idouai",
+                        "description": "Finds teammates, joins channels, and exchanges messages"
                     },
                     {
-                        "id": "r8nejy",
-                        "description": "Reserves agent names, finds teammates, joins channels, and exchanges messages"
+                        "id": "lb5btz",
+                        "description": "Confirms text signals and claims Codex notifications while leaving messages unread"
                     },
                     {
                         "id": "ve0us6",

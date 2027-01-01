@@ -70,7 +70,7 @@ var _ = Service("chorus", func() {
 	})
 
 	channelCloseTool()
-	agentNameTools()
+	swarmDirectoryTool()
 
 	Method("who", func() {
 		Description("List present participants, dormant agents (still subscribed, not reachable), agents that left, channels, subscriptions, and unread counts in the swarm. Present means the participant is registered and reachable.")
@@ -116,10 +116,6 @@ var _ = Service("chorus", func() {
 			Attribute("agent", String, "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
 				Example("api")
-			})
-			Attribute("name_claim", String, "Private claim returned by allocate_agent_name. Required to join for the first time with a name reserved by that tool. Omit for an explicitly assigned name or an ordinary rejoin.", func() {
-				MinLength(20)
-				MaxLength(128)
 			})
 			Attribute("swarm", String, "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)

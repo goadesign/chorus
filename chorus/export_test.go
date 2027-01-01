@@ -1,7 +1,5 @@
-// This file gives the external tests of package chorus_test access to the
-// parts of an upgrade they must control: how long a Service saving the
-// answers of earlier dashboard replies waits for an inbox's send lease, and
-// that lease itself.
+// This file lets external tests exercise a dashboard name reservation and
+// control the send lease used to save answers from earlier dashboard replies.
 package chorus
 
 import (
@@ -10,6 +8,12 @@ import (
 
 	"github.com/redis/go-redis/v9"
 )
+
+// ReserveLaunchNameForTest reserves the dashboard attempt's name without
+// starting a terminal, so tests can isolate the naming rules across servers.
+func (s *Service) ReserveLaunchNameForTest(ctx context.Context, swarm, attempt string) (string, error) {
+	return s.reserveLaunchName(ctx, swarm, attempt)
+}
 
 // SetEarlierAnswersLeaseWait sets how long New, or a swarm's first open,
 // waits for an inbox's send lease while it saves the answers of earlier

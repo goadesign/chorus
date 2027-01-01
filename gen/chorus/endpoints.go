@@ -16,7 +16,6 @@ import (
 // Endpoints wraps the "chorus" service endpoints.
 type Endpoints struct {
 	CompleteChannelClose goa.Endpoint
-	AllocateAgentName    goa.Endpoint
 	SwarmDirectory       goa.Endpoint
 	Who                  goa.Endpoint
 	Join                 goa.Endpoint
@@ -29,7 +28,6 @@ type Endpoints struct {
 func NewEndpoints(s Service) *Endpoints {
 	return &Endpoints{
 		CompleteChannelClose: NewCompleteChannelCloseEndpoint(s),
-		AllocateAgentName:    NewAllocateAgentNameEndpoint(s),
 		SwarmDirectory:       NewSwarmDirectoryEndpoint(s),
 		Who:                  NewWhoEndpoint(s),
 		Join:                 NewJoinEndpoint(s),
@@ -42,7 +40,6 @@ func NewEndpoints(s Service) *Endpoints {
 // Use applies the given middleware to all the "chorus" service endpoints.
 func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.CompleteChannelClose = m(e.CompleteChannelClose)
-	e.AllocateAgentName = m(e.AllocateAgentName)
 	e.SwarmDirectory = m(e.SwarmDirectory)
 	e.Who = m(e.Who)
 	e.Join = m(e.Join)
@@ -57,15 +54,6 @@ func NewCompleteChannelCloseEndpoint(s Service) goa.Endpoint {
 	return func(ctx context.Context, req any) (any, error) {
 		p := req.(*CompleteChannelClosePayload)
 		return s.CompleteChannelClose(ctx, p)
-	}
-}
-
-// NewAllocateAgentNameEndpoint returns an endpoint function that calls the
-// method "allocate_agent_name" of service "chorus".
-func NewAllocateAgentNameEndpoint(s Service) goa.Endpoint {
-	return func(ctx context.Context, req any) (any, error) {
-		p := req.(*AllocateAgentNamePayload)
-		return s.AllocateAgentName(ctx, p)
 	}
 }
 
