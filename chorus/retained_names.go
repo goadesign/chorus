@@ -67,9 +67,9 @@ func (s *Service) releaseUnusedNames(ctx context.Context, name string) error {
 	}
 }
 
-// retainedAgentHistory reads the original owner's existing inbox and channel
-// history. A departed roster row, a pin, or a message authored by or addressed
-// to the owner still reserves its names, even when nobody is online.
+// retainedAgentHistory checks the swarm's saved references and streams. A
+// departed roster row, a pin, or a retained message still reserves the
+// spelling, including a message this participant sent to someone else's inbox.
 func (s *Service) retainedAgentHistory(ctx context.Context, address agentAddress) (bool, error) {
 	sw, err := openSwarm(ctx, s.rdb, address.Names.Swarm, s.swarmTTL, s.streamMaxLen, s.onlineWindow,
 		s.clock, s.releaseTerminal, s.verifyBoundProcess, s.ownerIdentity)
@@ -78,6 +78,11 @@ func (s *Service) retainedAgentHistory(ctx context.Context, address agentAddress
 	}
 	defer sw.close()
 	snap := sw.state.Map()
+	if address.Names.FirstID == "" {
+		if retained, err := snapshotRetainsName(snap, address.Key); err != nil || retained {
+			return retained, err
+		}
+	}
 	if _, exists := snap[agentMapKey(address.Key)]; exists {
 		return true, nil
 	}
@@ -92,15 +97,20 @@ func (s *Service) retainedAgentHistory(ctx context.Context, address agentAddress
 				return true, nil
 			}
 		}
-		channel, channelKey := strings.CutPrefix(key, prefixChannel)
-		if !channelKey {
-			continue
+		target, channel := strings.CutPrefix(key, prefixChannel)
+		if !channel {
+			// A send can save its entry and stop before publishing the head.
+			var sequenced bool
+			target, sequenced = strings.CutPrefix(key, prefixSeq)
+			if !sequenced || !strings.HasPrefix(target, "@") || target == "@"+address.Key {
+				continue
+			}
 		}
-		events, _, err := sw.snapshotTarget(ctx, channel)
+		events, _, err := sw.snapshotTarget(ctx, target)
 		if err != nil {
 			return false, err
 		}
-		messages, undecoded, err := storedMessages(ctx, events, channel)
+		messages, undecoded, err := storedMessages(ctx, events, target)
 		if err != nil {
 			return false, err
 		}
@@ -119,13 +129,22 @@ func (s *Service) retainedAgentHistory(ctx context.Context, address agentAddress
 // hasMessage reports whether the retained message still refers to this
 // address. A broadcast to every member does not keep a departed name alive.
 func (a agentAddress) hasMessage(message messageEvent) bool {
-	if message.Sender == a.Key || message.ReplyToSender == a.Key || message.IssuedLead == a.Key {
-		return true
-	}
-	for _, name := range message.addressees() {
-		for _, spelling := range a.Names.Spellings {
+	addressees := message.addressees()
+	for _, spelling := range a.Names.Spellings {
+		if strings.EqualFold(message.Sender, spelling) || strings.EqualFold(message.SenderName, spelling) ||
+			strings.EqualFold(message.ReplyToSender, spelling) || strings.EqualFold(message.IssuedLead, spelling) {
+			return true
+		}
+		for _, name := range addressees {
 			if strings.EqualFold(name, spelling) {
 				return true
+			}
+		}
+		if message.Audience != nil {
+			for _, recipient := range message.Audience.Recipients {
+				if strings.EqualFold(recipient, spelling) {
+					return true
+				}
 			}
 		}
 	}

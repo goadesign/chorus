@@ -6,6 +6,8 @@
 (() => {
   "use strict";
 
+  const { displayName } = window.ChorusStream;
+
   const prompt = [
     "Catch me up in plain English, assuming no context. Check the plan and the latest evidence for this channel. " +
       "Name the specific change we want, why it matters and how we’ll know it worked.",
@@ -18,8 +20,8 @@
       "Never guess percentages or when I last visited. Reply directly to this message.",
   ].join("\n\n");
 
-  // Mention delivery ignores case. Exclude names that would address more than
-  // one member, including a dormant member, and the reserved all-members tag.
+  // A registered alias addresses one exact participant. For earlier handles,
+  // exclude spellings shared by several members and the all-members tag.
   function addressableAgents(view, channel) {
     const counts = new Map();
     for (const { handle } of channel.positions) {
@@ -29,7 +31,7 @@
     return view.agents.filter(agent => {
       const folded = agent.handle.toLowerCase();
       return agent.model !== "human" && agent.model !== "service" &&
-        agent.channels.includes(channel.name) && folded !== "all" && counts.get(folded) === 1;
+        agent.channels.includes(channel.name) && folded !== "all" && (agent.name || counts.get(folded) === 1);
     });
   }
 
@@ -125,6 +127,7 @@
     return {
       answered: false,
       recipient,
+      name: displayName(view, recipient),
       read,
       sentAtMs,
       advisory: !position || departed?.gone === "left" ? "left"
@@ -172,6 +175,7 @@
     let sending = false;
     let shownTrigger = "";
     let oneClick = false;
+    let choicesView = null;
 
     // The All view can offer every real channel. An open channel only offers itself.
     function channelsFor({ view, swarm, scope }) {
@@ -219,6 +223,7 @@
 
     function close(restoreFocus) {
       selection = null;
+      choicesView = null;
       panel.hidden = true;
       if (sending) sent.textContent = posting;
       update();
@@ -234,19 +239,20 @@
     // The button names whom one click asks, so a click without a choice is
     // never a surprise. While a request waits it says so and offers options.
     // Its content changes only when that answer changes.
-    function drawTrigger({ channels, channel, lead, waiting }) {
+    function drawTrigger(view, { channels, channel, lead, waiting }) {
       const pending = sending && panel.hidden;
-      const key = pending ? "posting" : waiting ? `waiting:${channel.name}:${waiting.seq}:${waiting.recipient}:${lead?.handle ?? ""}`
-        : lead ? `lead:${channel.name}:${lead.handle}` : channel ? `who:${channel.name}` : "which";
+      const leadName = lead ? displayName(view, lead.handle) : "";
+      const key = pending ? "posting" : waiting ? `waiting:${channel.name}:${waiting.seq}:${waiting.name}:${leadName}`
+        : lead ? `lead:${channel.name}:${leadName}` : channel ? `who:${channel.name}` : "which";
       if (key === shownTrigger) return;
       shownTrigger = key;
       oneClick = Boolean(lead) && !waiting;
-      const label = pending ? posting : waiting ? `Catch me up. Your request to @${waiting.recipient} is waiting. Show options`
-        : lead ? `Catch me up: ask @${lead.handle}, the lead of ${channel.name}, for a plain summary`
+      const label = pending ? posting : waiting ? `Catch me up. Your request to @${waiting.name} is waiting. Show options`
+        : lead ? `Catch me up: ask @${leadName}, the lead of ${channel.name}, for a plain summary`
           : channel ? `Catch me up: choose who to ask in ${channel.name}` : "Catch me up: choose a channel";
       trigger.setAttribute("aria-label", label);
-      trigger.title = pending ? posting : waiting ? `Your request to @${waiting.recipient} is waiting`
-        : lead ? `Ask @${lead.handle}, the lead of ${channel.name}`
+      trigger.title = pending ? posting : waiting ? `Your request to @${waiting.name} is waiting`
+        : lead ? `Ask @${leadName}, the lead of ${channel.name}`
           : channel ? `Choose who to ask in ${channel.name}` : "Choose a channel";
       trigger.replaceChildren(...(lead && !pending ? [avatar(lead)] : []), pending ? "Posting…" : "Catch me up",
         ...(!pending && (channels.length > 1 || waiting) ? [el("span", { className: "catch-up-chevron", "aria-hidden": "true" }, "⌄")] : []));
@@ -258,10 +264,19 @@
       const current = context();
       const next = plan(current);
       action.hidden = next.channels.length === 0;
-      if (!action.hidden) drawTrigger(next);
+      if (!action.hidden) drawTrigger(current.view, next);
       if (selection && (action.hidden || selection.swarm !== current.swarm || selection.scope !== current.scope)) {
         close(false);
         return;
+      }
+      if (!sending && !panel.hidden && choicesView && current.view !== choicesView) {
+        const previous = choicesView;
+        choicesView = current.view;
+        const members = [...(current.view?.agents || []), ...(current.view?.departed || [])];
+        if (members.some(({ handle }) => displayName(previous, handle) !== displayName(current.view, handle))) {
+          const focused = Array.from(options.querySelectorAll("button")).indexOf(document.activeElement);
+          showChoices(feedback.textContent, focused);
+        }
       }
       syncDisclosure();
     }
@@ -269,8 +284,9 @@
     // showChoices draws the open panel's current step: the menu of a waiting
     // request, the channels of All conversations, or whom to ask in one
     // channel (its lead, or anyone after "Ask someone else").
-    function showChoices(message = "") {
+    function showChoices(message = "", focusIndex = 0) {
       const current = context();
+      choicesView = current.view;
       const channels = channelsFor(current);
       const channel = channels.find(({ name }) => name === selection.channel);
       const waiting = selection.menu && channel ? waitingIn(current, channel) : null;
@@ -280,11 +296,11 @@
         // changed, and otherwise to the recipient the person asked.
         const lead = leadOf(current.view, channel);
         const again = lead && lead.handle !== waiting.recipient
-          ? { handle: lead.handle, label: `Ask @${lead.handle}, the lead now`, suggested: true }
-          : { handle: waiting.recipient, label: `Ask @${waiting.recipient} again`, suggested: Boolean(lead) };
+          ? { handle: lead.handle, label: `Ask @${displayName(current.view, lead.handle)}, the lead now`, suggested: true }
+          : { handle: waiting.recipient, label: `Ask @${waiting.name} again`, suggested: Boolean(lead) };
         const since = waiting.sentAtMs ? [" since ", localTime(waiting.sentAtMs)] : [];
         options.replaceChildren(
-          el("p", { className: "catch-up-waiting" }, `Waiting for @${waiting.recipient}’s reply`, ...since),
+          el("p", { className: "catch-up-waiting" }, `Waiting for @${waiting.name}’s reply`, ...since),
           el("button", { type: "button", className: "nav-item catch-up-menu-item", onClick: () => {
             close(false);
             onShowRequest(current.swarm, { target: channel.name, seq: waiting.seq, generation: waiting.generation });
@@ -306,25 +322,26 @@
             return el("button", {
               type: "button",
               className: "nav-item catch-up-channel",
-              "aria-label": `${candidate.name}: your request to @${waiting.recipient} is waiting`,
+              "aria-label": `${candidate.name}: your request to @${waiting.name} is waiting`,
               onClick: () => {
                 selection.channel = candidate.name;
                 selection.menu = true;
                 showChoices();
               },
-            }, candidate.name, el("small", {}, `Waiting for @${waiting.recipient}’s reply`));
+            }, candidate.name, el("small", {}, `Waiting for @${waiting.name}’s reply`));
           }
           const lead = leadOf(current.view, candidate);
+          const leadName = lead ? displayName(current.view, lead.handle) : "";
           return el("button", {
             type: "button",
             className: "nav-item catch-up-channel",
-            "aria-label": lead ? `${candidate.name}: ask @${lead.handle}, the lead` : `${candidate.name}: no lead, choose who to ask`,
+            "aria-label": lead ? `${candidate.name}: ask @${leadName}, the lead` : `${candidate.name}: no lead, choose who to ask`,
             onClick: () => {
               selection.channel = candidate.name;
               if (lead) void ask(candidate.name, lead.handle, true);
               else showChoices();
             },
-          }, candidate.name, el("small", {}, lead ? `@${lead.handle}, lead` : "No lead: you choose who"));
+          }, candidate.name, el("small", {}, lead ? `@${leadName}, lead` : "No lead: you choose who"));
         }));
       } else {
         const agents = addressableAgents(current.view, channel);
@@ -338,20 +355,23 @@
           ...(delayedAll ? [el("p", {}, "Replies may be delayed.")] : []),
           ...choices.map(agent => el("button", { type: "button", className: "btn-tonal catch-up-ask", onClick: () =>
             ask(channel.name, agent.handle, Boolean(lead)) },
-          `Ask @${agent.handle}`,
+          `Ask @${displayName(current.view, agent.handle)}`,
           delayedAll || agent.watching_on_this_server ? null : el("small", {}, "Reply may be delayed"))),
           ...(channels.length > 1 ? [el("button", { type: "button", className: "nav-item", onClick: () => {
             selection.channel = "";
             showChoices();
           } }, "Change channel")] : []));
       }
-      (options.querySelector("button") ?? trigger).focus({ preventScroll: true });
+      if (focusIndex >= 0) {
+        (options.querySelectorAll("button")[focusIndex] ?? trigger).focus({ preventScroll: true });
+      }
     }
 
     // showUnconfirmed explains a post whose outcome is unknown. It offers the
     // channel's latest messages and no way to ask again, since the request
     // may have been stored.
     function showUnconfirmed(swarm, name) {
+      choicesView = null;
       panel.hidden = false;
       syncDisclosure();
       feedback.textContent = "Couldn’t confirm delivery. Check the channel before asking again.";
@@ -371,8 +391,8 @@
       const current = context();
       const channel = channelsFor(current).find(candidate => candidate.name === name);
       if (!shown || shown.swarm !== current.swarm || shown.scope !== current.scope) return;
-      if (!channel || !addressableAgents(current.view, channel).some(agent => agent.handle === handle) ||
-          (suggested && channel.pin?.lead !== handle)) {
+      const recipient = channel && addressableAgents(current.view, channel).find(agent => agent.handle === handle);
+      if (!recipient || (suggested && channel.pin?.lead !== handle)) {
         selection.menu = false;
         open("The channel or recipient changed. Choose who to ask again.");
         return;
@@ -384,6 +404,7 @@
       }
       const place = notePlace();
       sending = true;
+      choicesView = null;
       update();
       if (options.contains(document.activeElement)) trigger.focus({ preventScroll: true });
       options.replaceChildren();
@@ -391,7 +412,7 @@
       sent.textContent = panel.hidden ? posting : "";
       let posted;
       try {
-        posted = await publish(shown.swarm, name, `@${handle} ${prompt}`);
+        posted = await publish(shown.swarm, name, `@${displayName(current.view, recipient.handle)} ${prompt}`);
       } catch (error) {
         sending = false;
         sent.textContent = "";

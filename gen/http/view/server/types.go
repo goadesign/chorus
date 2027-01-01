@@ -1418,9 +1418,9 @@ type MessageResponseBody struct {
 	// Name the sender used at publication, when it differs from the sender's
 	// original key.
 	SenderName *string `form:"sender_name,omitempty" json:"sender_name,omitempty" xml:"sender_name,omitempty"`
-	// Name addressed by the sender when a direct message uses a later name of the
-	// recipient.
-	RecipientName *string `form:"recipient_name,omitempty" json:"recipient_name,omitempty" xml:"recipient_name,omitempty"`
+	// The saved addressing decision. Absent on earlier messages and notices
+	// without a saved audience.
+	Audience *MessageAudienceResponseBody `form:"audience,omitempty" json:"audience,omitempty" xml:"audience,omitempty"`
 	// Message body exactly as sent.
 	Text string `form:"text" json:"text" xml:"text"`
 	// Position of this published message in the displayed channel or inbox.
@@ -1466,6 +1466,15 @@ type MessageResponseBody struct {
 	Departure *DepartureRequestEventResponseBody `form:"departure,omitempty" json:"departure,omitempty" xml:"departure,omitempty"`
 	// The close request described by a Chorus system notice in this channel.
 	ChannelClose *ChannelCloseEventResponseBody `form:"channel_close,omitempty" json:"channel_close,omitempty" xml:"channel_close,omitempty"`
+}
+
+// MessageAudienceResponseBody is used to define fields on response body types.
+type MessageAudienceResponseBody struct {
+	// Exact registration keys explicitly addressed at publication. An empty list
+	// means nobody was named.
+	Recipients []string `form:"recipients" json:"recipients" xml:"recipients"`
+	// True if the message addressed everyone.
+	Broadcast bool `form:"broadcast" json:"broadcast" xml:"broadcast"`
 }
 
 // MessagePositionResponseBody is used to define fields on response body types.

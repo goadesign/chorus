@@ -3156,7 +3156,6 @@ func unmarshalMessageResponseBodyToViewMessage(v *MessageResponseBody) *view2.Me
 		Seq:           *v.Seq,
 		Sender:        *v.Sender,
 		SenderName:    v.SenderName,
-		RecipientName: v.RecipientName,
 		Text:          *v.Text,
 		Standalone:    v.Standalone,
 		ReplyTo:       v.ReplyTo,
@@ -3168,6 +3167,9 @@ func unmarshalMessageResponseBodyToViewMessage(v *MessageResponseBody) *view2.Me
 		Gone:          v.Gone,
 		LastSeenUnix:  v.LastSeenUnix,
 	}
+	if v.Audience != nil {
+		res.Audience = unmarshalMessageAudienceResponseBodyToViewMessageAudience(v.Audience)
+	}
 	res.Position = unmarshalMessagePositionResponseBodyToViewMessagePosition(v.Position)
 	if v.ReplyPosition != nil {
 		res.ReplyPosition = unmarshalMessagePositionResponseBodyToViewMessagePosition(v.ReplyPosition)
@@ -3177,6 +3179,21 @@ func unmarshalMessageResponseBodyToViewMessage(v *MessageResponseBody) *view2.Me
 	}
 	if v.ChannelClose != nil {
 		res.ChannelClose = unmarshalChannelCloseEventResponseBodyToViewChannelCloseEvent(v.ChannelClose)
+	}
+
+	return res
+}
+
+// unmarshalMessageAudienceResponseBodyToViewMessageAudience builds a value of
+// type *view2.MessageAudience from a value of type
+// *MessageAudienceResponseBody.
+func unmarshalMessageAudienceResponseBodyToViewMessageAudience(v *MessageAudienceResponseBody) *view2.MessageAudience {
+	res := &view2.MessageAudience{
+		Broadcast: *v.Broadcast,
+	}
+	res.Recipients = make([]string, len(v.Recipients))
+	for i, val := range v.Recipients {
+		res.Recipients[i] = val
 	}
 
 	return res

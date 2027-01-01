@@ -48,9 +48,23 @@
     syncMapToStream,
     deriveScope,
     compareHandles,
+    displayName,
+    sentName,
     localTime,
     refreshLocalTime,
   });
+
+  // displayName resolves an exact registration key for live participant UI.
+  function displayName(view, handle) {
+    const member = view?.agents?.find((agent) => agent.handle === handle)
+      || view?.departed?.find((agent) => agent.handle === handle);
+    return member?.name || handle;
+  }
+
+  // sentName keeps the name recorded when a message was posted.
+  function sentName(message) {
+    return message.sender_name || message.sender;
+  }
 
   // HANDLE_COLLATOR sorts participant handles so multi-digit suffixes appear in
   // numeric order (peer-2 before peer-10) consistently across locales.
@@ -1236,9 +1250,11 @@
     return a.message.seq - b.message.seq;
   }
 
-  // mentionsHandle reports whether message.text contains a standalone @handle mention.
+  // mentionsHandle uses the published recipient keys. Earlier views only
+  // supply the written mention, which used folded handles.
   function mentionsHandle(message, handle) {
     if (!handle) return false;
+    if (message?.audience) return message.audience.recipients.includes(handle);
     return mentionedHandles(message?.text).has(String(handle).toLowerCase());
   }
 
@@ -1306,6 +1322,7 @@
       const repliedSeqs = new Set();
       const repliedPositions = new Set();
       const lastMentionSeq = new Map();
+      const lastLegacyMentionSeq = new Map();
       for (const m of ch.messages || []) {
         if (m.sender !== me || !canAnswer(m) || m.standalone) continue;
         if (m.reply_position) {
@@ -1317,8 +1334,12 @@
         // message had yet answers nothing: the message stored later under
         // that number is not what it replied to.
         if (m.reply_to && m.reply_to < m.seq) repliedSeqs.add(m.reply_to);
-        for (const handle of mentionedHandles(m.text)) {
-          lastMentionSeq.set(handle, Math.max(lastMentionSeq.get(handle) || 0, m.seq));
+        if (m.audience && m.reply_to) continue;
+        // Only older posts infer an answer from a folded written mention.
+        const keys = m.audience?.recipients ?? mentionedHandles(m.text);
+        const mentions = m.audience ? lastMentionSeq : lastLegacyMentionSeq;
+        for (const handle of keys) {
+          mentions.set(handle, Math.max(mentions.get(handle) || 0, m.seq));
         }
       }
       for (const a of acceptedAnswers || []) {
@@ -1329,9 +1350,6 @@
           continue;
         }
         if (a.replyTo && a.replyTo < a.seq) repliedSeqs.add(a.replyTo);
-        for (const handle of a.mentions || []) {
-          lastMentionSeq.set(handle, Math.max(lastMentionSeq.get(handle) || 0, a.seq));
-        }
       }
       let newestUnansweredMs;
       for (const m of ch.messages || []) {
@@ -1341,10 +1359,11 @@
         // A reply addresses the exact author, even after the parent post is trimmed.
         const addressed = m.reply_to
           ? m.reply_to_sender === me
-          : ALL_MENTION.test(m.text) || mentionsHandle(m, me);
+          : (m.audience?.broadcast ?? ALL_MENTION.test(m.text)) || mentionsHandle(m, me);
         if (!addressed) continue;
         const answered = repliedPositions.has(positionKey(m.position)) || repliedSeqs.has(m.seq) ||
-          (lastMentionSeq.get(m.sender.toLowerCase()) || 0) > m.seq;
+          (lastMentionSeq.get(m.sender) || 0) > m.seq ||
+          (lastLegacyMentionSeq.get(m.sender.toLowerCase()) || 0) > m.seq;
         if (!answered && messageAsksForReply(m.text) && addQuestion(ch.name, m)) {
           newestUnansweredMs = Math.max(newestUnansweredMs ?? 0, m.sent_at_ms);
         }
@@ -1447,10 +1466,10 @@
   // conversations by its recipient, as "DM to @nora" or "DM to you", since
   // the row already shows the sender. Its accessible name starts with those words and names both
   // handles, and the badge opens that direct message.
-  function directBadgeInfo(entry, me) {
+  function directBadgeInfo(view, entry, me) {
     const target = conversationForEntry(entry);
-    const sender = `@${entry.message.sender_name || entry.message.sender}`;
-    const recipient = entry.message.recipient_name ? `@${entry.message.recipient_name}` : entry.target;
+    const sender = `@${displayName(view, entry.message.sender)}`;
+    const recipient = `@${displayName(view, entry.target.slice(1))}`;
     const toMe = entry.target === `@${me}`;
     const label = toMe ? "DM to you" : `DM to ${recipient}`;
     return {
@@ -1611,7 +1630,7 @@
   // memberFilterLabel names the messages the member filter for handle shows
   // in the open view.
   function memberFilterLabel(state, handle, viewer) {
-    const label = `Messages from @${handle}`;
+    const label = `Messages from @${displayName(state.view, handle)}`;
     return viewShowsDMsTo(state, handle, viewer) ? `${label} and your direct messages to them` : label;
   }
 
@@ -1699,12 +1718,12 @@
       // sam's peer is Sam.
       const peerHandle = window.ChorusUI?.dmPeer?.(target, personHandle(state)) || "";
       if (!peerHandle) {
-        title = `@${target.a} ↔ @${target.b}`;
+        title = `@${displayName(state.view, target.a)} ↔ @${displayName(state.view, target.b)}`;
         subtitle = "You are not in this conversation";
       } else {
         const peer = [...(state.view.agents || []), ...(state.view.departed || [])]
           .find((a) => a.handle === peerHandle);
-        title = `@${peer?.name || peerHandle}`;
+        title = `@${displayName(state.view, peerHandle)}`;
         subtitle = peer?.role || peer?.model || "";
       }
     } else {
@@ -2394,7 +2413,8 @@
     obsEntry.lastWidth = measuredW || width;
     const compact = width < 520;
     const padX = compact ? 10 : 20;
-    const { labelW, shownHandles } = laneLabelLayout(lanes.map((lane) => lane.handle), padX, width, compact);
+    const laneNames = new Map(lanes.map(({ handle }) => [handle, displayName(state.view, handle)]));
+    const { labelW, shownHandles } = laneLabelLayout([...laneNames.values()], padX, width, compact);
     // Compute availPlotW deterministically from mapEl width minus .map-frame's
     // 2px inline border, .map-rail's fixed SVG width + 1px inline-end border,
     // and the space a classic vertical scrollbar keeps (none for overlay
@@ -2435,7 +2455,7 @@
       return `${l.handle}:${l.isHuman ? 1 : 0}:${id?.provider || ""}:${id?.iconUrl || ""}:${memberFilterLabel(state, l.handle, viewer)}`;
     }).join(",");
     const msgsSig = turns.map(({ key, message, isPin }) =>
-      `${key}:${message.sender}:${message.reply_to || 0}:${message.sent_at_ms}:${waitingKeys.has(key) ? 1 : 0}:${isPin ? 1 : 0}:${(message.text || "").length}`
+      `${key}:${message.sender}:${sentName(message)}:${message.reply_to || 0}:${message.sent_at_ms}:${waitingKeys.has(key) ? 1 : 0}:${isPin ? 1 : 0}:${(message.text || "").length}`
     ).join(";");
     const nextRenderSig = [
       nextMapSig,
@@ -2557,10 +2577,10 @@
           y: "4",
           fill: lane.isHuman ? color : "var(--text-secondary)",
         });
-        labelText.textContent = `@${shownHandles.get(lane.handle)}`;
+        labelText.textContent = `@${shownHandles.get(laneNames.get(lane.handle))}`;
         actorG.appendChild(labelText);
         const fullHandle = svgNode("title");
-        fullHandle.textContent = `@${lane.handle}`;
+        fullHandle.textContent = `@${laneNames.get(lane.handle)}`;
         actorG.appendChild(fullHandle);
 
         const selectMember = (ev) => {
@@ -2635,14 +2655,14 @@
           });
           deliveryPaths.set(idx, path);
           arcs.appendChild(path);
-          description = `Arrow: @${m.sender} sent a direct message to @${recipient}.`;
+          description = `Arrow: @${displayName(state.view, m.sender)} sent a direct message to @${displayName(state.view, recipient)}.`;
         } else if (connection) {
           description = connection.inferred
-            ? `Dashed line: @${origin} mentioned @${m.sender} in the previous channel message.`
+            ? `Dashed line: @${displayName(state.view, origin)} mentioned @${displayName(state.view, m.sender)} in the previous channel message.`
             : `Solid line: reply to @${origin}.`;
         }
 
-        const label = `#${m.seq} @${m.sender}${source} (${time}): ${preview.slice(0, 80)}`;
+        const label = `#${m.seq} @${sentName(m)}${source} (${time}): ${preview.slice(0, 80)}`;
         const dot = svgNode("g", {
           class: `map-dot${dimmed ? " is-dim" : ""}`,
           role: "button",
@@ -2673,8 +2693,8 @@
         }));
         const tooltip = svgNode("title");
         const title = isPin
-          ? `#${m.seq} · Pinned plan by @${m.sender}${source} (${time}) — ${preview}`
-          : `#${m.seq} · @${m.sender}${source} (${time}) — ${preview}`;
+          ? `#${m.seq} · Pinned plan by @${sentName(m)}${source} (${time}) — ${preview}`
+          : `#${m.seq} · @${sentName(m)}${source} (${time}) — ${preview}`;
         tooltip.textContent = description ? `${title}\n${description}` : title;
         dot.appendChild(tooltip);
 
@@ -3147,7 +3167,7 @@
       return;
     }
     const pinFromHuman = pin.human === true;
-    const pinAuthor = pin.sender_name || pin.sender;
+    const pinAuthor = sentName(pin);
     const pinIdentity = window.ChorusUI?.resolveIdentity?.(pin.sender, pin.model || "", pinFromHuman);
     const nextPinSig = [
       key,
@@ -3190,7 +3210,7 @@
 
     const authorLine = element("div", "plan-author-line",
       "Pinned by ",
-      handleBadgeNode(pinAuthor, state, "", pinFromHuman, pin.model || pinIdentity?.model));
+      handleBadgeNode(pin.sender, state, "", pinFromHuman, pin.model || pinIdentity?.model, pinAuthor));
 
     const clauses = pinClauses(pin.text);
     const pinPrefix = `${key}:${pin.seq}`;
@@ -3235,6 +3255,8 @@
   // strict handle-boundary lookahead so hyphenated handles like @fable-2 never
   // split on "-") and trailing punctuation before the goal headline.
   const LEADING_PIN_MENTIONS_RE = /^(?:\s*@[A-Za-z0-9][A-Za-z0-9_-]{0,31}(?![A-Za-z0-9_-])[\s,:;—–-]*)+/;
+  // LEADING_PIN_LEAD_RE matches the pin's routing clause before the goal.
+  const LEADING_PIN_LEAD_RE = /^Lead: @[A-Za-z0-9][A-Za-z0-9_-]{0,31}[ \t]*(?:\|[ \t]*|\r?\n|$)/;
 
   // Cache the last pin headline extraction so O(1) header updates during Plan /
   // Timeline toggles never re-lex unchanged multi-paragraph Markdown pins.
@@ -3247,7 +3269,7 @@
   function cleanPinHeadline(text) {
     const raw = String(text ?? "");
     if (raw === cachedPinHeadlineRaw) return cachedPinHeadlineValue;
-    const withoutPreamble = raw.replace(LEADING_PIN_MENTIONS_RE, "").trim();
+    const withoutPreamble = raw.replace(LEADING_PIN_LEAD_RE, "").replace(LEADING_PIN_MENTIONS_RE, "").trim();
     const clauses = withoutPreamble ? pinClauses(withoutPreamble) : [];
     const goal = clauses.find((clause) => clause.key.toLowerCase() === "goal");
     const source = goal?.value || withoutPreamble;
@@ -3402,7 +3424,10 @@
         const peer = state.selectedTarget?.kind === "dm"
           ? window.ChorusUI?.dmPeer?.(state.selectedTarget, personHandle(state)) || ""
           : "";
-        if (peer) nodes.push(empty(`No messages with @${peer} yet`, `What you write below goes only to @${peer}.`));
+        if (peer) {
+          const name = displayName(state.view, peer);
+          nodes.push(empty(`No messages with @${name} yet`, `What you write below goes only to @${name}.`));
+        }
         else if (readOnlyChannels.has(state.selectedTarget?.name)) {
           nodes.push(element("div", "empty-state", element("h2", "", "No retained messages")));
         } else nodes.push(renderColdStart(state, actions));
@@ -3517,7 +3542,7 @@
       const canMessageSender = isPeerOnlyTeamDM || (readOnly && !isMine && registered.has(message.sender));
       const direct = entry.target.startsWith("@");
       const sourceInfo = direct && (showSource || state.selectedTarget?.kind === "channel")
-        ? directBadgeInfo(entry, ctx.me)
+        ? directBadgeInfo(state.view, entry, ctx.me)
         : showSource ? channelBadgeInfo(entry) : null;
       const rawText = String(message.text || "");
       const request = ctx.requests.get(key);
@@ -3525,11 +3550,13 @@
         state.activeSwarm || "",
         ctx.me,
         key,
-        request ? [request.answered, request.recipient, request.read, request.advisory, request.terminal,
+        request ? [request.answered, request.recipient, request.name, request.read, request.advisory, request.terminal,
           message.position.generation, expandedRequests.has(requestExpansionKey(state.activeSwarm, entry))].join(":") : "",
-        sourceInfo ? sourceInfo.label : "",
+        sourceInfo ? sourceInfo.name : "",
         canMessageSender ? "message" : readOnly ? "read-only" : "reply",
         message.sender,
+        sentName(message),
+        canMessageSender ? displayName(state.view, message.sender) : "",
         state.memberFilter === message.sender ? "1" : "0",
         message.model || (!fromHuman && participant(message.sender)?.model) || "",
         fromHuman ? "1" : "0",
@@ -3540,7 +3567,7 @@
         isReplyTarget ? "replyTarget:1" : "replyTarget:0",
         isPinned ? (state.planOpen ? "pinState:1" : "pinState:0") : "pinState:none",
         parentEntry
-          ? `r:${parentEntry.target}:${parentEntry.message.seq}:${parentEntry.message.sender}:${parentEntry.message.text}`
+          ? `r:${parentEntry.target}:${parentEntry.message.seq}:${parentEntry.message.sender}:${sentName(parentEntry.message)}:${displayName(state.view, parentEntry.message.sender)}:${parentEntry.message.text}`
           : "r:none",
         String(message.sent_at_ms || 0),
         rawText,
@@ -3787,7 +3814,7 @@
       openBtn.addEventListener("click", (ev) => actions.togglePlan?.(undefined, { viaKeyboard: ev?.detail === 0 }));
       planArticle.append(
         element("div", "plan-event-line",
-          makeSenderBtn(message.sender, "plan-event-author", `plan-sender:${key}`, fromHuman, message.sender_name || message.sender),
+          makeSenderBtn(message.sender, "plan-event-author", `plan-sender:${key}`, fromHuman, sentName(message)),
           element("span", "plan-event-summary", "pinned the channel plan"),
           openBtn)
       );
@@ -3806,7 +3833,7 @@
       const happenedAt = localTime(message.sent_at_ms, "message-time");
       departure.append(
         element("div", "plan-event-line",
-          ...(message.gone ? [makeSenderBtn(message.sender, "plan-event-author", `departed-sender:${key}`, false, message.sender_name || message.sender)] : []),
+          ...(message.gone ? [makeSenderBtn(message.sender, "plan-event-author", `departed-sender:${key}`, false, sentName(message))] : []),
           element("span", "plan-event-summary", departureSummary(entry)),
           happenedAt)
       );
@@ -3825,10 +3852,10 @@
     article.dataset.messageKey = key;
     article.dataset.messageSender = message.sender;
 
-    const avatar = avatarNode(message.sender, state, message.model || "", fromHuman);
+    const avatar = avatarNode(message.sender, state, message.model || "", fromHuman, sentName(message));
     const main = element("div", "message-main");
 
-    const senderBtn = makeSenderBtn(message.sender, "message-sender-btn", `sender:${key}`, fromHuman, message.sender_name || message.sender);
+    const senderBtn = makeSenderBtn(message.sender, "message-sender-btn", `sender:${key}`, fromHuman, sentName(message));
 
     const timeEl = localTime(message.sent_at_ms, "message-time");
 
@@ -3855,8 +3882,9 @@
       ], `reply:${key}`, () => {
         actions.composeDM?.(message.sender);
       });
-      primaryRowBtn.title = `Open your direct message with @${message.sender}`;
-      primaryRowBtn.setAttribute("aria-label", `Message @${message.sender}`);
+      const name = displayName(state.view, message.sender);
+      primaryRowBtn.title = `Open your direct message with @${name}`;
+      primaryRowBtn.setAttribute("aria-label", `Message @${name}`);
     } else if (!readOnly) {
       primaryRowBtn = actionButton([svgIcon("reply", "icon icon-xs"), "Reply"], `reply:${key}`, (ev) => {
         if (state.selectedTarget?.kind === "conversations" && actions.replyFromOverview) {
@@ -3910,7 +3938,7 @@
       article.dataset.focusKey = `request:${expandKey}`;
       const line = element("button", "request-line",
         element("span", "request-line-chevron", "▸"),
-        "Asked ", element("b", "", `@${request.recipient}`), " to catch you up");
+        "Asked ", element("b", "", `@${request.name || request.recipient}`), " to catch you up");
       line.type = "button";
       line.dataset.focusKey = `request-line:${expandKey}`;
       line.setAttribute("aria-expanded", String(expandedRequests.has(expandKey)));
@@ -3968,7 +3996,7 @@
   // Its only action opens the recipient's terminal, for a recipient who has
   // left the request unread for two minutes.
   function renderRequestStatus(request, actions) {
-    const who = `@${request.recipient}`;
+    const who = `@${request.name || request.recipient}`;
     const warning = request.advisory === "left" || request.advisory === "unread";
     const label = request.advisory === "left" ? `${who} left this channel.`
       : request.advisory === "unread" ? `${who} hasn’t read it yet.`
@@ -4053,11 +4081,24 @@
   function waitingRecipients(view, { target, message }, me) {
     if (target.startsWith("@")) {
       const read = (view.inboxes || []).some((ib) => `@${ib.recipient}` === target && ib.read_seq >= message.seq);
-      return { reader: read ? target : "", waitingFor: target };
+      const recipient = `@${displayName(view, target.slice(1))}`;
+      return { reader: read ? recipient : "", waitingFor: recipient };
     }
 
     const channel = (view.channels || []).find((ch) => ch.name === target);
     const members = (channel?.positions || []).filter((position) => position.handle !== me);
+    if (message.audience) {
+      const { broadcast, recipients } = message.audience;
+      if (broadcast || (recipients.length === 0 && !message.reply_to)) {
+        const read = members.some((position) => position.read_seq >= message.seq);
+        return { reader: read ? "Someone" : "", waitingFor: "agents" };
+      }
+      const readers = members.filter(({ handle, read_seq }) =>
+        recipients.includes(handle) && read_seq >= message.seq);
+      if (readers.length > 1) return { reader: `${readers.length} recipients` };
+      if (readers.length === 1) return { reader: `@${displayName(view, readers[0].handle)}` };
+      return { waitingFor: recipients.length === 1 ? `@${displayName(view, recipients[0])}` : "a reply" };
+    }
     const mentions = new Map(Array.from(message.text.matchAll(MENTION_PATTERN), ([, , handle]) => [
       handle.toLowerCase(), handle,
     ]));
@@ -4069,10 +4110,11 @@
     // Older views can identify the exact author from the retained parent alone.
     const replyAuthor = message.reply_to_sender
       || channel?.messages.find((parent) => parent.seq === message.reply_to && !writtenByChorus(parent))?.sender;
-    const recipients = members.filter(({ handle }) => handle === replyAuthor || mentions.has(handle.toLowerCase()));
+    const recipients = members.filter(({ handle }) =>
+      handle === replyAuthor || mentions.has(handle.toLowerCase()));
     const readers = recipients.filter((position) => position.read_seq >= message.seq);
     if (readers.length > 0) {
-      const reader = readers.length === 1 ? `@${readers[0].handle}` : `${readers.length} recipients`;
+      const reader = readers.length === 1 ? `@${displayName(view, readers[0].handle)}` : `${readers.length} recipients`;
       return { reader };
     }
 
@@ -4080,7 +4122,7 @@
     if (replyAuthor) mentions.set(replyAuthor.toLowerCase(), replyAuthor);
     if ((!message.reply_to || replyAuthor) && mentions.size === 1 && recipients.length <= 1) {
       const handle = recipients[0]?.handle || mentions.values().next().value;
-      if (handle !== me && (!replyAuthor || handle === replyAuthor)) return { waitingFor: `@${handle}` };
+      if (handle !== me && (!replyAuthor || handle === replyAuthor)) return { waitingFor: `@${displayName(view, handle)}` };
     }
     return { waitingFor: "a reply" };
   }
@@ -4113,16 +4155,17 @@
   // the reply arrow/excerpt jumps to the original, with a way back.
   function renderParentContext(parent, actions, keyPrefix, state = null, me = "") {
     const parentSender = parent.message.sender;
+    const name = displayName(state?.view, parentSender);
     const parentFromHuman = isFromHumanMessage(parent.message);
     const viewer = me || (state ? personHandle(state) : "");
     const isSelfParent = Boolean(viewer) && parentSender === viewer;
     const senderBtn = element("button",
       `parent-quote-sender ${senderColorClass(parentSender, state, parentFromHuman)}`.trim(),
-      `@${parentSender}`);
+      `@${sentName(parent.message)}`);
     senderBtn.type = "button";
     senderBtn.dataset.focusKey = `parent-sender:${keyPrefix}`;
     senderBtn.dataset.senderHandle = parentSender;
-    senderBtn.setAttribute("aria-label", isSelfParent ? `Participant @${parentSender}` : `Direct message @${parentSender}`);
+    senderBtn.setAttribute("aria-label", isSelfParent ? `Participant @${name}` : `Direct message @${name}`);
     senderBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       actions?.addressDM?.(parentSender, { anchor: ev.currentTarget, event: ev });
@@ -4467,7 +4510,7 @@
   function showAgentPreview(root, agent, state, latest) {
     const { isHuman, statusText } = participantPresence(agent, latest);
     const title = element("h3", "details-agent-title",
-      avatarNode(agent.handle, state, agent.model || "", isHuman), `@${agent.name || agent.handle}`);
+      avatarNode(agent.handle, state, agent.model || "", isHuman), `@${displayName(state.view, agent.handle)}`);
     const nodes = [element("div", "details-heading", title)];
     if (agent.role) nodes.push(element("p", "agent-role", agent.role));
     if (!isHuman && agent.model) nodes.push(element("p", "agent-preview-fact", agent.model));
@@ -4479,7 +4522,7 @@
   // during ordinary live updates so native pointer and keyboard input finish.
   function showAgent(root, agent, state, actions, latest) {
     const me = personHandle(state);
-    const name = agent.name || agent.handle;
+    const name = displayName(state.view, agent.handle);
     root.setAttribute("aria-label", `Participant @${name}`);
     const scope = [state.activeSwarm, me, agent.handle, agent.registration_id, agent.registered !== false];
     const part = (node, kind, { target = "", section = false } = {}) => {
@@ -4541,7 +4584,7 @@
     if (agent.wake_problem === "no_wake_route") {
       nodes.push(element("p", "agent-wake-help",
         "Its messages wait until it reads. Start ",
-        element("code", "", `chorus watch ${agent.handle}`),
+        element("code", "", `chorus watch ${name}`),
         " in the agent’s session."
       ));
     }
@@ -4556,7 +4599,7 @@
     }
     // Sam can message sam: only the person's exact handle has no action.
     if (agent.handle !== me) {
-      const badge = part(handleBadgeNode(name, state, "", isHuman, modelHint),
+      const badge = part(handleBadgeNode(agent.handle, state, "", isHuman, modelHint),
         "dm-badge", { target: `${name}:${modelHint}` });
       const dm = actionButton(["Direct message ", badge], `dm:${agent.handle}`, () => {
         closeAgentDrawer(root, false);
@@ -4712,13 +4755,14 @@
         ? ` It leads ${name}, so a teammate must take over first.`
         : "";
       const stays = channels.length > 1 ? "Its other channels and its terminal stay open." : "Its terminal stays open.";
-      const title = `Ask @${agent.handle} to leave ${name}?`;
+      const participant = displayName(state.view, agent.handle);
+      const title = `Ask @${participant} to leave ${name}?`;
       const buttons = part(element("div", "agent-leave-actions",
         part(ask, "confirm-leave", { target }), part(cancel, "cancel-leave", { target })),
         "confirmation-buttons", { target, section: true });
       const confirmation = element("div", "agent-leave is-confirming",
         element("p", "agent-leave-title", title),
-        element("p", "agent-leave-status", `@${agent.handle} will finish or hand off its work.${lead} ${stays}`),
+        element("p", "agent-leave-status", `@${participant} will finish or hand off its work.${lead} ${stays}`),
         ...(refusal ? [refusal] : []), buttons);
       confirmation.setAttribute("role", "group");
       confirmation.setAttribute("aria-label", title);
@@ -4883,13 +4927,13 @@
   }
 
   // avatarNode builds an aria-hidden participant avatar with provider logo or initials.
-  function avatarNode(handle, state, model = "", isHuman = false) {
+  function avatarNode(handle, state, model = "", isHuman = false, name = displayName(state.view, handle)) {
     const colorClass = senderColorClass(handle, state, isHuman);
-    const label = String(handle || "?").slice(0, 2);
+    const label = String(name || "?").slice(0, 2);
     const node = element("span", `agent-avatar ${colorClass}`.trim());
     node.setAttribute("aria-hidden", "true");
     const identity = window.ChorusUI?.resolveIdentity ? window.ChorusUI.resolveIdentity(handle, model, isHuman) : null;
-    if (identity?.model && identity.model !== "human") node.title = `@${handle} · ${identity.model}`;
+    if (identity?.model && identity.model !== "human") node.title = `@${name} · ${identity.model}`;
     if ((identity?.iconUrl || identity?.avatarUrl) && !isHuman) {
       node.dataset.provider = identity.provider || "";
       const img = document.createElement("img");
@@ -4906,10 +4950,10 @@
   }
 
   // handleBadgeNode delegates inline @handle badge rendering to ChorusUI when available.
-  function handleBadgeNode(handle, state, extraClass = "", isHuman = false, model = "") {
+  function handleBadgeNode(handle, state, extraClass = "", isHuman = false, model = "", name = displayName(state.view, handle)) {
     return window.ChorusUI?.handleBadge
-      ? window.ChorusUI.handleBadge(handle, model, extraClass, isHuman)
-      : element("span", extraClass, `@${handle}`);
+      ? window.ChorusUI.handleBadge(handle, model, extraClass, isHuman, name)
+      : element("span", extraClass, `@${name}`);
   }
 
   // decodeEntities resolves decimal, hexadecimal, and standard case-sensitive
@@ -5821,7 +5865,7 @@
     btn.type = "button";
     btn.dataset.focusKey = `${linkCtx.prefix || "md"}:ref:${channel}:${seq}:${occurrence}`;
     const opening = stripInlineMarkdown(entry.message.text).replace(/\s+/g, " ").trim();
-    const sender = entry.message.sender_name || entry.message.sender;
+    const sender = sentName(entry.message);
     btn.title = `@${sender}: ${opening.length > 90 ? `${opening.slice(0, 89)}…` : opening}`;
     btn.setAttribute("aria-label", `${written}, message by @${sender}`);
     btn.addEventListener("click", (ev) => {

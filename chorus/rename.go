@@ -180,5 +180,5 @@ func (s *Service) renameWrongAgent(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	return fmt.Errorf("%w: you joined as @%s; use that name to rename your registration", errInvalidCallerState, names.Current)
+	return fmt.Errorf("%w: your current name is @%s; use that name to rename your registration", errInvalidCallerState, names.Current)
 }

@@ -702,8 +702,10 @@ func viewMessage(m messageEvent, position messagePosition, sentAt int64) *genvie
 	if m.SenderName != "" {
 		msg.SenderName = &m.SenderName
 	}
-	if m.RecipientName != "" {
-		msg.RecipientName = &m.RecipientName
+	if m.Audience != nil {
+		msg.Audience = &genview.MessageAudience{
+			Recipients: m.Audience.Recipients, Broadcast: m.Audience.Broadcast,
+		}
 	}
 	if m.Reply.complete() {
 		msg.ReplyPosition = &genview.MessagePosition{

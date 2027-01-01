@@ -173,7 +173,13 @@ func (s *Service) retainedNameReference(ctx context.Context, swarm, name string)
 		return false, err
 	}
 	defer state.Close()
-	for key, value := range state.Map() {
+	return snapshotRetainsName(state.Map(), name)
+}
+
+// snapshotRetainsName checks the state records that reserve a spelling
+// even before a registration receives its first message.
+func snapshotRetainsName(state map[string]string, name string) (bool, error) {
+	for key, value := range state {
 		if handle, ok := strings.CutPrefix(key, prefixAgent); ok && strings.EqualFold(handle, name) {
 			return true, nil
 		}

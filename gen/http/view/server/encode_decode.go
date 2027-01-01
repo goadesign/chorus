@@ -2249,7 +2249,6 @@ func marshalViewMessageToMessageResponseBody(v *view2.Message) *MessageResponseB
 		Seq:           v.Seq,
 		Sender:        v.Sender,
 		SenderName:    v.SenderName,
-		RecipientName: v.RecipientName,
 		Text:          v.Text,
 		Standalone:    v.Standalone,
 		ReplyTo:       v.ReplyTo,
@@ -2260,6 +2259,9 @@ func marshalViewMessageToMessageResponseBody(v *view2.Message) *MessageResponseB
 		Model:         v.Model,
 		Gone:          v.Gone,
 		LastSeenUnix:  v.LastSeenUnix,
+	}
+	if v.Audience != nil {
+		res.Audience = marshalViewMessageAudienceToMessageAudienceResponseBody(v.Audience)
 	}
 	if v.Position != nil {
 		res.Position = marshalViewMessagePositionToMessagePositionResponseBody(v.Position)
@@ -2272,6 +2274,25 @@ func marshalViewMessageToMessageResponseBody(v *view2.Message) *MessageResponseB
 	}
 	if v.ChannelClose != nil {
 		res.ChannelClose = marshalViewChannelCloseEventToChannelCloseEventResponseBody(v.ChannelClose)
+	}
+
+	return res
+}
+
+// marshalViewMessageAudienceToMessageAudienceResponseBody builds a value of
+// type *MessageAudienceResponseBody from a value of type
+// *view2.MessageAudience.
+func marshalViewMessageAudienceToMessageAudienceResponseBody(v *view2.MessageAudience) *MessageAudienceResponseBody {
+	res := &MessageAudienceResponseBody{
+		Broadcast: v.Broadcast,
+	}
+	if v.Recipients != nil {
+		res.Recipients = make([]string, len(v.Recipients))
+		for i, val := range v.Recipients {
+			res.Recipients[i] = val
+		}
+	} else {
+		res.Recipients = []string{}
 	}
 
 	return res

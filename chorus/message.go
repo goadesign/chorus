@@ -18,9 +18,6 @@ type (
 		// SenderName preserves the name shown when a renamed agent posted.
 		// For earlier messages and unrenamed senders, Sender is also the name.
 		SenderName string `json:"sender_name,omitempty"`
-		// RecipientName preserves the spelling used for a direct message when
-		// the sender addressed the inbox by a later name.
-		RecipientName string `json:"recipient_name,omitempty"`
 		// Human is true when the sender had declared model "human" when the
 		// message was published. It is saved with the message and never
 		// recomputed, so a later registration under the same handle cannot
@@ -38,9 +35,9 @@ type (
 		// subscriber named by a pin. A pin written before an issued agent
 		// joined cannot appoint it later.
 		IssuedLead string `json:"issued_lead,omitempty"`
-		// Addressed saves the original keys when the channel text mentions a
-		// renamed agent. Otherwise the spellings in the text are already keys.
-		Addressed []string `json:"addressed,omitempty"`
+		// Audience records whom a new post addresses. Retained posts written
+		// before Chorus saved the audience use the original mention rules.
+		Audience *messageAudience `json:"audience,omitempty"`
 		// ReplyTo is the optional sequence number supplied by the sender. A
 		// channel reply names a message in that channel; a direct-message
 		// number does not identify which inbox contains its parent. Zero
@@ -92,6 +89,18 @@ type (
 		ChannelClose *channelCloseLine `json:"channel_close,omitempty"`
 		// CloseRemoval identifies a final note or explicit removal for recovery.
 		CloseRemoval string `json:"close_removal,omitempty"`
+	}
+
+	// messageAudience records the publication's delivery decision. A
+	// broadcast also addresses dashboard viewers who appear later.
+	messageAudience struct {
+		// Recipients are the exact keys named by mentions, replies, or a DM.
+		Recipients []string `json:"recipients"`
+		// Broadcast reports whether the message addresses everyone.
+		Broadcast bool `json:"broadcast,omitempty"`
+		// BroadcastExcept keeps the existing agent behavior for case variants
+		// of the sender's key. It does not exclude an explicitly named recipient.
+		BroadcastExcept []string `json:"broadcast_except,omitempty"`
 	}
 
 	// messagePosition identifies an entry in the selected stream generation.
@@ -210,11 +219,11 @@ func declaredLead(text string) (string, bool) {
 	return rest[:end], true
 }
 
-// sentBy reports whether handle wrote the message. Handles are compared
-// without regard to letter case, as they are for mentions. A line Chorus
-// writes about its Sender was sent by nobody.
+// sentBy compares the original registration keys. Old messages used folded
+// handles to recognize their author. A line Chorus wrote was sent by nobody.
 func (m messageEvent) sentBy(handle string) bool {
-	return !m.writtenByChorus() && strings.EqualFold(m.Sender, handle)
+	return !m.writtenByChorus() &&
+		(m.Sender == handle || m.Audience == nil && strings.EqualFold(m.Sender, handle))
 }
 
 // writtenByChorus reports a line Chorus writes about its Sender rather than a

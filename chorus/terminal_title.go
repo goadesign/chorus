@@ -56,5 +56,9 @@ func nameTitle(name, model string) string {
 		r, size := utf8.DecodeRuneInString(word)
 		words[i] = string(unicode.ToUpper(r)) + word[size:]
 	}
-	return strings.Join(words, " ") + " · " + model
+	title := strings.Join(words, " ")
+	if strings.TrimSpace(model) == "" {
+		return title
+	}
+	return title + " · " + model
 }

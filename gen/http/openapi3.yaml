@@ -1447,6 +1447,12 @@ paths:
                                 $ref: '#/components/schemas/PostMessageResult'
                             example:
                                 message:
+                                    audience:
+                                        broadcast: true
+                                        recipients:
+                                            - Autem molestiae laudantium doloremque qui praesentium.
+                                            - Reprehenderit earum ratione consequatur tenetur maiores.
+                                            - Ex iure voluptates placeat.
                                     channel: '#h'
                                     channel_close:
                                         by: Fugit consequatur.
@@ -1463,7 +1469,6 @@ paths:
                                     position:
                                         anchor: 9-0
                                         generation: "1"
-                                    recipient_name: Voluptatem eum maxime.
                                     reply_position:
                                         anchor: 9-0
                                         generation: "1"
@@ -1900,7 +1905,13 @@ paths:
                                         value:
                                             archived_at_ms: 3460935443424399125
                                       messages:
-                                        - channel: '#h'
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
                                             request_id: Labore et.
@@ -1916,7 +1927,6 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
@@ -1927,7 +1937,13 @@ paths:
                                           seq: 14
                                           standalone: true
                                           text: migration 004 applied
-                                        - channel: '#h'
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
                                             request_id: Labore et.
@@ -1943,7 +1959,6 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
@@ -1954,7 +1969,13 @@ paths:
                                           seq: 14
                                           standalone: true
                                           text: migration 004 applied
-                                        - channel: '#h'
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
                                             request_id: Labore et.
@@ -1970,145 +1991,6 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
-                                          reply_position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_to: 12
-                                          sender: db
-                                          sender_name: Inventore quis.
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          standalone: true
-                                          text: migration 004 applied
-                                      name: '#arch'
-                                      pin:
-                                        human: true
-                                        lead: lead
-                                        model: human
-                                        sender: lead
-                                        sender_name: Ut quod consequatur et sunt laudantium maxime.
-                                        seq: 1
-                                        text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
-                                      positions:
-                                        - behind: 2
-                                          handle: api
-                                          mentioned: true
-                                          read_seq: 12
-                                        - behind: 2
-                                          handle: api
-                                          mentioned: true
-                                          read_seq: 12
-                                      topic: Schema and API contract decisions
-                                      undecoded: 0
-                                    - departures:
-                                        - by: you
-                                          channel: '#docs'
-                                          handle: api
-                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                          requested_unix: 1793467312
-                                          seq: 40
-                                          waiting_for: report
-                                        - by: you
-                                          channel: '#docs'
-                                          handle: api
-                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                          requested_unix: 1793467312
-                                          seq: 40
-                                          waiting_for: report
-                                        - by: you
-                                          channel: '#docs'
-                                          handle: api
-                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                          requested_unix: 1793467312
-                                          seq: 40
-                                          waiting_for: report
-                                        - by: you
-                                          channel: '#docs'
-                                          handle: api
-                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                          requested_unix: 1793467312
-                                          seq: 40
-                                          waiting_for: report
-                                      generation: "5"
-                                      head_seq: 14
-                                      lead_with_team: lead
-                                      lifecycle:
-                                        kind: archived
-                                        value:
-                                            archived_at_ms: 3460935443424399125
-                                      messages:
-                                        - channel: '#h'
-                                          channel_close:
-                                            by: Fugit consequatur.
-                                            request_id: Labore et.
-                                            state: requested
-                                          departure:
-                                            handle: api
-                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                            state: requested
-                                          gone: expired
-                                          human: true
-                                          last_seen_unix: 1793467312
-                                          model: human
-                                          position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
-                                          reply_position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_to: 12
-                                          sender: db
-                                          sender_name: Inventore quis.
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          standalone: true
-                                          text: migration 004 applied
-                                        - channel: '#h'
-                                          channel_close:
-                                            by: Fugit consequatur.
-                                            request_id: Labore et.
-                                            state: requested
-                                          departure:
-                                            handle: api
-                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                            state: requested
-                                          gone: expired
-                                          human: true
-                                          last_seen_unix: 1793467312
-                                          model: human
-                                          position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
-                                          reply_position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_to: 12
-                                          sender: db
-                                          sender_name: Inventore quis.
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          standalone: true
-                                          text: migration 004 applied
-                                        - channel: '#h'
-                                          channel_close:
-                                            by: Fugit consequatur.
-                                            request_id: Labore et.
-                                            state: requested
-                                          departure:
-                                            handle: api
-                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                            state: requested
-                                          gone: expired
-                                          human: true
-                                          last_seen_unix: 1793467312
-                                          model: human
-                                          position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
@@ -2176,7 +2058,13 @@ paths:
                                         value:
                                             archived_at_ms: 3460935443424399125
                                       messages:
-                                        - channel: '#h'
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
                                             request_id: Labore et.
@@ -2192,7 +2080,6 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
@@ -2203,7 +2090,13 @@ paths:
                                           seq: 14
                                           standalone: true
                                           text: migration 004 applied
-                                        - channel: '#h'
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
                                             request_id: Labore et.
@@ -2219,7 +2112,6 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
@@ -2230,7 +2122,13 @@ paths:
                                           seq: 14
                                           standalone: true
                                           text: migration 004 applied
-                                        - channel: '#h'
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
                                             request_id: Labore et.
@@ -2246,7 +2144,159 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
+                                          reply_position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_to: 12
+                                          sender: db
+                                          sender_name: Inventore quis.
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          standalone: true
+                                          text: migration 004 applied
+                                      name: '#arch'
+                                      pin:
+                                        human: true
+                                        lead: lead
+                                        model: human
+                                        sender: lead
+                                        sender_name: Ut quod consequatur et sunt laudantium maxime.
+                                        seq: 1
+                                        text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
+                                      positions:
+                                        - behind: 2
+                                          handle: api
+                                          mentioned: true
+                                          read_seq: 12
+                                        - behind: 2
+                                          handle: api
+                                          mentioned: true
+                                          read_seq: 12
+                                      topic: Schema and API contract decisions
+                                      undecoded: 0
+                                    - departures:
+                                        - by: you
+                                          channel: '#docs'
+                                          handle: api
+                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                          requested_unix: 1793467312
+                                          seq: 40
+                                          waiting_for: report
+                                        - by: you
+                                          channel: '#docs'
+                                          handle: api
+                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                          requested_unix: 1793467312
+                                          seq: 40
+                                          waiting_for: report
+                                        - by: you
+                                          channel: '#docs'
+                                          handle: api
+                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                          requested_unix: 1793467312
+                                          seq: 40
+                                          waiting_for: report
+                                        - by: you
+                                          channel: '#docs'
+                                          handle: api
+                                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                          requested_unix: 1793467312
+                                          seq: 40
+                                          waiting_for: report
+                                      generation: "5"
+                                      head_seq: 14
+                                      lead_with_team: lead
+                                      lifecycle:
+                                        kind: archived
+                                        value:
+                                            archived_at_ms: 3460935443424399125
+                                      messages:
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
+                                          channel_close:
+                                            by: Fugit consequatur.
+                                            request_id: Labore et.
+                                            state: requested
+                                          departure:
+                                            handle: api
+                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                            state: requested
+                                          gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_to: 12
+                                          sender: db
+                                          sender_name: Inventore quis.
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          standalone: true
+                                          text: migration 004 applied
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
+                                          channel_close:
+                                            by: Fugit consequatur.
+                                            request_id: Labore et.
+                                            state: requested
+                                          departure:
+                                            handle: api
+                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                            state: requested
+                                          gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_to: 12
+                                          sender: db
+                                          sender_name: Inventore quis.
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          standalone: true
+                                          text: migration 004 applied
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
+                                          channel_close:
+                                            by: Fugit consequatur.
+                                            request_id: Labore et.
+                                            state: requested
+                                          departure:
+                                            handle: api
+                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                            state: requested
+                                          gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          position:
+                                            anchor: 9-0
+                                            generation: "1"
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
@@ -2306,7 +2356,13 @@ paths:
                                     - behind: 1
                                       head_seq: 3
                                       messages:
-                                        - channel: '#h'
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
                                             request_id: Labore et.
@@ -2322,7 +2378,6 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
@@ -2333,7 +2388,13 @@ paths:
                                           seq: 14
                                           standalone: true
                                           text: migration 004 applied
-                                        - channel: '#h'
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
                                             request_id: Labore et.
@@ -2349,7 +2410,6 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
@@ -2360,7 +2420,13 @@ paths:
                                           seq: 14
                                           standalone: true
                                           text: migration 004 applied
-                                        - channel: '#h'
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
                                             request_id: Labore et.
@@ -2376,93 +2442,6 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
-                                          reply_position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_to: 12
-                                          sender: db
-                                          sender_name: Inventore quis.
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          standalone: true
-                                          text: migration 004 applied
-                                      read_seq: 2
-                                      recipient: api
-                                    - behind: 1
-                                      head_seq: 3
-                                      messages:
-                                        - channel: '#h'
-                                          channel_close:
-                                            by: Fugit consequatur.
-                                            request_id: Labore et.
-                                            state: requested
-                                          departure:
-                                            handle: api
-                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                            state: requested
-                                          gone: expired
-                                          human: true
-                                          last_seen_unix: 1793467312
-                                          model: human
-                                          position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
-                                          reply_position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_to: 12
-                                          sender: db
-                                          sender_name: Inventore quis.
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          standalone: true
-                                          text: migration 004 applied
-                                        - channel: '#h'
-                                          channel_close:
-                                            by: Fugit consequatur.
-                                            request_id: Labore et.
-                                            state: requested
-                                          departure:
-                                            handle: api
-                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                            state: requested
-                                          gone: expired
-                                          human: true
-                                          last_seen_unix: 1793467312
-                                          model: human
-                                          position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
-                                          reply_position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          reply_to: 12
-                                          sender: db
-                                          sender_name: Inventore quis.
-                                          sent_at_ms: 1793467612968
-                                          seq: 14
-                                          standalone: true
-                                          text: migration 004 applied
-                                        - channel: '#h'
-                                          channel_close:
-                                            by: Fugit consequatur.
-                                            request_id: Labore et.
-                                            state: requested
-                                          departure:
-                                            handle: api
-                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                            state: requested
-                                          gone: expired
-                                          human: true
-                                          last_seen_unix: 1793467312
-                                          model: human
-                                          position:
-                                            anchor: 9-0
-                                            generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
@@ -2478,7 +2457,13 @@ paths:
                                     - behind: 1
                                       head_seq: 3
                                       messages:
-                                        - channel: '#h'
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
                                             request_id: Labore et.
@@ -2494,7 +2479,6 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
@@ -2505,7 +2489,13 @@ paths:
                                           seq: 14
                                           standalone: true
                                           text: migration 004 applied
-                                        - channel: '#h'
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
                                             request_id: Labore et.
@@ -2521,7 +2511,6 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
@@ -2532,7 +2521,13 @@ paths:
                                           seq: 14
                                           standalone: true
                                           text: migration 004 applied
-                                        - channel: '#h'
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
                                             request_id: Labore et.
@@ -2548,7 +2543,6 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
@@ -2564,7 +2558,13 @@ paths:
                                     - behind: 1
                                       head_seq: 3
                                       messages:
-                                        - channel: '#h'
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
                                             request_id: Labore et.
@@ -2580,7 +2580,6 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
@@ -2591,7 +2590,13 @@ paths:
                                           seq: 14
                                           standalone: true
                                           text: migration 004 applied
-                                        - channel: '#h'
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
                                             request_id: Labore et.
@@ -2607,7 +2612,6 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
@@ -2618,7 +2622,13 @@ paths:
                                           seq: 14
                                           standalone: true
                                           text: migration 004 applied
-                                        - channel: '#h'
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
                                           channel_close:
                                             by: Fugit consequatur.
                                             request_id: Labore et.
@@ -2634,7 +2644,107 @@ paths:
                                           position:
                                             anchor: 9-0
                                             generation: "1"
-                                          recipient_name: Voluptatem eum maxime.
+                                          reply_position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_to: 12
+                                          sender: db
+                                          sender_name: Inventore quis.
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          standalone: true
+                                          text: migration 004 applied
+                                      read_seq: 2
+                                      recipient: api
+                                    - behind: 1
+                                      head_seq: 3
+                                      messages:
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
+                                          channel_close:
+                                            by: Fugit consequatur.
+                                            request_id: Labore et.
+                                            state: requested
+                                          departure:
+                                            handle: api
+                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                            state: requested
+                                          gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_to: 12
+                                          sender: db
+                                          sender_name: Inventore quis.
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          standalone: true
+                                          text: migration 004 applied
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
+                                          channel_close:
+                                            by: Fugit consequatur.
+                                            request_id: Labore et.
+                                            state: requested
+                                          departure:
+                                            handle: api
+                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                            state: requested
+                                          gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_position:
+                                            anchor: 9-0
+                                            generation: "1"
+                                          reply_to: 12
+                                          sender: db
+                                          sender_name: Inventore quis.
+                                          sent_at_ms: 1793467612968
+                                          seq: 14
+                                          standalone: true
+                                          text: migration 004 applied
+                                        - audience:
+                                            broadcast: true
+                                            recipients:
+                                                - Autem molestiae laudantium doloremque qui praesentium.
+                                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                                - Ex iure voluptates placeat.
+                                          channel: '#h'
+                                          channel_close:
+                                            by: Fugit consequatur.
+                                            request_id: Labore et.
+                                            state: requested
+                                          departure:
+                                            handle: api
+                                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                            state: requested
+                                          gone: expired
+                                          human: true
+                                          last_seen_unix: 1793467312
+                                          model: human
+                                          position:
+                                            anchor: 9-0
+                                            generation: "1"
                                           reply_position:
                                             anchor: 9-0
                                             generation: "1"
@@ -3669,7 +3779,13 @@ components:
                         $ref: '#/components/schemas/Message'
                     description: Every retained message numbered no later than head_seq, oldest first. Older messages may have been trimmed.
                     example:
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -3685,7 +3801,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -3696,7 +3811,13 @@ components:
                           seq: 14
                           standalone: true
                           text: migration 004 applied
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -3712,7 +3833,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -3723,7 +3843,13 @@ components:
                           seq: 14
                           standalone: true
                           text: migration 004 applied
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -3739,7 +3865,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -3819,7 +3944,13 @@ components:
                     value:
                         archived_at_ms: 3460935443424399125
                 messages:
-                    - channel: '#h'
+                    - audience:
+                        broadcast: true
+                        recipients:
+                            - Autem molestiae laudantium doloremque qui praesentium.
+                            - Reprehenderit earum ratione consequatur tenetur maiores.
+                            - Ex iure voluptates placeat.
+                      channel: '#h'
                       channel_close:
                         by: Fugit consequatur.
                         request_id: Labore et.
@@ -3835,7 +3966,6 @@ components:
                       position:
                         anchor: 9-0
                         generation: "1"
-                      recipient_name: Voluptatem eum maxime.
                       reply_position:
                         anchor: 9-0
                         generation: "1"
@@ -3846,7 +3976,13 @@ components:
                       seq: 14
                       standalone: true
                       text: migration 004 applied
-                    - channel: '#h'
+                    - audience:
+                        broadcast: true
+                        recipients:
+                            - Autem molestiae laudantium doloremque qui praesentium.
+                            - Reprehenderit earum ratione consequatur tenetur maiores.
+                            - Ex iure voluptates placeat.
+                      channel: '#h'
                       channel_close:
                         by: Fugit consequatur.
                         request_id: Labore et.
@@ -3862,7 +3998,6 @@ components:
                       position:
                         anchor: 9-0
                         generation: "1"
-                      recipient_name: Voluptatem eum maxime.
                       reply_position:
                         anchor: 9-0
                         generation: "1"
@@ -3873,7 +4008,13 @@ components:
                       seq: 14
                       standalone: true
                       text: migration 004 applied
-                    - channel: '#h'
+                    - audience:
+                        broadcast: true
+                        recipients:
+                            - Autem molestiae laudantium doloremque qui praesentium.
+                            - Reprehenderit earum ratione consequatur tenetur maiores.
+                            - Ex iure voluptates placeat.
+                      channel: '#h'
                       channel_close:
                         by: Fugit consequatur.
                         request_id: Labore et.
@@ -3889,7 +4030,6 @@ components:
                       position:
                         anchor: 9-0
                         generation: "1"
-                      recipient_name: Voluptatem eum maxime.
                       reply_position:
                         anchor: 9-0
                         generation: "1"
@@ -4935,7 +5075,13 @@ components:
                         $ref: '#/components/schemas/Message'
                     description: Every retained message numbered no later than head_seq, oldest first. Older messages may have been trimmed.
                     example:
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -4951,7 +5097,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -4962,7 +5107,13 @@ components:
                           seq: 14
                           standalone: true
                           text: migration 004 applied
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -4978,7 +5129,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -4989,7 +5139,13 @@ components:
                           seq: 14
                           standalone: true
                           text: migration 004 applied
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -5005,7 +5161,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -5031,7 +5186,13 @@ components:
                 behind: 1
                 head_seq: 3
                 messages:
-                    - channel: '#h'
+                    - audience:
+                        broadcast: true
+                        recipients:
+                            - Autem molestiae laudantium doloremque qui praesentium.
+                            - Reprehenderit earum ratione consequatur tenetur maiores.
+                            - Ex iure voluptates placeat.
+                      channel: '#h'
                       channel_close:
                         by: Fugit consequatur.
                         request_id: Labore et.
@@ -5047,7 +5208,6 @@ components:
                       position:
                         anchor: 9-0
                         generation: "1"
-                      recipient_name: Voluptatem eum maxime.
                       reply_position:
                         anchor: 9-0
                         generation: "1"
@@ -5058,7 +5218,13 @@ components:
                       seq: 14
                       standalone: true
                       text: migration 004 applied
-                    - channel: '#h'
+                    - audience:
+                        broadcast: true
+                        recipients:
+                            - Autem molestiae laudantium doloremque qui praesentium.
+                            - Reprehenderit earum ratione consequatur tenetur maiores.
+                            - Ex iure voluptates placeat.
+                      channel: '#h'
                       channel_close:
                         by: Fugit consequatur.
                         request_id: Labore et.
@@ -5074,7 +5240,6 @@ components:
                       position:
                         anchor: 9-0
                         generation: "1"
-                      recipient_name: Voluptatem eum maxime.
                       reply_position:
                         anchor: 9-0
                         generation: "1"
@@ -5085,7 +5250,13 @@ components:
                       seq: 14
                       standalone: true
                       text: migration 004 applied
-                    - channel: '#h'
+                    - audience:
+                        broadcast: true
+                        recipients:
+                            - Autem molestiae laudantium doloremque qui praesentium.
+                            - Reprehenderit earum ratione consequatur tenetur maiores.
+                            - Ex iure voluptates placeat.
+                      channel: '#h'
                       channel_close:
                         by: Fugit consequatur.
                         request_id: Labore et.
@@ -5101,7 +5272,6 @@ components:
                       position:
                         anchor: 9-0
                         generation: "1"
-                      recipient_name: Voluptatem eum maxime.
                       reply_position:
                         anchor: 9-0
                         generation: "1"
@@ -5143,6 +5313,8 @@ components:
         Message:
             type: object
             properties:
+                audience:
+                    $ref: '#/components/schemas/MessageAudience'
                 channel:
                     type: string
                     description: 'On a direct message, the channel whose view also shows it: the channel the sender chose or Chorus assigned, or the channel of the original a dashboard reply answers. Absent when the message belongs to no channel, and once that channel has been removed, even if a channel with the same name exists again.'
@@ -5174,10 +5346,6 @@ components:
                     example: human
                 position:
                     $ref: '#/components/schemas/MessagePosition'
-                recipient_name:
-                    type: string
-                    description: Name addressed by the sender when a direct message uses a later name of the recipient.
-                    example: Voluptatem eum maxime.
                 reply_position:
                     $ref: '#/components/schemas/MessagePosition'
                 reply_to:
@@ -5218,6 +5386,12 @@ components:
                     example: migration 004 applied
             description: A retained channel post or direct message.
             example:
+                audience:
+                    broadcast: true
+                    recipients:
+                        - Autem molestiae laudantium doloremque qui praesentium.
+                        - Reprehenderit earum ratione consequatur tenetur maiores.
+                        - Ex iure voluptates placeat.
                 channel: '#h'
                 channel_close:
                     by: Fugit consequatur.
@@ -5234,7 +5408,6 @@ components:
                 position:
                     anchor: 9-0
                     generation: "1"
-                recipient_name: Voluptatem eum maxime.
                 reply_position:
                     anchor: 9-0
                     generation: "1"
@@ -5251,6 +5424,33 @@ components:
                 - text
                 - sent_at_ms
                 - position
+        MessageAudience:
+            type: object
+            properties:
+                broadcast:
+                    type: boolean
+                    description: True if the message addressed everyone.
+                    example: true
+                recipients:
+                    type: array
+                    items:
+                        type: string
+                        example: Autem molestiae laudantium doloremque qui praesentium.
+                    description: Exact registration keys explicitly addressed at publication. An empty list means nobody was named.
+                    example:
+                        - Autem molestiae laudantium doloremque qui praesentium.
+                        - Reprehenderit earum ratione consequatur tenetur maiores.
+                        - Ex iure voluptates placeat.
+            description: An addressed message's recipients and whether it was broadcast.
+            example:
+                broadcast: true
+                recipients:
+                    - Autem molestiae laudantium doloremque qui praesentium.
+                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                    - Ex iure voluptates placeat.
+            required:
+                - recipients
+                - broadcast
         MessagePosition:
             type: object
             properties:
@@ -5491,6 +5691,12 @@ components:
                     example: Nihil enim quo ad omnis corporis.
             example:
                 message:
+                    audience:
+                        broadcast: true
+                        recipients:
+                            - Autem molestiae laudantium doloremque qui praesentium.
+                            - Reprehenderit earum ratione consequatur tenetur maiores.
+                            - Ex iure voluptates placeat.
                     channel: '#h'
                     channel_close:
                         by: Fugit consequatur.
@@ -5507,7 +5713,6 @@ components:
                     position:
                         anchor: 9-0
                         generation: "1"
-                    recipient_name: Voluptatem eum maxime.
                     reply_position:
                         anchor: 9-0
                         generation: "1"
@@ -5980,7 +6185,13 @@ components:
                             value:
                                 archived_at_ms: 3460935443424399125
                           messages:
-                            - channel: '#h'
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
                                 request_id: Labore et.
@@ -5996,7 +6207,6 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
-                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
@@ -6007,7 +6217,13 @@ components:
                               seq: 14
                               standalone: true
                               text: migration 004 applied
-                            - channel: '#h'
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
                                 request_id: Labore et.
@@ -6023,7 +6239,6 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
-                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
@@ -6034,7 +6249,13 @@ components:
                               seq: 14
                               standalone: true
                               text: migration 004 applied
-                            - channel: '#h'
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
                                 request_id: Labore et.
@@ -6050,145 +6271,6 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
-                              recipient_name: Voluptatem eum maxime.
-                              reply_position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_to: 12
-                              sender: db
-                              sender_name: Inventore quis.
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              standalone: true
-                              text: migration 004 applied
-                          name: '#arch'
-                          pin:
-                            human: true
-                            lead: lead
-                            model: human
-                            sender: lead
-                            sender_name: Ut quod consequatur et sunt laudantium maxime.
-                            seq: 1
-                            text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
-                          positions:
-                            - behind: 2
-                              handle: api
-                              mentioned: true
-                              read_seq: 12
-                            - behind: 2
-                              handle: api
-                              mentioned: true
-                              read_seq: 12
-                          topic: Schema and API contract decisions
-                          undecoded: 0
-                        - departures:
-                            - by: you
-                              channel: '#docs'
-                              handle: api
-                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                              requested_unix: 1793467312
-                              seq: 40
-                              waiting_for: report
-                            - by: you
-                              channel: '#docs'
-                              handle: api
-                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                              requested_unix: 1793467312
-                              seq: 40
-                              waiting_for: report
-                            - by: you
-                              channel: '#docs'
-                              handle: api
-                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                              requested_unix: 1793467312
-                              seq: 40
-                              waiting_for: report
-                            - by: you
-                              channel: '#docs'
-                              handle: api
-                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                              requested_unix: 1793467312
-                              seq: 40
-                              waiting_for: report
-                          generation: "5"
-                          head_seq: 14
-                          lead_with_team: lead
-                          lifecycle:
-                            kind: archived
-                            value:
-                                archived_at_ms: 3460935443424399125
-                          messages:
-                            - channel: '#h'
-                              channel_close:
-                                by: Fugit consequatur.
-                                request_id: Labore et.
-                                state: requested
-                              departure:
-                                handle: api
-                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                state: requested
-                              gone: expired
-                              human: true
-                              last_seen_unix: 1793467312
-                              model: human
-                              position:
-                                anchor: 9-0
-                                generation: "1"
-                              recipient_name: Voluptatem eum maxime.
-                              reply_position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_to: 12
-                              sender: db
-                              sender_name: Inventore quis.
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              standalone: true
-                              text: migration 004 applied
-                            - channel: '#h'
-                              channel_close:
-                                by: Fugit consequatur.
-                                request_id: Labore et.
-                                state: requested
-                              departure:
-                                handle: api
-                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                state: requested
-                              gone: expired
-                              human: true
-                              last_seen_unix: 1793467312
-                              model: human
-                              position:
-                                anchor: 9-0
-                                generation: "1"
-                              recipient_name: Voluptatem eum maxime.
-                              reply_position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_to: 12
-                              sender: db
-                              sender_name: Inventore quis.
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              standalone: true
-                              text: migration 004 applied
-                            - channel: '#h'
-                              channel_close:
-                                by: Fugit consequatur.
-                                request_id: Labore et.
-                                state: requested
-                              departure:
-                                handle: api
-                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                state: requested
-                              gone: expired
-                              human: true
-                              last_seen_unix: 1793467312
-                              model: human
-                              position:
-                                anchor: 9-0
-                                generation: "1"
-                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
@@ -6256,7 +6338,13 @@ components:
                             value:
                                 archived_at_ms: 3460935443424399125
                           messages:
-                            - channel: '#h'
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
                                 request_id: Labore et.
@@ -6272,7 +6360,6 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
-                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
@@ -6283,7 +6370,13 @@ components:
                               seq: 14
                               standalone: true
                               text: migration 004 applied
-                            - channel: '#h'
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
                                 request_id: Labore et.
@@ -6299,7 +6392,6 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
-                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
@@ -6310,7 +6402,13 @@ components:
                               seq: 14
                               standalone: true
                               text: migration 004 applied
-                            - channel: '#h'
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
                                 request_id: Labore et.
@@ -6326,7 +6424,159 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
-                              recipient_name: Voluptatem eum maxime.
+                              reply_position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_to: 12
+                              sender: db
+                              sender_name: Inventore quis.
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              standalone: true
+                              text: migration 004 applied
+                          name: '#arch'
+                          pin:
+                            human: true
+                            lead: lead
+                            model: human
+                            sender: lead
+                            sender_name: Ut quod consequatur et sunt laudantium maxime.
+                            seq: 1
+                            text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
+                          positions:
+                            - behind: 2
+                              handle: api
+                              mentioned: true
+                              read_seq: 12
+                            - behind: 2
+                              handle: api
+                              mentioned: true
+                              read_seq: 12
+                          topic: Schema and API contract decisions
+                          undecoded: 0
+                        - departures:
+                            - by: you
+                              channel: '#docs'
+                              handle: api
+                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                              requested_unix: 1793467312
+                              seq: 40
+                              waiting_for: report
+                            - by: you
+                              channel: '#docs'
+                              handle: api
+                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                              requested_unix: 1793467312
+                              seq: 40
+                              waiting_for: report
+                            - by: you
+                              channel: '#docs'
+                              handle: api
+                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                              requested_unix: 1793467312
+                              seq: 40
+                              waiting_for: report
+                            - by: you
+                              channel: '#docs'
+                              handle: api
+                              id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                              requested_unix: 1793467312
+                              seq: 40
+                              waiting_for: report
+                          generation: "5"
+                          head_seq: 14
+                          lead_with_team: lead
+                          lifecycle:
+                            kind: archived
+                            value:
+                                archived_at_ms: 3460935443424399125
+                          messages:
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
+                              channel_close:
+                                by: Fugit consequatur.
+                                request_id: Labore et.
+                                state: requested
+                              departure:
+                                handle: api
+                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                state: requested
+                              gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_to: 12
+                              sender: db
+                              sender_name: Inventore quis.
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              standalone: true
+                              text: migration 004 applied
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
+                              channel_close:
+                                by: Fugit consequatur.
+                                request_id: Labore et.
+                                state: requested
+                              departure:
+                                handle: api
+                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                state: requested
+                              gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_to: 12
+                              sender: db
+                              sender_name: Inventore quis.
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              standalone: true
+                              text: migration 004 applied
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
+                              channel_close:
+                                by: Fugit consequatur.
+                                request_id: Labore et.
+                                state: requested
+                              departure:
+                                handle: api
+                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                state: requested
+                              gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              position:
+                                anchor: 9-0
+                                generation: "1"
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
@@ -6396,7 +6646,13 @@ components:
                         - behind: 1
                           head_seq: 3
                           messages:
-                            - channel: '#h'
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
                                 request_id: Labore et.
@@ -6412,7 +6668,6 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
-                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
@@ -6423,7 +6678,13 @@ components:
                               seq: 14
                               standalone: true
                               text: migration 004 applied
-                            - channel: '#h'
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
                                 request_id: Labore et.
@@ -6439,7 +6700,6 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
-                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
@@ -6450,7 +6710,13 @@ components:
                               seq: 14
                               standalone: true
                               text: migration 004 applied
-                            - channel: '#h'
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
                                 request_id: Labore et.
@@ -6466,93 +6732,6 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
-                              recipient_name: Voluptatem eum maxime.
-                              reply_position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_to: 12
-                              sender: db
-                              sender_name: Inventore quis.
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              standalone: true
-                              text: migration 004 applied
-                          read_seq: 2
-                          recipient: api
-                        - behind: 1
-                          head_seq: 3
-                          messages:
-                            - channel: '#h'
-                              channel_close:
-                                by: Fugit consequatur.
-                                request_id: Labore et.
-                                state: requested
-                              departure:
-                                handle: api
-                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                state: requested
-                              gone: expired
-                              human: true
-                              last_seen_unix: 1793467312
-                              model: human
-                              position:
-                                anchor: 9-0
-                                generation: "1"
-                              recipient_name: Voluptatem eum maxime.
-                              reply_position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_to: 12
-                              sender: db
-                              sender_name: Inventore quis.
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              standalone: true
-                              text: migration 004 applied
-                            - channel: '#h'
-                              channel_close:
-                                by: Fugit consequatur.
-                                request_id: Labore et.
-                                state: requested
-                              departure:
-                                handle: api
-                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                state: requested
-                              gone: expired
-                              human: true
-                              last_seen_unix: 1793467312
-                              model: human
-                              position:
-                                anchor: 9-0
-                                generation: "1"
-                              recipient_name: Voluptatem eum maxime.
-                              reply_position:
-                                anchor: 9-0
-                                generation: "1"
-                              reply_to: 12
-                              sender: db
-                              sender_name: Inventore quis.
-                              sent_at_ms: 1793467612968
-                              seq: 14
-                              standalone: true
-                              text: migration 004 applied
-                            - channel: '#h'
-                              channel_close:
-                                by: Fugit consequatur.
-                                request_id: Labore et.
-                                state: requested
-                              departure:
-                                handle: api
-                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                                state: requested
-                              gone: expired
-                              human: true
-                              last_seen_unix: 1793467312
-                              model: human
-                              position:
-                                anchor: 9-0
-                                generation: "1"
-                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
@@ -6568,7 +6747,13 @@ components:
                         - behind: 1
                           head_seq: 3
                           messages:
-                            - channel: '#h'
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
                                 request_id: Labore et.
@@ -6584,7 +6769,6 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
-                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
@@ -6595,7 +6779,13 @@ components:
                               seq: 14
                               standalone: true
                               text: migration 004 applied
-                            - channel: '#h'
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
                                 request_id: Labore et.
@@ -6611,7 +6801,6 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
-                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
@@ -6622,7 +6811,13 @@ components:
                               seq: 14
                               standalone: true
                               text: migration 004 applied
-                            - channel: '#h'
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
                                 request_id: Labore et.
@@ -6638,7 +6833,6 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
-                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
@@ -6654,7 +6848,13 @@ components:
                         - behind: 1
                           head_seq: 3
                           messages:
-                            - channel: '#h'
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
                                 request_id: Labore et.
@@ -6670,7 +6870,6 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
-                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
@@ -6681,7 +6880,13 @@ components:
                               seq: 14
                               standalone: true
                               text: migration 004 applied
-                            - channel: '#h'
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
                                 request_id: Labore et.
@@ -6697,7 +6902,6 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
-                              recipient_name: Voluptatem eum maxime.
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
@@ -6708,7 +6912,13 @@ components:
                               seq: 14
                               standalone: true
                               text: migration 004 applied
-                            - channel: '#h'
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
                               channel_close:
                                 by: Fugit consequatur.
                                 request_id: Labore et.
@@ -6724,7 +6934,107 @@ components:
                               position:
                                 anchor: 9-0
                                 generation: "1"
-                              recipient_name: Voluptatem eum maxime.
+                              reply_position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_to: 12
+                              sender: db
+                              sender_name: Inventore quis.
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              standalone: true
+                              text: migration 004 applied
+                          read_seq: 2
+                          recipient: api
+                        - behind: 1
+                          head_seq: 3
+                          messages:
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
+                              channel_close:
+                                by: Fugit consequatur.
+                                request_id: Labore et.
+                                state: requested
+                              departure:
+                                handle: api
+                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                state: requested
+                              gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_to: 12
+                              sender: db
+                              sender_name: Inventore quis.
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              standalone: true
+                              text: migration 004 applied
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
+                              channel_close:
+                                by: Fugit consequatur.
+                                request_id: Labore et.
+                                state: requested
+                              departure:
+                                handle: api
+                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                state: requested
+                              gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_position:
+                                anchor: 9-0
+                                generation: "1"
+                              reply_to: 12
+                              sender: db
+                              sender_name: Inventore quis.
+                              sent_at_ms: 1793467612968
+                              seq: 14
+                              standalone: true
+                              text: migration 004 applied
+                            - audience:
+                                broadcast: true
+                                recipients:
+                                    - Autem molestiae laudantium doloremque qui praesentium.
+                                    - Reprehenderit earum ratione consequatur tenetur maiores.
+                                    - Ex iure voluptates placeat.
+                              channel: '#h'
+                              channel_close:
+                                by: Fugit consequatur.
+                                request_id: Labore et.
+                                state: requested
+                              departure:
+                                handle: api
+                                request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                                state: requested
+                              gone: expired
+                              human: true
+                              last_seen_unix: 1793467312
+                              model: human
+                              position:
+                                anchor: 9-0
+                                generation: "1"
                               reply_position:
                                 anchor: 9-0
                                 generation: "1"
@@ -6884,7 +7194,13 @@ components:
                         value:
                             archived_at_ms: 3460935443424399125
                       messages:
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -6900,7 +7216,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -6911,7 +7226,13 @@ components:
                           seq: 14
                           standalone: true
                           text: migration 004 applied
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -6927,7 +7248,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -6938,7 +7258,13 @@ components:
                           seq: 14
                           standalone: true
                           text: migration 004 applied
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -6954,145 +7280,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sender_name: Inventore quis.
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                      name: '#arch'
-                      pin:
-                        human: true
-                        lead: lead
-                        model: human
-                        sender: lead
-                        sender_name: Ut quod consequatur et sunt laudantium maxime.
-                        seq: 1
-                        text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
-                      positions:
-                        - behind: 2
-                          handle: api
-                          mentioned: true
-                          read_seq: 12
-                        - behind: 2
-                          handle: api
-                          mentioned: true
-                          read_seq: 12
-                      topic: Schema and API contract decisions
-                      undecoded: 0
-                    - departures:
-                        - by: you
-                          channel: '#docs'
-                          handle: api
-                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                          requested_unix: 1793467312
-                          seq: 40
-                          waiting_for: report
-                        - by: you
-                          channel: '#docs'
-                          handle: api
-                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                          requested_unix: 1793467312
-                          seq: 40
-                          waiting_for: report
-                        - by: you
-                          channel: '#docs'
-                          handle: api
-                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                          requested_unix: 1793467312
-                          seq: 40
-                          waiting_for: report
-                        - by: you
-                          channel: '#docs'
-                          handle: api
-                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                          requested_unix: 1793467312
-                          seq: 40
-                          waiting_for: report
-                      generation: "5"
-                      head_seq: 14
-                      lead_with_team: lead
-                      lifecycle:
-                        kind: archived
-                        value:
-                            archived_at_ms: 3460935443424399125
-                      messages:
-                        - channel: '#h'
-                          channel_close:
-                            by: Fugit consequatur.
-                            request_id: Labore et.
-                            state: requested
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          recipient_name: Voluptatem eum maxime.
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sender_name: Inventore quis.
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                        - channel: '#h'
-                          channel_close:
-                            by: Fugit consequatur.
-                            request_id: Labore et.
-                            state: requested
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          recipient_name: Voluptatem eum maxime.
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sender_name: Inventore quis.
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                        - channel: '#h'
-                          channel_close:
-                            by: Fugit consequatur.
-                            request_id: Labore et.
-                            state: requested
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -7160,7 +7347,13 @@ components:
                         value:
                             archived_at_ms: 3460935443424399125
                       messages:
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -7176,7 +7369,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -7187,7 +7379,13 @@ components:
                           seq: 14
                           standalone: true
                           text: migration 004 applied
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -7203,7 +7401,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -7214,7 +7411,13 @@ components:
                           seq: 14
                           standalone: true
                           text: migration 004 applied
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -7230,7 +7433,159 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sender_name: Inventore quis.
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                      name: '#arch'
+                      pin:
+                        human: true
+                        lead: lead
+                        model: human
+                        sender: lead
+                        sender_name: Ut quod consequatur et sunt laudantium maxime.
+                        seq: 1
+                        text: 'Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...'
+                      positions:
+                        - behind: 2
+                          handle: api
+                          mentioned: true
+                          read_seq: 12
+                        - behind: 2
+                          handle: api
+                          mentioned: true
+                          read_seq: 12
+                      topic: Schema and API contract decisions
+                      undecoded: 0
+                    - departures:
+                        - by: you
+                          channel: '#docs'
+                          handle: api
+                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                          requested_unix: 1793467312
+                          seq: 40
+                          waiting_for: report
+                        - by: you
+                          channel: '#docs'
+                          handle: api
+                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                          requested_unix: 1793467312
+                          seq: 40
+                          waiting_for: report
+                        - by: you
+                          channel: '#docs'
+                          handle: api
+                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                          requested_unix: 1793467312
+                          seq: 40
+                          waiting_for: report
+                        - by: you
+                          channel: '#docs'
+                          handle: api
+                          id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                          requested_unix: 1793467312
+                          seq: 40
+                          waiting_for: report
+                      generation: "5"
+                      head_seq: 14
+                      lead_with_team: lead
+                      lifecycle:
+                        kind: archived
+                        value:
+                            archived_at_ms: 3460935443424399125
+                      messages:
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sender_name: Inventore quis.
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sender_name: Inventore quis.
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -7290,7 +7645,13 @@ components:
                     - behind: 1
                       head_seq: 3
                       messages:
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -7306,7 +7667,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -7317,7 +7677,13 @@ components:
                           seq: 14
                           standalone: true
                           text: migration 004 applied
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -7333,7 +7699,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -7344,7 +7709,13 @@ components:
                           seq: 14
                           standalone: true
                           text: migration 004 applied
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -7360,93 +7731,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sender_name: Inventore quis.
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                      read_seq: 2
-                      recipient: api
-                    - behind: 1
-                      head_seq: 3
-                      messages:
-                        - channel: '#h'
-                          channel_close:
-                            by: Fugit consequatur.
-                            request_id: Labore et.
-                            state: requested
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          recipient_name: Voluptatem eum maxime.
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sender_name: Inventore quis.
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                        - channel: '#h'
-                          channel_close:
-                            by: Fugit consequatur.
-                            request_id: Labore et.
-                            state: requested
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          recipient_name: Voluptatem eum maxime.
-                          reply_position:
-                            anchor: 9-0
-                            generation: "1"
-                          reply_to: 12
-                          sender: db
-                          sender_name: Inventore quis.
-                          sent_at_ms: 1793467612968
-                          seq: 14
-                          standalone: true
-                          text: migration 004 applied
-                        - channel: '#h'
-                          channel_close:
-                            by: Fugit consequatur.
-                            request_id: Labore et.
-                            state: requested
-                          departure:
-                            handle: api
-                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
-                            state: requested
-                          gone: expired
-                          human: true
-                          last_seen_unix: 1793467312
-                          model: human
-                          position:
-                            anchor: 9-0
-                            generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -7462,7 +7746,13 @@ components:
                     - behind: 1
                       head_seq: 3
                       messages:
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -7478,7 +7768,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -7489,7 +7778,13 @@ components:
                           seq: 14
                           standalone: true
                           text: migration 004 applied
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -7505,7 +7800,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -7516,7 +7810,13 @@ components:
                           seq: 14
                           standalone: true
                           text: migration 004 applied
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -7532,7 +7832,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -7548,7 +7847,13 @@ components:
                     - behind: 1
                       head_seq: 3
                       messages:
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -7564,7 +7869,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -7575,7 +7879,13 @@ components:
                           seq: 14
                           standalone: true
                           text: migration 004 applied
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -7591,7 +7901,6 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
                           reply_position:
                             anchor: 9-0
                             generation: "1"
@@ -7602,7 +7911,13 @@ components:
                           seq: 14
                           standalone: true
                           text: migration 004 applied
-                        - channel: '#h'
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
                           channel_close:
                             by: Fugit consequatur.
                             request_id: Labore et.
@@ -7618,7 +7933,107 @@ components:
                           position:
                             anchor: 9-0
                             generation: "1"
-                          recipient_name: Voluptatem eum maxime.
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sender_name: Inventore quis.
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                      read_seq: 2
+                      recipient: api
+                    - behind: 1
+                      head_seq: 3
+                      messages:
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sender_name: Inventore quis.
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_position:
+                            anchor: 9-0
+                            generation: "1"
+                          reply_to: 12
+                          sender: db
+                          sender_name: Inventore quis.
+                          sent_at_ms: 1793467612968
+                          seq: 14
+                          standalone: true
+                          text: migration 004 applied
+                        - audience:
+                            broadcast: true
+                            recipients:
+                                - Autem molestiae laudantium doloremque qui praesentium.
+                                - Reprehenderit earum ratione consequatur tenetur maiores.
+                                - Ex iure voluptates placeat.
+                          channel: '#h'
+                          channel_close:
+                            by: Fugit consequatur.
+                            request_id: Labore et.
+                            state: requested
+                          departure:
+                            handle: api
+                            request_id: 4b8f0c2e-6d1a-4f43-9a51-0d7e9b1c2a77
+                            state: requested
+                          gone: expired
+                          human: true
+                          last_seen_unix: 1793467312
+                          model: human
+                          position:
+                            anchor: 9-0
+                            generation: "1"
                           reply_position:
                             anchor: 9-0
                             generation: "1"

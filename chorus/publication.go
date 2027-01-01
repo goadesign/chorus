@@ -25,10 +25,6 @@ type (
 		event messageEvent
 		// position identifies the accepted entry and supplies its storage time.
 		position messagePosition
-		// addressed lists, in lowercase, the handles a channel message is meant
-		// to wake: every @handle in its text and the author of the message it
-		// replies to. It is empty for a direct message.
-		addressed []string
 		// reachabilityNotices describe recipients immediately before an agent send.
 		reachabilityNotices []string
 		// pinFailure is set when the message was published with pin but
@@ -287,9 +283,7 @@ func (s *swarmHandle) appendUnderSemaphore(
 		if err := s.acceptDirectRecipient(ctx, destination); err != nil {
 			return nil, err
 		}
-		if target != destination.Text {
-			event.RecipientName = strings.TrimPrefix(destination.Text, "@")
-		}
+		event.Audience = &messageAudience{Recipients: []string{strings.TrimPrefix(target, "@")}}
 	}
 	if parent != nil {
 		event.Reply, _, err = s.resolveDashboardReply(ctx, event.Sender, target, *parent)
@@ -300,7 +294,7 @@ func (s *swarmHandle) appendUnderSemaphore(
 		event.ReplyToSender = event.Reply.Sender
 	}
 
-	var mentions []string
+	var named map[string][]string
 	if channel {
 		if kind != "agent" {
 			if err := s.subscribePoster(ctx, event.Sender, target); err != nil {
@@ -317,7 +311,7 @@ func (s *swarmHandle) appendUnderSemaphore(
 				return nil, err
 			}
 		}
-		mentions, err = s.resolveMentions(ctx, &event)
+		named, err = s.resolveMentions(ctx, &event)
 		if err != nil {
 			return nil, err
 		}
@@ -326,7 +320,7 @@ func (s *swarmHandle) appendUnderSemaphore(
 	// can finish a waiting watch, even before the sender starts its reply wait.
 	var notices []string
 	if kind == "agent" {
-		notices, err = s.absentLines(ctx, s.clock(), event.Sender, target, mentions)
+		notices, err = s.absentLines(ctx, s.clock(), target, event.Sender, named)
 		if err != nil {
 			notices = append(notices, watchStatusUnavailable(ctx, err))
 		}
@@ -346,7 +340,7 @@ func (s *swarmHandle) appendUnderSemaphore(
 	}
 
 	// Mark a local poster or caught-up ordinary agent through its own post.
-	if advanceSender && (channel || strings.EqualFold(target, "@"+event.Sender)) {
+	if advanceSender && (channel || target == "@"+event.Sender) {
 		curRaw, _ := s.state.Get(cursorMapKey(event.Sender, target))
 		if kind != "agent" || parseSeq(curRaw) == seq-1 {
 			if _, err := s.state.Set(ctx, cursorMapKey(event.Sender, target), strconv.Itoa(seq)); err != nil {
@@ -373,7 +367,7 @@ func (s *swarmHandle) appendUnderSemaphore(
 		return nil, err
 	}
 	published := &publishedMessage{
-		event: event, position: position, addressed: mentions, reachabilityNotices: notices,
+		event: event, position: position, reachabilityNotices: notices,
 	}
 	if pinned {
 		// Waiting until this server reads the pin back lets the sender's next

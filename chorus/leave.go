@@ -130,7 +130,7 @@ func (s *swarmHandle) appendDeparture(
 			continue
 		case msg.Sender == handle:
 			since = true
-		case mentionsHandle(msg.addressees(), handle):
+		case messageAddresses(msg.messageEvent, channel, handle):
 			since = true
 			if sender := strings.ToLower(msg.Sender); msg.Seq > read && !slices.Contains(wake, sender) {
 				wake = append(wake, sender)

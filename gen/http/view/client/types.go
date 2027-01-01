@@ -1418,9 +1418,9 @@ type MessageResponseBody struct {
 	// Name the sender used at publication, when it differs from the sender's
 	// original key.
 	SenderName *string `form:"sender_name,omitempty" json:"sender_name,omitempty" xml:"sender_name,omitempty"`
-	// Name addressed by the sender when a direct message uses a later name of the
-	// recipient.
-	RecipientName *string `form:"recipient_name,omitempty" json:"recipient_name,omitempty" xml:"recipient_name,omitempty"`
+	// The saved addressing decision. Absent on earlier messages and notices
+	// without a saved audience.
+	Audience *MessageAudienceResponseBody `form:"audience,omitempty" json:"audience,omitempty" xml:"audience,omitempty"`
 	// Message body exactly as sent.
 	Text *string `form:"text,omitempty" json:"text,omitempty" xml:"text,omitempty"`
 	// Position of this published message in the displayed channel or inbox.
@@ -1466,6 +1466,15 @@ type MessageResponseBody struct {
 	Departure *DepartureRequestEventResponseBody `form:"departure,omitempty" json:"departure,omitempty" xml:"departure,omitempty"`
 	// The close request described by a Chorus system notice in this channel.
 	ChannelClose *ChannelCloseEventResponseBody `form:"channel_close,omitempty" json:"channel_close,omitempty" xml:"channel_close,omitempty"`
+}
+
+// MessageAudienceResponseBody is used to define fields on response body types.
+type MessageAudienceResponseBody struct {
+	// Exact registration keys explicitly addressed at publication. An empty list
+	// means nobody was named.
+	Recipients []string `form:"recipients,omitempty" json:"recipients,omitempty" xml:"recipients,omitempty"`
+	// True if the message addressed everyone.
+	Broadcast *bool `form:"broadcast,omitempty" json:"broadcast,omitempty" xml:"broadcast,omitempty"`
 }
 
 // MessagePositionResponseBody is used to define fields on response body types.
@@ -6443,6 +6452,11 @@ func ValidateMessageResponseBody(body *MessageResponseBody) (err error) {
 			err = goa.MergeErrors(err, goa.InvalidRangeError("body.seq", *body.Seq, 1, true))
 		}
 	}
+	if body.Audience != nil {
+		if err2 := validateMessageAudienceResponseBody(body.Audience, "body.audience"); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
 	if body.Position != nil {
 		if err2 := validateMessagePositionResponseBody(body.Position, "body.position"); err2 != nil {
 			err = goa.MergeErrors(err, err2)
@@ -6502,6 +6516,11 @@ func validateMessageResponseBody(body *MessageResponseBody, path string) (err er
 			err = goa.MergeErrors(err, goa.InvalidRangeError(path+".seq", *body.Seq, 1, true))
 		}
 	}
+	if body.Audience != nil {
+		if err2 := validateMessageAudienceResponseBody(body.Audience, path+".audience"); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
 	if body.Position != nil {
 		if err2 := validateMessagePositionResponseBody(body.Position, path+".position"); err2 != nil {
 			err = goa.MergeErrors(err, err2)
@@ -6534,6 +6553,30 @@ func validateMessageResponseBody(body *MessageResponseBody, path string) (err er
 		if err2 := validateChannelCloseEventResponseBody(body.ChannelClose, path+".channel_close"); err2 != nil {
 			err = goa.MergeErrors(err, err2)
 		}
+	}
+	return
+}
+
+// ValidateMessageAudienceResponseBody runs the validations defined on
+// MessageAudience
+func ValidateMessageAudienceResponseBody(body *MessageAudienceResponseBody) (err error) {
+	if body.Recipients == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("recipients", "body"))
+	}
+	if body.Broadcast == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("broadcast", "body"))
+	}
+	return
+}
+
+// validateMessageAudienceResponseBody checks MessageAudience and reports
+// errors using the path supplied by its caller
+func validateMessageAudienceResponseBody(body *MessageAudienceResponseBody, path string) (err error) {
+	if body.Recipients == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("recipients", path))
+	}
+	if body.Broadcast == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("broadcast", path))
 	}
 	return
 }

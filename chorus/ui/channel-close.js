@@ -5,6 +5,8 @@
 (() => {
   "use strict";
 
+  const { displayName } = window.ChorusStream;
+
   // context is the channel being read, as app.js last rendered it (render).
   let context = null;
   // dialog asks the person to confirm Close channel ("confirm"), or lists the
@@ -52,6 +54,7 @@
   // when none is. ctx carries what app.js knows about it:
   //   swarm     the project
   //   viewer    the person's handle, which Chorus checks on every decision
+  //   view      the current participant roster
   //   channel   the channel from the view, with its lifecycle, or null
   //   agents    handles of the agents subscribed to it
   //   present   handles of the agents present in the project now
@@ -228,7 +231,7 @@
         }
         const member = phase.value.remaining.find(entry => entry.handle === decision.handle);
         if (member && member.registration_id !== decision.registration) {
-          return changed(`@${decision.handle} started a new session since you chose Remove. Choose Remove again to remove it.`);
+          return changed(`@${displayName(context.view, decision.handle)} started a new session since you chose Remove. Choose Remove again to remove it.`);
         }
         return same;
       }
@@ -330,9 +333,10 @@
     row.className = "channel-close-member";
     const heading = document.createElement("span");
     heading.className = "channel-close-member-heading";
+    const participant = displayName(context.view, member.handle);
     const name = document.createElement("span");
     name.className = "channel-close-member-name";
-    name.textContent = `@${member.handle}`;
+    name.textContent = `@${participant}`;
     heading.append(name);
     row.append(heading);
     if (!context.present.has(member.handle)) {
@@ -367,13 +371,13 @@
       }
       ask.append(labels);
       ask.setAttribute("aria-label",
-        `${removingNow ? "Removing" : "Remove"} @${member.handle} from ${channel.name}`);
+        `${removingNow ? "Removing" : "Remove"} @${participant} from ${channel.name}`);
       setBusy(ask);
       focusTargets.set(`remove:${member.handle}`, ask);
       row.append(ask);
       return row;
     }
-    const warning = paragraph(`Remove @${member.handle} from ${channel.name} now? ` +
+    const warning = paragraph(`Remove @${participant} from ${channel.name} now? ` +
       "Work it has not finished or handed off stays unfinished. Its other channels stay as they are, " +
       `and its terminal keeps running.${last ? ` It is the last agent, so ${channel.name} becomes read-only.` : ""}`);
     const yes = button("btn-primary btn-sm is-danger", "Remove", () => void remove());
@@ -390,7 +394,7 @@
     const choice = document.createElement("div");
     choice.className = "channel-close-member-confirm";
     choice.setAttribute("role", "group");
-    choice.setAttribute("aria-label", `Remove @${member.handle}?`);
+    choice.setAttribute("aria-label", `Remove @${participant}?`);
     choice.append(warning, choices);
     row.append(choice);
     return row;
@@ -460,7 +464,7 @@
     chosen = null;
     await decide(decision, `close/${encodeURIComponent(decision.request)}/remove`,
       { handle: decision.handle, registration_id: decision.registration }, {
-        channel_changed: `@${decision.handle} or ${decision.channel} changed before Chorus received this. Check the list again.`,
+        channel_changed: `@${displayName(context.view, decision.handle)} or ${decision.channel} changed before Chorus received this. Check the list again.`,
       });
   }
 

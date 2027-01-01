@@ -304,14 +304,13 @@ func (st handleState) dormant() bool {
 //
 // A direct message addresses exactly the handle it names: its inbox is read
 // only by the handle spelled the same way. A channel message addresses the
-// handles in addressed (the lowercase handles it mentions or replies to); each
-// names every registered handle with that spelling whatever the letter case,
-// as the wake markers do. The sender, "all", and people and local services
+// exact owners of aliases, and all case variants of ordinary mentions. The
+// sender, "all", and people and local services
 // (who read on the dashboard and are registered only while they post) get no
 // line. Only a channel message that addresses someone reads the member list; a
 // direct message looks up its one recipient.
 func (s *swarmHandle) absentLines(
-	ctx context.Context, now time.Time, sender, target string, addressed []string,
+	ctx context.Context, now time.Time, target, sender string, named map[string][]string,
 ) ([]string, error) {
 	if recipient, direct := strings.CutPrefix(target, "@"); direct {
 		bindings, err := s.bindings(ctx, []string{recipient})
@@ -340,38 +339,27 @@ func (s *swarmHandle) absentLines(
 		return nil, nil
 	}
 
-	senderLower := strings.ToLower(sender)
-	named := make(map[string][]handleState, len(addressed))
-	for _, lower := range addressed {
-		if lower != "all" && lower != senderLower {
-			named[lower] = nil
-		}
-	}
 	if len(named) == 0 {
 		return nil, nil
 	}
 	var candidates []string
-	for _, k := range s.state.Keys() {
-		if handle, ok := strings.CutPrefix(k, prefixAgent); ok {
-			if _, addressed := named[strings.ToLower(handle)]; addressed {
-				candidates = append(candidates, handle)
-			}
-		}
+	for _, handles := range named {
+		candidates = append(candidates, handles...)
 	}
-	bindings, err := s.bindings(ctx, candidates)
+	bindings, err := s.bindings(ctx, deduplicateStrings(candidates))
 	if err != nil {
 		return nil, err
-	}
-	for _, handle := range candidates {
-		if st, known := s.handleState(now, handle, bindings); known {
-			lower := strings.ToLower(handle)
-			named[lower] = append(named[lower], st)
-		}
 	}
 	lines := make([]string, 0, len(named))
 	watchSlots := make(map[string]int)
 	for _, lower := range slices.Sorted(maps.Keys(named)) {
-		line, watch := s.channelSendRecipient(now, target, lower, named[lower])
+		var matches []handleState
+		for _, handle := range deduplicateStrings(named[lower]) {
+			if st, known := s.handleState(now, handle, bindings); known {
+				matches = append(matches, st)
+			}
+		}
+		line, watch := s.channelSendRecipient(now, target, lower, matches)
 		if watch != "" {
 			watchSlots[watch] = len(lines)
 		}

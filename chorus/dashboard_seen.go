@@ -155,7 +155,10 @@ func channelAddressesViewer(msg messageEvent, viewer string, pinSeq int) bool {
 	if msg.ReplyTo > 0 {
 		return msg.ReplyToSender == viewer
 	}
-	return mentionsHandle(extractMentionedHandles(msg.Text), viewer)
+	if msg.Audience != nil && msg.Audience.Broadcast {
+		return true
+	}
+	return msg.channelAudienceMatches()(viewer)
 }
 
 // appendInboxAttention counts the person's incoming messages, the inbox's

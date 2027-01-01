@@ -407,7 +407,7 @@ func (s *swarmHandle) recordDepartureReport(
 	}
 	request := target + "#" + strconv.Itoa(rec.Seq)
 	lead := identifiedLead(snap, target, members)
-	if lead != "" && lead != sender && !slices.Contains(sent.addressed, strings.ToLower(lead)) {
+	if lead != "" && lead != sender && !slices.Contains(sent.event.Audience.Recipients, lead) {
 		return fmt.Sprintf(
 			"! %s: not recorded as your handoff report. Reply to %s again, mentioning @%s, the lead of %s.",
 			request, request, lead, target,

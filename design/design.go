@@ -268,6 +268,14 @@ var MessagePosition = Type("MessagePosition", func() {
 	Required("generation", "anchor")
 })
 
+// MessageAudience tells the dashboard whom Chorus addressed on publication.
+var MessageAudience = Type("MessageAudience", func() {
+	Description("An addressed message's recipients and whether it was broadcast.")
+	Attribute("recipients", ArrayOf(String), "Exact registration keys explicitly addressed at publication. An empty list means nobody was named.")
+	Attribute("broadcast", Boolean, "True if the message addressed everyone.")
+	Required("recipients", "broadcast")
+})
+
 // MessageType is one retained channel post or direct message as stored in its
 // Pulse stream.
 var MessageType = Type("Message", func() {
@@ -280,7 +288,7 @@ var MessageType = Type("Message", func() {
 		Example("db")
 	})
 	Attribute("sender_name", String, "Name the sender used at publication, when it differs from the sender's original key.")
-	Attribute("recipient_name", String, "Name addressed by the sender when a direct message uses a later name of the recipient.")
+	Attribute("audience", MessageAudience, "The saved addressing decision. Absent on earlier messages and notices without a saved audience.")
 	Attribute("text", String, "Message body exactly as sent.", func() {
 		Example("migration 004 applied")
 	})

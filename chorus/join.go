@@ -37,9 +37,18 @@ func (s *Service) Join(ctx context.Context, p *genchorus.JoinPayload) (res *genc
 			return nil, err
 		}
 		if address.Key != *p.Agent {
-			resolved := *p
-			resolved.Agent = &address.Key
-			p = &resolved
+			bound, err := agentBinding(ctx, s.rdb, address.Key)
+			if err != nil {
+				return nil, err
+			}
+			// A live registration can be reopened through any of its names.
+			// An unbound name is a new claim. Its spelling lease decides
+			// whether the former registration still reserves that spelling.
+			if bound != "" {
+				resolved := *p
+				resolved.Agent = &address.Key
+				p = &resolved
+			}
 		}
 	}
 

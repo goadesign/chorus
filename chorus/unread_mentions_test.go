@@ -33,6 +33,10 @@ type olderServer struct {
 // reply and to a stored departure line.
 var savedByCurrentServer = regexp.MustCompile(`,"reply_to_sender":"[^"]*"|,"woke":\[[^\]]*\]`)
 
+// savedMessageAudience matches the publication-time recipient keys that the
+// older server represented only through the text and channel wake records.
+var savedMessageAudience = regexp.MustCompile(`,"audience":\{[^}]*\}`)
+
 // TestUnreadMentionsAndDepartedMembersAreVisible follows a lead that addresses
 // four members who then stop reading: one stays present and is mentioned once,
 // one stays present and is replied to, mentioned and reached through @all in
@@ -588,15 +592,17 @@ func (o *olderServer) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 		for i, arg := range args {
 			switch value := arg.(type) {
 			case string:
-				if older := savedByCurrentServer.ReplaceAllString(value, ""); older != value {
-					args[i] = older
+				older := savedByCurrentServer.ReplaceAllString(value, "")
+				if older != value {
 					o.rewrites.Add(1)
 				}
+				args[i] = savedMessageAudience.ReplaceAllString(older, "")
 			case []byte:
-				if older := savedByCurrentServer.ReplaceAll(value, nil); len(older) != len(value) {
-					args[i] = older
+				older := savedByCurrentServer.ReplaceAll(value, nil)
+				if len(older) != len(value) {
 					o.rewrites.Add(1)
 				}
+				args[i] = savedMessageAudience.ReplaceAll(older, nil)
 			}
 		}
 		return next(ctx, cmd)

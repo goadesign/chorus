@@ -209,7 +209,8 @@ func (s *Service) retainedNameInAnySwarm(ctx context.Context, name string) (bool
 			if swarm == "" || strings.ContainsRune(swarm, ':') {
 				continue
 			}
-			retained, err := s.retainedNameReference(ctx, swarm, name)
+			address := agentAddress{Key: name, Names: agentNames{Swarm: swarm, Spellings: []string{name}}}
+			retained, err := s.retainedAgentHistory(ctx, address)
 			if err != nil || retained {
 				return retained, err
 			}
