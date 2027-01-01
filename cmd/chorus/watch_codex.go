@@ -49,7 +49,7 @@ func runIdleWatch(
 	if !chorus.IsLoopbackHost(baseURL.Host) {
 		return errors.New("chorus watch -codex requires a local Chorus server")
 	}
-	thread := os.Getenv("CODEX_THREAD_ID")
+	thread := localConversationID()
 	id, err := uuid.Parse(thread)
 	if err != nil || id == uuid.Nil || id.String() != thread {
 		return errors.New("chorus watch -codex requires a valid CODEX_THREAD_ID from the local Codex session")
@@ -136,6 +136,11 @@ func runIdleWatch(
 		return err
 	}
 	return writeWatchOutput(out, "Codex accepted a Chorus notification. Messages stay unread until Chorus read.")
+}
+
+// localConversationID reads the executing conversation for local commands.
+func localConversationID() string {
+	return os.Getenv("CODEX_THREAD_ID")
 }
 
 // retryClaim waits before retrying an eligible claim failure. A temporary

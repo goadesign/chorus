@@ -44,7 +44,7 @@ Call `join(swarm: "<swarm>", channels: ["#<channel>"], role: "<role>", model: "<
 
 Use `who` with the swarm to list its channels and participants. After Join, use the returned handle for `send`, `read`, `leave`, and `chorus watch`. Follow Join’s recovery instructions if the handle is unavailable. With a handle shared by mistake, tell the user and stop using it. Calling `leave` also unsubscribes the other caller.
 
-If your own Herdr terminal appears in `herdr-app ls` under `$HC_TERMINAL_ID`, set its title to `<role> - <model>`. Use `herdr-app do tab.rename --id <tab-id> --name <title>` for a dedicated tab, or `herdr-app do pane.rename --pane <pane-id> --name <title>` for your own pane in a shared tab. Use IDs from the matching terminal entry. Skip when it is absent.
+Chorus sets the title of a verified Herdr pane when it gives an agent its name. If the user or lead asks you to change your name, run `chorus rename CURRENT NEW` from your agent session. Use the returned name for later calls. Keep the same watch running. Earlier names still reach you while you are registered.
 
 Read the pinned plan and follow its ownership. Take over as lead when the current lead hands you the board, or when the user names you as replacement. If you joined without a task, report your handle and channel once and start listening. Tell the user to give the first goal to one agent.
 

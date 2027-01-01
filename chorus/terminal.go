@@ -28,6 +28,8 @@ type terminalClaim struct {
 	initialChannel *ChannelLifetime
 	// issuedName reports whether Chorus issued this terminal's agent name.
 	issuedName bool
+	// firstTitle reports that Join is assigning this program its first name.
+	firstTitle bool
 }
 
 // TerminalHeader identifies the claiming terminal on a loopback HTTP request.

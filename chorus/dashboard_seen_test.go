@@ -289,6 +289,52 @@ func TestDashboardSeenDistinguishesHumanHandleSpellings(t *testing.T) {
 	assert.Empty(t, seen.Conversations)
 }
 
+// TestDashboardSeenIncludesAFirstNamedQuestion checks that a person can
+// see a named question before the dashboard has registered a post for them.
+func TestDashboardSeenIncludesAFirstNamedQuestion(t *testing.T) {
+	for _, expired := range []bool{false, true} {
+		name := "first visit"
+		if expired {
+			name = "former registration expired"
+		}
+		t.Run(name, func(t *testing.T) {
+			const swarm, channel, viewer = "first-question", "#review", "pat"
+			c := newTestCluster(t, 2, []chorus.Option{
+				chorus.WithOnlineWindow(2 * time.Minute), chorus.WithSwarmTTL(time.Hour),
+			})
+			base := c.replicas[1].httpServer.URL
+			lead := c.newAgent(0, swarm, "lead")
+			join := map[string]any{"channels": []string{channel}}
+			lead.call("join", join)
+			if expired {
+				postLocalMessage(t, base, swarm, viewer, "human", channel, "Earlier update", "")
+				require.Contains(t, lead.call("who", nil), "human @"+viewer)
+				c.advanceClock(2 * time.Hour)
+				lead.call("join", join)
+				require.NotContains(t, lead.call("who", nil), "human @"+viewer)
+			} else {
+				registered, err := c.rdb.HExists(t.Context(),
+					"map:chorus:"+swarm+":state:content", "agent:"+viewer).Result()
+				require.NoError(t, err)
+				require.False(t, registered)
+			}
+
+			question := lead.send(channel, "@Pat which branch should we use?", 0)
+			checkQuestion := func() {
+				t.Helper()
+				attention, _ := scopedDashboardView(t, base, swarm, viewer, "", http.StatusOK)
+				require.Len(t, attention.Conversations, 1)
+				assert.Equal(t, channel, attention.Conversations[0].Position.Source)
+				assert.Equal(t, 1, attention.Conversations[0].Count)
+				assert.Equal(t, question.seq, attention.Conversations[0].OldestSeq)
+			}
+			checkQuestion()
+			postLocalMessage(t, base, swarm, viewer, "human", channel, "I am checking.", "")
+			checkQuestion()
+		})
+	}
+}
+
 // TestDashboardSeenFollowsAgentRegistration verifies that a person can see
 // and acknowledge a conversation before posting under an agent's name once
 // that agent left, but not while the agent is dormant: a dormant agent is

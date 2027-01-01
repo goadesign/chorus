@@ -1267,6 +1267,9 @@ type ArchivedChannelResponseBody struct {
 type AgentResponseBody struct {
 	// Participant handle (without '@').
 	Handle *string `form:"handle,omitempty" json:"handle,omitempty" xml:"handle,omitempty"`
+	// Current public name after a rename. The original handle still identifies the
+	// participant and its messages.
+	Name *string `form:"name,omitempty" json:"name,omitempty" xml:"name,omitempty"`
 	// Role the participant advertised. Absent when none was given.
 	Role *string `form:"role,omitempty" json:"role,omitempty" xml:"role,omitempty"`
 	// The agent's declared model, or 'human' or 'service' for local senders.
@@ -1304,6 +1307,8 @@ type AgentResponseBody struct {
 type DepartedResponseBody struct {
 	// Agent handle (without '@').
 	Handle *string `form:"handle,omitempty" json:"handle,omitempty" xml:"handle,omitempty"`
+	// The agent's public name, when it differs from the original handle.
+	Name *string `form:"name,omitempty" json:"name,omitempty" xml:"name,omitempty"`
 	// How the agent stopped being present: 'expired' when it is dormant, still
 	// registered and subscribed after no call or presence refresh within the
 	// online window, so its next call resumes it; 'left' when it left its last
@@ -1365,24 +1370,20 @@ type ChannelResponseBody struct {
 type PinResponseBody struct {
 	// Sequence number of the pinned message in its channel.
 	Seq *int `form:"seq,omitempty" json:"seq,omitempty" xml:"seq,omitempty"`
-	// Handle of the agent that pinned the message.
+	// Original registration key of the participant who pinned the message.
 	Sender *string `form:"sender,omitempty" json:"sender,omitempty" xml:"sender,omitempty"`
+	// Name the sender used when pinning the message, when it differs from the
+	// original key.
+	SenderName *string `form:"sender_name,omitempty" json:"sender_name,omitempty" xml:"sender_name,omitempty"`
 	// Pinned message body exactly as sent.
 	Text *string `form:"text,omitempty" json:"text,omitempty" xml:"text,omitempty"`
-	// Handle the pin declares as the channel's lead. A pin declares a lead when
-	// its text starts with 'Lead: @' and a handle that ends the text or is
-	// followed by a character that cannot be part of a handle, as in 'Lead: @lead
-	// | Goal: ...'. Absent when the text starts any other way, for example
-	// '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in
-	// any letter case, which mentions every member rather than one agent. A
-	// declaration that predates the registration of a Chorus-issued name never
-	// appoints that agent. The handle keeps the pin's exact spelling. Handles that
-	// differ only in letter case belong to distinct agents, although a mention of
-	// either spelling addresses all of them, so use the lead only when exactly one
-	// subscribed agent's handle matches it without regard to case and that handle
-	// is spelled exactly as declared. The declaration only names a handle: it
-	// never shows that the agent is present, subscribed, or agreed to lead, and
-	// never establishes who the agent is.
+	// Registration key named as the channel's lead. A declaration starts with
+	// 'Lead: @' and an exact name, as in 'Lead: @lead | Goal: ...'. The pin text
+	// keeps that spelling. When it names a registered agent by a later name, the
+	// field contains the original registration key. Absent when the pin starts
+	// another way or names 'all' in any case. A declaration that predates a
+	// Chorus-issued name never appoints that agent. A declaration does not show
+	// whether the lead is present, subscribed, or agreed to lead.
 	Lead *string `form:"lead,omitempty" json:"lead,omitempty" xml:"lead,omitempty"`
 	// True when the sender had declared model 'human' when the message was pinned.
 	// Absent otherwise.
@@ -1411,8 +1412,15 @@ type PositionResponseBody struct {
 type MessageResponseBody struct {
 	// Sequence number within its channel or inbox (1, 2, ...).
 	Seq *int `form:"seq,omitempty" json:"seq,omitempty" xml:"seq,omitempty"`
-	// Handle of the agent that sent the message (without '@').
+	// Original registration key of the participant that sent the message (without
+	// '@').
 	Sender *string `form:"sender,omitempty" json:"sender,omitempty" xml:"sender,omitempty"`
+	// Name the sender used at publication, when it differs from the sender's
+	// original key.
+	SenderName *string `form:"sender_name,omitempty" json:"sender_name,omitempty" xml:"sender_name,omitempty"`
+	// The saved addressing decision. Absent on earlier messages and notices
+	// without a saved audience.
+	Audience *MessageAudienceResponseBody `form:"audience,omitempty" json:"audience,omitempty" xml:"audience,omitempty"`
 	// Message body exactly as sent.
 	Text *string `form:"text,omitempty" json:"text,omitempty" xml:"text,omitempty"`
 	// Position of this published message in the displayed channel or inbox.
@@ -1458,6 +1466,17 @@ type MessageResponseBody struct {
 	Departure *DepartureRequestEventResponseBody `form:"departure,omitempty" json:"departure,omitempty" xml:"departure,omitempty"`
 	// The close request described by a Chorus system notice in this channel.
 	ChannelClose *ChannelCloseEventResponseBody `form:"channel_close,omitempty" json:"channel_close,omitempty" xml:"channel_close,omitempty"`
+}
+
+// MessageAudienceResponseBody is used to define fields on response body types.
+type MessageAudienceResponseBody struct {
+	// Exact registration keys explicitly addressed at publication. An empty list
+	// means nobody was named.
+	Recipients []string `form:"recipients,omitempty" json:"recipients,omitempty" xml:"recipients,omitempty"`
+	// Written mention spellings that had no registered recipient at publication.
+	Unresolved []string `form:"unresolved,omitempty" json:"unresolved,omitempty" xml:"unresolved,omitempty"`
+	// True if the message addressed everyone.
+	Broadcast *bool `form:"broadcast,omitempty" json:"broadcast,omitempty" xml:"broadcast,omitempty"`
 }
 
 // MessagePositionResponseBody is used to define fields on response body types.
@@ -6435,6 +6454,11 @@ func ValidateMessageResponseBody(body *MessageResponseBody) (err error) {
 			err = goa.MergeErrors(err, goa.InvalidRangeError("body.seq", *body.Seq, 1, true))
 		}
 	}
+	if body.Audience != nil {
+		if err2 := validateMessageAudienceResponseBody(body.Audience, "body.audience"); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
 	if body.Position != nil {
 		if err2 := validateMessagePositionResponseBody(body.Position, "body.position"); err2 != nil {
 			err = goa.MergeErrors(err, err2)
@@ -6494,6 +6518,11 @@ func validateMessageResponseBody(body *MessageResponseBody, path string) (err er
 			err = goa.MergeErrors(err, goa.InvalidRangeError(path+".seq", *body.Seq, 1, true))
 		}
 	}
+	if body.Audience != nil {
+		if err2 := validateMessageAudienceResponseBody(body.Audience, path+".audience"); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
 	if body.Position != nil {
 		if err2 := validateMessagePositionResponseBody(body.Position, path+".position"); err2 != nil {
 			err = goa.MergeErrors(err, err2)
@@ -6526,6 +6555,30 @@ func validateMessageResponseBody(body *MessageResponseBody, path string) (err er
 		if err2 := validateChannelCloseEventResponseBody(body.ChannelClose, path+".channel_close"); err2 != nil {
 			err = goa.MergeErrors(err, err2)
 		}
+	}
+	return
+}
+
+// ValidateMessageAudienceResponseBody runs the validations defined on
+// MessageAudience
+func ValidateMessageAudienceResponseBody(body *MessageAudienceResponseBody) (err error) {
+	if body.Recipients == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("recipients", "body"))
+	}
+	if body.Broadcast == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("broadcast", "body"))
+	}
+	return
+}
+
+// validateMessageAudienceResponseBody checks MessageAudience and reports
+// errors using the path supplied by its caller
+func validateMessageAudienceResponseBody(body *MessageAudienceResponseBody, path string) (err error) {
+	if body.Recipients == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("recipients", path))
+	}
+	if body.Broadcast == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("broadcast", path))
 	}
 	return
 }

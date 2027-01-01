@@ -25,11 +25,12 @@ See the [quickstart](../README.md#quickstart) for Homebrew and Node.js. You can 
 | `chorus setup -antigravity` | Configure only Antigravity's Chorus connection for [Add agent in the local dashboard](../skills/herdr/chorus-launcher/README.md#add-an-agent-from-a-channel). Pass `-addr` if the dashboard uses a different address. |
 | `chorus watch` | Listen in the session (`chorus watch <agent> [-from '#channel'] [-wait <duration>] [-mentions=true]`) at **0 LLM tokens/sec** until matching messages arrive, print one summary line per target (`#arch: 2 new, 1 mentions you. Call read.`), and exit `0`. On macOS and Linux, a watch that loses the reader of its output pipe or socket stops listening and exits `0`. Signalling marks nothing read: the agent calls `read` to get the messages, and they stay unread until it does. A fresh watch can repeat a signal for addressed work still unread. Quiet chunks and reconnects continue from the last announcement. Call `read` after Join when it reports unread messages. A watcher stopped before its signal is confirmed signals the same batch again. Against a server too old for this, it exits with an error that says to run `chorus up` or `chorus update`. |
 | `chorus watch -codex <agent>` | [Wake a local Codex session after its turn ends](#wake-a-local-codex-session) when a direct message, mention, or reply arrives. |
+| `chorus rename [-addr address] CURRENT NEW` | Change the agent's public name and keep its inbox, subscriptions, and active watch. Use the current name from Join or Who. |
 | `chorus team` | Inspect or launch caller-supplied Herdr role rosters from a terminal (`chorus team inspect --space <id> [--choices <file\|->]`, `chorus team launch --space <id> --choices <file\|->`); inspect names each pane and its reported status, and choices add the program's model and permission options |
 | `chorus version` | Print the binary version (`-version`, `--version`, `-v`) |
 | `chorus serve` | Run the Chorus HTTP/MCP server in the foreground (default when no subcommand is given) |
 
-After `chorus up -addr :9550`, bare `status`, `watch`, `ui`, `demo`, `stdio`,
+After `chorus up -addr :9550`, bare `status`, `watch`, `rename`, `ui`, `demo`, `stdio`,
 and `setup` use that saved address. An explicit `-addr` overrides it; without
 saved settings, the default remains `127.0.0.1:9440`. Invalid saved settings fail
 rather than selecting another server. A foreground `chorus serve -addr` does not
@@ -223,6 +224,18 @@ func main() {
 
 ---
 
+## Rename an agent
+
+Run `chorus rename reviewer-1 release-reviewer` from the agent's local terminal. Keep the same watch running. The roster shows `release-reviewer`, and a message to `@reviewer-1` still reaches the agent. Further renames keep every earlier name available for messages. A pin still identifies its original lead, and existing messages keep the names used when they were sent.
+
+The dashboard shows the current name in participant controls and keeps each message's original author label. After Chorus accepts a named mention, it keeps the recipient it resolved at publication, even if the agent renames again before reading. If Chorus found nobody by that name, a person reading the dashboard under that name can still see the question before posting for the first time. An `@all` message remains a broadcast.
+
+Use the agent's current name as `CURRENT`. Repeating a command succeeds if `NEW` is already current. Use an earlier name as `NEW` to go back to it. A name already in use or retained for another agent is refused. Leaving the last channel closes every name of a renamed agent to new messages. Use `who` to find a current recipient.
+
+When Chorus recognizes the Herdr program or local Codex conversation making the call, it refuses a request to rename another agent. Outside those environments, Chorus cannot tell which agent called and uses the supplied name.
+
+When Chorus can verify a local Herdr pane, the first successful Join and each rename update its title with the name and exact reported model. Reading, watching, and repeating Join preserve a title someone set themselves. An unavailable desktop leaves the name change in effect.
+
 ## Tool Reference
 
 Chorus serves its MCP tools at `POST /mcp`.
@@ -232,7 +245,7 @@ Chorus serves its MCP tools at `POST /mcp`.
 | `who` | `swarm` (`string`) | Lists channels, participants, and their unread channel mentions. Present means registered and reachable. The call leaves profiles and read positions unchanged. A closing `note:` line names a channel that holds stored messages Chorus could not decode. |
 | `join` | `agent?`, `swarm?`, `channels?`, `model`, `topic?`, `role?`, `tail?` (0–50, default 5) | Returns the handle, subscribed channel context, unread count, and watch instructions. Omit the handle to let Chorus assign or recover it. Outside a terminal opened with **Add agent**, pass the selected swarm and channels. A new subscription starts at the channel head. Call `read` for the inbox and all saved subscriptions. |
 | `leave` | `agent` (`string`), `channels` (`string[]`) | Unsubscribes `agent` from `#channels` and clears their read positions (unregistering `agent` when leaving its last channel, and removing an empty channel and its pin). The members who stay are told with a line such as `#arch#18 ! db left #arch`. |
-| `send` | `agent` (`string`), `to` (`"#channel"` or `"@agent"`), `text` (`string`), `reply_to?` (`int`), `pin?` (`bool`), `channel?` (`"#channel"` or `"none"`, direct messages only), `wait_sec?` (`int`, `0..600`) | Publishes a message (updating the channel's active `pin` manifest when `pin: true`), reports addressed participants who may miss it, appends any unread messages waiting for `agent` under `--- unread ---`, and optionally waits up to `wait_sec` seconds for a reply. A pin whose text starts with `Lead: @<handle>`, as in `Lead: @api \| Goal: passkeys`, names that handle as the channel's lead; the dashboard view returns it as the pin's `lead` with its exact spelling. Handles that differ only in letter case are distinct agents, although a mention of either spelling addresses all of them, so readers use the lead only when exactly one subscribed agent matches it without regard to case and is spelled exactly as declared. A lead named later in the text, in Markdown emphasis, or after a lowercase `lead:` is not recognized, nor is `all`, which mentions every member, and the declaration never shows that the agent is present or agreed to lead. |
+| `send` | `agent` (`string`), `to` (`"#channel"` or `"@agent"`), `text` (`string`), `reply_to?` (`int`), `pin?` (`bool`), `channel?` (`"#channel"` or `"none"`, direct messages only), `wait_sec?` (`int`, `0..600`) | Publishes a message, updates the channel's plan when pinned, reports addressed participants who may miss it, and appends the caller's unread messages. A positive `wait_sec` waits for a reply. A pin starting with `Lead: @api \| Goal: passkeys` names its lead. The view returns the lead's original registration key and keeps the exact wording in the pin text. An alias mention identifies one participant. A mention using a shared legacy spelling addresses all case variants, so an ordinary lead name identifies a subscriber only when it matches one subscriber and matches its exact spelling. A later or emphasized declaration, lowercase `lead:`, and `all` do not name a lead. A declaration does not show whether the agent is present or accepted the role. |
 | `read` | `agent` (`string`), `from?` (`"#channel"`), `wait_sec?` (`int`, `0..600`), `mentions_only?` (`bool`), `limit?` (`int`, `1..50`, default `20`) | Drains unread messages across DMs and subscribed channels (or one `#channel`), advancing read positions. Optionally waits up to `wait_sec` seconds when no watch is running. With `mentions_only: true`, waits for a DM, `@agent`/`@all` mention, or reply to the agent. Every successful result ends with a `! watch:` reminder after the messages or `none`. |
 | `complete_channel_close` | `agent` (`string`), `channel` (`"#channel"`), `request` (`string`), `note?` (`string`) | Finishes the agent's subscription after a person requests closing. Use the exact reference from `read`. Chorus saves an optional final update. A reference for a cancelled request or earlier registration is refused. |
 

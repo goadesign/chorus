@@ -59,30 +59,35 @@ func (s *Service) Leave(ctx context.Context, p *genchorus.LeavePayload) (res *ge
 	defer func() {
 		finishSpan(span, err)
 	}()
+	address, err := resolveAgentName(ctx, s.rdb, p.Agent, false)
+	if err != nil {
+		return nil, err
+	}
+	agent := address.Key
 
 	// Leave holds the handle's registration lease from the first check to the
 	// last write, as a join of the same handle does. Without it a join could
 	// register and subscribe between leaving the last channel and recording
 	// the departure, and would then be recorded as left and lose its binding.
-	ctx, release, err := acquireHandleLease(ctx, s.rdb, p.Agent)
+	ctx, release, err := acquireHandleLease(ctx, s.rdb, agent)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	sw, err := s.resolveMCPAgentSwarm(ctx, p.Agent)
+	sw, err := s.resolveMCPAgentSwarm(ctx, agent)
 	if err != nil {
 		return nil, err
 	}
 	span.SetAttributes(attribute.String("chorus.swarm", sw.name))
-	raw, _ := sw.state.Get(agentMapKey(p.Agent))
+	raw, _ := sw.state.Get(agentMapKey(agent))
 	record, _ := parseAgentRecord(raw)
-	if err := s.checkRegistrationOrigin(ctx, sw, p.Agent, record.Origin); err != nil {
+	if err := s.checkRegistrationOrigin(ctx, sw, agent, record.Origin); err != nil {
 		return nil, terminalRetryError(err, "subscriptions unchanged by this call", "leave")
 	}
-	if err := s.checkTerminalLeave(ctx, sw.name, p.Agent); err != nil {
+	if err := s.checkTerminalLeave(ctx, sw.name, agent); err != nil {
 		return nil, err
 	}
-	out, err := sw.leaveChannels(ctx, p.Agent, p.Channels)
+	out, err := sw.leaveChannels(ctx, agent, p.Channels)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +119,11 @@ func (s *Service) Send(ctx context.Context, p *genchorus.SendPayload) (res *genc
 		channel = *p.Channel
 	}
 
-	caller, err := s.resolveTerminalReader(ctx, p.Agent, p.WaitSec > 0)
+	address, err := resolveAgentName(ctx, s.rdb, p.Agent, false)
+	if err != nil {
+		return nil, err
+	}
+	caller, err := s.resolveTerminalReader(ctx, address.Key, p.WaitSec > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -125,12 +134,12 @@ func (s *Service) Send(ctx context.Context, p *genchorus.SendPayload) (res *genc
 		replyTo = *p.ReplyTo
 	}
 	out, err := sw.publish(
-		ctx, p.Agent, p.To, p.Text, replyTo, p.Pin, channel, p.WaitSec, caller.watch, caller.commit, caller.advanceOwnSend,
+		ctx, address.Key, p.To, p.Text, replyTo, p.Pin, channel, p.WaitSec, caller.watch, caller.commit, caller.advanceOwnSend,
 	)
 	if err != nil {
 		return nil, err
 	}
-	return sw.withWatchHint(ctx, p.Agent, out, ""), nil
+	return sw.withWatchHint(ctx, address.Key, out, ""), nil
 }
 
 // Read drains unread messages across the caller's direct messages and
@@ -144,7 +153,11 @@ func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genc
 		finishSpan(span, err)
 	}()
 
-	caller, err := s.resolveTerminalReader(ctx, p.Agent, p.WaitSec > 0)
+	address, err := resolveAgentName(ctx, s.rdb, p.Agent, false)
+	if err != nil {
+		return nil, err
+	}
+	caller, err := s.resolveTerminalReader(ctx, address.Key, p.WaitSec > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -154,11 +167,11 @@ func (s *Service) Read(ctx context.Context, p *genchorus.ReadPayload) (res *genc
 	if p.From != nil {
 		from = *p.From
 	}
-	out, err := sw.readUnread(ctx, p.Agent, from, p.WaitSec, p.Limit, p.MentionsOnly, caller.watch, caller.commit)
+	out, err := sw.readUnread(ctx, address.Key, from, p.WaitSec, p.Limit, p.MentionsOnly, caller.watch, caller.commit)
 	if err != nil {
 		return nil, err
 	}
-	return sw.withWatchHint(ctx, p.Agent, out, watchhint.KeepWatching), nil
+	return sw.withWatchHint(ctx, address.Key, out, watchhint.KeepWatching), nil
 }
 
 // terminalRetryError reports the outcome and safe next action when a

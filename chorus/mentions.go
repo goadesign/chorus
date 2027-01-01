@@ -2,6 +2,7 @@
 package chorus
 
 import (
+	"context"
 	"slices"
 	"strings"
 )
@@ -33,8 +34,8 @@ type (
 	}
 )
 
-// mentionsHandle reports whether mentions, lowercase handles as the text
-// parser and messageEvent.addressees supply them, include handle or "all".
+// mentionsHandle reports whether the lowercase handles from addressees include
+// handle or "all".
 // Handles are compared without regard to letter case.
 func mentionsHandle(mentions []string, handle string) bool {
 	return slices.Contains(mentions, strings.ToLower(handle)) || slices.Contains(mentions, "all")
@@ -58,18 +59,15 @@ func addUnreadMentions(
 		if msg.Seq > head {
 			break
 		}
-		// The text is searched for mentions once, and only for a message at
-		// least one reader has not read.
-		var addressees []string
-		searched := false
+		var addressed func(string) bool
 		for handle, read := range readers {
 			if msg.Seq <= read || msg.sentBy(handle) {
 				continue
 			}
-			if !searched {
-				addressees, searched = msg.addressees(), true
+			if addressed == nil {
+				addressed = msg.channelAudienceMatches()
 			}
-			if !mentionsHandle(addressees, handle) {
+			if !addressed(handle) {
 				continue
 			}
 			backlog := backlogs[handle]
@@ -117,9 +115,9 @@ func (s *swarmHandle) mentionReaders(
 	return readers
 }
 
-// extractMentionedHandles returns the deduplicated, lowercase agent handles
-// (and "all") referenced as "@<handle>" tokens in text. Tokens preceded or
-// followed by handle characters (such as "user@api.com") are ignored.
+// extractMentionedHandles returns the first spelling of each name mentioned as
+// an "@<handle>" token, ignoring case when detecting repeats. A token in an
+// address such as "user@api.com" is ignored.
 func extractMentionedHandles(text string) []string {
 	var handles []string
 	for i := 0; i < len(text); i++ {
@@ -138,8 +136,8 @@ func extractMentionedHandles(text string) []string {
 			end++
 		}
 		if end-start <= 32 {
-			h := strings.ToLower(text[start:end])
-			if !slices.Contains(handles, h) {
+			h := text[start:end]
+			if !slices.ContainsFunc(handles, func(prior string) bool { return strings.EqualFold(prior, h) }) {
 				handles = append(handles, h)
 			}
 		}
@@ -183,12 +181,28 @@ func countAddressed(msgs []messageEvent, target, handle string) int {
 	return count
 }
 
-// messageAddresses reports whether msg, a message of target, addresses
-// handle: every direct message addresses its recipient, and a channel message
-// addresses its addressees. This is what counts as a mention: a departure line
-// is not one, even when it wakes handle (see wakeReader.wokenBy).
+// messageAddresses reports whether msg addresses handle. Earlier direct
+// messages took their recipient from the inbox that held them. A departure
+// line may wake a reader without being a mention.
 func messageAddresses(msg messageEvent, target, handle string) bool {
-	return strings.HasPrefix(target, "@") || mentionsHandle(msg.addressees(), handle)
+	return strings.HasPrefix(target, "@") && msg.Audience == nil || msg.channelAudienceMatches()(handle)
+}
+
+// channelAudienceMatches returns one predicate for all readers of a message.
+// Only history without saved recipients needs to parse the authored text.
+func (m messageEvent) channelAudienceMatches() func(string) bool {
+	if m.Audience != nil {
+		return m.Audience.includes
+	}
+	addressees := m.addressees()
+	return func(handle string) bool { return mentionsHandle(addressees, handle) }
+}
+
+// includes checks the saved exact recipients or the broadcast audience.
+func (a *messageAudience) includes(key string) bool {
+	return slices.Contains(a.Recipients, key) ||
+		slices.ContainsFunc(a.Unresolved, func(name string) bool { return strings.EqualFold(name, key) }) ||
+		a.Broadcast && !slices.Contains(a.BroadcastExcept, key)
 }
 
 // newWakeReader returns handle reading target with the wake records of snap.
@@ -201,14 +215,14 @@ func newWakeReader(snap map[string]string, target, handle string) wakeReader {
 	return reader
 }
 
-// addressees returns, as lowercase handles, whom m addresses as a channel
-// message: every member ("all") for the notice that someone started or
+// addressees reads the mentioned spellings and reply handle from a message.
+// Legacy delivery uses these handles, and name retention uses the references
+// in the text even when no current agent received the message. This returns
+// every member ("all") for the notice that someone started or
 // cancelled closing the channel, nobody for a final note or removal notice
 // written as a member leaves a closing channel, which Chorus publishes
 // without waking anyone, and otherwise the handles its text mentions ("all"
 // for a mention of every member) and the sender of the message it replies to.
-// It is the one rule for whom a message addresses: sends record it, and
-// readers and counts apply it.
 func (m messageEvent) addressees() []string {
 	switch {
 	case m.ChannelClose != nil:
@@ -217,10 +231,83 @@ func (m messageEvent) addressees() []string {
 		return nil
 	}
 	handles := extractMentionedHandles(m.Text)
+	for i, handle := range handles {
+		handles[i] = strings.ToLower(handle)
+	}
 	if author := strings.ToLower(m.ReplyToSender); author != "" && !slices.Contains(handles, author) {
 		handles = append(handles, author)
 	}
 	return handles
+}
+
+// resolveMentions resolves named recipients once while publishing a channel
+// message. The temporary map keeps each written name for send notices,
+// including names without a known member. Only the delivery decision is saved.
+func (s *swarmHandle) resolveMentions(ctx context.Context, m *messageEvent) (map[string][]string, error) {
+	m.Audience = &messageAudience{Recipients: []string{}}
+	named := make(map[string][]string)
+	ordinary := make(map[string]string)
+	senderLower := strings.ToLower(m.Sender)
+	for _, spelling := range extractMentionedHandles(m.Text) {
+		lower := strings.ToLower(spelling)
+		if lower == "all" {
+			m.Audience.Broadcast = true
+			continue
+		}
+		address, err := resolveAgentName(ctx, s.rdb, lower, true)
+		if err != nil {
+			return nil, err
+		}
+		if address.Names.Swarm == s.name {
+			if address.Key != m.Sender {
+				named[lower] = []string{address.Key}
+			}
+		} else if lower != senderLower {
+			ordinary[lower] = spelling
+			named[lower] = nil
+		}
+	}
+	if m.Audience.Broadcast || len(ordinary) > 0 {
+		for _, key := range s.state.Keys() {
+			handle, ok := strings.CutPrefix(key, prefixAgent)
+			if !ok {
+				continue
+			}
+			lower := strings.ToLower(handle)
+			if m.Audience.Broadcast && lower == senderLower && handle != m.Sender {
+				m.Audience.BroadcastExcept = append(m.Audience.BroadcastExcept, handle)
+			}
+			if _, mentioned := ordinary[lower]; mentioned {
+				named[lower] = append(named[lower], handle)
+			}
+		}
+	}
+	for lower, handles := range named {
+		written, ordinaryMention := ordinary[lower]
+		if !ordinaryMention {
+			m.Audience.Recipients = append(m.Audience.Recipients, handles...)
+			continue
+		}
+		count := len(m.Audience.Recipients)
+		for _, handle := range handles {
+			if s.isRegistered(handle) {
+				m.Audience.Recipients = append(m.Audience.Recipients, handle)
+			}
+		}
+		if len(m.Audience.Recipients) == count {
+			m.Audience.Unresolved = append(m.Audience.Unresolved, written)
+		}
+	}
+	if author := m.ReplyToSender; author != "" && author != m.Sender {
+		spelling := strings.ToLower(author)
+		named[spelling] = append(named[spelling], author)
+		m.Audience.Recipients = append(m.Audience.Recipients, author)
+	}
+	slices.Sort(m.Audience.Recipients)
+	slices.Sort(m.Audience.BroadcastExcept)
+	slices.Sort(m.Audience.Unresolved)
+	m.Audience.Recipients = slices.Compact(m.Audience.Recipients)
+	return named, nil
 }
 
 // wakes returns the wake records that publishing m, a channel message, raises
@@ -231,13 +318,27 @@ func (m messageEvent) addressees() []string {
 // nobody, so its saved audience is kept whole, even a handle that differs from
 // that member's only in letter case.
 func (m messageEvent) wakes() []string {
+	if m.Audience != nil {
+		wake := make([]string, 0, len(m.Audience.Recipients)+len(m.Audience.Unresolved)+1)
+		for _, key := range m.Audience.Recipients {
+			wake = append(wake, strings.ToLower(key))
+		}
+		for _, spelling := range m.Audience.Unresolved {
+			wake = append(wake, strings.ToLower(spelling))
+		}
+		if m.Audience.Broadcast {
+			wake = append(wake, "all")
+		}
+		return deduplicateStrings(wake)
+	}
 	wake := m.addressees()
 	for _, h := range m.Woke {
 		if !slices.Contains(wake, h) {
 			wake = append(wake, h)
 		}
 	}
-	return slices.DeleteFunc(wake, func(h string) bool { return h != "all" && m.sentBy(h) })
+	wake = slices.DeleteFunc(wake, func(h string) bool { return h != "all" && m.sentBy(h) })
+	return wake
 }
 
 // mayWakeAfter reports whether a message numbered after position can wake the
@@ -262,11 +363,15 @@ func (r wakeReader) mayWakeAfter(position int) bool {
 // a line stops waking the reader once a newer one is stored, until that one is
 // published too, and for good if it is trimmed first; once published, the
 // newer one wakes the reader and its read returns the line. Nothing else names
-// whom such a line woke, and Chorus does not guess it. The reader's own
-// messages never wake it.
+// whom such a line woke, and Chorus does not guess it. A post with a saved
+// audience always uses that audience. Its wake record may be shared by
+// several legacy handles and is only an index into the messages to check.
 func (r wakeReader) wokenBy(msg messageEvent) bool {
 	if msg.sentBy(r.handle) {
 		return false
+	}
+	if msg.Audience != nil {
+		return messageAddresses(msg, r.target, r.handle)
 	}
 	return msg.Seq == r.record || messageAddresses(msg, r.target, r.handle) ||
 		slices.Contains(msg.Woke, strings.ToLower(r.handle))

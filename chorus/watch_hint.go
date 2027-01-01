@@ -29,15 +29,24 @@ func (s *swarmHandle) withWatchHint(
 			reminder = "Check for an existing watch. " + reminder
 		}
 	} else if leases[agent] == 0 {
+		name := agent
+		if names, err := namesOf(ctx, s.rdb, agent); err == nil {
+			name = names.Current
+		} else {
+			span := trace.SpanFromContext(ctx)
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "read the current name for the watch command")
+			output += "\n! Current agent name unavailable. The joined name still works for watch."
+		}
 		if thread := caller.Thread(ctx); thread != "" {
 			raw, _ := s.state.Get(agentMapKey(agent))
 			record, valid := parseAgentRecord(raw)
 			if valid && !record.ended() && record.Origin != nil &&
 				record.Origin.NativeWake && record.Origin.ThreadID == thread {
-				return textResult(output + "\n! watch: " + watchhint.Idle(agent))
+				return textResult(output + "\n! watch: " + watchhint.Idle(name))
 			}
 		}
-		reminder = watchhint.Instruction("chorus watch " + agent)
+		reminder = watchhint.Instruction("chorus watch " + name)
 	}
 	if reminder != "" {
 		output += "\n! watch: " + reminder

@@ -141,11 +141,11 @@ func (w watchLease) lost(ctx context.Context) error {
 	return fmt.Errorf("%w: Chorus could not renew it, for example while the computer slept", errWatchLeaseLost)
 }
 
-// observeWatches establishes the subscription before the caller reads state.
-func (s *swarmHandle) observeWatches(ctx context.Context) (*redis.PubSub, error) {
-	sub := s.rdb.Subscribe(ctx, s.watchEvents())
+// observeViewChanges subscribes before the caller reads names and watch state.
+func (s *swarmHandle) observeViewChanges(ctx context.Context) (*redis.PubSub, error) {
+	sub := s.rdb.Subscribe(ctx, s.viewEvents())
 	if _, err := sub.Receive(ctx); err != nil {
-		return nil, errors.Join(fmt.Errorf("observe watches in swarm %q: %w", s.name, err), sub.Close())
+		return nil, errors.Join(fmt.Errorf("observe view changes in swarm %q: %w", s.name, err), sub.Close())
 	}
 	return sub, nil
 }
@@ -165,7 +165,7 @@ func (s *swarmHandle) changeWatch(
 	ctx context.Context, agent, operation string, args ...any,
 ) (leaseOutcome, error) {
 	params := append([]any{operation, WatchLeaseTime.Milliseconds()}, args...)
-	outcome, err := changeWatchState.Run(ctx, s.rdb, []string{s.watchKey(agent), s.watchEvents()}, params...).Int64()
+	outcome, err := changeWatchState.Run(ctx, s.rdb, []string{s.watchKey(agent), s.viewEvents()}, params...).Int64()
 	if err != nil {
 		return 0, fmt.Errorf("%s watch state for %q in swarm %q: %w", operation, agent, s.name, err)
 	}
@@ -177,8 +177,9 @@ func (s *swarmHandle) watchKey(agent string) string {
 	return "chorus:" + s.name + ":watch:" + agent
 }
 
-// watchEvents identifies the shared notification channel for any watch change.
-func (s *swarmHandle) watchEvents() string {
+// viewEvents identifies changes saved outside the swarm's Pulse map. Keep the
+// existing topic so a dashboard already waiting for watch state also wakes.
+func (s *swarmHandle) viewEvents() string {
 	return "chorus:" + s.name + ":watches"
 }
 

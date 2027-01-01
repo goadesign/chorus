@@ -71,11 +71,12 @@ type (
 		Lifecycle  closePhase `json:"lifecycle"`
 		HeadSeq    int        `json:"head_seq"`
 		Pin        *struct {
-			Seq   int     `json:"seq"`
-			Text  string  `json:"text"`
-			Lead  *string `json:"lead"`
-			Human *bool   `json:"human"`
-			Model *string `json:"model"`
+			Seq        int     `json:"seq"`
+			Text       string  `json:"text"`
+			Lead       *string `json:"lead"`
+			SenderName string  `json:"sender_name"`
+			Human      *bool   `json:"human"`
+			Model      *string `json:"model"`
 		} `json:"pin"`
 		Positions []struct {
 			Handle    string `json:"handle"`

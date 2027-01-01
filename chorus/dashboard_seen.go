@@ -96,8 +96,14 @@ func (v *viewService) seen(ctx context.Context, swarm, viewer string, groups []*
 // dormant, or a reachable local service uses the viewer's name, including a
 // case variant of that name. bindings comes from swarmHandle.bindings.
 func (sw *swarmHandle) dashboardViewerClaimed(
-	snap map[string]string, viewer string, now time.Time, bindings map[string]string,
-) bool {
+	ctx context.Context, snap map[string]string, viewer string, now time.Time, bindings map[string]string,
+) (bool, error) {
+	if err := checkNewParticipantSpelling(ctx, sw.rdb, viewer); err != nil {
+		if errors.Is(err, errHandleInUse) {
+			return true, nil
+		}
+		return false, err
+	}
 	for key, raw := range snap {
 		handle, ok := strings.CutPrefix(key, prefixAgent)
 		if !ok || !strings.EqualFold(handle, viewer) || participantKind(snap[modelMapKey(handle)]) == humanModel {
@@ -107,10 +113,10 @@ func (sw *swarmHandle) dashboardViewerClaimed(
 			now, sw.onlineWindow, raw, snap[modelMapKey(handle)], sw.hasActiveWatch(handle),
 			sw.boundElsewhere(bindings, handle),
 		); registered {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // channelAttention counts top-level mentions and replies to the viewer's exact
@@ -149,7 +155,10 @@ func channelAddressesViewer(msg messageEvent, viewer string, pinSeq int) bool {
 	if msg.ReplyTo > 0 {
 		return msg.ReplyToSender == viewer
 	}
-	return mentionsHandle(extractMentionedHandles(msg.Text), viewer)
+	if msg.Audience != nil && msg.Audience.Broadcast {
+		return true
+	}
+	return msg.channelAudienceMatches()(viewer)
 }
 
 // appendInboxAttention counts the person's incoming messages, the inbox's
@@ -235,7 +244,11 @@ func (sw *swarmHandle) acknowledgeDashboardMessages(
 		if err != nil {
 			return err
 		}
-		if sw.dashboardViewerClaimed(snap, viewer, sw.clock(), bindings) {
+		claimed, err := sw.dashboardViewerClaimed(ctx, snap, viewer, sw.clock(), bindings)
+		if err != nil {
+			return err
+		}
+		if claimed {
 			return errInvalidViewer
 		}
 		if index == 0 {

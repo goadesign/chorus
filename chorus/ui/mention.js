@@ -112,10 +112,10 @@
   // handle substring, 3 for a role substring, and -1 for no match.
   function matchTier(agent, wanted) {
     if (wanted === "") return 0;
-    const handle = agent.handle.toLowerCase();
-    if (handle === wanted) return 0;
-    if (handle.startsWith(wanted)) return 1;
-    if (handle.includes(wanted)) return 2;
+    const names = [agent.handle, agent.name || agent.handle].map((name) => name.toLowerCase());
+    if (names.includes(wanted)) return 0;
+    if (names.some((name) => name.startsWith(wanted))) return 1;
+    if (names.some((name) => name.includes(wanted))) return 2;
     const role = String(agent.role || "").trim().toLowerCase();
     return role && role.includes(wanted) ? 3 : -1;
   }
@@ -142,11 +142,11 @@
       .filter((entry) => entry.tier >= 0)
       .sort((a, b) => (a.tier - b.tier)
         || (a.tier === 0 && wanted !== ""
-          ? Number(a.agent.handle !== typed) - Number(b.agent.handle !== typed)
+          ? Number((a.agent.name || a.agent.handle) !== typed) - Number((b.agent.name || b.agent.handle) !== typed)
           : 0)
         || (Number(!reachesTarget(a.agent, target)) - Number(!reachesTarget(b.agent, target)))
-        || compareHandles(a.agent.handle, b.agent.handle));
-    const handles = entries.map((entry) => entry.agent.handle);
+        || compareHandles(a.agent.name || a.agent.handle, b.agent.name || b.agent.handle));
+    const handles = entries.map(({ agent }) => agent.name || agent.handle);
     if (target.startsWith("#") && "all".includes(wanted)) {
       if (wanted === "") {
         handles.push("all");
@@ -194,7 +194,7 @@
     const agents = state.view?.agents || [];
     const target = activeTarget();
     const specs = shown.handles.map((handle) => {
-      const agent = handle === "all" ? null : agents.find((a) => a.handle === handle);
+      const agent = handle === "all" ? null : agents.find((a) => (a.name || a.handle) === handle);
       return { handle, model: agent?.model || "", agent, note: suggestionNote(agent, target) };
     });
     const nextSignature = specs.map((s) => `${s.handle}\0${s.model}\0${s.note}`).join("\n");

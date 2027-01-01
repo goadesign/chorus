@@ -2088,6 +2088,7 @@ func marshalViewArchivedChannelToArchivedChannelResponseBody(v *view2.ArchivedCh
 func marshalViewAgentToAgentResponseBody(v *view2.Agent) *AgentResponseBody {
 	res := &AgentResponseBody{
 		Handle:                v.Handle,
+		Name:                  v.Name,
 		Role:                  v.Role,
 		Model:                 v.Model,
 		LastSeenUnix:          v.LastSeenUnix,
@@ -2115,6 +2116,7 @@ func marshalViewAgentToAgentResponseBody(v *view2.Agent) *AgentResponseBody {
 func marshalViewDepartedToDepartedResponseBody(v *view2.Departed) *DepartedResponseBody {
 	res := &DepartedResponseBody{
 		Handle:                v.Handle,
+		Name:                  v.Name,
 		Gone:                  v.Gone,
 		LastSeenUnix:          v.LastSeenUnix,
 		Role:                  v.Role,
@@ -2215,12 +2217,13 @@ func marshalViewChannelToChannelResponseBody(v *view2.Channel) *ChannelResponseB
 // a value of type *view2.Pin.
 func marshalViewPinToPinResponseBody(v *view2.Pin) *PinResponseBody {
 	res := &PinResponseBody{
-		Seq:    v.Seq,
-		Sender: v.Sender,
-		Text:   v.Text,
-		Lead:   v.Lead,
-		Human:  v.Human,
-		Model:  v.Model,
+		Seq:        v.Seq,
+		Sender:     v.Sender,
+		SenderName: v.SenderName,
+		Text:       v.Text,
+		Lead:       v.Lead,
+		Human:      v.Human,
+		Model:      v.Model,
 	}
 
 	return res
@@ -2245,6 +2248,7 @@ func marshalViewMessageToMessageResponseBody(v *view2.Message) *MessageResponseB
 	res := &MessageResponseBody{
 		Seq:           v.Seq,
 		Sender:        v.Sender,
+		SenderName:    v.SenderName,
 		Text:          v.Text,
 		Standalone:    v.Standalone,
 		ReplyTo:       v.ReplyTo,
@@ -2255,6 +2259,9 @@ func marshalViewMessageToMessageResponseBody(v *view2.Message) *MessageResponseB
 		Model:         v.Model,
 		Gone:          v.Gone,
 		LastSeenUnix:  v.LastSeenUnix,
+	}
+	if v.Audience != nil {
+		res.Audience = marshalViewMessageAudienceToMessageAudienceResponseBody(v.Audience)
 	}
 	if v.Position != nil {
 		res.Position = marshalViewMessagePositionToMessagePositionResponseBody(v.Position)
@@ -2267,6 +2274,31 @@ func marshalViewMessageToMessageResponseBody(v *view2.Message) *MessageResponseB
 	}
 	if v.ChannelClose != nil {
 		res.ChannelClose = marshalViewChannelCloseEventToChannelCloseEventResponseBody(v.ChannelClose)
+	}
+
+	return res
+}
+
+// marshalViewMessageAudienceToMessageAudienceResponseBody builds a value of
+// type *MessageAudienceResponseBody from a value of type
+// *view2.MessageAudience.
+func marshalViewMessageAudienceToMessageAudienceResponseBody(v *view2.MessageAudience) *MessageAudienceResponseBody {
+	res := &MessageAudienceResponseBody{
+		Broadcast: v.Broadcast,
+	}
+	if v.Recipients != nil {
+		res.Recipients = make([]string, len(v.Recipients))
+		for i, val := range v.Recipients {
+			res.Recipients[i] = val
+		}
+	} else {
+		res.Recipients = []string{}
+	}
+	if v.Unresolved != nil {
+		res.Unresolved = make([]string, len(v.Unresolved))
+		for i, val := range v.Unresolved {
+			res.Unresolved[i] = val
+		}
 	}
 
 	return res

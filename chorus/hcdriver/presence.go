@@ -105,6 +105,21 @@ func (b *Bindings) VerifyBoundProcess(ctx context.Context, swarm, handle string)
 	return b.verifyOwner(ctx, swarm, handle, owner)
 }
 
+// BoundProgram returns the address and process lifetime of the one live
+// program that owns a registration. An unverified or replaced program does
+// not supply a desktop target.
+func (b *Bindings) BoundProgram(ctx context.Context, swarm, handle string) (string, string, error) {
+	terminal, err := b.labeledOwner(ctx, swarm, handle)
+	if err != nil || terminal.Address == "" {
+		return "", "", err
+	}
+	owner, matched, err := b.OwnerIdentity(ctx, terminal.Address, swarm, handle)
+	if err != nil || !matched || owner == "" || owner != terminal.Labels[processIdentityLabel] {
+		return "", "", err
+	}
+	return terminal.Address, owner, nil
+}
+
 // OwnerIdentity reports whether address still holds the claim for swarm and
 // handle and returns the verified PID and start identity of its program. A
 // PID-only label can still match the claim, but supplies no process proof.

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 
+	agentnamesc "github.com/goadesign/chorus/gen/http/agent_names/client"
 	viewc "github.com/goadesign/chorus/gen/http/view/client"
 	watchc "github.com/goadesign/chorus/gen/http/watch/client"
 	goahttp "goa.design/goa/v3/http"
@@ -24,6 +25,7 @@ import (
 //	command (subcommand1|subcommand2|...)
 func UsageCommands() []string {
 	return []string{
+		"agent-names rename",
 		"view (herdr-teams|agent-start-options|start-agent|agent-start|show-agent-start|prepare-agent-join|close-channel|cancel-channel-close|remove-channel-closing-member|swarms|view|post-message|request-departure|withdraw-departure|seen|dismiss-questions|observe-terminal)",
 		"watch (collect|confirm|claim-wake)",
 	}
@@ -31,7 +33,8 @@ func UsageCommands() []string {
 
 // UsageExamples produces an example of a valid invocation of the CLI tool.
 func UsageExamples() string {
-	return os.Args[0] + " " + "view herdr-teams --swarm \"zD\" --channel \"m\" --generation \"3\"" + "\n" +
+	return os.Args[0] + " " + "agent-names rename --body '{\n      \"current\": \"k\",\n      \"new_name\": \"6Ec\"\n   }' --thread-id \"4457b63a-5a2c-f06d-9b76-5838ae515de0\"" + "\n" +
+		os.Args[0] + " " + "view herdr-teams --swarm \"zD\" --channel \"m\" --generation \"3\"" + "\n" +
 		os.Args[0] + " " + "watch collect --body '{\n      \"agent\": \"sO4l\",\n      \"fresh\": false,\n      \"from\": \"#TJ\",\n      \"limit\": 30,\n      \"mentions_only\": true,\n      \"wait_sec\": 233\n   }'" + "\n" +
 		""
 }
@@ -67,6 +70,12 @@ func ParseEndpoint(
 	viewConfigurer *viewc.ConnConfigurer,
 ) (goa.Endpoint, any, error) {
 	var (
+		agentNamesFlags = flag.NewFlagSet("agent-names", flag.ContinueOnError)
+
+		agentNamesRenameFlags        = flag.NewFlagSet("rename", flag.ExitOnError)
+		agentNamesRenameBodyFlag     = new(cliStringFlag)
+		agentNamesRenameThreadIDFlag = new(cliStringFlag)
+
 		viewFlags = flag.NewFlagSet("view", flag.ContinueOnError)
 
 		viewHerdrTeamsFlags          = flag.NewFlagSet("herdr-teams", flag.ExitOnError)
@@ -170,6 +179,8 @@ func ParseEndpoint(
 		watchClaimWakeBodyFlag            = new(cliStringFlag)
 		watchClaimWakeProcessLifetimeFlag = new(cliStringFlag)
 	)
+	agentNamesRenameFlags.Var(agentNamesRenameBodyFlag, "body", "")
+	agentNamesRenameFlags.Var(agentNamesRenameThreadIDFlag, "thread-id", "")
 	viewHerdrTeamsFlags.Var(viewHerdrTeamsSwarmFlag, "swarm", "Swarm containing the channel.")
 	viewHerdrTeamsFlags.Var(viewHerdrTeamsChannelFlag, "channel", "Existing channel name without its leading number sign.")
 	viewHerdrTeamsFlags.Var(viewHerdrTeamsGenerationFlag, "generation", "")
@@ -229,6 +240,9 @@ func ParseEndpoint(
 	watchClaimWakeFlags.Var(watchClaimWakeBodyFlag, "body", "")
 	watchClaimWakeFlags.Var(watchClaimWakeProcessLifetimeFlag, "process-lifetime", "")
 
+	agentNamesFlags.Usage = agentNamesUsage
+	agentNamesRenameFlags.Usage = agentNamesRenameUsage
+
 	viewFlags.Usage = viewUsage
 	viewHerdrTeamsFlags.Usage = viewHerdrTeamsUsage
 	viewAgentStartOptionsFlags.Usage = viewAgentStartOptionsUsage
@@ -268,6 +282,8 @@ func ParseEndpoint(
 	{
 		svcn = flag.Arg(0)
 		switch svcn {
+		case "agent-names":
+			svcf = agentNamesFlags
 		case "view":
 			svcf = viewFlags
 		case "watch":
@@ -287,6 +303,13 @@ func ParseEndpoint(
 	{
 		epn = svcf.Arg(0)
 		switch svcn {
+		case "agent-names":
+			switch epn {
+			case "rename":
+				epf = agentNamesRenameFlags
+
+			}
+
 		case "view":
 			switch epn {
 			case "herdr-teams":
@@ -375,6 +398,13 @@ func ParseEndpoint(
 	)
 	{
 		switch svcn {
+		case "agent-names":
+			c := agentnamesc.NewClient(scheme, host, doer, enc, dec, restore)
+			switch epn {
+			case "rename":
+				endpoint = c.Rename()
+				data, err = agentnamesc.BuildRenamePayload(agentNamesRenameBodyFlag.value, agentNamesRenameThreadIDFlag.value)
+			}
 		case "view":
 			c := viewc.NewClient(scheme, host, doer, enc, dec, restore, dialer, viewConfigurer)
 			switch epn {
@@ -449,6 +479,37 @@ func ParseEndpoint(
 	}
 
 	return endpoint, data, nil
+}
+
+// agentNamesUsage displays the usage of the agent-names command and its
+// subcommands.
+func agentNamesUsage() {
+	fmt.Fprintln(os.Stderr, `Change a registered agent's public name from the local command line.`)
+	fmt.Fprintf(os.Stderr, "Usage:\n    %s [globalflags] agent-names COMMAND [flags]\n\n", os.Args[0])
+	fmt.Fprintln(os.Stderr, "COMMAND:")
+	fmt.Fprintln(os.Stderr, `    rename: Use a new name for a registered agent. Earlier names still reach the agent. The registration, subscriptions, messages and running watch keep their positions.`)
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Additional help:")
+	fmt.Fprintf(os.Stderr, "    %s agent-names COMMAND --help\n", os.Args[0])
+}
+func agentNamesRenameUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] agent-names rename", os.Args[0])
+	fmt.Fprint(os.Stderr, " -body JSON")
+	fmt.Fprint(os.Stderr, " -thread-id STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Use a new name for a registered agent. Earlier names still reach the agent. The registration, subscriptions, messages and running watch keep their positions.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -body JSON: `)
+	fmt.Fprintln(os.Stderr, `    -thread-id STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "agent-names rename --body '{\n      \"current\": \"k\",\n      \"new_name\": \"6Ec\"\n   }' --thread-id \"4457b63a-5a2c-f06d-9b76-5838ae515de0\"")
 }
 
 // viewUsage displays the usage of the view command and its subcommands.

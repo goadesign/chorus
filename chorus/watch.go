@@ -52,7 +52,11 @@ func (w *watchService) Collect(
 		err = watchWaitError(ctx, lease, err)
 	}()
 
-	caller, err := w.svc.resolveTerminalAgent(ctx, p.Agent, p.WaitSec > 0)
+	address, err := resolveAgentName(ctx, w.svc.rdb, p.Agent, false)
+	if err != nil {
+		return nil, err
+	}
+	caller, err := w.svc.resolveTerminalAgent(ctx, address.Key, p.WaitSec > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +77,7 @@ func (w *watchService) Collect(
 		fresh = false
 		return batch, err
 	}
-	batch, err := sw.readOrWait(ctx, p.Agent, from, p.WaitSec, p.Limit, p.MentionsOnly, collect, caller.watch, lease)
+	batch, err := sw.readOrWait(ctx, address.Key, from, p.WaitSec, p.Limit, p.MentionsOnly, collect, caller.watch, lease)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +117,11 @@ func (w *watchService) Confirm(ctx context.Context, p *genwatch.ConfirmPayload) 
 		err = watchCallerError(err)
 	}()
 
-	caller, err := w.svc.resolveTerminalAgent(ctx, p.Agent, false)
+	address, err := resolveAgentName(ctx, w.svc.rdb, p.Agent, false)
+	if err != nil {
+		return err
+	}
+	caller, err := w.svc.resolveTerminalAgent(ctx, address.Key, false)
 	if err != nil {
 		return err
 	}
@@ -123,12 +131,12 @@ func (w *watchService) Confirm(ctx context.Context, p *genwatch.ConfirmPayload) 
 	}
 	for _, position := range p.Confirmation.Positions {
 		if position.Through <= position.After ||
-			(strings.HasPrefix(position.Target, "@") && position.Target != "@"+p.Agent) {
+			(strings.HasPrefix(position.Target, "@") && position.Target != "@"+address.Key) {
 			return fmt.Errorf("%w: invalid watch position for %s", errInvalidCallerState, position.Target)
 		}
 	}
 	for _, position := range p.Confirmation.Positions {
-		if err := sw.confirmWatchPosition(ctx, p.Agent, position); err != nil {
+		if err := sw.confirmWatchPosition(ctx, address.Key, position); err != nil {
 			return err
 		}
 	}

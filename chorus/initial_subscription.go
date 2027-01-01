@@ -38,6 +38,14 @@ func (v *viewService) PrepareAgentJoin(ctx context.Context, p *genview.PrepareAg
 
 	// The new terminal already carries the launcher's assigned swarm and
 	// handle. Only this call binds it before the chosen client is executed.
+	ctx, releaseSpelling, err := acquireSpellingLease(ctx, v.svc.rdb, p.Agent)
+	if err != nil {
+		return err
+	}
+	defer releaseSpelling()
+	if err := checkNewParticipantSpelling(ctx, v.svc.rdb, p.Agent); err != nil {
+		return genview.MakeConflict(err)
+	}
 	claim, err := v.svc.bindTerminal(ctx, p.Swarm, p.Agent, false)
 	if err != nil {
 		return genview.MakeConflict(err)
@@ -82,7 +90,7 @@ func (v *viewService) PrepareAgentJoin(ctx context.Context, p *genview.PrepareAg
 				return nil
 			}
 			// The earlier preparation saved the selection but did not bind it.
-			return v.svc.recordAgentSwarm(ctx, p.Agent, p.Swarm, issued)
+			return v.svc.recordAgentSwarm(ctx, p.Agent, p.Swarm, issued, true)
 		}
 		return genview.MakeConflict(errors.New("This agent handle already has a registration."))
 	}
@@ -112,7 +120,7 @@ func (v *viewService) PrepareAgentJoin(ctx context.Context, p *genview.PrepareAg
 	if _, err := sw.state.SetAndWait(ctx, agentMapKey(p.Agent), record); err != nil {
 		return fmt.Errorf("save the agent's first channel: %w", err)
 	}
-	return v.svc.recordAgentSwarm(ctx, p.Agent, p.Swarm, issued)
+	return v.svc.recordAgentSwarm(ctx, p.Agent, p.Swarm, issued, true)
 }
 
 // checkLaunchedTerminal relies on Chorus's existing loopback caller trust

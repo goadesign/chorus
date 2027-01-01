@@ -3,7 +3,8 @@
 (() => {
   "use strict";
 
-  const { activeChannels, compareHandles, computeAttention: rawComputeAttention, questionKey, positionKey, matchesMember, viewShowsDMsTo, memberFilterLabel, mentionedHandles, mentionsHandle } = window.ChorusStream;
+  const { activeChannels, compareHandles, computeAttention: rawComputeAttention, questionKey, positionKey, matchesMember, viewShowsDMsTo, memberFilterLabel, mentionsHandle } = window.ChorusStream;
+  const { displayName, sentName, matchesSearch } = window.ChorusStream;
   // SWARM_HASH_RE validates workspace identifiers in URL location hashes.
   const SWARM_HASH_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
   const conversationFilters = { all: "All", channels: "Channels", mine: "My DMs", team: "Team DMs" };
@@ -243,7 +244,7 @@
   // live registration, or retained message/pin history.
   function declaredModel(handle, model) {
     if (model != null && model !== "") return String(model);
-    const reg = (state.view?.agents || []).find((a) => a.handle === handle);
+    const reg = (state.view?.agents || []).find((a) => a.handle === handle || a.name === handle);
     if (reg?.model) return reg.model;
     let latestMs = -1;
     let latestModel = "";
@@ -272,9 +273,18 @@
   // isKnownParticipant reports whether handle appears in live presence or retained messages.
   function isKnownParticipant(handle) {
     if (!handle || !state.view) return false;
-    if ((state.view.agents || []).some((a) => a.handle === handle)) return true;
+    if ((state.view.agents || []).some((a) => a.handle === handle || a.name === handle)) return true;
     if ((state.view.inboxes || []).some((ib) => ib.recipient === handle || (ib.messages || []).some((m) => m.sender === handle))) return true;
     return (state.view.channels || []).some((ch) => (ch.messages || []).some((m) => m.sender === handle));
+  }
+
+  // participantKey resolves a displayed name to the key used by the profile
+  // and its conversations, including messages sent before a rename.
+  function participantKey(name) {
+    const handle = String(name || "").replace(/^@/, "");
+    const participant = [...(state.view?.agents || []), ...(state.view?.departed || [])]
+      .find((agent) => agent.handle === handle || agent.name === handle);
+    return participant?.handle || handle;
   }
 
   // resolveIdentity maps a participant handle and model string onto its provider
@@ -329,12 +339,12 @@
   }
 
   // handleBadge builds an inline @handle element with its provider mark when known.
-  function handleBadge(handle, model = "", extraClass = "", isHuman = false) {
+  function handleBadge(handle, model = "", extraClass = "", isHuman = false, name = displayName(state.view, handle)) {
     const raw = String(handle || "");
     const identity = resolveIdentity(raw, model, isHuman);
     const span = document.createElement("span");
     span.className = `handle-with-logo ${extraClass}`.trim();
-    span.title = identity.model && identity.model !== "human" ? `@${raw} · ${identity.model}` : `@${raw}`;
+    span.title = identity.model && identity.model !== "human" ? `@${name} · ${identity.model}` : `@${name}`;
     if (identity.iconUrl) {
       const img = document.createElement("img");
       img.className = `inline-brand-logo provider-${identity.provider}`.trim();
@@ -345,7 +355,7 @@
       img.addEventListener("error", () => img.remove());
       span.appendChild(img);
     }
-    span.appendChild(document.createTextNode(`@${raw}`));
+    span.appendChild(document.createTextNode(`@${name}`));
     return span;
   }
 
@@ -584,14 +594,6 @@
     pairs.sort((x, y) => y.messages.at(-1).sent_at_ms - x.messages.at(-1).sent_at_ms
       || compareHandles(x.pairKey, y.pairKey));
     return pairs;
-  }
-
-  // matchesSearch reports whether message matches the active text/sender search query.
-  function matchesSearch(target, message, query) {
-    if (!query) return true;
-    return `${target} @${message.sender} #${message.seq} ${message.text}`
-      .toLowerCase()
-      .includes(String(query).toLowerCase());
   }
 
   // readHashState parses validated swarm and target parameters from location.hash.
@@ -988,19 +990,21 @@
     for (const agent of state.view.agents || []) {
       if (agent.handle === me || agent.handle.toLowerCase() === "all" || seenHandles.has(agent.handle)) continue;
       seenHandles.add(agent.handle);
-      dmHandles.push({ handle: agent.handle, present: true, role: agent.role || "", model: agent.model });
+      dmHandles.push({ handle: agent.handle, name: displayName(state.view, agent.handle), present: true, role: agent.role || "", model: agent.model });
     }
     const departed = new Map((state.view.departed || []).map((agent) => [agent.handle, agent]));
     for (const pair of state.pairedDMs || []) {
       const peer = dmPeer(pair, me);
       if (!peer || peer === me || seenHandles.has(peer)) continue;
       seenHandles.add(peer);
-      dmHandles.push({ handle: peer, present: false, role: "", model: departed.get(peer)?.model });
+      const former = departed.get(peer);
+      dmHandles.push({ handle: peer, name: displayName(state.view, peer), present: false, role: "", model: former?.model });
     }
-    dmHandles.sort((a, b) => Number(b.present) - Number(a.present) || compareHandles(a.handle, b.handle));
+    dmHandles.sort((a, b) => Number(b.present) - Number(a.present) || compareHandles(a.name, b.name));
     const dmEntries = dmHandles.map((entry) => ({
       target: pairForHandles(me, entry.handle),
       address: `@${entry.handle}`,
+      label: `@${entry.name}`,
       kindLabel: "Direct message",
       note: entry.role,
       knownAgent: hasDeclaredAgentModel(entry.model),
@@ -1013,7 +1017,7 @@
     const query = sendtoMenu.query.trim().toLowerCase();
     if (!query) return all;
     return all.filter((item) =>
-      `${item.address} ${item.kindLabel} ${item.note}`.toLowerCase().includes(query)
+      `${item.address} ${item.label || ""} ${item.kindLabel} ${item.note}`.toLowerCase().includes(query)
     );
   }
 
@@ -1133,7 +1137,7 @@
       trigger.title = choose;
       trigger.setAttribute("aria-label", choose);
     } else {
-      const address = isChannel ? dest.name : `@${peer}`;
+      const address = isChannel ? dest.name : `@${displayName(state.view, peer)}`;
       const kindLabel = isChannel ? "Channel" : "Direct message";
       const isLead = isSameTarget(dest, leadTarget);
       const triggerNodes = [];
@@ -1191,7 +1195,7 @@
         className: `sendto-option${active ? " is-active" : ""}${selected ? " is-chosen" : ""}`,
         dataset: { sendtoTarget: item.address },
         "aria-selected": String(active),
-        "aria-label": `${item.address} · ${item.kindLabel}${isLead ? " · Project lead" : ""}${hasDraft ? " · Draft" : ""}`,
+        "aria-label": `${item.label || item.address} · ${item.kindLabel}${isLead ? " · Project lead" : ""}${hasDraft ? " · Draft" : ""}`,
         onPointerMove: (ev) => {
           if (ev?.pointerType === "touch" || sendtoMenu.activeAddress === item.address) return;
           sendtoMenu.activeAddress = item.address;
@@ -1204,7 +1208,7 @@
         onClick: (ev) => selectComposeDestination(item.target, { viaTouch: isTouchActivation(ev) }),
       },
       item.target.kind === "channel" ? null : svgIcon("direct", "icon icon-xs sendto-option-icon"),
-      el("span", { className: "sendto-option-address" }, item.address,
+      el("span", { className: "sendto-option-address" }, item.label || item.address,
         isLead ? el("span", { className: "sendto-lead" }, "Lead") : null),
       hasDraft ? el("span", { className: "sendto-option-draft" }, "Draft") : null,
       el("span", { className: "sendto-option-kind" }, item.kindLabel));
@@ -1335,6 +1339,7 @@
       ? (state.view?.channels || []).find((ch) => ch.name === selected.name) || null : null;
     window.ChorusChannelClose?.render({
       swarm,
+      view: state.view,
       viewer: effectivePersonHandle(),
       channel,
       agents: channel ? channelAgents(channel) : [],
@@ -1419,12 +1424,13 @@
       }
       readonlyHint.hidden = !peerOnlyDM;
       if (peerOnlyDM) {
-        readonlyHint.textContent = `Direct messages between @${state.selectedTarget.a} and @${state.selectedTarget.b} · Choose Message on one of their messages to write to its sender, or select a channel to post.`;
+        const { a, b } = state.selectedTarget;
+        readonlyHint.textContent = `Direct messages between @${displayName(state.view, a)} and @${displayName(state.view, b)} · Choose Message on one of their messages to write to its sender, or select a channel to post.`;
       }
     }
 
     const label = document.getElementById("send-text-label");
-    const asker = state.replyTo?.question ? `@${state.replyTo.sender}` : "";
+    const asker = state.replyTo?.question ? `@${displayName(state.view, state.replyTo.sender)}` : "";
     const chooseFirst = inConversationsFeed && !dest;
     label?.classList.toggle("visually-hidden", !keptText);
     if (textInput && keptText) {
@@ -1434,8 +1440,10 @@
       // Until a destination is chosen the box is disabled and the Send to
       // picker above it says what to choose. The selected chip names the
       // destination for a new message, and the accessible label still names it.
+      const channel = dest.startsWith("#");
+      const address = channel || !dest ? dest : `@${displayName(state.view, dest.slice(1))}`;
       const action = !dest ? ""
-        : state.replyTo ? `${dest.startsWith("#") ? "Reply in" : "Reply to"} ${dest}` : `Message ${dest}`;
+        : state.replyTo ? `${channel ? "Reply in" : "Reply to"} ${address}` : `Message ${address}`;
       const fieldLabel = asker ? `Answer ${asker}` : action;
       textInput.placeholder = chooseFirst
         ? ""
@@ -1532,7 +1540,7 @@
       if (focused) focusConversation();
       return;
     }
-    const source = ({ target, message }) => `@${message.sender} · ${target.startsWith("#") ? target : "DM"}`;
+    const source = ({ target, message }) => `@${displayName(state.view, message.sender)} · ${target.startsWith("#") ? target : "DM"}`;
     const questionWord = waiting.length === 1 ? "question" : "questions";
     const label = !waiting.length ? "Saved questions" : single
       ? `Question from ${source(waiting[0])}` : `${waiting.length} ${questionWord}`;
@@ -1551,11 +1559,11 @@
     if (single && waiting.length) {
       const first = entries[0];
       if (first.target.startsWith("#")) {
-        button.appendChild(el("span", { className: "question-source" }, ` · ${first.target} · @${first.message.sender}`));
+        button.appendChild(el("span", { className: "question-source" }, ` · ${first.target} · @${displayName(state.view, first.message.sender)}`));
       } else {
         button.append(
           el("span", { className: "question-kind" }, " · DM"),
-          el("span", { className: "question-source" }, ` · @${first.message.sender}`),
+          el("span", { className: "question-source" }, ` · @${displayName(state.view, first.message.sender)}`),
         );
       }
     } else if (!single) {
@@ -1748,7 +1756,7 @@
 
   // recordAcceptedAnswer records the minimal ordering fact for a server-accepted
   // human post until startSwarmLoop installs the post-acceptance 200 view.
-  function recordAcceptedAnswer({ target, sender, seq, sentAtMs, text, replyToSeq, replyPosition, standalone }) {
+  function recordAcceptedAnswer({ target, sender, seq, sentAtMs, replyToSeq, replyPosition, standalone }) {
     if (!target || !sender || !seq || standalone) return;
     if (replyPosition) {
       const peer = target.startsWith("@") ? target.slice(1) : "";
@@ -1756,10 +1764,9 @@
       return;
     }
     if (target.startsWith("#")) {
-      const mentions = [...mentionedHandles(text)];
       const replyTo = Number(replyToSeq) || 0;
-      if (!replyTo && mentions.length === 0) return;
-      state.acceptedAnswers.push({ target, sender, seq, sentAtMs, replyTo, mentions });
+      if (!replyTo) return;
+      state.acceptedAnswers.push({ target, sender, seq, sentAtMs, replyTo });
     } else if (target.startsWith("@")) {
       state.acceptedAnswers.push({ target, peer: target.slice(1), sender, seq, sentAtMs });
     }
@@ -1902,7 +1909,8 @@
     const references = question ? stream.messageContextSignature(text, question.source, state.view) : "";
     const dismissal = currentQuestionDismissal();
     const dismissalError = question && dismissal?.key === question.key ? dismissal.error : "";
-    const shown = JSON.stringify([reply, text, references, Boolean(dismissal?.pending), dismissalError]);
+    const name = reply ? displayName(state.view, reply.sender) : "";
+    const shown = JSON.stringify([reply, name, text, references, Boolean(dismissal?.pending), dismissalError]);
     if (bar.dataset.reply === shown) return;
     bar.dataset.reply = shown;
     const focused = document.activeElement;
@@ -1911,13 +1919,13 @@
     bar.classList.toggle("is-question", Boolean(question));
     if (question) {
       bar.setAttribute("role", "region");
-      bar.setAttribute("aria-label", `Question from @${question.sender}`);
+      bar.setAttribute("aria-label", `Question from @${name}`);
     } else {
       bar.removeAttribute("role");
       bar.removeAttribute("aria-label");
     }
     const status = document.getElementById("question-dock-status");
-    const announcement = question ? `@${question.sender} asks you: ${stream.plainMessageText(text)}` : "";
+    const announcement = question ? `@${name} asks you: ${stream.plainMessageText(text)}` : "";
     if (status && status.textContent !== announcement) status.textContent = announcement;
 
     const nodes = [];
@@ -2039,7 +2047,7 @@
   // message into view.
   function revealSelectedMessage(target, seq, msg) {
     state.selectedMessage = { target, seq };
-    if (msg && !matchesSearch(target, msg, state.searchQuery)) {
+    if (msg && !matchesSearch(state.view, target, msg, state.searchQuery)) {
       state.searchQuery = "";
       const searchEl = document.getElementById("search-input");
       if (searchEl) searchEl.value = "";
@@ -2781,7 +2789,7 @@
           writeHashState();
         }
       }
-      if (msg && !matchesSearch(target, msg, state.searchQuery)) {
+      if (msg && !matchesSearch(state.view, target, msg, state.searchQuery)) {
         state.searchQuery = "";
         const searchEl = document.getElementById("search-input");
         if (searchEl) searchEl.value = "";
@@ -2959,7 +2967,7 @@
 
     // composeDM opens the 1:1 direct-message conversation with @handle and focuses #send-text.
     composeDM(handle, opts = {}) {
-      const clean = String(handle || "").replace(/^@/, "");
+      const clean = participantKey(handle);
       if (!clean || clean.toLowerCase() === "all") return;
       state.mobileNavOpen = false;
       state.planOpen = false;
@@ -2986,7 +2994,7 @@
     // 1-on-1 DM view. Clicking the viewer's own exact-case handle opens their
     // profile card instead of creating an invalid self-DM.
     addressDM(handle, { anchor = null, event = null } = {}) {
-      const clean = String(handle || "").replace(/^@/, "");
+      const clean = participantKey(handle);
       if (!clean || clean.toLowerCase() === "all") return;
       const me = currentUserHandle();
       if (me && clean === me) {
@@ -3007,7 +3015,7 @@
 
     // inspectAgent opens or toggles the participant details popover anchored to anchorEl.
     inspectAgent(handle, anchorEl) {
-      const clean = String(handle || "").replace(/^@/, "");
+      const clean = participantKey(handle);
       if (!clean) return;
       window.ChorusStream?.inspectAgent?.(document.getElementById("agent-details"), clean, state, actions, anchorEl);
     },
@@ -3081,7 +3089,7 @@
         "aria-label": `${label}. Member details`, "aria-haspopup": "dialog",
         onClick: (event) => actions.inspectAgent(handle, event.currentTarget),
       }, el("span", { className: "scope-chip-text" },
-        el("span", { className: "member-filter-prefix" }, "From "), `@${handle}`,
+        el("span", { className: "member-filter-prefix" }, "From "), `@${displayName(state.view, handle)}`,
         viewShowsDMsTo(state, handle, viewer) ? " + your DMs to them" : "")),
       el("button", {
         type: "button", className: "icon-btn icon-btn-sm member-filter-clear scope-chip-clear",
@@ -3412,9 +3420,8 @@
         attention.byChannel.has(channel.name));
     }
     for (const pair of state.pairedDMs) {
-      const peer = dmPeer(pair, handle);
       add(pairForHandles(pair.a, pair.b),
-        peer ? `@${peer}` : `@${pair.a} ↔ @${pair.b}`, pair.messages, attention.byDMPair.has(pair.pairKey));
+        dmDisplayLabel(pair, handle), pair.messages, attention.byDMPair.has(pair.pairKey));
     }
     rows.sort((a, b) => b.time - a.time || compareHandles(a.key, b.key));
     const buttons = rows.map(({ target, key, label, group, last, question }) => {
@@ -3432,12 +3439,12 @@
           type: "button",
           className: `conversation-sender-btn ${senderColor}`.trim(),
           dataset: { focusKey: `overview-sender:${key}`, senderHandle: last.sender },
-          "aria-label": `Direct message @${last.sender}`,
+          "aria-label": `Direct message @${displayName(state.view, last.sender)}`,
           onClick: (ev) => {
             ev.stopPropagation();
             actions.addressDM(last.sender, { anchor: ev.currentTarget, event: ev });
           },
-        }, `@${last.sender}`);
+        }, `@${sentName(last)}`);
         actions.bindMemberPreview(last.sender, senderBtn);
         previewNodes = [senderBtn, ": ", window.ChorusStream.formattedPreview(last.text)];
       }
@@ -3479,7 +3486,7 @@
       if (state.conversationFilter !== "all" && state.conversationFilter !== group) return;
       const last = (messages || []).findLast((message) => !window.ChorusStream.writtenByChorus(message) &&
         matchesMember(target.name || message.target, message, state.memberFilter, handle) &&
-        matchesSearch(target.name || message.target, message, state.searchQuery));
+        matchesSearch(state.view, target.name || message.target, message, state.searchQuery));
       if (!last && (state.searchQuery || state.memberFilter)) return;
       rows.push({ target, key: sidebarTargetKey(target), label, group, last, question, time: last?.sent_at_ms || 0 });
     }
@@ -3712,8 +3719,7 @@
       const navKey = sidebarTargetKey(target);
       const counter = unseen.get(navKey);
       const hasQuestion = Boolean(pendingAttention?.byDMPair.has(pair.pairKey));
-      const peer = dmPeer(pair, handle);
-      const label = peer ? `@${peer}` : `@${pair.a} ↔ @${pair.b}`;
+      const label = dmDisplayLabel(pair, handle);
       const active = isSameTarget(state.selectedTarget, target);
       return el("button", {
         type: "button",
@@ -3729,6 +3735,13 @@
           ? el("span", { className: "question-pill", "aria-hidden": "true", title: "Question for you" }, "?")
           : null);
     }
+  }
+
+  // dmDisplayLabel names the current peer, or both people in a Team DM.
+  function dmDisplayLabel(pair, viewer) {
+    const peer = dmPeer(pair, viewer);
+    return peer ? `@${displayName(state.view, peer)}`
+      : `@${displayName(state.view, pair.a)} ↔ @${displayName(state.view, pair.b)}`;
   }
 
   // renderArchivedNavigation keeps the selected archive open when its sidebar group is collapsed.
@@ -3818,6 +3831,7 @@
   // a line of its own. Inactive members show their last activity. Members
   // who left are dimmed and show when they left.
   function teamRow(member) {
+    const name = displayName(state.view, member.handle);
     const isHuman = member.model === "human";
     const identity = resolveIdentity(member.handle, member.model || "", isHuman);
     const left = member.gone === "left";
@@ -3845,10 +3859,10 @@
       img.className = `agent-brand-logo provider-${identity.provider}`.trim();
       img.src = identity.iconUrl;
       img.alt = "";
-      img.addEventListener("error", () => { avatar.textContent = member.handle.slice(0, 2); });
+      img.addEventListener("error", () => { avatar.textContent = name.slice(0, 2); });
       avatar.appendChild(img);
     } else {
-      avatar.textContent = member.handle.slice(0, 2);
+      avatar.textContent = name.slice(0, 2);
     }
 
     const button = el("button", {
@@ -3869,7 +3883,7 @@
       avatar,
       el("span", { className: "team-row-main" },
         el("span", { className: "team-row-top" },
-          el("span", { className: "team-handle" }, `@${member.handle}`),
+          el("span", { className: "team-handle" }, `@${name}`),
           el("span", { className: `team-status ${statusClass}`, title: statusTitle },
             el("span", { className: "team-status-dot", "aria-hidden": "true" }))),
         membershipStatus ? el("span", { className: "team-role", title: membershipStatus }, membershipStatus) : null,
@@ -4550,7 +4564,6 @@
     if ([...text].length > MAX_MESSAGE_CHARS) {
       throw new Error(`Message exceeds ${MAX_MESSAGE_CHARS.toLocaleString()} character limit.`);
     }
-
     const postAs = async (handle) => {
       const res = await fetch(`/swarms/${encodeURIComponent(swarm)}/messages`, {
         method: "POST",
@@ -4594,11 +4607,12 @@
   // (POST /swarms/{swarm}/departures), and returns the pending request Chorus
   // saved. Chorus posts the request in the channel and the next view lists it.
   async function askAgentToLeave(swarm, handle, channel, registration, generation) {
+    const name = displayName(state.view, handle);
     const res = await departureCall(swarm, "POST", `/swarms/${encodeURIComponent(swarm)}/departures`, {
       channel, handle, registration_id: registration, generation,
     }, {
-      agent_unavailable: `@${handle} is no longer in ${channel} as the session shown here. Check its details again.`,
-      channel_changed: `${channel} has changed. Open the current channel before asking @${handle} again.`,
+      agent_unavailable: `@${name} is no longer in ${channel} as the session shown here. Check its details again.`,
+      channel_changed: `${channel} has changed. Open the current channel before asking @${name} again.`,
     });
     return res.json();
   }
@@ -4766,7 +4780,7 @@
           swarm, to: acceptedTarget, targetSig: targetSigAtSend,
           position: { target: acceptedTarget, seq: accepted.seq, generation: accepted.generation },
         };
-        recordAcceptedAnswer({ ...accepted, text });
+        recordAcceptedAnswer(accepted);
         const streamEl = document.getElementById("message-stream");
         // The person has answered; the message they were shown is no longer
         // the place to look. A message they picked or a manual scroll position
@@ -5421,7 +5435,6 @@
     resolveIdentity,
     handleBadge,
     svgIcon,
-    matchesSearch,
     composerTarget,
     currentUserHandle,
     dmPeer,
@@ -5447,7 +5460,7 @@
       el,
       avatar: (agent) => el("span", {
         className: `team-avatar catch-up-avatar ${agentColorClass(agent.handle, agent.model)}`, "aria-hidden": "true",
-      }, agent.handle.slice(0, 2)),
+      }, displayName(state.view, agent.handle).slice(0, 2)),
       localTime: window.ChorusStream.localTime,
       context: () => ({
         view: state.view,
@@ -5462,7 +5475,7 @@
       onFailed: (swarm, channel, handle) => {
         const target = { kind: "channel", name: channel };
         addSendFailure(swarm, target, `chorus_draft:${targetSigFor(swarm, target)}`,
-          `Couldn’t confirm your request to @${handle} in ${channel}.`);
+          `Couldn’t confirm your request to @${displayName(state.view, handle)} in ${channel}.`);
       },
       // The request appears where it was asked, also on All conversations,
       // and comes to the reader once the view shows it (settleRequestReveal,

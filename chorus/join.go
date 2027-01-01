@@ -31,6 +31,26 @@ func (s *Service) Join(ctx context.Context, p *genchorus.JoinPayload) (res *genc
 	if p.Channels != nil && len(p.Channels) == 0 {
 		return nil, fmt.Errorf("%w: supply at least one channel or omit channels from a terminal opened with Add agent", errInvalidCallerState)
 	}
+	if p.Agent != nil {
+		address, err := resolveAgentName(ctx, s.rdb, *p.Agent, false)
+		if err != nil {
+			return nil, err
+		}
+		if address.Key != *p.Agent {
+			bound, err := agentBinding(ctx, s.rdb, address.Key)
+			if err != nil {
+				return nil, err
+			}
+			// A live registration can be reopened through any of its names.
+			// An unbound name is a new claim. Its spelling lease decides
+			// whether the former registration still reserves that spelling.
+			if bound != "" {
+				resolved := *p
+				resolved.Agent = &address.Key
+				p = &resolved
+			}
+		}
+	}
 
 	// Two replicas handling the same caller must finish the first assignment
 	// before the other can decide whether to recover it. Take the conversation
@@ -260,7 +280,11 @@ func (s *Service) resumeJoin(
 		return nil, err
 	}
 	if terminal != nil {
-		output += fmt.Sprintf("\nIf you share another agent's terminal, report your work through @%s. It reads and watches for this handle.", handle)
+		names, err := namesOf(ctx, sw.rdb, handle)
+		if err != nil {
+			return nil, err
+		}
+		output += fmt.Sprintf("\nIf you share another agent's terminal, report your work through @%s. It reads and watches for this handle.", names.Current)
 	}
 	return sw.withWatchHint(ctx, handle, output, watchhint.KeepWatching), nil
 }

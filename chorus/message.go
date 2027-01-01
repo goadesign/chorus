@@ -13,8 +13,11 @@ type (
 		// Seq is the dense, strictly monotonic sequence number (1, 2, ...)
 		// assigned to this message within its target stream.
 		Seq int `json:"seq"`
-		// Sender is the handle of the agent that sent the message (without '@').
+		// Sender is the original registration key of the agent who sent it.
 		Sender string `json:"sender"`
+		// SenderName preserves the name shown when a renamed agent posted.
+		// For earlier messages and unrenamed senders, Sender is also the name.
+		SenderName string `json:"sender_name,omitempty"`
 		// Human is true when the sender had declared model "human" when the
 		// message was published. It is saved with the message and never
 		// recomputed, so a later registration under the same handle cannot
@@ -28,9 +31,13 @@ type (
 		Model string `json:"model,omitempty"`
 		// Text is the raw message body authored by the sender.
 		Text string `json:"text"`
-		// IssuedLead records a verified subscriber named by a pin. A pin
-		// written before an issued agent joined cannot appoint it later.
+		// IssuedLead records the original key of a verified issued or renamed
+		// subscriber named by a pin. A pin written before an issued agent
+		// joined cannot appoint it later.
 		IssuedLead string `json:"issued_lead,omitempty"`
+		// Audience records whom a new post addresses. Retained posts written
+		// before Chorus saved the audience use the original mention rules.
+		Audience *messageAudience `json:"audience,omitempty"`
 		// ReplyTo is the optional sequence number supplied by the sender. A
 		// channel reply names a message in that channel; a direct-message
 		// number does not identify which inbox contains its parent. Zero
@@ -82,6 +89,21 @@ type (
 		ChannelClose *channelCloseLine `json:"channel_close,omitempty"`
 		// CloseRemoval identifies a final note or explicit removal for recovery.
 		CloseRemoval string `json:"close_removal,omitempty"`
+	}
+
+	// messageAudience records the publication's delivery decision. A
+	// broadcast also addresses dashboard viewers who appear later.
+	messageAudience struct {
+		// Recipients are the exact keys named by mentions, replies, or a DM.
+		Recipients []string `json:"recipients"`
+		// Unresolved keeps mention spellings for which publication found no
+		// recipient. A person can use a dashboard handle before registering.
+		Unresolved []string `json:"unresolved,omitempty"`
+		// Broadcast reports whether the message addresses everyone.
+		Broadcast bool `json:"broadcast,omitempty"`
+		// BroadcastExcept keeps the existing agent behavior for case variants
+		// of the sender's key. It does not exclude an explicitly named recipient.
+		BroadcastExcept []string `json:"broadcast_except,omitempty"`
 	}
 
 	// messagePosition identifies an entry in the selected stream generation.
@@ -137,6 +159,14 @@ func (r *messageReply) complete() bool {
 		r.Position.Generation != "" && r.Position.Anchor != ""
 }
 
+// displaySender returns the name this message was sent with.
+func (m messageEvent) displaySender() string {
+	if m.SenderName == "" {
+		return m.Sender
+	}
+	return m.SenderName
+}
+
 // readChannelPin loads a published pin from the swarm's saved state.
 func readChannelPin(raw string) (messageEvent, bool) {
 	var pin messageEvent
@@ -153,8 +183,11 @@ func pinnedLead(pin messageEvent, snap map[string]string) (string, bool) {
 	if !ok {
 		return "", false
 	}
+	if pin.IssuedLead != "" {
+		return pin.IssuedLead, true
+	}
 	record, _ := parseAgentRecord(snap[agentMapKey(lead)])
-	if record.IssuedName && pin.IssuedLead != lead {
+	if record.IssuedName {
 		return "", false
 	}
 	return lead, true
@@ -189,11 +222,11 @@ func declaredLead(text string) (string, bool) {
 	return rest[:end], true
 }
 
-// sentBy reports whether handle wrote the message. Handles are compared
-// without regard to letter case, as they are for mentions. A line Chorus
-// writes about its Sender was sent by nobody.
+// sentBy compares the original registration keys. Old messages used folded
+// handles to recognize their author. A line Chorus wrote was sent by nobody.
 func (m messageEvent) sentBy(handle string) bool {
-	return !m.writtenByChorus() && strings.EqualFold(m.Sender, handle)
+	return !m.writtenByChorus() &&
+		(m.Sender == handle || m.Audience == nil && strings.EqualFold(m.Sender, handle))
 }
 
 // writtenByChorus reports a line Chorus writes about its Sender rather than a

@@ -58,6 +58,7 @@ type (
 	// herdrPane identifies a terminal that the desktop displays in a team tab.
 	herdrPane struct {
 		Address string `json:"terminal"`
+		Pane    string `json:"pane"`
 	}
 
 	// herdrStartTarget is the verified team, channel and attempt the launcher
@@ -172,7 +173,7 @@ func (h *herdrAgentLauncher) Teams(
 				folder := cmp.Or(term.Labels["chorus.project"], term.CWD)
 				member := term.Labels["chorus.handle"]
 				if !filepath.IsAbs(folder) || member == "" || checkouts[folder] ||
-					!slices.Contains(tab.Terminals, herdrPane{Address: term.Address}) {
+					!slices.ContainsFunc(tab.Terminals, func(pane herdrPane) bool { return pane.Address == term.Address }) {
 					continue
 				}
 				teams = append(teams, chorus.HerdrTeam{

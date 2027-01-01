@@ -159,6 +159,9 @@ type ObserveTerminalClientStream interface {
 type Agent struct {
 	// Participant handle (without '@').
 	Handle string
+	// Current public name after a rename. The original handle still identifies the
+	// participant and its messages.
+	Name *string
 	// Role the participant advertised. Absent when none was given.
 	Role *string
 	// The agent's declared model, or 'human' or 'service' for local senders.
@@ -467,6 +470,8 @@ type DefaultModel struct {
 type Departed struct {
 	// Agent handle (without '@').
 	Handle string
+	// The agent's public name, when it differs from the original handle.
+	Name *string
 	// How the agent stopped being present: 'expired' when it is dormant, still
 	// registered and subscribed after no call or presence refresh within the
 	// online window, so its next call resumes it; 'left' when it left its last
@@ -611,8 +616,15 @@ type LaunchedTerminal struct {
 type Message struct {
 	// Sequence number within its channel or inbox (1, 2, ...).
 	Seq int
-	// Handle of the agent that sent the message (without '@').
+	// Original registration key of the participant that sent the message (without
+	// '@').
 	Sender string
+	// Name the sender used at publication, when it differs from the sender's
+	// original key.
+	SenderName *string
+	// The saved addressing decision. Absent on earlier messages and notices
+	// without a saved audience.
+	Audience *MessageAudience
 	// Message body exactly as sent.
 	Text string
 	// Position of this published message in the displayed channel or inbox.
@@ -660,6 +672,17 @@ type Message struct {
 	ChannelClose *ChannelCloseEvent
 }
 
+// An addressed message's recipients and whether it was broadcast.
+type MessageAudience struct {
+	// Exact registration keys explicitly addressed at publication. An empty list
+	// means nobody was named.
+	Recipients []string
+	// Written mention spellings that had no registered recipient at publication.
+	Unresolved []string
+	// True if the message addressed everyone.
+	Broadcast bool
+}
+
 // Exact entry the dashboard displays in a channel or inbox.
 type MessagePosition struct {
 	// Stream incarnation that owns the entry.
@@ -702,24 +725,20 @@ type PermissionBypass struct {
 type Pin struct {
 	// Sequence number of the pinned message in its channel.
 	Seq int
-	// Handle of the agent that pinned the message.
+	// Original registration key of the participant who pinned the message.
 	Sender string
+	// Name the sender used when pinning the message, when it differs from the
+	// original key.
+	SenderName *string
 	// Pinned message body exactly as sent.
 	Text string
-	// Handle the pin declares as the channel's lead. A pin declares a lead when
-	// its text starts with 'Lead: @' and a handle that ends the text or is
-	// followed by a character that cannot be part of a handle, as in 'Lead: @lead
-	// | Goal: ...'. Absent when the text starts any other way, for example
-	// '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in
-	// any letter case, which mentions every member rather than one agent. A
-	// declaration that predates the registration of a Chorus-issued name never
-	// appoints that agent. The handle keeps the pin's exact spelling. Handles that
-	// differ only in letter case belong to distinct agents, although a mention of
-	// either spelling addresses all of them, so use the lead only when exactly one
-	// subscribed agent's handle matches it without regard to case and that handle
-	// is spelled exactly as declared. The declaration only names a handle: it
-	// never shows that the agent is present, subscribed, or agreed to lead, and
-	// never establishes who the agent is.
+	// Registration key named as the channel's lead. A declaration starts with
+	// 'Lead: @' and an exact name, as in 'Lead: @lead | Goal: ...'. The pin text
+	// keeps that spelling. When it names a registered agent by a later name, the
+	// field contains the original registration key. Absent when the pin starts
+	// another way or names 'all' in any case. A declaration that predates a
+	// Chorus-issued name never appoints that agent. A declaration does not show
+	// whether the lead is present, subscribed, or agreed to lead.
 	Lead *string
 	// True when the sender had declared model 'human' when the message was pinned.
 	// Absent otherwise.
@@ -1466,6 +1485,9 @@ func validatejsonAgentStartTransport(value *jsonAgentStartTransport) (err error)
 type jsonAgentTransport struct {
 	// Participant handle (without '@').
 	Handle *string `json:"handle"`
+	// Current public name after a rename. The original handle still identifies the
+	// participant and its messages.
+	Name *string `json:"name,omitempty"`
 	// Role the participant advertised. Absent when none was given.
 	Role *string `json:"role,omitempty"`
 	// The agent's declared model, or 'human' or 'service' for local senders.
@@ -2114,6 +2136,8 @@ func validatejsonDefaultModelTransport(value *jsonDefaultModelTransport) (err er
 type jsonDepartedTransport struct {
 	// Agent handle (without '@').
 	Handle *string `json:"handle"`
+	// The agent's public name, when it differs from the original handle.
+	Name *string `json:"name,omitempty"`
 	// How the agent stopped being present: 'expired' when it is dormant, still
 	// registered and subscribed after no call or presence refresh within the
 	// online window, so its next call resumes it; 'left' when it left its last
@@ -2414,6 +2438,31 @@ func validatejsonLaunchedTerminalTransport(value *jsonLaunchedTerminalTransport)
 	return err
 }
 
+// jsonMessageAudienceTransport stores JSON fields until they have been validated.
+type jsonMessageAudienceTransport struct {
+	// Exact registration keys explicitly addressed at publication. An empty list
+	// means nobody was named.
+	Recipients []string `json:"recipients"`
+	// Written mention spellings that had no registered recipient at publication.
+	Unresolved []string `json:"unresolved,omitempty"`
+	// True if the message addressed everyone.
+	Broadcast *bool `json:"broadcast"`
+}
+
+// validatejsonMessageAudienceTransport checks decoded JSON before it becomes a service value.
+func validatejsonMessageAudienceTransport(value *jsonMessageAudienceTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Recipients == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("recipients", "body"))
+	}
+	if value.Broadcast == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("broadcast", "body"))
+	}
+	return err
+}
+
 // jsonMessagePositionTransport stores JSON fields until they have been validated.
 type jsonMessagePositionTransport struct {
 	// Stream incarnation that owns the entry.
@@ -2451,8 +2500,15 @@ func validatejsonMessagePositionTransport(value *jsonMessagePositionTransport) (
 type jsonMessageTransport struct {
 	// Sequence number within its channel or inbox (1, 2, ...).
 	Seq *channelIntTransport `json:"seq"`
-	// Handle of the agent that sent the message (without '@').
+	// Original registration key of the participant that sent the message (without
+	// '@').
 	Sender *string `json:"sender"`
+	// Name the sender used at publication, when it differs from the sender's
+	// original key.
+	SenderName *string `json:"sender_name,omitempty"`
+	// The saved addressing decision. Absent on earlier messages and notices
+	// without a saved audience.
+	Audience *jsonMessageAudienceTransport `json:"audience,omitempty"`
 	// Message body exactly as sent.
 	Text *string `json:"text"`
 	// Position of this published message in the displayed channel or inbox.
@@ -2523,6 +2579,11 @@ func validatejsonMessageTransport(value *jsonMessageTransport) (err error) {
 	if value.Seq != nil {
 		if int(*value.Seq) < 1 {
 			err = goa.MergeErrors(err, goa.InvalidRangeError("body.seq", int(*value.Seq), 1, true))
+		}
+	}
+	if value.Audience != nil {
+		if err2 := validatejsonMessageAudienceTransport(value.Audience); err2 != nil {
+			err = goa.MergeErrors(err, err2)
 		}
 	}
 	if value.Position != nil {
@@ -2615,24 +2676,20 @@ func validatejsonPermissionBypassTransport(value *jsonPermissionBypassTransport)
 type jsonPinTransport struct {
 	// Sequence number of the pinned message in its channel.
 	Seq *channelIntTransport `json:"seq"`
-	// Handle of the agent that pinned the message.
+	// Original registration key of the participant who pinned the message.
 	Sender *string `json:"sender"`
+	// Name the sender used when pinning the message, when it differs from the
+	// original key.
+	SenderName *string `json:"sender_name,omitempty"`
 	// Pinned message body exactly as sent.
 	Text *string `json:"text"`
-	// Handle the pin declares as the channel's lead. A pin declares a lead when
-	// its text starts with 'Lead: @' and a handle that ends the text or is
-	// followed by a character that cannot be part of a handle, as in 'Lead: @lead
-	// | Goal: ...'. Absent when the text starts any other way, for example
-	// '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in
-	// any letter case, which mentions every member rather than one agent. A
-	// declaration that predates the registration of a Chorus-issued name never
-	// appoints that agent. The handle keeps the pin's exact spelling. Handles that
-	// differ only in letter case belong to distinct agents, although a mention of
-	// either spelling addresses all of them, so use the lead only when exactly one
-	// subscribed agent's handle matches it without regard to case and that handle
-	// is spelled exactly as declared. The declaration only names a handle: it
-	// never shows that the agent is present, subscribed, or agreed to lead, and
-	// never establishes who the agent is.
+	// Registration key named as the channel's lead. A declaration starts with
+	// 'Lead: @' and an exact name, as in 'Lead: @lead | Goal: ...'. The pin text
+	// keeps that spelling. When it names a registered agent by a later name, the
+	// field contains the original registration key. Absent when the pin starts
+	// another way or names 'all' in any case. A declaration that predates a
+	// Chorus-issued name never appoints that agent. A declaration does not show
+	// whether the lead is present, subscribed, or agreed to lead.
 	Lead *string `json:"lead,omitempty"`
 	// True when the sender had declared model 'human' when the message was pinned.
 	// Absent otherwise.
@@ -3467,6 +3524,11 @@ func validateMessageOriginal(value *Message) (err error) {
 	if value.Seq < 1 {
 		err = goa.MergeErrors(err, goa.InvalidRangeError("value.seq", value.Seq, 1, true))
 	}
+	if value.Audience != nil {
+		if err2 := validateMessageAudienceOriginal(value.Audience); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
 	if value.Position != nil {
 		if err2 := validateMessagePositionOriginal(value.Position); err2 != nil {
 			err = goa.MergeErrors(err, err2)
@@ -3499,6 +3561,14 @@ func validateMessageOriginal(value *Message) (err error) {
 		if err2 := validateChannelCloseEventOriginal(value.ChannelClose); err2 != nil {
 			err = goa.MergeErrors(err, err2)
 		}
+	}
+	return err
+}
+
+// validateMessageAudienceOriginal checks the original typed value before JSON conversion.
+func validateMessageAudienceOriginal(value *MessageAudience) (err error) {
+	if value.Recipients == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("recipients", "value"))
 	}
 	return err
 }
@@ -4529,6 +4599,7 @@ func EncodeAgent(in *Agent) ([]byte, error) {
 	{
 		body = &jsonAgentTransport{
 			Handle:               &in.Handle,
+			Name:                 in.Name,
 			Role:                 in.Role,
 			Model:                in.Model,
 			WatchingOnThisServer: &in.WatchingOnThisServer,
@@ -4578,6 +4649,7 @@ func ValidateAgentValue(in *Agent) error {
 	{
 		body = &jsonAgentTransport{
 			Handle:               &in.Handle,
+			Name:                 in.Name,
 			Role:                 in.Role,
 			Model:                in.Model,
 			WatchingOnThisServer: &in.WatchingOnThisServer,
@@ -4631,6 +4703,7 @@ func DecodeAgent(data []byte) (out *Agent, err error) {
 	{
 		out = &Agent{
 			Handle:               *body.Handle,
+			Name:                 body.Name,
 			Role:                 body.Role,
 			Model:                body.Model,
 			LastSeenUnix:         int64(*body.LastSeenUnix),
@@ -5491,7 +5564,7 @@ func DecodeChannelCloseEvent(data []byte) (out *ChannelCloseEvent, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode ChannelCloseEvent JSON: %w", err)
 	}
-	if err := validateChannelJSONValue3("", root, ""); err != nil {
+	if err := validateChannelJSONValue6("", root, ""); err != nil {
 		return out, fmt.Errorf("decode ChannelCloseEvent JSON: %w", err)
 	}
 	var body *jsonChannelCloseEventTransport
@@ -5572,7 +5645,7 @@ func DecodeChannelClosingMember(data []byte) (out *ChannelClosingMember, err err
 	if err != nil {
 		return out, fmt.Errorf("decode ChannelClosingMember JSON: %w", err)
 	}
-	if err := validateChannelJSONValue14("", root, ""); err != nil {
+	if err := validateChannelJSONValue17("", root, ""); err != nil {
 		return out, fmt.Errorf("decode ChannelClosingMember JSON: %w", err)
 	}
 	var body *jsonChannelClosingMemberTransport
@@ -6098,7 +6171,7 @@ func DecodeClosingChannel(data []byte) (out *ClosingChannel, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode ClosingChannel JSON: %w", err)
 	}
-	if err := validateChannelJSONValue12("", root, ""); err != nil {
+	if err := validateChannelJSONValue15("", root, ""); err != nil {
 		return out, fmt.Errorf("decode ClosingChannel JSON: %w", err)
 	}
 	var body *jsonClosingChannelTransport
@@ -6688,6 +6761,7 @@ func EncodeDeparted(in *Departed) ([]byte, error) {
 	{
 		body = &jsonDepartedTransport{
 			Handle: &in.Handle,
+			Name:   in.Name,
 			Gone:   &in.Gone,
 			Role:   in.Role,
 			Model:  in.Model,
@@ -6730,6 +6804,7 @@ func ValidateDepartedValue(in *Departed) error {
 	{
 		body = &jsonDepartedTransport{
 			Handle: &in.Handle,
+			Name:   in.Name,
 			Gone:   &in.Gone,
 			Role:   in.Role,
 			Model:  in.Model,
@@ -6776,6 +6851,7 @@ func DecodeDeparted(data []byte) (out *Departed, err error) {
 	{
 		out = &Departed{
 			Handle:         *body.Handle,
+			Name:           body.Name,
 			Gone:           *body.Gone,
 			LastSeenUnix:   int64(*body.LastSeenUnix),
 			Role:           body.Role,
@@ -6863,7 +6939,7 @@ func DecodeDepartureRequest(data []byte) (out *DepartureRequest, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode DepartureRequest JSON: %w", err)
 	}
-	if err := validateChannelJSONValue9("", root, ""); err != nil {
+	if err := validateChannelJSONValue12("", root, ""); err != nil {
 		return out, fmt.Errorf("decode DepartureRequest JSON: %w", err)
 	}
 	var body *jsonDepartureRequestTransport
@@ -6956,7 +7032,7 @@ func DecodeDepartureRequestEvent(data []byte) (out *DepartureRequestEvent, err e
 	if err != nil {
 		return out, fmt.Errorf("decode DepartureRequestEvent JSON: %w", err)
 	}
-	if err := validateChannelJSONValue4("", root, ""); err != nil {
+	if err := validateChannelJSONValue7("", root, ""); err != nil {
 		return out, fmt.Errorf("decode DepartureRequestEvent JSON: %w", err)
 	}
 	var body *jsonDepartureRequestEventTransport
@@ -7293,6 +7369,7 @@ func EncodeMessage(in *Message) ([]byte, error) {
 	{
 		body = &jsonMessageTransport{
 			Sender:        &in.Sender,
+			SenderName:    in.SenderName,
 			Text:          &in.Text,
 			Standalone:    in.Standalone,
 			ReplyToSender: in.ReplyToSender,
@@ -7312,6 +7389,9 @@ func EncodeMessage(in *Message) ([]byte, error) {
 		if in.LastSeenUnix != nil {
 			lastSeenUnix := channelInt64Transport(*in.LastSeenUnix)
 			body.LastSeenUnix = &lastSeenUnix
+		}
+		if in.Audience != nil {
+			body.Audience = encodeMessageAudienceToMessageAudienceTransport(in.Audience)
 		}
 		body.Position = encodeMessagePositionToMessagePositionTransport(in.Position)
 		if in.ReplyPosition != nil {
@@ -7353,6 +7433,7 @@ func ValidateMessageValue(in *Message) error {
 	{
 		body = &jsonMessageTransport{
 			Sender:        &in.Sender,
+			SenderName:    in.SenderName,
 			Text:          &in.Text,
 			Standalone:    in.Standalone,
 			ReplyToSender: in.ReplyToSender,
@@ -7372,6 +7453,9 @@ func ValidateMessageValue(in *Message) error {
 		if in.LastSeenUnix != nil {
 			lastSeenUnix := channelInt64Transport(*in.LastSeenUnix)
 			body.LastSeenUnix = &lastSeenUnix
+		}
+		if in.Audience != nil {
+			body.Audience = encodeMessageAudienceToMessageAudienceTransport(in.Audience)
 		}
 		body.Position = encodeMessagePositionToMessagePositionTransport(in.Position)
 		if in.ReplyPosition != nil {
@@ -7396,7 +7480,7 @@ func DecodeMessage(data []byte) (out *Message, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode Message JSON: %w", err)
 	}
-	if err := validateChannelJSONValue16("", root, ""); err != nil {
+	if err := validateChannelJSONValue19("", root, ""); err != nil {
 		return out, fmt.Errorf("decode Message JSON: %w", err)
 	}
 	var body *jsonMessageTransport
@@ -7418,6 +7502,7 @@ func DecodeMessage(data []byte) (out *Message, err error) {
 		out = &Message{
 			Seq:           int(*body.Seq),
 			Sender:        *body.Sender,
+			SenderName:    body.SenderName,
 			Text:          *body.Text,
 			Standalone:    body.Standalone,
 			ReplyToSender: body.ReplyToSender,
@@ -7435,6 +7520,9 @@ func DecodeMessage(data []byte) (out *Message, err error) {
 			lastSeenUnix := int64(*body.LastSeenUnix)
 			out.LastSeenUnix = &lastSeenUnix
 		}
+		if body.Audience != nil {
+			out.Audience = decodeMessageAudienceTransportToMessageAudience(body.Audience)
+		}
 		out.Position = decodeMessagePositionTransportToMessagePosition(body.Position)
 		if body.ReplyPosition != nil {
 			out.ReplyPosition = decodeMessagePositionTransportToMessagePosition(body.ReplyPosition)
@@ -7444,6 +7532,119 @@ func DecodeMessage(data []byte) (out *Message, err error) {
 		}
 		if body.ChannelClose != nil {
 			out.ChannelClose = decodeChannelCloseEventTransportToChannelCloseEvent(body.ChannelClose)
+		}
+	}
+	return out, nil
+}
+
+// EncodeMessageAudience turns a service value into JSON using the field names in the Goa design.
+func EncodeMessageAudience(in *MessageAudience) ([]byte, error) {
+	if err := checkMessageAudienceValue(in); err != nil {
+		return nil, fmt.Errorf("encode MessageAudience JSON: %w", err)
+	}
+	if err := validateMessageAudienceOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate MessageAudience value: %w", err)
+	}
+	var body *jsonMessageAudienceTransport
+	{
+		body = &jsonMessageAudienceTransport{
+			Broadcast: &in.Broadcast,
+		}
+		body.Recipients = make([]string, len(in.Recipients))
+		for i, val := range in.Recipients {
+			body.Recipients[i] = val
+		}
+		if in.Unresolved != nil {
+			body.Unresolved = make([]string, len(in.Unresolved))
+			for i, val := range in.Unresolved {
+				body.Unresolved[i] = val
+			}
+		}
+	}
+	if err := validatejsonMessageAudienceTransport(body); err != nil {
+		return nil, fmt.Errorf("validate MessageAudience JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode MessageAudience JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateMessageAudienceValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateMessageAudienceValue(in *MessageAudience) error {
+	if err := checkMessageAudienceValue(in); err != nil {
+		return fmt.Errorf("validate MessageAudience value: %w", err)
+	}
+	if err := validateMessageAudienceOriginal(in); err != nil {
+		return fmt.Errorf("validate MessageAudience value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "MessageAudience")
+	}
+
+	var body *jsonMessageAudienceTransport
+	{
+		body = &jsonMessageAudienceTransport{
+			Broadcast: &in.Broadcast,
+		}
+		body.Recipients = make([]string, len(in.Recipients))
+		for i, val := range in.Recipients {
+			body.Recipients[i] = val
+		}
+		if in.Unresolved != nil {
+			body.Unresolved = make([]string, len(in.Unresolved))
+			for i, val := range in.Unresolved {
+				body.Unresolved[i] = val
+			}
+		}
+	}
+	if err := validatejsonMessageAudienceTransport(body); err != nil {
+		return fmt.Errorf("validate MessageAudience value: %w", err)
+	}
+	return nil
+}
+
+// DecodeMessageAudience checks JSON field names from the Goa design and returns a service value.
+func DecodeMessageAudience(data []byte) (out *MessageAudience, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode MessageAudience JSON: %w", err)
+	}
+	if err := validateChannelJSONValue3("", root, ""); err != nil {
+		return out, fmt.Errorf("decode MessageAudience JSON: %w", err)
+	}
+	var body *jsonMessageAudienceTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode MessageAudience JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode MessageAudience JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode MessageAudience JSON after first value: %w", err)
+	}
+	if err := validatejsonMessageAudienceTransport(body); err != nil {
+		return out, fmt.Errorf("validate MessageAudience JSON: %w", err)
+	}
+	{
+		out = &MessageAudience{
+			Broadcast: *body.Broadcast,
+		}
+		out.Recipients = make([]string, len(body.Recipients))
+		for i, val := range body.Recipients {
+			out.Recipients[i] = val
+		}
+		if body.Unresolved != nil {
+			out.Unresolved = make([]string, len(body.Unresolved))
+			for i, val := range body.Unresolved {
+				out.Unresolved[i] = val
+			}
 		}
 	}
 	return out, nil
@@ -7508,7 +7709,7 @@ func DecodeMessagePosition(data []byte) (out *MessagePosition, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode MessagePosition JSON: %w", err)
 	}
-	if err := validateChannelJSONValue5("", root, ""); err != nil {
+	if err := validateChannelJSONValue8("", root, ""); err != nil {
 		return out, fmt.Errorf("decode MessagePosition JSON: %w", err)
 	}
 	var body *jsonMessagePositionTransport
@@ -7588,7 +7789,7 @@ func DecodeOpenChannel(data []byte) (out *OpenChannel, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode OpenChannel JSON: %w", err)
 	}
-	if err := validateChannelJSONValue11("", root, ""); err != nil {
+	if err := validateChannelJSONValue14("", root, ""); err != nil {
 		return out, fmt.Errorf("decode OpenChannel JSON: %w", err)
 	}
 	var body *jsonOpenChannelTransport
@@ -7712,11 +7913,12 @@ func EncodePin(in *Pin) ([]byte, error) {
 	var body *jsonPinTransport
 	{
 		body = &jsonPinTransport{
-			Sender: &in.Sender,
-			Text:   &in.Text,
-			Lead:   in.Lead,
-			Human:  in.Human,
-			Model:  in.Model,
+			Sender:     &in.Sender,
+			SenderName: in.SenderName,
+			Text:       &in.Text,
+			Lead:       in.Lead,
+			Human:      in.Human,
+			Model:      in.Model,
 		}
 		seq := channelIntTransport(in.Seq)
 		body.Seq = &seq
@@ -7749,11 +7951,12 @@ func ValidatePinValue(in *Pin) error {
 	var body *jsonPinTransport
 	{
 		body = &jsonPinTransport{
-			Sender: &in.Sender,
-			Text:   &in.Text,
-			Lead:   in.Lead,
-			Human:  in.Human,
-			Model:  in.Model,
+			Sender:     &in.Sender,
+			SenderName: in.SenderName,
+			Text:       &in.Text,
+			Lead:       in.Lead,
+			Human:      in.Human,
+			Model:      in.Model,
 		}
 		seq := channelIntTransport(in.Seq)
 		body.Seq = &seq
@@ -7770,7 +7973,7 @@ func DecodePin(data []byte) (out *Pin, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode Pin JSON: %w", err)
 	}
-	if err := validateChannelJSONValue6("", root, ""); err != nil {
+	if err := validateChannelJSONValue9("", root, ""); err != nil {
 		return out, fmt.Errorf("decode Pin JSON: %w", err)
 	}
 	var body *jsonPinTransport
@@ -7790,12 +7993,13 @@ func DecodePin(data []byte) (out *Pin, err error) {
 	}
 	{
 		out = &Pin{
-			Seq:    int(*body.Seq),
-			Sender: *body.Sender,
-			Text:   *body.Text,
-			Lead:   body.Lead,
-			Human:  body.Human,
-			Model:  body.Model,
+			Seq:        int(*body.Seq),
+			Sender:     *body.Sender,
+			SenderName: body.SenderName,
+			Text:       *body.Text,
+			Lead:       body.Lead,
+			Human:      body.Human,
+			Model:      body.Model,
 		}
 	}
 	return out, nil
@@ -7868,7 +8072,7 @@ func DecodePosition(data []byte) (out *Position, err error) {
 	if err != nil {
 		return out, fmt.Errorf("decode Position JSON: %w", err)
 	}
-	if err := validateChannelJSONValue8("", root, ""); err != nil {
+	if err := validateChannelJSONValue11("", root, ""); err != nil {
 		return out, fmt.Errorf("decode Position JSON: %w", err)
 	}
 	var body *jsonPositionTransport
@@ -9021,6 +9225,7 @@ func decodeAgentClientTransportToAgentClient(v *jsonAgentClientTransport) *Agent
 func decodeAgentTransportToAgent(v *jsonAgentTransport) *Agent {
 	res := &Agent{
 		Handle:               *v.Handle,
+		Name:                 v.Name,
 		Role:                 v.Role,
 		Model:                v.Model,
 		LastSeenUnix:         int64(*v.LastSeenUnix),
@@ -9261,6 +9466,7 @@ func decodeDefaultModelTransportToDefaultModel(v *jsonDefaultModelTransport) *De
 func decodeDepartedTransportToDeparted(v *jsonDepartedTransport) *Departed {
 	res := &Departed{
 		Handle:         *v.Handle,
+		Name:           v.Name,
 		Gone:           *v.Gone,
 		LastSeenUnix:   int64(*v.LastSeenUnix),
 		Role:           v.Role,
@@ -9327,6 +9533,24 @@ func decodeLaunchedTerminalTransportToLaunchedTerminal(v *jsonLaunchedTerminalTr
 	return res
 }
 
+func decodeMessageAudienceTransportToMessageAudience(v *jsonMessageAudienceTransport) *MessageAudience {
+	res := &MessageAudience{
+		Broadcast: *v.Broadcast,
+	}
+	res.Recipients = make([]string, len(v.Recipients))
+	for i, val := range v.Recipients {
+		res.Recipients[i] = val
+	}
+	if v.Unresolved != nil {
+		res.Unresolved = make([]string, len(v.Unresolved))
+		for i, val := range v.Unresolved {
+			res.Unresolved[i] = val
+		}
+	}
+
+	return res
+}
+
 func decodeMessagePositionTransportToMessagePosition(v *jsonMessagePositionTransport) *MessagePosition {
 	res := &MessagePosition{
 		Generation: *v.Generation,
@@ -9340,6 +9564,7 @@ func decodeMessageTransportToMessage(v *jsonMessageTransport) *Message {
 	res := &Message{
 		Seq:           int(*v.Seq),
 		Sender:        *v.Sender,
+		SenderName:    v.SenderName,
 		Text:          *v.Text,
 		Standalone:    v.Standalone,
 		ReplyToSender: v.ReplyToSender,
@@ -9356,6 +9581,9 @@ func decodeMessageTransportToMessage(v *jsonMessageTransport) *Message {
 	if v.LastSeenUnix != nil {
 		lastSeenUnix := int64(*v.LastSeenUnix)
 		res.LastSeenUnix = &lastSeenUnix
+	}
+	if v.Audience != nil {
+		res.Audience = decodeMessageAudienceTransportToMessageAudience(v.Audience)
 	}
 	res.Position = decodeMessagePositionTransportToMessagePosition(v.Position)
 	if v.ReplyPosition != nil {
@@ -9391,12 +9619,13 @@ func decodePermissionBypassTransportToPermissionBypass(v *jsonPermissionBypassTr
 
 func decodePinTransportToPin(v *jsonPinTransport) *Pin {
 	res := &Pin{
-		Seq:    int(*v.Seq),
-		Sender: *v.Sender,
-		Text:   *v.Text,
-		Lead:   v.Lead,
-		Human:  v.Human,
-		Model:  v.Model,
+		Seq:        int(*v.Seq),
+		Sender:     *v.Sender,
+		SenderName: v.SenderName,
+		Text:       *v.Text,
+		Lead:       v.Lead,
+		Human:      v.Human,
+		Model:      v.Model,
 	}
 
 	return res
@@ -9500,6 +9729,7 @@ func encodeAgentClientToAgentClientTransport(v *AgentClient) *jsonAgentClientTra
 func encodeAgentToAgentTransport(v *Agent) *jsonAgentTransport {
 	res := &jsonAgentTransport{
 		Handle:               &v.Handle,
+		Name:                 v.Name,
 		Role:                 v.Role,
 		Model:                v.Model,
 		WatchingOnThisServer: &v.WatchingOnThisServer,
@@ -9749,6 +9979,7 @@ func encodeDefaultModelToDefaultModelTransport(v *DefaultModel) *jsonDefaultMode
 func encodeDepartedToDepartedTransport(v *Departed) *jsonDepartedTransport {
 	res := &jsonDepartedTransport{
 		Handle: &v.Handle,
+		Name:   v.Name,
 		Gone:   &v.Gone,
 		Role:   v.Role,
 		Model:  v.Model,
@@ -9831,6 +10062,24 @@ func encodeLaunchedTerminalToLaunchedTerminalTransport2(v *LaunchedTerminal) *js
 	return res
 }
 
+func encodeMessageAudienceToMessageAudienceTransport(v *MessageAudience) *jsonMessageAudienceTransport {
+	res := &jsonMessageAudienceTransport{
+		Broadcast: &v.Broadcast,
+	}
+	res.Recipients = make([]string, len(v.Recipients))
+	for i, val := range v.Recipients {
+		res.Recipients[i] = val
+	}
+	if v.Unresolved != nil {
+		res.Unresolved = make([]string, len(v.Unresolved))
+		for i, val := range v.Unresolved {
+			res.Unresolved[i] = val
+		}
+	}
+
+	return res
+}
+
 func encodeMessagePositionToMessagePositionTransport(v *MessagePosition) *jsonMessagePositionTransport {
 	res := &jsonMessagePositionTransport{
 		Generation: &v.Generation,
@@ -9870,6 +10119,7 @@ func encodeMessagePositionToMessagePositionTransport4(v *MessagePosition) *jsonM
 func encodeMessageToMessageTransport(v *Message) *jsonMessageTransport {
 	res := &jsonMessageTransport{
 		Sender:        &v.Sender,
+		SenderName:    v.SenderName,
 		Text:          &v.Text,
 		Standalone:    v.Standalone,
 		ReplyToSender: v.ReplyToSender,
@@ -9889,6 +10139,9 @@ func encodeMessageToMessageTransport(v *Message) *jsonMessageTransport {
 	if v.LastSeenUnix != nil {
 		lastSeenUnix := channelInt64Transport(*v.LastSeenUnix)
 		res.LastSeenUnix = &lastSeenUnix
+	}
+	if v.Audience != nil {
+		res.Audience = encodeMessageAudienceToMessageAudienceTransport(v.Audience)
 	}
 	res.Position = encodeMessagePositionToMessagePositionTransport(v.Position)
 	if v.ReplyPosition != nil {
@@ -9907,6 +10160,7 @@ func encodeMessageToMessageTransport(v *Message) *jsonMessageTransport {
 func encodeMessageToMessageTransport2(v *Message) *jsonMessageTransport {
 	res := &jsonMessageTransport{
 		Sender:        &v.Sender,
+		SenderName:    v.SenderName,
 		Text:          &v.Text,
 		Standalone:    v.Standalone,
 		ReplyToSender: v.ReplyToSender,
@@ -9926,6 +10180,9 @@ func encodeMessageToMessageTransport2(v *Message) *jsonMessageTransport {
 	if v.LastSeenUnix != nil {
 		lastSeenUnix := channelInt64Transport(*v.LastSeenUnix)
 		res.LastSeenUnix = &lastSeenUnix
+	}
+	if v.Audience != nil {
+		res.Audience = encodeMessageAudienceToMessageAudienceTransport(v.Audience)
 	}
 	res.Position = encodeMessagePositionToMessagePositionTransport(v.Position)
 	if v.ReplyPosition != nil {
@@ -9961,11 +10218,12 @@ func encodePermissionBypassToPermissionBypassTransport(v *PermissionBypass) *jso
 
 func encodePinToPinTransport(v *Pin) *jsonPinTransport {
 	res := &jsonPinTransport{
-		Sender: &v.Sender,
-		Text:   &v.Text,
-		Lead:   v.Lead,
-		Human:  v.Human,
-		Model:  v.Model,
+		Sender:     &v.Sender,
+		SenderName: v.SenderName,
+		Text:       &v.Text,
+		Lead:       v.Lead,
+		Human:      v.Human,
+		Model:      v.Model,
 	}
 	seq := channelIntTransport(v.Seq)
 	res.Seq = &seq
@@ -10098,6 +10356,13 @@ func validateAgentJSONValue(path string, value any, description string) error {
 			); err != nil {
 				return err
 			}
+		case "name":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Current public name after a rename. The original handle still identifies the participant and its messages.",
+			); err != nil {
+				return err
+			}
 		case "oldest_unread_mention_ms":
 			if err := validateAgentJSONValue4(
 				generatedJSONChildPath(path, key, false),
@@ -10153,6 +10418,7 @@ func validateAgentJSONValue(path string, value any, description string) error {
 				"handle",
 				"last_seen_unix",
 				"model",
+				"name",
 				"oldest_unread_mention_ms",
 				"registration_id",
 				"role",
@@ -11089,14 +11355,14 @@ func validateChannelJSONValue(path string, value any, description string) error 
 				return err
 			}
 		case "lifecycle":
-			if err := validateChannelJSONValue10(
+			if err := validateChannelJSONValue13(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "The current channel phase.",
 			); err != nil {
 				return err
 			}
 		case "messages":
-			if err := validateChannelJSONValue15(
+			if err := validateChannelJSONValue18(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Every retained message numbered no later than head_seq, oldest first. Older messages may have been trimmed.",
 			); err != nil {
@@ -11110,14 +11376,14 @@ func validateChannelJSONValue(path string, value any, description string) error 
 				return err
 			}
 		case "pin":
-			if err := validateChannelJSONValue6(
+			if err := validateChannelJSONValue9(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Active pinned message. Absent when the channel has no pin.",
 			); err != nil {
 				return err
 			}
 		case "positions":
-			if err := validateChannelJSONValue7(
+			if err := validateChannelJSONValue10(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Read position of every subscribed member, sorted by handle.",
 			); err != nil {
@@ -11173,7 +11439,7 @@ func validateChannelJSONValue2(path string, value any, description string) error
 		if item == nil {
 			continue
 		}
-		if err := validateChannelJSONValue9(
+		if err := validateChannelJSONValue12(
 			generatedJSONChildPath(path, strconv.Itoa(index), true),
 			item, description,
 		); err != nil {
@@ -11183,8 +11449,8 @@ func validateChannelJSONValue2(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue9 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue9(path string, value any, description string) error {
+// validateChannelJSONValue12 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue12(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -11267,8 +11533,8 @@ func validateChannelJSONValue9(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue10 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue10(path string, value any, description string) error {
+// validateChannelJSONValue13 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue13(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -11295,9 +11561,9 @@ func validateChannelJSONValue10(path string, value any, description string) erro
 	}
 	switch discriminator {
 	case "open":
-		return validateChannelJSONValue11(generatedJSONChildPath(path, "value", false), branch, "The channel accepts joins and posts.")
+		return validateChannelJSONValue14(generatedJSONChildPath(path, "value", false), branch, "The channel accepts joins and posts.")
 	case "closing":
-		return validateChannelJSONValue12(generatedJSONChildPath(path, "value", false), branch, "The channel is waiting for its remaining agents to leave.")
+		return validateChannelJSONValue15(generatedJSONChildPath(path, "value", false), branch, "The channel is waiting for its remaining agents to leave.")
 	case "archived":
 		return validateArchivedChannelJSONValue(generatedJSONChildPath(path, "value", false), branch, "The channel retains readable history after its last agent left.")
 	default:
@@ -11305,8 +11571,8 @@ func validateChannelJSONValue10(path string, value any, description string) erro
 	}
 }
 
-// validateChannelJSONValue11 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue11(path string, value any, description string) error {
+// validateChannelJSONValue14 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue14(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -11349,8 +11615,8 @@ func validateChannelJSONValue11(path string, value any, description string) erro
 	return nil
 }
 
-// validateChannelJSONValue12 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue12(path string, value any, description string) error {
+// validateChannelJSONValue15 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue15(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -11370,7 +11636,7 @@ func validateChannelJSONValue12(path string, value any, description string) erro
 	for _, key := range keys {
 		switch key {
 		case "remaining":
-			if err := validateChannelJSONValue13(
+			if err := validateChannelJSONValue16(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Remaining subscribed agents, sorted by handle.",
 			); err != nil {
@@ -11409,8 +11675,8 @@ func validateChannelJSONValue12(path string, value any, description string) erro
 	return nil
 }
 
-// validateChannelJSONValue13 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue13(path string, value any, description string) error {
+// validateChannelJSONValue16 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue16(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -11426,7 +11692,7 @@ func validateChannelJSONValue13(path string, value any, description string) erro
 		if item == nil {
 			continue
 		}
-		if err := validateChannelJSONValue14(
+		if err := validateChannelJSONValue17(
 			generatedJSONChildPath(path, strconv.Itoa(index), true),
 			item, description,
 		); err != nil {
@@ -11436,8 +11702,8 @@ func validateChannelJSONValue13(path string, value any, description string) erro
 	return nil
 }
 
-// validateChannelJSONValue14 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue14(path string, value any, description string) error {
+// validateChannelJSONValue17 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue17(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -11480,8 +11746,8 @@ func validateChannelJSONValue14(path string, value any, description string) erro
 	return nil
 }
 
-// validateChannelJSONValue15 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue15(path string, value any, description string) error {
+// validateChannelJSONValue18 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue18(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -11497,7 +11763,7 @@ func validateChannelJSONValue15(path string, value any, description string) erro
 		if item == nil {
 			continue
 		}
-		if err := validateChannelJSONValue16(
+		if err := validateChannelJSONValue19(
 			generatedJSONChildPath(path, strconv.Itoa(index), true),
 			item, description,
 		); err != nil {
@@ -11507,8 +11773,8 @@ func validateChannelJSONValue15(path string, value any, description string) erro
 	return nil
 }
 
-// validateChannelJSONValue16 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue16(path string, value any, description string) error {
+// validateChannelJSONValue19 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue19(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -11527,6 +11793,13 @@ func validateChannelJSONValue16(path string, value any, description string) erro
 	sort.Strings(keys)
 	for _, key := range keys {
 		switch key {
+		case "audience":
+			if err := validateChannelJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The saved addressing decision. Absent on earlier messages and notices without a saved audience.",
+			); err != nil {
+				return err
+			}
 		case "channel":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
@@ -11535,14 +11808,14 @@ func validateChannelJSONValue16(path string, value any, description string) erro
 				return err
 			}
 		case "channel_close":
-			if err := validateChannelJSONValue3(
+			if err := validateChannelJSONValue6(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "The close request described by a Chorus system notice in this channel.",
 			); err != nil {
 				return err
 			}
 		case "departure":
-			if err := validateChannelJSONValue4(
+			if err := validateChannelJSONValue7(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Present only on a line Chorus appends to a channel about a person's request that an agent leave it. It is never a member's own words and never answers a question.",
 			); err != nil {
@@ -11577,14 +11850,14 @@ func validateChannelJSONValue16(path string, value any, description string) erro
 				return err
 			}
 		case "position":
-			if err := validateChannelJSONValue5(
+			if err := validateChannelJSONValue8(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Position of this published message in the displayed channel or inbox.",
 			); err != nil {
 				return err
 			}
 		case "reply_position":
-			if err := validateChannelJSONValue5(
+			if err := validateChannelJSONValue8(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Position of the original message the person answered. A direct reply names an entry in the person's incoming inbox.",
 			); err != nil {
@@ -11607,7 +11880,14 @@ func validateChannelJSONValue16(path string, value any, description string) erro
 		case "sender":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Handle of the agent that sent the message (without '@').",
+				typed[key], "Original registration key of the participant that sent the message (without '@').",
+			); err != nil {
+				return err
+			}
+		case "sender_name":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Name the sender used at publication, when it differs from the sender's original key.",
 			); err != nil {
 				return err
 			}
@@ -11641,6 +11921,7 @@ func validateChannelJSONValue16(path string, value any, description string) erro
 			}
 		default:
 			return unknownJSONFieldError(path, key, []string{
+				"audience",
 				"channel",
 				"channel_close",
 				"departure",
@@ -11653,6 +11934,7 @@ func validateChannelJSONValue16(path string, value any, description string) erro
 				"reply_to",
 				"reply_to_sender",
 				"sender",
+				"sender_name",
 				"sent_at_ms",
 				"seq",
 				"standalone",
@@ -11665,6 +11947,106 @@ func validateChannelJSONValue16(path string, value any, description string) erro
 
 // validateChannelJSONValue3 checks one value whose JSON shape is fixed by the generated Goa type.
 func validateChannelJSONValue3(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "broadcast":
+			if err := validateAgentJSONValue5(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "True if the message addressed everyone.",
+			); err != nil {
+				return err
+			}
+		case "recipients":
+			if err := validateChannelJSONValue4(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Exact registration keys explicitly addressed at publication. An empty list means nobody was named.",
+			); err != nil {
+				return err
+			}
+		case "unresolved":
+			if err := validateChannelJSONValue5(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Written mention spellings that had no registered recipient at publication.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"broadcast",
+				"recipients",
+				"unresolved",
+			})
+		}
+	}
+	return nil
+}
+
+// validateChannelJSONValue4 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue4(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "array", "null", description)
+	}
+	typed, ok := value.([]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "array", decodedJSONType(value), description)
+	}
+	for index, item := range typed {
+		if err := validateAgentJSONValue3(
+			generatedJSONChildPath(path, strconv.Itoa(index), true),
+			item, description,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateChannelJSONValue5 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue5(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "array", "null", description)
+	}
+	typed, ok := value.([]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "array", decodedJSONType(value), description)
+	}
+	for index, item := range typed {
+		if err := validateAgentJSONValue3(
+			generatedJSONChildPath(path, strconv.Itoa(index), true),
+			item, description,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateChannelJSONValue6 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue6(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -11715,8 +12097,8 @@ func validateChannelJSONValue3(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue4 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue4(path string, value any, description string) error {
+// validateChannelJSONValue7 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue7(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -11767,8 +12149,8 @@ func validateChannelJSONValue4(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue5 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue5(path string, value any, description string) error {
+// validateChannelJSONValue8 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue8(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -11811,8 +12193,8 @@ func validateChannelJSONValue5(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue6 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue6(path string, value any, description string) error {
+// validateChannelJSONValue9 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue9(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -11841,7 +12223,7 @@ func validateChannelJSONValue6(path string, value any, description string) error
 		case "lead":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Handle the pin declares as the channel's lead. A pin declares a lead when its text starts with 'Lead: @' and a handle that ends the text or is followed by a character that cannot be part of a handle, as in 'Lead: @lead | Goal: ...'. Absent when the text starts any other way, for example '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in any letter case, which mentions every member rather than one agent. A declaration that predates the registration of a Chorus-issued name never appoints that agent. The handle keeps the pin's exact spelling. Handles that differ only in letter case belong to distinct agents, although a mention of either spelling addresses all of them, so use the lead only when exactly one subscribed agent's handle matches it without regard to case and that handle is spelled exactly as declared. The declaration only names a handle: it never shows that the agent is present, subscribed, or agreed to lead, and never establishes who the agent is.",
+				typed[key], "Registration key named as the channel's lead. A declaration starts with 'Lead: @' and an exact name, as in 'Lead: @lead | Goal: ...'. The pin text keeps that spelling. When it names a registered agent by a later name, the field contains the original registration key. Absent when the pin starts another way or names 'all' in any case. A declaration that predates a Chorus-issued name never appoints that agent. A declaration does not show whether the lead is present, subscribed, or agreed to lead.",
 			); err != nil {
 				return err
 			}
@@ -11855,7 +12237,14 @@ func validateChannelJSONValue6(path string, value any, description string) error
 		case "sender":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Handle of the agent that pinned the message.",
+				typed[key], "Original registration key of the participant who pinned the message.",
+			); err != nil {
+				return err
+			}
+		case "sender_name":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Name the sender used when pinning the message, when it differs from the original key.",
 			); err != nil {
 				return err
 			}
@@ -11879,6 +12268,7 @@ func validateChannelJSONValue6(path string, value any, description string) error
 				"lead",
 				"model",
 				"sender",
+				"sender_name",
 				"seq",
 				"text",
 			})
@@ -11887,8 +12277,8 @@ func validateChannelJSONValue6(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue7 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue7(path string, value any, description string) error {
+// validateChannelJSONValue10 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue10(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -11904,7 +12294,7 @@ func validateChannelJSONValue7(path string, value any, description string) error
 		if item == nil {
 			continue
 		}
-		if err := validateChannelJSONValue8(
+		if err := validateChannelJSONValue11(
 			generatedJSONChildPath(path, strconv.Itoa(index), true),
 			item, description,
 		); err != nil {
@@ -11914,8 +12304,8 @@ func validateChannelJSONValue7(path string, value any, description string) error
 	return nil
 }
 
-// validateChannelJSONValue8 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateChannelJSONValue8(path string, value any, description string) error {
+// validateChannelJSONValue11 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateChannelJSONValue11(path string, value any, description string) error {
 	field := path
 	if field == "" {
 		field = "$payload"
@@ -11995,7 +12385,7 @@ func validateChannelLifecycleJSONValue(path string, value any, description strin
 	for _, key := range keys {
 		switch key {
 		case "lifecycle":
-			if err := validateChannelJSONValue10(
+			if err := validateChannelJSONValue13(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "The current channel phase.",
 			); err != nil {
@@ -12297,7 +12687,7 @@ func validateDashboardAttentionJSONValue2(path string, value any, description st
 		if item == nil {
 			continue
 		}
-		if err := validateChannelJSONValue5(
+		if err := validateChannelJSONValue8(
 			generatedJSONChildPath(path, strconv.Itoa(index), true),
 			item, description,
 		); err != nil {
@@ -12382,7 +12772,7 @@ func validateDashboardAttentionJSONValue5(path string, value any, description st
 	for _, key := range keys {
 		switch key {
 		case "position":
-			if err := validateChannelJSONValue5(
+			if err := validateChannelJSONValue8(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "Stream generation and entry of the original message.",
 			); err != nil {
@@ -12453,6 +12843,13 @@ func validateDepartedJSONValue(path string, value any, description string) error
 			); err != nil {
 				return err
 			}
+		case "name":
+			if err := validateAgentJSONValue3(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The agent's public name, when it differs from the original handle.",
+			); err != nil {
+				return err
+			}
 		case "oldest_unread_mention_ms":
 			if err := validateAgentJSONValue4(
 				generatedJSONChildPath(path, key, false),
@@ -12480,6 +12877,7 @@ func validateDepartedJSONValue(path string, value any, description string) error
 				"handle",
 				"last_seen_unix",
 				"model",
+				"name",
 				"oldest_unread_mention_ms",
 				"role",
 				"unread_mentions",
@@ -12642,7 +13040,7 @@ func validateInboxJSONValue2(path string, value any, description string) error {
 		if item == nil {
 			continue
 		}
-		if err := validateChannelJSONValue16(
+		if err := validateChannelJSONValue19(
 			generatedJSONChildPath(path, strconv.Itoa(index), true),
 			item, description,
 		); err != nil {
@@ -12673,7 +13071,7 @@ func validatePostMessageResultJSONValue(path string, value any, description stri
 	for _, key := range keys {
 		switch key {
 		case "message":
-			if err := validateChannelJSONValue16(
+			if err := validateChannelJSONValue19(
 				generatedJSONChildPath(path, key, false),
 				typed[key], "The published message.",
 			); err != nil {
@@ -13350,6 +13748,11 @@ func checkAgentAgentValue(in *Agent, active map[any]bool) (string, error) {
 		if !utf8.ValidString(string(in.Handle)) {
 			return generatedJSONChildPath("", "handle", false), fmt.Errorf("invalid UTF-8")
 		}
+		if in.Name != nil {
+			if !utf8.ValidString(string(*in.Name)) {
+				return generatedJSONChildPath("", "name", false), fmt.Errorf("invalid UTF-8")
+			}
+		}
 		if in.Role != nil {
 			if !utf8.ValidString(string(*in.Role)) {
 				return generatedJSONChildPath("", "role", false), fmt.Errorf("invalid UTF-8")
@@ -13838,6 +14241,11 @@ func checkChannelPinValue(in *Pin, active map[any]bool) (string, error) {
 		if !utf8.ValidString(string(in.Sender)) {
 			return generatedJSONChildPath("", "sender", false), fmt.Errorf("invalid UTF-8")
 		}
+		if in.SenderName != nil {
+			if !utf8.ValidString(string(*in.SenderName)) {
+				return generatedJSONChildPath("", "sender_name", false), fmt.Errorf("invalid UTF-8")
+			}
+		}
 		if !utf8.ValidString(string(in.Text)) {
 			return generatedJSONChildPath("", "text", false), fmt.Errorf("invalid UTF-8")
 		}
@@ -13887,6 +14295,14 @@ func checkChannelMessageValue(in *Message, active map[any]bool) (string, error) 
 		if !utf8.ValidString(string(in.Sender)) {
 			return generatedJSONChildPath("", "sender", false), fmt.Errorf("invalid UTF-8")
 		}
+		if in.SenderName != nil {
+			if !utf8.ValidString(string(*in.SenderName)) {
+				return generatedJSONChildPath("", "sender_name", false), fmt.Errorf("invalid UTF-8")
+			}
+		}
+		if suffix, err := checkChannelMessageAudienceValue(in.Audience, active); err != nil {
+			return generatedJSONChildPath("", "audience", false) + suffix, err
+		}
 		if !utf8.ValidString(string(in.Text)) {
 			return generatedJSONChildPath("", "text", false), fmt.Errorf("invalid UTF-8")
 		}
@@ -13921,6 +14337,35 @@ func checkChannelMessageValue(in *Message, active map[any]bool) (string, error) 
 		}
 		if suffix, err := checkChannelChannelCloseEventValue(in.ChannelClose, active); err != nil {
 			return generatedJSONChildPath("", "channel_close", false) + suffix, err
+		}
+	}
+	return "", nil
+}
+
+// checkChannelMessageAudienceValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkChannelMessageAudienceValue(in *MessageAudience, active map[any]bool) (string, error) {
+	if in == nil {
+		return "", nil
+	}
+	if active[in] {
+		return "", fmt.Errorf("cyclic Go value")
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		for index1, item1 := range in.Recipients {
+			_ = index1
+			_ = item1
+			if !utf8.ValidString(string(item1)) {
+				return generatedJSONChildPath(generatedJSONChildPath("", "recipients", false), strconv.Itoa(index1), true), fmt.Errorf("invalid UTF-8")
+			}
+		}
+		for index1, item1 := range in.Unresolved {
+			_ = index1
+			_ = item1
+			if !utf8.ValidString(string(item1)) {
+				return generatedJSONChildPath(generatedJSONChildPath("", "unresolved", false), strconv.Itoa(index1), true), fmt.Errorf("invalid UTF-8")
+			}
 		}
 	}
 	return "", nil
@@ -14439,6 +14884,11 @@ func checkDepartedDepartedValue(in *Departed, active map[any]bool) (string, erro
 		if !utf8.ValidString(string(in.Handle)) {
 			return generatedJSONChildPath("", "handle", false), fmt.Errorf("invalid UTF-8")
 		}
+		if in.Name != nil {
+			if !utf8.ValidString(string(*in.Name)) {
+				return generatedJSONChildPath("", "name", false), fmt.Errorf("invalid UTF-8")
+			}
+		}
 		if !utf8.ValidString(string(in.Gone)) {
 			return generatedJSONChildPath("", "gone", false), fmt.Errorf("invalid UTF-8")
 		}
@@ -14578,6 +15028,18 @@ func checkMessageValue(in *Message) error {
 	}
 	active := make(map[any]bool)
 	if suffix, err := checkChannelMessageValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
+	}
+	return nil
+}
+
+// checkMessageAudienceValue checks text and cycles before conversion.
+func checkMessageAudienceValue(in *MessageAudience) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if suffix, err := checkChannelMessageAudienceValue(in, active); err != nil {
 		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil

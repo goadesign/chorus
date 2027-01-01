@@ -34,6 +34,8 @@ type (
 		tracer trace.Tracer
 		// terminalBindings is present only when the running daemon owns Herdr labels.
 		terminalBindings *hcdriver.Bindings
+		// terminalTitles presents a name in the registered program's desktop pane.
+		terminalTitles TerminalTitles
 		// watchProcessMatches verifies the local watch's ancestry for a bound owner.
 		watchProcessMatches func(process, owner string) caller.ProcessMatch
 		// terminalObservation opens a dedicated connection for each browser pane.

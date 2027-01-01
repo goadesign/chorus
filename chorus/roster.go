@@ -18,6 +18,8 @@ type (
 	handleState struct {
 		// handle is the spelling the participant registered with.
 		handle string
+		// name is the participant's current public name if it has changed.
+		name string
 		// agent is true for an MCP agent and false for a person or local
 		// service, whose presence only reflects when they last posted.
 		agent bool
@@ -152,6 +154,7 @@ func (s *swarmHandle) members(
 	ctx context.Context, snap map[string]string, now time.Time, bindings map[string]string,
 ) (present, departed []handleState, err error) {
 	var agents []string
+	var named []string
 	for key := range snap {
 		handle, ok := strings.CutPrefix(key, prefixAgent)
 		if !ok {
@@ -164,18 +167,25 @@ func (s *swarmHandle) members(
 			present = append(present, member)
 			if member.agent {
 				agents = append(agents, handle)
+				named = append(named, handle)
 			}
 		case member.agent:
 			departed = append(departed, member)
+			named = append(named, handle)
 		}
 	}
 	leases, err := s.watchLeases(ctx, agents)
 	if err != nil {
 		return nil, nil, err
 	}
+	names, err := s.swarmDisplayNames(ctx, named)
+	if err != nil {
+		return nil, nil, err
+	}
 	for i := range present {
 		member := &present[i]
 		if member.agent {
+			member.name = names[member.handle]
 			member.watchRemaining = leases[member.handle]
 			// A one-shot watch can exit after signalling while the agent is
 			// still responding to that signal. Keep its lease status separate.
@@ -188,10 +198,22 @@ func (s *swarmHandle) members(
 			}
 		}
 	}
-	byHandle := func(a, b handleState) int { return strings.Compare(a.handle, b.handle) }
-	slices.SortFunc(present, byHandle)
-	slices.SortFunc(departed, byHandle)
+	for i := range departed {
+		departed[i].name = names[departed[i].handle]
+	}
+	byName := func(a, b handleState) int { return strings.Compare(a.displayName(), b.displayName()) }
+	slices.SortFunc(present, byName)
+	slices.SortFunc(departed, byName)
 	return present, departed, nil
+}
+
+// displayName gives an older record its original name and shows the current
+// public name for a record that has been renamed.
+func (s handleState) displayName() string {
+	if s.name != "" {
+		return s.name
+	}
+	return s.handle
 }
 
 // firstUnreadSignalDeadline finds the first confirmed watch signal due for a
@@ -282,14 +304,13 @@ func (st handleState) dormant() bool {
 //
 // A direct message addresses exactly the handle it names: its inbox is read
 // only by the handle spelled the same way. A channel message addresses the
-// handles in addressed (the lowercase handles it mentions or replies to); each
-// names every registered handle with that spelling whatever the letter case,
-// as the wake markers do. The sender, "all", and people and local services
+// exact owners of aliases, and all case variants of ordinary mentions. The
+// sender, "all", and people and local services
 // (who read on the dashboard and are registered only while they post) get no
 // line. Only a channel message that addresses someone reads the member list; a
 // direct message looks up its one recipient.
 func (s *swarmHandle) absentLines(
-	ctx context.Context, now time.Time, sender, target string, addressed []string,
+	ctx context.Context, now time.Time, target, sender string, named map[string][]string,
 ) ([]string, error) {
 	if recipient, direct := strings.CutPrefix(target, "@"); direct {
 		bindings, err := s.bindings(ctx, []string{recipient})
@@ -318,38 +339,27 @@ func (s *swarmHandle) absentLines(
 		return nil, nil
 	}
 
-	senderLower := strings.ToLower(sender)
-	named := make(map[string][]handleState, len(addressed))
-	for _, lower := range addressed {
-		if lower != "all" && lower != senderLower {
-			named[lower] = nil
-		}
-	}
 	if len(named) == 0 {
 		return nil, nil
 	}
 	var candidates []string
-	for _, k := range s.state.Keys() {
-		if handle, ok := strings.CutPrefix(k, prefixAgent); ok {
-			if _, addressed := named[strings.ToLower(handle)]; addressed {
-				candidates = append(candidates, handle)
-			}
-		}
+	for _, handles := range named {
+		candidates = append(candidates, handles...)
 	}
-	bindings, err := s.bindings(ctx, candidates)
+	bindings, err := s.bindings(ctx, deduplicateStrings(candidates))
 	if err != nil {
 		return nil, err
-	}
-	for _, handle := range candidates {
-		if st, known := s.handleState(now, handle, bindings); known {
-			lower := strings.ToLower(handle)
-			named[lower] = append(named[lower], st)
-		}
 	}
 	lines := make([]string, 0, len(named))
 	watchSlots := make(map[string]int)
 	for _, lower := range slices.Sorted(maps.Keys(named)) {
-		line, watch := s.channelSendRecipient(now, target, lower, named[lower])
+		var matches []handleState
+		for _, handle := range deduplicateStrings(named[lower]) {
+			if st, known := s.handleState(now, handle, bindings); known {
+				matches = append(matches, st)
+			}
+		}
+		line, watch := s.channelSendRecipient(now, target, lower, matches)
 		if watch != "" {
 			watchSlots[watch] = len(lines)
 		}
