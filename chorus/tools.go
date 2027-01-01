@@ -48,7 +48,7 @@ func (s *Service) Who(ctx context.Context, p *genchorus.WhoPayload) (res *gencho
 		finishSpan(span, err)
 	}()
 
-	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, nil)
+	sw, err := s.registerMCPAgent(ctx, participantName{handle: p.Agent}, p.Swarm, p.Model, p.Role, nil)
 	if err != nil {
 		return nil, terminalRetryError(err, "swarm not listed and profile unchanged", "who")
 	}
@@ -57,46 +57,6 @@ func (s *Service) Who(ctx context.Context, p *genchorus.WhoPayload) (res *gencho
 		return nil, err
 	}
 	return textResult(directory), nil
-}
-
-// Join creates or subscribes the calling agent to one or more channels,
-// returning a compact summary and the most recent tail messages.
-func (s *Service) Join(ctx context.Context, p *genchorus.JoinPayload) (res *genchorus.TextResult, err error) {
-	ctx, span := startToolSpan(ctx, s.tracer, "join", p.Swarm, p.Agent)
-	defer func() {
-		finishSpan(span, err)
-	}()
-
-	topic := ""
-	if p.Topic != nil {
-		topic = *p.Topic
-	}
-	// The subscriptions are written under the same registration lease as the
-	// registration itself; see registerParticipant. The terminal claim this
-	// join verified is recorded under that lease too, so its backlog is
-	// committed only while that claim still holds.
-	var out string
-	var guard commitGuard
-	subscribe := func(ctx context.Context, sw *swarmHandle, claim terminalClaim) (err error) {
-		if out, err = sw.joinChannels(ctx, p.Agent, p.Channels, topic, p.Tail, claim); err != nil {
-			return err
-		}
-		guard = s.verifiedClaimGuard(ctx, sw, p.Agent, claim)
-		return nil
-	}
-	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, subscribe)
-	if err != nil {
-		return nil, terminalRetryError(err, "no channels joined by this call", "join")
-	}
-	// Drain only after registration and subscriptions have succeeded. The
-	// ordinary read path owns the limit and the positions it delivers. The
-	// join has already subscribed, so a claim that stops holding leaves its
-	// answer and says that reading is unavailable.
-	backlog, err := sw.drainUnread(ctx, guard)(ctx, p.Agent, "", defaultReadLimit, false)
-	if err != nil {
-		out += "\n" + readingUnavailableLine(ctx, err)
-	}
-	return sw.withWatchHint(ctx, p.Agent, formatJoinOutput(out, backlog), ""), nil
 }
 
 // Leave unsubscribes the calling agent from one or more channels and removes

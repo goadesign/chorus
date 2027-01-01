@@ -54,6 +54,24 @@ func (s *Service) prepareRegistrationOrigin(
 		return false, nil
 	}
 	origin := record.Origin
+	if record.IssuedName {
+		// A generated name belongs to its original conversation or terminal.
+		// A replacement program joins with a fresh name.
+		if origin.NativeWake {
+			return false, s.checkRegistrationOrigin(ctx, sw, handle, origin)
+		}
+		if origin.Owner != "" {
+			if err := s.checkNativeTerminal(ctx, sw, handle, origin); err != nil {
+				return false, err
+			}
+			if thread != "" && origin.ThreadID != "" && thread != origin.ThreadID {
+				return false, caller.TerminalAlreadyJoined(handle)
+			}
+		} else if origin.ThreadID != "" && origin.ThreadID != thread {
+			return false, caller.Refused(handle)
+		}
+		return false, nil
+	}
 	changesThread := thread != "" && thread != origin.ThreadID
 	if origin.Owner != "" && caller.Local(ctx) {
 		owner, err := s.managedOriginOwner(ctx, sw, handle, origin.Terminal)
@@ -78,11 +96,11 @@ func (s *Service) prepareRegistrationOrigin(
 	return false, s.checkRegistrationOrigin(ctx, sw, handle, origin)
 }
 
-// rememberOriginTerminal saves the initial terminal and the proof from its
-// registration claim. A missing owner still permits ordinary participation.
-func rememberOriginTerminal(ctx context.Context, origin *registrationOrigin, owner string) {
+// rememberOriginTerminal stores the original terminal and its verified program
+// for a local conversation or a terminal that joined with an assigned name.
+func rememberOriginTerminal(ctx context.Context, origin *registrationOrigin, owner string, issued bool) {
 	address := caller.Terminal(ctx)
-	if origin == nil || origin.ThreadID == "" || origin.ThreadID != caller.Thread(ctx) ||
+	if origin == nil || (origin.ThreadID == "" && (!issued || owner == "")) || origin.ThreadID != caller.Thread(ctx) ||
 		origin.NativeWake || origin.Owner != "" || address == "" ||
 		origin.Terminal != "" && origin.Terminal != address {
 		return

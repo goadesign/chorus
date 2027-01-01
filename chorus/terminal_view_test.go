@@ -69,7 +69,7 @@ func TestObserveTerminal(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = svc.Close() })
 	_, err = svc.Join(t.Context(), &genchorus.JoinPayload{
-		Swarm: "work", Agent: "builder", Model: "test-model", Channels: []string{"#team"},
+		Swarm: new("work"), Agent: new("builder"), Model: "test-model", Channels: []string{"#team"},
 	})
 	require.NoError(t, err)
 	srv := httptest.NewUnstartedServer(nil)
@@ -197,7 +197,7 @@ func TestTerminalAvailabilityWakesView(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = svc.Close() })
 	_, err = svc.Join(t.Context(), &genchorus.JoinPayload{
-		Swarm: "work", Agent: "builder", Model: "test-model", Channels: []string{"#team"},
+		Swarm: new("work"), Agent: new("builder"), Model: "test-model", Channels: []string{"#team"},
 	})
 	require.NoError(t, err)
 	handler := chorus.NewHTTPHandler(svc)

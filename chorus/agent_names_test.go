@@ -17,6 +17,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestJoinAllocatesAcrossReplicas proves unverified callers get distinct
+// names even when they ask with the same role in different swarms.
+func TestJoinAllocatesAcrossReplicas(t *testing.T) {
+	cluster := newTestCluster(t, 2, nil)
+	guide := cluster.newAgent(0, "library", "reviewer-1")
+	guide.call("join", map[string]any{"channels": []string{"#library"}})
+	args := map[string]any{"agent": nil, "channels": []string{"#review"}, "role": "Reviewer"}
+	first := cluster.newAgent(0, "library", "unused")
+	second := cluster.newAgent(1, "orders", "unused")
+	start := make(chan struct{})
+	replies := make(chan string, 2)
+	for _, peer := range []*emulatedAgent{first, second} {
+		go func() {
+			<-start
+			replies <- peer.call("join", args)
+		}()
+	}
+	close(start)
+	var outputs []string
+	for range 2 {
+		select {
+		case result := <-replies:
+			outputs = append(outputs, result)
+		case <-time.After(5 * time.Second):
+			t.Fatal("both replicas did not return their allocated names")
+		}
+	}
+	assert.Contains(t, strings.Join(outputs, "\n"), "Use @reviewer-2")
+	assert.Contains(t, strings.Join(outputs, "\n"), "Use @reviewer-3")
+	assert.Contains(t, second.call("join", args), `Use @reviewer-4 in swarm "orders"`)
+}
+
 // TestAPinCannotAppointAnAgentItPredates pauses publication after the old pin
 // checks its recipient. A name reserved in between cannot take over the plan
 // when it joins, and the original pin stays readable.
@@ -31,7 +63,7 @@ func TestAPinCannotAppointAnAgentItPredates(t *testing.T) {
 	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string {
 		return strings.Repeat("a", 64)
 	})
-	cluster := newTestCluster(t, 2, []chorus.Option{
+	cluster := newTestCluster(t, 3, []chorus.Option{
 		chorus.WithTerminalBindings(bindings), chorus.WithAgentLauncher(&launchDesktop{}),
 	})
 	leader := cluster.newAgent(0, swarm, "lead")
@@ -81,10 +113,18 @@ func TestAPinCannotAppointAnAgentItPredates(t *testing.T) {
 	require.NoError(t, readErr)
 	require.Equal(t, http.StatusNoContent, resp.StatusCode, string(raw))
 
+	// The prepared subscription survives the server that saved it. The new
+	// replica checks the same terminal before the first Join.
+	server.Close()
+	require.NoError(t, cluster.replicas[1].svc.Close())
+	server = cluster.replicas[2].httpServer
 	client := server.Client()
 	client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: address}
-	issued := cluster.newAgent(1, swarm, handle)
-	issued.call("join", map[string]any{"channels": []string{"#library"}})
+	issued := cluster.newAgent(2, swarm, handle)
+	issued.callExpectingError("join", map[string]any{"agent": nil, "swarm": nil, "channels": []string{}})
+	joined := issued.call("join", map[string]any{"agent": nil, "swarm": nil})
+	assert.Contains(t, joined, `Use @peer-1 in swarm "library"`)
+	assert.Contains(t, joined, "joined #library")
 	view, _ = getView(t, server.URL, swarm, "", 0, http.StatusOK)
 	require.Len(t, view.Channels, 1)
 	require.NotNil(t, view.Channels[0].Pin)
@@ -125,7 +165,8 @@ func TestSwarmDirectoryDoesNotRegisterTheCaller(t *testing.T) {
 	assert.Equal(t, "peer-2", reserved, "the earlier inbox belongs to the explicit handle")
 	explicit := cluster.newAgent(1, "library", "peer-1")
 	joined := explicit.call("join", map[string]any{"channels": []string{"#library"}})
-	assert.Contains(t, joined, "Mail for the explicit handle")
+	assert.Contains(t, joined, "1 unread. Call read")
+	assert.Contains(t, explicit.call("read", nil), "Mail for the explicit handle")
 }
 
 // TestAnExpiredUnusedNameCannotRegisterExplicitly proves that an assigned

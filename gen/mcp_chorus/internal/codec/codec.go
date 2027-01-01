@@ -173,14 +173,15 @@ func ValidateJoinPayloadIntTransport(value JoinPayloadIntTransport) (err error) 
 
 // JoinPayloadTransport stores JSON fields until they have been validated.
 type JoinPayloadTransport struct {
-	// Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.
-	Agent *string `json:"agent"`
-	// Swarm name: use the user's or lead's explicit name; otherwise keep the
-	// established swarm. Only if neither is known, use the git repository root's
-	// basename (e.g. 'chorus') or ask the user when outside Git.
-	Swarm *string `json:"swarm"`
-	// Channels to create or subscribe to (each prefixed with '#').
-	Channels []string `json:"channels"`
+	// Your existing or preferred handle without '@'. Omit it to use the name
+	// Chorus assigns or recovers for this session.
+	Agent *string `json:"agent,omitempty"`
+	// The swarm the user or lead selected. A terminal opened with Add agent can
+	// omit this and use its assigned swarm.
+	Swarm *string `json:"swarm,omitempty"`
+	// One or more channels to subscribe to (each prefixed with '#'). A terminal
+	// opened with Add agent can omit this and use its selected channel.
+	Channels []string `json:"channels,omitempty"`
 	// Optional channel topic to set on the joined channel(s).
 	Topic *string `json:"topic,omitempty"`
 	// Optional role description to advertise for the calling agent.
@@ -201,15 +202,6 @@ func ValidateJoinPayloadTransport(value *JoinPayloadTransport) (err error) {
 	if value == nil {
 		return goa.MissingFieldError("body", "JSON value")
 	}
-	if value.Agent == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("agent", "body"))
-	}
-	if value.Swarm == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("swarm", "body"))
-	}
-	if value.Channels == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("channels", "body"))
-	}
 	if value.Model == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("model", "body"))
 	}
@@ -218,9 +210,6 @@ func ValidateJoinPayloadTransport(value *JoinPayloadTransport) (err error) {
 	}
 	if value.Swarm != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.swarm", *value.Swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
-	}
-	if len(value.Channels) < 1 {
-		err = goa.MergeErrors(err, goa.InvalidLengthError("body.channels", value.Channels, len(value.Channels), 1, true))
 	}
 	if len(value.Channels) > 20 {
 		err = goa.MergeErrors(err, goa.InvalidLengthError("body.channels", value.Channels, len(value.Channels), 20, false))
@@ -1453,8 +1442,8 @@ func DecodeJoinPayload(data []byte) (out *chorus.JoinPayload, err error) {
 	}
 	{
 		out = &chorus.JoinPayload{
-			Agent: *body.Agent,
-			Swarm: *body.Swarm,
+			Agent: body.Agent,
+			Swarm: body.Swarm,
 			Topic: body.Topic,
 			Role:  body.Role,
 			Model: *body.Model,
@@ -1462,9 +1451,11 @@ func DecodeJoinPayload(data []byte) (out *chorus.JoinPayload, err error) {
 		if body.Tail != nil {
 			out.Tail = int(*body.Tail)
 		}
-		out.Channels = make([]string, len(body.Channels))
-		for i, val := range body.Channels {
-			out.Channels[i] = val
+		if body.Channels != nil {
+			out.Channels = make([]string, len(body.Channels))
+			for i, val := range body.Channels {
+				out.Channels[i] = val
+			}
 		}
 		if body.Tail == nil {
 			out.Tail = 5

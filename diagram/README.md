@@ -6,7 +6,7 @@ with the [`goa.design/model`](https://github.com/goadesign/model) DSL.
 - `model/model.go`: Source architecture model (actors, software systems, containers, and relationships).
 - `views.go`: View selection, layout configuration, and element/relationship visual styles.
 - `design.json`: Generated serialized model representation.
-- `Chorus Architecture.svg`: Rendered SVG diagram embedded in the root [`README.md`](../README.md).
+- `Chorus Architecture.svg`: Rendered SVG diagram embedded in the [design guide](../docs/DESIGN.md#architecture).
 
 ## Regenerating the Diagram
 

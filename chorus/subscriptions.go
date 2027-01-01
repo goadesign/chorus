@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"goa.design/pulse/streaming"
 )
 
 type (
@@ -120,7 +122,6 @@ func (s *swarmHandle) joinChannels(
 		channels = []string{initialChannel.Name}
 		topic = ""
 	}
-	now := s.clock()
 	unique := deduplicateStrings(channels)
 	joined := make([]joinedChannel, 0, len(unique))
 	for _, ch := range unique {
@@ -138,28 +139,46 @@ func (s *swarmHandle) joinChannels(
 	if err := s.state.Sync(ctx); err != nil {
 		return "", fmt.Errorf("sync channels for %q: %w", agent, err)
 	}
+	return s.joinSummary(ctx, agent, s.state.Map(), joined)
+}
+
+// existingJoinContext returns context for the caller's current subscriptions.
+// A requested channel outside that membership is never opened or shown.
+func (s *swarmHandle) existingJoinContext(ctx context.Context, agent string, channels []string, tail int) (string, error) {
 	snap := s.state.Map()
+	subs, _ := s.state.GetValues(subMapKey(agent))
+	var selected []string
+	for _, channel := range deduplicateStrings(channels) {
+		if slices.Contains(subs, channel) {
+			selected = append(selected, channel)
+		}
+	}
+	if len(selected) == 0 && len(subs) > 0 {
+		selected = subs[:1]
+	}
+	var joined []joinedChannel
+	for _, channel := range selected {
+		events, _, err := s.snapshotTarget(ctx, channel)
+		if err != nil {
+			return "", err
+		}
+		joined = append(joined, joinChannelContext(ctx, agent, channel, tail, snap, events))
+	}
+	return s.joinSummary(ctx, agent, snap, joined)
+}
+
+// joinSummary renders channel context and counts all unread messages using
+// the saved positions from the same swarm snapshot.
+func (s *swarmHandle) joinSummary(ctx context.Context, agent string, snap map[string]string, joined []joinedChannel) (string, error) {
 	bindings, err := s.rosterBindings(ctx, snap)
 	if err != nil {
 		return "", err
 	}
-	subsByAgent := s.channelSubscriptions(snap, now, bindings)
-	// Joining is the session start: everything already published is backlog
-	// this answer (and the next read) delivers, so chorus watch signals only
-	// what arrives after the join. Mark every subscribed channel and the
-	// direct-message inbox announced through its current head.
-	for _, target := range append([]string{"@" + agent}, subsByAgent[agent]...) {
-		if err := s.anchorWatch(ctx, agent, target); err != nil {
-			return "", err
-		}
-	}
-	sections := make([]string, 0, len(joined))
+	subsByAgent := s.channelSubscriptions(snap, s.clock(), bindings)
+	sections := make([]string, 0, len(joined)+1)
 
 	for _, ch := range joined {
-		effectiveTopic := topic
-		if effectiveTopic == "" {
-			effectiveTopic = snap[channelMapKey(ch.name)]
-		}
+		effectiveTopic := snap[channelMapKey(ch.name)]
 		header := formatJoinHeader(ch.name, ch.headSeq, ch.unread)
 		if effectiveTopic != "" {
 			header += " - " + effectiveTopic
@@ -170,7 +189,8 @@ func (s *swarmHandle) joinChannels(
 		}
 		sections = append(sections, header)
 	}
-	return strings.Join(sections, "\n"), nil
+	sections = append(sections, fmt.Sprintf("Use @%s in swarm %q.", agent, s.name))
+	return formatJoinOutput(strings.Join(sections, "\n"), agent, snap, subsByAgent[agent]), nil
 }
 
 // joinChannel subscribes agent to one channel while holding that channel's
@@ -235,20 +255,13 @@ func (s *swarmHandle) joinChannel(
 		}
 	}
 	snap := s.state.Map()
-	lines, headSeq, undecoded := formatTailLines(
-		ctx, channel, agent, tail, snap[headMapKey(channel)], snap[pinMapKey(channel)], events,
-	)
-	if undecoded > 0 {
-		lines = append(lines, formatUndecodedNote(channel, undecoded))
-	}
-	jc := joinedChannel{name: channel, headSeq: headSeq, lines: lines}
-
+	jc := joinChannelContext(ctx, agent, channel, tail, snap, events)
 	if slices.Contains(subs, channel) {
-		jc.unread = max(0, headSeq-parseSeq(snap[cursorMapKey(agent, channel)]))
 		return jc, nil
 	}
-	if headSeq > 0 {
-		if _, err := s.state.Set(ctx, cursorMapKey(agent, channel), strconv.Itoa(headSeq)); err != nil {
+	jc.unread = 0
+	if jc.headSeq > 0 {
+		if _, err := s.state.Set(ctx, cursorMapKey(agent, channel), strconv.Itoa(jc.headSeq)); err != nil {
 			return joinedChannel{}, fmt.Errorf("set cursor for %s: %w", channel, err)
 		}
 	}
@@ -256,6 +269,20 @@ func (s *swarmHandle) joinChannel(
 		return joinedChannel{}, fmt.Errorf("subscribe %q to %s: %w", agent, channel, err)
 	}
 	return jc, nil
+}
+
+// joinChannelContext renders the saved pin, recent messages and read position.
+func joinChannelContext(
+	ctx context.Context, agent, channel string, tail int, snap map[string]string, events []streaming.SnapshotEvent,
+) joinedChannel {
+	lines, headSeq, undecoded := formatTailLines(
+		ctx, channel, agent, tail, snap[headMapKey(channel)], snap[pinMapKey(channel)], events,
+	)
+	if undecoded > 0 {
+		lines = append(lines, formatUndecodedNote(channel, undecoded))
+	}
+	unread := max(0, headSeq-parseSeq(snap[cursorMapKey(agent, channel)]))
+	return joinedChannel{name: channel, headSeq: headSeq, unread: unread, lines: lines}
 }
 
 // channelSubscriptions extracts the subscribed channel list of every

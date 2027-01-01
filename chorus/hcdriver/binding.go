@@ -37,6 +37,16 @@ type (
 		LaunchRow string
 	}
 
+	// TerminalRegistration names the labels held by a verified live program.
+	// Join uses this evidence to find the agent's saved registration.
+	TerminalRegistration struct {
+		// Swarm and Handle are the program's current Chorus address.
+		Swarm  string
+		Handle string
+		// Owner identifies the exact lifetime of the bound process.
+		Owner string
+	}
+
 	// claimDecision is what a claim found for the calling terminal before it
 	// writes anything.
 	claimDecision struct {
@@ -162,6 +172,36 @@ func (b *Bindings) Claim(ctx context.Context, address, swarm, handle string) (*A
 func (b *Bindings) ClaimRegistration(ctx context.Context, address, swarm, handle string) (RegistrationClaim, error) {
 	claim, err := b.claim(ctx, address, swarm, handle, true, nil)
 	return RegistrationClaim{Assigned: claim.assigned, Labeled: claim.labeled, Owner: claim.owner, LaunchRow: claim.launchRow}, err
+}
+
+// RegisteredProgram reads a terminal's already verified Chorus address for
+// Join. It changes no labels. An unbound or stopped terminal supplies no
+// registration; an unavailable check returns an error so Join can retry.
+func (b *Bindings) RegisteredProgram(ctx context.Context, address string) (*TerminalRegistration, error) {
+	ctx, cancel := context.WithTimeout(ctx, b.changeTimeout)
+	defer cancel()
+	release, err := b.beginCheck(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("wait for the terminal label guard: %w", err)
+	}
+	defer release()
+	term, found, err := b.hc.Terminal(ctx, address)
+	if err != nil {
+		return nil, fmt.Errorf("read the terminal from Herdr: %w", err)
+	}
+	if !found || term.Labels[boundLabel] == "" || term.Labels[swarmLabel] == "" || term.Labels[handleLabel] == "" {
+		return nil, nil
+	}
+	live, owner := b.runningProcess(term)
+	if !live {
+		return nil, nil
+	}
+	if owner == "" {
+		return nil, fmt.Errorf("could not verify process lifetime for terminal %q", address)
+	}
+	return &TerminalRegistration{
+		Swarm: term.Labels[swarmLabel], Handle: term.Labels[handleLabel], Owner: owner,
+	}, nil
 }
 
 // ClaimCall is Claim for any other call, which never moves a terminal to

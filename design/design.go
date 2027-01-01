@@ -111,18 +111,17 @@ var _ = Service("chorus", func() {
 	})
 
 	Method("join", func() {
-		Description("Subscribe to channels and return their topics, members, pins, and recent context. A new subscription starts at the channel head. For existing subscriptions and direct messages, deliver up to 20 unread messages per target from the saved positions. If reading is unavailable after the subscriptions are saved, return the joined channels and say which session can read. If more messages are waiting, the result asks the caller to read again. The last line explains how Chorus can wake this session.")
+		Description("Join a swarm and return your agent handle, channel pins and recent context, unread count, and watch instructions. Assign a name when no handle is supplied. A first subscription starts at the channel head. An existing subscription and direct messages keep their read positions. Call read to receive unread messages.")
 		Payload(func() {
-			Attribute("agent", String, "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.", func() {
+			Attribute("agent", String, "Your existing or preferred handle without '@'. Omit it to use the name Chorus assigns or recovers for this session.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
 				Example("api")
 			})
-			Attribute("swarm", String, "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.", func() {
+			Attribute("swarm", String, "The swarm the user or lead selected. A terminal opened with Add agent can omit this and use its assigned swarm.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 				Example("chorus")
 			})
-			Attribute("channels", ArrayOf(String), "Channels to create or subscribe to (each prefixed with '#').", func() {
-				MinLength(1)
+			Attribute("channels", ArrayOf(String), "One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel.", func() {
 				MaxLength(20)
 				Elem(func() {
 					Pattern(`^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
@@ -156,10 +155,10 @@ var _ = Service("chorus", func() {
 				Maximum(50)
 				Example(5)
 			})
-			Required("agent", "swarm", "channels", "model")
+			Required("model")
 		})
 		Result(TextResult)
-		Tool("join", "Join #channels in a swarm and advertise your role. Read any messages under '--- unread ---'. If reading is unavailable, follow the instruction in the result. Call read when more messages are waiting. The last line tells you how to listen while idle.", func() {
+		Tool("join", "Join a swarm and get your handle, channel context, unread count, and watch instruction. Supply the selected swarm and channels unless the user opened your terminal with Add agent. Call read when messages are waiting.", func() {
 			ToolContent("content")
 			DestructiveHint(false)
 		})

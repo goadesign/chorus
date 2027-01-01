@@ -87,9 +87,9 @@ func TestPaginationFilteringAndRetentionFlows(t *testing.T) {
 		"channels": []string{"#beta"},
 		"tail":     0,
 	})
-	wantJoinZero := "joined #beta (head #6)\nmembers: @late0, @reader, @writer"
+	wantJoinZero := "joined #beta (head #6)\nmembers: @late0, @reader, @writer\nUse @late0 in swarm \"retention\"."
 	if joinZero != wantJoinZero {
-		t.Fatalf("expected tail=0 join to return header and members only, got:\n%s", joinZero)
+		t.Fatalf("expected tail=0 join to omit message previews, got:\n%s", joinZero)
 	}
 
 	lateTwo := c.newAgent(0, swarm, "late2")

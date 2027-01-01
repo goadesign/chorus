@@ -319,6 +319,9 @@ func TestLaunchedAgentJoinsTheConfirmedChannel(t *testing.T) {
 	require.Len(t, view.Agents, 2)
 	require.Equal(t, handle, view.Agents[1].Handle)
 	assert.Equal(t, []string{"#reports"}, view.Agents[1].Channels)
+	resolved := peer.call("join", map[string]any{"agent": nil, "swarm": nil})
+	assert.Contains(t, resolved, "joined #reports")
+	assert.Contains(t, resolved, `Use @reviewer in swarm "billing"`)
 
 	assert.Contains(t, peer.call("join", defaultJoin), "joined #billing")
 	view, _ = getView(t, server.URL, swarm, "", 0, http.StatusOK)

@@ -521,29 +521,19 @@ func formatAnnouncedLine(target string, count, mentions int) string {
 	return fmt.Sprintf("%s: %d new. Call read.", target, count)
 }
 
-// formatJoinOutput shows the channel context and delivers unread messages
-// once. The separate pinned manifest always remains in the channel context.
-func formatJoinOutput(channels string, backlog unreadBatch) string {
-	var out []string
-	if channels != "" {
-		delivered := make(map[string]bool, len(backlog.lines))
-		for _, line := range backlog.lines {
-			delivered[line] = true
-		}
-		for _, line := range strings.Split(channels, "\n") {
-			if !delivered[line] {
-				out = append(out, line)
-			}
-		}
+// formatJoinOutput adds the unread count for the agent's inbox and every
+// subscription, including channels the agent did not name in this call.
+func formatJoinOutput(summary, agent string, snap map[string]string, subscriptions []string) string {
+	unread := 0
+	for _, target := range append([]string{"@" + agent}, subscriptions...) {
+		head := parseSeq(snap[headMapKey(target)])
+		position := parseSeq(snap[cursorMapKey(agent, target)])
+		unread += max(0, head-position)
 	}
-	if len(backlog.lines) > 0 {
-		out = append(out, "--- unread ---")
-		out = append(out, backlog.lines...)
+	if unread == 0 {
+		return summary
 	}
-	if backlog.more {
-		out = append(out, unreadContinuation)
-	}
-	return strings.Join(out, "\n")
+	return fmt.Sprintf("%s\n%d unread. Call read before watching.", summary, unread)
 }
 
 // formatTailLines decodes the active pinned manifest line (if any) and up to

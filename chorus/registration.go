@@ -14,6 +14,13 @@ import (
 )
 
 type (
+	// participantName names the handle to register. Join sets firstJoin only
+	// after allocating the name or verifying its unfinished registration.
+	participantName struct {
+		handle    string
+		firstJoin bool
+	}
+
 	// commitGuard writes only while the request's registration still owns
 	// the handle. If ownership cannot be verified, it runs no write and
 	// returns an error that wraps errReadNotDelivered.
@@ -239,13 +246,13 @@ func isHTTPParticipant(model string) bool {
 // registerMCPAgent prevents the two HTTP participant kinds from being declared
 // through MCP and then registers agent; see registerParticipant for enter.
 func (s *Service) registerMCPAgent(
-	ctx context.Context, agent, swarm, model string, role *string,
+	ctx context.Context, name participantName, swarm, model string, role *string,
 	enter func(context.Context, *swarmHandle, terminalClaim) error,
 ) (*swarmHandle, error) {
 	if isHTTPParticipant(model) {
 		return nil, fmt.Errorf("%w: model %q is reserved for HTTP message senders", errInvalidCallerState, model)
 	}
-	return s.registerParticipant(ctx, agent, swarm, model, role, enter)
+	return s.registerParticipant(ctx, name, swarm, model, role, enter)
 }
 
 // registerParticipant registers handle in swarm and then brings the swarm's
@@ -265,14 +272,15 @@ func (s *Service) registerMCPAgent(
 // because it takes the lease of each other handle it settles and no caller may
 // hold two.
 func (s *Service) registerParticipant(
-	ctx context.Context, handle, swarm, model string, role *string,
+	ctx context.Context, name participantName, swarm, model string, role *string,
 	enter func(context.Context, *swarmHandle, terminalClaim) error,
 ) (*swarmHandle, error) {
+	handle := name.handle
 	leaseCtx, release, err := acquireHandleLease(ctx, s.rdb, handle)
 	if err != nil {
 		return nil, err
 	}
-	sw, claim, err := s.claimParticipant(leaseCtx, handle, swarm, model, role, enter != nil)
+	sw, claim, err := s.claimParticipant(leaseCtx, name, swarm, model, role, enter != nil)
 	if err == nil {
 		// A request made for an earlier registration of this handle never
 		// reaches the session that registered now. It ends before a join
@@ -303,8 +311,9 @@ func (s *Service) registerParticipant(
 // handle that left, or a person or local service that stopped posting, gets a
 // fresh registration. The caller holds the handle's registration lease.
 func (s *Service) claimParticipant(
-	ctx context.Context, handle, swarm, model string, role *string, joining bool,
+	ctx context.Context, name participantName, swarm, model string, role *string, joining bool,
 ) (*swarmHandle, terminalClaim, error) {
+	handle := name.handle
 	bound, err := agentBinding(ctx, s.rdb, handle)
 	if err != nil {
 		return nil, terminalClaim{}, err
@@ -325,7 +334,7 @@ func (s *Service) claimParticipant(
 		return nil, terminalClaim{}, fmt.Errorf("%w: the agent prepared for %s must call join first",
 			errInvalidCallerState, record.InitialChannel.Name)
 	}
-	issued, err := s.admitName(ctx, handle, model, record)
+	issued, err := s.admitName(ctx, name, model, record)
 	if err != nil {
 		return nil, terminalClaim{}, err
 	}
@@ -358,7 +367,7 @@ func (s *Service) claimParticipant(
 	}
 	claim.initialChannel = record.InitialChannel
 	claim.issuedName = issued
-	rememberOriginTerminal(ctx, record.Origin, claim.owner)
+	rememberOriginTerminal(ctx, record.Origin, claim.owner, issued)
 	if !registered {
 		if _, err := sw.changeWatch(ctx, handle, "forget"); err != nil {
 			return nil, terminalClaim{}, err

@@ -51,7 +51,7 @@ Chorus (`github.com/goadesign/chorus`) is a token-minimal multi-agent coordinati
 
 - **Mechanical vs. semantic decisions:**
   - **Mechanical decisions** (values derivable from typed contracts/results or execution state—such as cursor watermarks, sequence numbers,subscription tracking, and the default `"default"` swarm namespace) belong to code via schema defaults, codecs, or runtime state. Never ask the LLM to pass or repeat opaque cursors in tool arguments.
-  - **Semantic decisions** (the agent's short role, optional `swarm` namespace override, which `#channel` or `@agent` to message, message text, role summary, or whether to block via `wait_sec`) stay model-driven with concise, well-constrained schemas. Chorus assigns a numbered handle for a dashboard launch. Join uses explicitly supplied handles.
+  - **Semantic decisions** (the agent's short role, optional `swarm` namespace override, which `#channel` or `@agent` to message, message text, role summary, or whether to block via `wait_sec`) stay model-driven with concise, well-constrained schemas. Chorus owns name assignment and recovers names from known callers. See [Join and return](docs/DESIGN.md#join-and-return).
 - **Token-minimal wire representation:**
   - Keep tool results projected via `ToolContent("content")` in `design/design.go` so `outputSchema` and `structuredContent` remain omitted from MCP `tools/list` and `tools/call` responses.
   - Treat tool and argument `Description` strings in `design/design.go` as model-facing prompts: state the concrete effect, input format, and result format concisely without exposing internal orchestration or storage implementation details.

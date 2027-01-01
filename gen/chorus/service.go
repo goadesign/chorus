@@ -35,13 +35,11 @@ type Service interface {
 	// agents that left, channels, subscriptions, and unread counts in the swarm.
 	// Present means the participant is registered and reachable.
 	Who(context.Context, *WhoPayload) (res *TextResult, err error)
-	// Subscribe to channels and return their topics, members, pins, and recent
-	// context. A new subscription starts at the channel head. For existing
-	// subscriptions and direct messages, deliver up to 20 unread messages per
-	// target from the saved positions. If reading is unavailable after the
-	// subscriptions are saved, return the joined channels and say which session
-	// can read. If more messages are waiting, the result asks the caller to read
-	// again. The last line explains how Chorus can wake this session.
+	// Join a swarm and return your agent handle, channel pins and recent context,
+	// unread count, and watch instructions. Assign a name when no handle is
+	// supplied. A first subscription starts at the channel head. An existing
+	// subscription and direct messages keep their read positions. Call read to
+	// receive unread messages.
 	Join(context.Context, *JoinPayload) (res *TextResult, err error)
 	// Unsubscribe from one or more channels (removing a channel from the swarm
 	// directory when its last member leaves). The members who stay are told with a
@@ -104,13 +102,14 @@ type ContentBranchText struct {
 
 // JoinPayload is the payload type of the chorus service join method.
 type JoinPayload struct {
-	// Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.
-	Agent string
-	// Swarm name: use the user's or lead's explicit name; otherwise keep the
-	// established swarm. Only if neither is known, use the git repository root's
-	// basename (e.g. 'chorus') or ask the user when outside Git.
-	Swarm string
-	// Channels to create or subscribe to (each prefixed with '#').
+	// Your existing or preferred handle without '@'. Omit it to use the name
+	// Chorus assigns or recovers for this session.
+	Agent *string
+	// The swarm the user or lead selected. A terminal opened with Add agent can
+	// omit this and use its assigned swarm.
+	Swarm *string
+	// One or more channels to subscribe to (each prefixed with '#'). A terminal
+	// opened with Add agent can omit this and use its selected channel.
 	Channels []string
 	// Optional channel topic to set on the joined channel(s).
 	Topic *string

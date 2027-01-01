@@ -87,9 +87,10 @@ connection or a competing workspace entry, resolve it in Antigravity before
 trying again. The relay requires the selected local Chorus server to be running.
 
 Chorus names the agent when you select **Start agent**, for example `peer-3`,
-and it keeps that name. Cancelling the picker uses no name, and a start that
-fails only skips a number. The agent appears in the channel roster once it
-joins. If you need to sign in, approve the project, or check the client's
+and it keeps that name while it is registered. The agent can join by
+reporting its model and role. Chorus uses the name, swarm, and channel from
+the launch. Cancelling the picker uses no name. A start that fails skips a
+number. The agent appears in the channel roster once it joins. If you need to sign in, approve the project, or check the client's
 output, choose **Open in Herdr** for the new terminal. If Chorus could not
 confirm the start, check the selected team tab for the new terminal. Once you have checked it,
 **Add another agent** lets you start a different one. The first may still
@@ -370,24 +371,7 @@ checkout and ad-hoc team rows as described above.
 
 ## Updating Chorus
 
-The launcher checks for a newer Chorus release without delaying team discovery.
-When it finds one, or the installed binary needs to restart the older running
-server, it offers **Update & restart**. Clicking approves the displayed version
-with `chorus update -yes -version <version>` from the project folder. The CLI
-installs that release, refreshes its bundled skills, MCP configs, and launcher
-files, and restarts the server with its current
-settings. Existing agent conversations remain in their panes. The open dialog
-stays intact when the launcher's own files are unchanged; Herdr may reload it
-when those files change. If installation fails, the notice shows the CLI's error.
-**Check for updates** refreshes the available version before you approve again;
-it does not repeat the failed installation. An unavailable release check does
-not prevent opening a team. You can also run `chorus update` from a terminal to review the
-versions and approve there.
-
-For older running servers without the update endpoint, including v0.9.0, the CLI
-installs the binary and global integrations while leaving the old server running.
-Follow its printed restart command with the original flags and `REDIS_PASSWORD`
-to finish the upgrade.
+See [Updating Chorus](../../../docs/REFERENCE.md#updating-chorus) for the launcher’s approval and restart steps.
 
 ## Requirements and checks
 

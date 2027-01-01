@@ -203,22 +203,22 @@ var joinPayloadFields = []tools.FieldMetadata{
 	{
 		Path:        []tools.FieldPathSegment{tools.FixedField("agent")},
 		JSONType:    "string",
-		Description: "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.",
+		Description: "Your existing or preferred handle without '@'. Omit it to use the name Chorus assigns or recovers for this session.",
 	},
 	{
 		Path:        []tools.FieldPathSegment{tools.FixedField("swarm")},
 		JSONType:    "string",
-		Description: "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.",
+		Description: "The swarm the user or lead selected. A terminal opened with Add agent can omit this and use its assigned swarm.",
 	},
 	{
 		Path:        []tools.FieldPathSegment{tools.FixedField("channels")},
 		JSONType:    "array",
-		Description: "Channels to create or subscribe to (each prefixed with '#').",
+		Description: "One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel.",
 	},
 	{
 		Path:        []tools.FieldPathSegment{tools.FixedField("channels"), tools.DynamicField{}},
 		JSONType:    "string",
-		Description: "Channels to create or subscribe to (each prefixed with '#').",
+		Description: "One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel.",
 	},
 	{
 		Path:        []tools.FieldPathSegment{tools.FixedField("topic")},
@@ -790,16 +790,18 @@ func MarshalJoinPayload(v *JoinPayload) ([]byte, error) {
 	_ = in
 	var out *toolhttp.JoinPayloadTransport
 	out = &toolhttp.JoinPayloadTransport{
-		Agent: &in.Agent,
-		Swarm: &in.Swarm,
+		Agent: in.Agent,
+		Swarm: in.Swarm,
 		Topic: in.Topic,
 		Role:  in.Role,
 		Model: &in.Model,
 		Tail:  &in.Tail,
 	}
-	out.Channels = make([]string, len(in.Channels))
-	for i, val := range in.Channels {
-		out.Channels[i] = val
+	if in.Channels != nil {
+		out.Channels = make([]string, len(in.Channels))
+		for i, val := range in.Channels {
+			out.Channels[i] = val
+		}
 	}
 	return json.Marshal(out)
 }
@@ -825,8 +827,8 @@ func UnmarshalJoinPayload(data []byte) (*JoinPayload, error) {
 	_ = in
 	var out *JoinPayload
 	out = &JoinPayload{
-		Agent: *in.Agent,
-		Swarm: *in.Swarm,
+		Agent: in.Agent,
+		Swarm: in.Swarm,
 		Topic: in.Topic,
 		Role:  in.Role,
 		Model: *in.Model,
@@ -834,9 +836,11 @@ func UnmarshalJoinPayload(data []byte) (*JoinPayload, error) {
 	if in.Tail != nil {
 		out.Tail = *in.Tail
 	}
-	out.Channels = make([]string, len(in.Channels))
-	for i, val := range in.Channels {
-		out.Channels[i] = val
+	if in.Channels != nil {
+		out.Channels = make([]string, len(in.Channels))
+		for i, val := range in.Channels {
+			out.Channels[i] = val
+		}
 	}
 	if in.Tail == nil {
 		out.Tail = 5
@@ -1490,14 +1494,14 @@ func validateJoinPayloadJSONValue(path string, value any, description string) er
 		case "agent":
 			if err := validateStringJSONValue(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.",
+				typed[key], "Your existing or preferred handle without '@'. Omit it to use the name Chorus assigns or recovers for this session.",
 			); err != nil {
 				return err
 			}
 		case "channels":
 			if err := validateJoinPayloadRootChannelsJSONValue(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Channels to create or subscribe to (each prefixed with '#').",
+				typed[key], "One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel.",
 			); err != nil {
 				return err
 			}
@@ -1518,7 +1522,7 @@ func validateJoinPayloadJSONValue(path string, value any, description string) er
 		case "swarm":
 			if err := validateStringJSONValue(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.",
+				typed[key], "The swarm the user or lead selected. A terminal opened with Add agent can omit this and use its assigned swarm.",
 			); err != nil {
 				return err
 			}

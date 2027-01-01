@@ -139,10 +139,11 @@ func TestSendReportsAbsentHandles(t *testing.T) {
 	out := lead.call("send", map[string]any{"to": "#arch", "text": "@api still there?"})
 	assert.Equal(t, []string{apiExpired}, noticeLines(out), out)
 
-	// Join delivers @api's backlog. Who restores @qa's registration and
-	// leaves its backlog for read. Both include the departure lines.
+	// Join and Who restore the registrations. Read delivers the saved
+	// messages, including the departure lines.
 	rejoined := api.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
 	assert.Contains(t, rejoined, "joined #arch (head #9, 7 unread)")
+	assert.Contains(t, rejoined, "8 unread. Call read before watching.")
 	assert.Equal(t, []string{
 		"@lead->me#1 (#arch): ping",
 		"#arch#3 ! db left #arch",
@@ -152,17 +153,18 @@ func TestSendReportsAbsentHandles(t *testing.T) {
 		"#arch#7 ! api became unreachable",
 		"#arch#8 ! qa became unreachable",
 		"#arch#9 @lead: @api still there?",
-	}, joinUnreadLines(t, rejoined))
+	}, strings.Split(api.call("read", nil), "\n"))
 	assert.Equal(t, "none", api.call("read", map[string]any{}))
 
 	assert.Contains(t, qa.call("who", map[string]any{}), "#arch [sub, 9 unread, head #9]")
 	assert.Len(t, parseWireMessages(t, qa.call("read", map[string]any{})), 9)
 
-	// @db left, so it starts again at the channel head and is shown only the
+	// @db left, so it starts again at the channel head and reads only the
 	// direct message kept for it.
 	returned := db.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
 	assert.Contains(t, returned, "joined #arch (head #9)")
-	assert.Equal(t, []string{"@lead->me#1: ping"}, joinUnreadLines(t, returned))
+	assert.Contains(t, returned, "1 unread. Call read before watching.")
+	assert.Equal(t, "@lead->me#1: ping", db.call("read", nil))
 	assert.Equal(t, "none", db.call("read", map[string]any{}))
 }
 

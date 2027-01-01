@@ -154,13 +154,14 @@ func TestUnreadMentionsAndDepartedMembersAreVisible(t *testing.T) {
 	}, doc.Departed)
 
 	// @lead answers the line about @qa, which addresses nobody. @api reads,
-	// and @qa returns by joining the channel it never left. Its join
-	// delivers the two mentions it received while away.
+	// and @qa returns by joining the channel it never left. Read delivers
+	// the two mentions it received while away.
 	lead.send("#arch", "noted, I will reassign the suite", 7)
 	api.call("read", map[string]any{})
-	rejoined := qa.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
-	assert.Contains(t, joinUnreadLines(t, rejoined), "#arch#2 @lead: @qa please run the suite on the draft")
-	assert.Contains(t, joinUnreadLines(t, rejoined), "#arch#4 @lead: @qa any result?")
+	qa.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
+	unread := qa.call("read", nil)
+	assert.Contains(t, unread, "#arch#2 @lead: @qa please run the suite on the draft")
+	assert.Contains(t, unread, "#arch#4 @lead: @qa any result?")
 	who = lead.call("who", map[string]any{})
 	assert.Contains(t, who, "\n@api (API Engineer) [no chorus watch running]\n@db [3 unread mentions, oldest 40m ago; no chorus watch running]\n")
 	assert.Contains(t, who, "\n@qa (QA Engineer) [no chorus watch running]\nhuman @sam\n"+

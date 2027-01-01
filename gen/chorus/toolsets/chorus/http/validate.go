@@ -51,15 +51,6 @@ func ValidateCompleteChannelClosePayloadTransport(body *CompleteChannelClosePayl
 
 // ValidateJoinPayloadTransport runs the validations defined on JoinPayloadTransport.
 func ValidateJoinPayloadTransport(body *JoinPayloadTransport) (err error) {
-	if body.Agent == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("agent", "body"))
-	}
-	if body.Swarm == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("swarm", "body"))
-	}
-	if body.Channels == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("channels", "body"))
-	}
 	if body.Model == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("model", "body"))
 	}
@@ -68,9 +59,6 @@ func ValidateJoinPayloadTransport(body *JoinPayloadTransport) (err error) {
 	}
 	if body.Swarm != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.swarm", *body.Swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
-	}
-	if len(body.Channels) < 1 {
-		err = goa.MergeErrors(err, goa.InvalidLengthError("body.channels", body.Channels, len(body.Channels), 1, true))
 	}
 	if len(body.Channels) > 20 {
 		err = goa.MergeErrors(err, goa.InvalidLengthError("body.channels", body.Channels, len(body.Channels), 20, false))

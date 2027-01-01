@@ -543,8 +543,7 @@ func TestRunWatch(t *testing.T) {
 	ctx := context.Background()
 	for _, agent := range []string{"api", "db", "qa"} {
 		if _, err := svc.Join(ctx, &genchorus.JoinPayload{
-			Agent:    agent,
-			Swarm:    "default",
+			Agent: new(agent), Swarm: new("default"),
 			Channels: []string{"#auth"},
 			Model:    "test-model",
 			Tail:     5,
@@ -718,7 +717,7 @@ func TestRunWatch(t *testing.T) {
 		const channel = "#retry"
 		for _, agent := range []string{"api", "db"} {
 			_, err := svc.Join(ctx, &genchorus.JoinPayload{
-				Agent: agent, Swarm: "default", Channels: []string{channel}, Model: "test-model",
+				Agent: new(agent), Swarm: new("default"), Channels: []string{channel}, Model: "test-model",
 			})
 			require.NoError(t, err)
 		}
@@ -767,7 +766,7 @@ func TestRunWatch(t *testing.T) {
 		const channel = "#confirm"
 		for _, agent := range []string{"api", "db"} {
 			_, err := svc.Join(ctx, &genchorus.JoinPayload{
-				Agent: agent, Swarm: "default", Channels: []string{channel}, Model: "test-model",
+				Agent: new(agent), Swarm: new("default"), Channels: []string{channel}, Model: "test-model",
 			})
 			require.NoError(t, err)
 		}
@@ -828,7 +827,7 @@ func TestRunWatch(t *testing.T) {
 		const channel = "#stalled-terminal"
 		for _, agent := range []string{"api", "db"} {
 			_, err := svc.Join(ctx, &genchorus.JoinPayload{
-				Agent: agent, Swarm: "default", Channels: []string{channel}, Model: "test-model",
+				Agent: new(agent), Swarm: new("default"), Channels: []string{channel}, Model: "test-model",
 			})
 			require.NoError(t, err)
 		}
@@ -923,8 +922,7 @@ func TestRedisHandover(t *testing.T) {
 	// Populate initial channel state on Server A.
 	for _, agent := range []string{"lead", "watcher", "reviewer"} {
 		if _, err := svcA.Join(context.Background(), &genchorus.JoinPayload{
-			Agent:    agent,
-			Swarm:    "default",
+			Agent: new(agent), Swarm: new("default"),
 			Channels: []string{"#foundry"},
 			Model:    "test-model",
 			Tail:     5,

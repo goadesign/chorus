@@ -199,27 +199,6 @@ func watchOriginPolicy(origins []string) func(http.Handler) http.Handler {
 	}
 }
 
-// anchorWatch records the head a joining session starts from. The target
-// lease orders that baseline with publication and any earlier watch signal.
-func (s *swarmHandle) anchorWatch(ctx context.Context, agent, target string) error {
-	ctx, release, err := s.acquireTargetLease(ctx, target)
-	if err != nil {
-		return err
-	}
-	defer release()
-	if err := s.state.Sync(ctx); err != nil {
-		return fmt.Errorf("sync %s before joining watch: %w", target, err)
-	}
-	head, found := s.state.Get(headMapKey(target))
-	if !found {
-		return nil
-	}
-	if _, err := s.state.SetAndWait(ctx, announcedMapKey(agent, target), head); err != nil {
-		return fmt.Errorf("start watch for %q on %s: %w", agent, target, err)
-	}
-	return nil
-}
-
 // confirmWatchPosition records the printed signal under the target lease.
 // It refuses to advance past the published head or into a replacement stream
 // and keeps the time of the first signal that has gone unread.

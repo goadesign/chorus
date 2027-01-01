@@ -4,7 +4,10 @@ package chorus_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +18,87 @@ import (
 	"github.com/stretchr/testify/require"
 	"goa.design/pulse/rmap"
 )
+
+// TestJoinRecoversFromTheSameConversation checks the retry on a different
+// server after the first goes away. Discarding the reply cannot discard mail.
+func TestJoinRecoversFromTheSameConversation(t *testing.T) {
+	const swarm = "orders"
+	c := newTestCluster(t, 2, nil)
+	guide := c.newAgent(1, swarm, "guide")
+	guide.call("join", map[string]any{"channels": []string{"#review"}})
+	guide.call("send", map[string]any{"to": "#review", "text": "Review the order workflow", "pin": true})
+	first := c.newAgent(0, swarm, "unused")
+	second := c.newAgent(1, swarm, "unused")
+	args := map[string]any{"agent": nil, "channels": []string{"#review"}, "role": "Reviewer"}
+	start := make(chan struct{})
+	replies := make(chan string, 2)
+	for _, replica := range []*emulatedAgent{first, second} {
+		go func() {
+			<-start
+			replies <- codexCall(t, replica, codexRoot, "join", args, false)
+		}()
+	}
+	close(start)
+	for range 2 {
+		select {
+		case reply := <-replies:
+			assert.Contains(t, reply, `Use @reviewer-1 in swarm "orders"`)
+		case <-time.After(5 * time.Second):
+			t.Fatal("both replicas did not return the same conversation's name")
+		}
+	}
+	guide.send("@reviewer-1", "First assignment", 0)
+	c.replicas[0].httpServer.Close()
+	require.NoError(t, c.replicas[0].svc.Close())
+	retry := c.newAgent(1, swarm, "reviewer-1")
+	result := codexCall(t, retry, codexRoot, "join", args, false)
+	assert.Contains(t, result, `Use @reviewer-1 in swarm "orders"`)
+	assert.Contains(t, result, "Review the order workflow")
+	assert.Contains(t, result, "1 unread. Call read")
+	assert.Contains(t, result, "chorus watch reviewer-1")
+	assert.NotContains(t, result, "First assignment")
+	assert.Contains(t, codexCall(t, retry, codexRoot, "read", nil, false), "First assignment")
+	assert.Contains(t, codexCall(t, retry, codexChild, "join", args, false), "Use @reviewer-2")
+}
+
+// TestJoinRecoversFromTheSameTerminal checks both the unidentifiable helper
+// and the identifiable competing conversation in the same running terminal.
+func TestJoinRecoversFromTheSameTerminal(t *testing.T) {
+	const swarm, address = "orders", "t3"
+	var replaced atomic.Bool
+	terminal := testAgentTerminal(address, 17)
+	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{address: terminal}}
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string {
+		if replaced.Load() {
+			return strings.Repeat("b", 64)
+		}
+		return strings.Repeat("a", 64)
+	})
+	c := newTestCluster(t, 2, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+	for _, replica := range c.replicas {
+		client := replica.httpServer.Client()
+		client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: address}
+	}
+	first := c.newAgent(0, swarm, "unused")
+	retry := c.newAgent(1, swarm, "reviewer-1")
+	args := map[string]any{"agent": nil, "channels": []string{"#review"}, "role": "Reviewer"}
+	assert.Contains(t, codexCall(t, first, codexRoot, "join", args, false), "Use @reviewer-1")
+	before, _ := getView(t, retry.replica.httpServer.URL, swarm, "", 0, http.StatusOK)
+	require.Len(t, before.Agents, 1)
+	c.advanceClock(time.Minute)
+	parts := map[string]any{"agent": nil, "channels": []string{"#elsewhere"}, "role": "Helper"}
+	result := codexCall(t, retry, "", "join", parts, false)
+	assert.Contains(t, result, "Use @reviewer-1")
+	assert.Contains(t, result, "report your work through @reviewer-1")
+	refusal, refused := codexTool(t, retry, codexChild, "join", parts)
+	require.True(t, refused, refusal)
+	assert.Contains(t, refusal, "Resume the owning Codex conversation or use Add agent")
+	after, _ := getView(t, retry.replica.httpServer.URL, swarm, "", 0, http.StatusOK)
+	assert.Equal(t, before.Agents, after.Agents, "recovery leaves the registered profile and subscriptions alone")
+	assert.Len(t, after.Channels, 1)
+	replaced.Store(true)
+	assert.Contains(t, codexCall(t, retry, codexChild, "join", args, false), "Use @reviewer-2")
+}
 
 const (
 	// codexRoot and codexChild identify two independent executing threads.
@@ -78,7 +162,8 @@ func TestCodexOriginAllowsPlainRejoin(t *testing.T) {
 	assert.Contains(t, read, "Unread before switching threads")
 	peer.send("@api", "Unread before joining from the other thread", 0)
 	joinedAgain := codexCall(t, api, codexRoot, "join", join, false)
-	assert.Contains(t, joinedAgain, "Unread before joining from the other thread")
+	assert.Contains(t, joinedAgain, "1 unread. Call read")
+	assert.Contains(t, codexCall(t, api, codexRoot, "read", nil, false), "Unread before joining from the other thread")
 	codexCall(t, api, codexChild, "read", nil, true)
 	codexCall(t, api, codexRoot, "leave", join, false)
 	plain.call("join", join)
