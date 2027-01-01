@@ -78,7 +78,7 @@ func TestTerminalFailuresAreTraced(t *testing.T) {
 	req.Header.Set(TerminalHeader, "t1")
 	handler := caller.HTTP(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
-		claim, err := svc.bindTerminal(ctx, "work", "api")
+		claim, err := svc.bindTerminal(ctx, "work", "api", false)
 		require.NoError(t, err)
 		assert.True(t, claim.unavailable)
 		assert.Nil(t, claim.assigned)

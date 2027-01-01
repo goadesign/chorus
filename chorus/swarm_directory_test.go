@@ -83,7 +83,7 @@ func TestMultiSwarmIsolationAndLiveness(t *testing.T) {
 	})
 
 	whoBeta := betaLead.call("who", map[string]any{})
-	if strings.Contains(whoBeta, "Alpha") || !strings.Contains(whoBeta, "#arch [sub, 0 unread, head #0] - Beta Topic") {
+	if strings.Contains(whoBeta, "Alpha") || !strings.Contains(whoBeta, "#arch [head #0] - Beta Topic") {
 		t.Fatalf("swarm-beta observed state from swarm-alpha:\n%s", whoBeta)
 	}
 
@@ -92,19 +92,18 @@ func TestMultiSwarmIsolationAndLiveness(t *testing.T) {
 	// while its channel survives, and its own next call, with no join,
 	// resumes it and returns what it missed.
 	c.advanceClock(3 * time.Minute)
+	c.replicas[0].svc.CheckDepartures(t.Context())
 	alphaObserver := c.newAgent(0, "swarm-alpha", "observer")
-	whoAlpha := alphaObserver.call("who", map[string]any{"role": "Observer"})
+	whoAlpha := alphaObserver.call("who", nil)
 	// #arch#2 is the line telling the channel that @alpha-lead is not reachable.
-	wantAlpha := "me: @observer (Observer)\n" +
-		"present (registered):\n" +
-		"@observer (Observer) [no chorus watch running]\n" +
+	wantAlpha := "present (registered):\n" +
+		"(none)\n" +
 		"not reachable (still subscribed):\n" +
 		"@alpha-lead (Alpha Lead) [last seen 3m ago]\n" +
 		"departed:\n" +
 		"@alpha-peer [left, last seen 3m ago]\n" +
 		"channels:\n" +
-		"#arch [unsub, head #2] - Alpha Topic\n" +
-		"dm: 0 unread"
+		"#arch [head #2] - Alpha Topic"
 	if whoAlpha != wantAlpha {
 		t.Fatalf("expected the dormant member listed as not reachable and its channel retained, got:\n%s", whoAlpha)
 	}
@@ -124,15 +123,11 @@ func TestMultiSwarmIsolationAndLiveness(t *testing.T) {
 	assert.Contains(t, alphaLead.call("send", map[string]any{"to": "#arch", "text": "back without a join"}), "sent #arch#3")
 
 	// A member that stopped being reachable keeps its subscriptions and
-	// read positions, so its who shows @beta-lead still a member of the
-	// channel it never left.
-	whoBetaExpiredSelf := betaLead.call("who", map[string]any{"role": "Beta Lead"})
-	if !strings.Contains(whoBetaExpiredSelf, "#arch [sub, 0 unread, head #0] - Beta Topic") {
-		t.Fatalf("expected the returning member to keep its subscription, got:\n%s", whoBetaExpiredSelf)
-	}
+	// read positions, so @beta-lead can still post without joining again.
+	assert.Equal(t, "#arch", betaLead.send("#arch", "back without a join", 0).target)
 }
 
-// TestDeclarationOnStaleServer verifies who on a server whose copy is out of
+// TestDeclarationOnStaleServer verifies Join on a server whose copy is out of
 // date, in both directions: re-declaring the model that copy already holds
 // still saves it over a different model stored through another server, and
 // omitting the role leaves the stored role untouched. The test changes the
@@ -164,7 +159,7 @@ func TestDeclarationOnStaleServer(t *testing.T) {
 			t.Fatalf("case %d: server copy holds %q, want stale %q", i, got, tc.copyModel)
 		}
 
-		agent.call("who", map[string]any{"model": tc.copyModel})
+		agent.call("join", map[string]any{"channels": []string{"#d"}, "model": tc.copyModel})
 		stored, err := c.rdb.HMGet(ctx, hashKey, "model:raphael", "role:raphael").Result()
 		if err != nil {
 			t.Fatalf("case %d: read stored declaration: %v", i, err)

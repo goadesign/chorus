@@ -22,10 +22,10 @@ var (
 	errChannelRequiresDirectMessage = errors.New("invalid arguments: channel is only valid for @agent targets")
 )
 
-// SwarmDirectory reads the established roster for a caller who has not
-// registered. The temporary view never binds a handle or saves read positions.
-func (s *Service) SwarmDirectory(ctx context.Context, p *genchorus.SwarmDirectoryPayload) (res *genchorus.TextResult, err error) {
-	ctx, span := startToolSpan(ctx, s.tracer, "swarm_directory", p.Swarm, "")
+// Who reads a swarm's roster and channels without registering a caller or
+// saving any read positions.
+func (s *Service) Who(ctx context.Context, p *genchorus.WhoPayload) (res *genchorus.TextResult, err error) {
+	ctx, span := startToolSpan(ctx, s.tracer, "who", p.Swarm, "")
 	defer func() { finishSpan(span, err) }()
 	sw, err := openSwarm(ctx, s.rdb, p.Swarm, s.swarmTTL, s.streamMaxLen, s.onlineWindow,
 		s.clock, s.releaseTerminal, s.verifyBoundProcess, s.ownerIdentity)
@@ -33,26 +33,7 @@ func (s *Service) SwarmDirectory(ctx context.Context, p *genchorus.SwarmDirector
 		return nil, err
 	}
 	defer sw.close()
-	directory, err := sw.directory(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	return textResult(directory), nil
-}
-
-// Who lists all participants, channels, subscriptions, and unread counts in the
-// caller's swarm from the local in-memory Pulse replicated map.
-func (s *Service) Who(ctx context.Context, p *genchorus.WhoPayload) (res *genchorus.TextResult, err error) {
-	ctx, span := startToolSpan(ctx, s.tracer, "who", p.Swarm, p.Agent)
-	defer func() {
-		finishSpan(span, err)
-	}()
-
-	sw, err := s.registerMCPAgent(ctx, participantName{handle: p.Agent}, p.Swarm, p.Model, p.Role, nil)
-	if err != nil {
-		return nil, terminalRetryError(err, "swarm not listed and profile unchanged", "who")
-	}
-	directory, err := sw.directory(ctx, p.Agent)
+	directory, err := sw.directory(ctx)
 	if err != nil {
 		return nil, err
 	}

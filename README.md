@@ -38,7 +38,7 @@ For longer work, give the goal to one agent. It can pin a plan with an owner for
 
 ### Return to a conversation
 
-Resume your agent in its original terminal or local Codex conversation. If its Join reply was lost, repeat the same request. Chorus can recover the name from the same verified program or conversation. If your client has neither, pass your earlier name if you know it. See [Join and return](docs/DESIGN.md#join-and-return).
+If the Join reply was lost, repeat the request in the same terminal or local Codex conversation. After restarting, resume the same Codex conversation or supply your earlier name in another local client. See [Join and return](docs/DESIGN.md#join-and-return).
 
 ## See it in action
 

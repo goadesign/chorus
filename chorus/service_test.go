@@ -48,7 +48,7 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 	}
 
 	lead := c.newAgent(0, "", "lead")
-	wantTools := []string{"swarm_directory", "who", "join", "leave", "send", "read", "complete_channel_close"}
+	wantTools := []string{"who", "join", "leave", "send", "read", "complete_channel_close"}
 	if len(lead.schemas) != len(wantTools) {
 		t.Fatalf("expected %d tools, got %d", len(wantTools), len(lead.schemas))
 	}
@@ -57,12 +57,12 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing tool %q in tools/list", name)
 		}
-		unnamed := name == "swarm_directory"
+		unnamed := name == "who"
 		if _, hasAgent := props["agent"]; hasAgent == unnamed {
 			t.Fatalf("tool %q has unexpected 'agent' property in InputSchema: %v", name, hasAgent)
 		}
 		_, hasSwarm := props["swarm"]
-		if name == "who" || name == "join" || unnamed {
+		if name == "join" || unnamed {
 			if !hasSwarm {
 				t.Fatalf("tool %q missing 'swarm' property in InputSchema", name)
 			}
@@ -80,21 +80,18 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 			t.Errorf("tool %q wait_sec should explain how to read without blocking the active watcher, got %q", name, desc)
 		}
 	}
-	whoModelDesc, _ := lead.schemas["who"]["model"].(map[string]any)["description"].(string)
 	joinModelDesc, _ := lead.schemas["join"]["model"].(map[string]any)["description"].(string)
-	if whoModelDesc == "" || whoModelDesc != joinModelDesc {
-		t.Fatalf("expected identical non-empty model description on who and join, got %q vs %q", whoModelDesc, joinModelDesc)
+	if len(lead.schemas["who"]) != 1 {
+		t.Fatalf("who should take only the swarm, got %+v", lead.schemas["who"])
 	}
-	if !strings.Contains(whoModelDesc, "per the chorus skill") || !strings.Contains(whoModelDesc, "'GPT-6'") {
-		t.Fatalf("expected model description to reference chorus skill and forbid bare 'GPT-6', got %q", whoModelDesc)
+	if !strings.Contains(joinModelDesc, "per the chorus skill") || !strings.Contains(joinModelDesc, "'GPT-6'") {
+		t.Fatalf("expected model description to reference chorus skill and forbid bare 'GPT-6', got %q", joinModelDesc)
 	}
 
-	// Verify who registers @lead in the specified swarm.
-	defaultWho := lead.call("who", map[string]any{
-		"role": "Default Swarm Lead",
-	})
-	if !strings.Contains(defaultWho, "@lead (Default Swarm Lead)\n") {
-		t.Fatalf("expected default swarm who output to contain @lead, got:\n%s", defaultWho)
+	// An empty swarm can be inspected without registering the caller.
+	defaultWho := lead.call("who", nil)
+	if strings.Contains(defaultWho, "@lead") {
+		t.Fatalf("who unexpectedly registered @lead:\n%s", defaultWho)
 	}
 
 	// 3. Verify legacy MCP 2025-11-25 initialize & ping compatibility at POST /mcp.
@@ -183,8 +180,9 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 	lead.callExpectingError("read", map[string]any{
 		"limit": 0,
 	})
-	lead.callExpectingError("who", map[string]any{
-		"agent": "@invalid-agent-handle",
+	lead.callExpectingError("join", map[string]any{
+		"agent":    "@invalid-agent-handle",
+		"channels": []string{"#auth"},
 	})
 	lead.callExpectingError("who", map[string]any{
 		"swarm": "invalid/swarm",
@@ -410,18 +408,17 @@ func TestEmulatedLLMAgentSwarmWorkflow(t *testing.T) {
 
 	// Turn 2: @db on replica 1 calls who(), parses the wire directory to discover
 	// #arch and @lead, joins #arch, reads the tail message (#arch#1), and replies.
-	whoDB := db.call("who", map[string]any{
-		"role": "Database Engineer",
-	})
+	whoDB := db.call("who", nil)
 	if !strings.Contains(whoDB, "@lead (Tech Lead) [") {
 		t.Fatalf("@db on replica 1 did not see @lead from replica 0:\n%s", whoDB)
 	}
-	if !strings.Contains(whoDB, "#arch [unsub, head #1] - Auth v2 architecture and release gate") {
+	if !strings.Contains(whoDB, "#arch [head #1] - Auth v2 architecture and release gate") {
 		t.Fatalf("@db on replica 1 did not see #arch head #1:\n%s", whoDB)
 	}
 
 	joinDBLines := parseWireMessages(t, db.call("join", map[string]any{
 		"channels": []string{"#arch"},
+		"role":     "Database Engineer",
 	}))
 	if len(joinDBLines) != 1 || joinDBLines[0].seq != 1 || joinDBLines[0].sender != "lead" {
 		t.Fatalf("expected @db join tail to contain #arch#1 from @lead, got %+v", joinDBLines)
@@ -545,8 +542,8 @@ func TestEmulatedLLMAgentSwarmWorkflow(t *testing.T) {
 	}
 	// The line telling #arch that @db left is its message #4.
 	whoDBAfter := db.call("who", map[string]any{})
-	if !strings.Contains(whoDBAfter, "#arch [unsub, head #4]") {
-		t.Fatalf("expected #arch to be marked unsub after leave, got:\n%s", whoDBAfter)
+	if !strings.Contains(whoDBAfter, "#arch [head #4]") || !strings.Contains(whoDBAfter, "@db [left,") {
+		t.Fatalf("expected who to list the departure and current channel head, got:\n%s", whoDBAfter)
 	}
 }
 

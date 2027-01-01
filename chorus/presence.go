@@ -143,7 +143,7 @@ func (s *swarmHandle) presenceInterval() time.Duration {
 	return min(touchInterval, max(time.Second, s.onlineWindow/2))
 }
 
-// declareProfile saves what agent declared on join or who. The model is
+// declareProfile saves the profile of a joining or posting participant. The model is
 // always saved; the role is saved only when one is given, so an omitted role
 // leaves the stored one alone. Each value has its own key, so no declaration
 // reads and rewrites another one. Writing the model with SetAndWait also makes

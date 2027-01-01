@@ -250,9 +250,9 @@ func readNameReservation(ctx context.Context, rdb *redis.Client, handle string) 
 	return reservation, err
 }
 
-// acceptIssuedRecipient refuses a provisional or forgotten issued name.
-// Direct messages may reach a joined agent that is still retained after
-// departure. A lead must also be a current subscriber of the named channel.
+// acceptIssuedRecipient refuses addresses whose issued names have no way to
+// return. Dormant agents still receive direct messages. A lead must also
+// be a current subscriber of the named channel.
 func (s *swarmHandle) acceptIssuedRecipient(ctx context.Context, handle, channel string) (bool, error) {
 	state, err := readIssuedName(ctx, s.rdb, handle)
 	if err != nil || state == unissuedName {
@@ -260,8 +260,11 @@ func (s *swarmHandle) acceptIssuedRecipient(ctx context.Context, handle, channel
 	}
 	raw, _ := s.state.Get(agentMapKey(handle))
 	record, _ := parseAgentRecord(raw)
-	if state != issuedAndJoined || strings.ToLower(handle) != handle || !record.IssuedName || record.Forgetting {
+	if state != issuedAndJoined || strings.ToLower(handle) != handle || !record.IssuedName {
 		return false, fmt.Errorf("%w: issued agent %q has not joined this swarm", errInvalidCallerState, handle)
+	}
+	if record.ended() {
+		return false, fmt.Errorf("%w: @%s's registration ended and its name is retired. Check who for an agent to contact", errInvalidCallerState, handle)
 	}
 	if channel != "" {
 		subs, _ := s.state.GetValues(subMapKey(handle))

@@ -299,8 +299,8 @@ func TestSendKeepsReceiptAfterReadFailure(t *testing.T) {
 	c := newTestCluster(t, 1, nil)
 	lead := c.newAgent(0, swarm, "lead")
 	worker := c.newAgent(0, swarm, "worker")
-	lead.call("who", nil)
-	worker.call("who", nil)
+	lead.call("join", map[string]any{"channels": []string{"#staff"}})
+	worker.call("join", map[string]any{"channels": []string{"#work"}})
 	lead.send("@worker", "Pending work", 0)
 	failNextRedisCommand(c, "pulse:stream:chorus:"+swarm+":dm:worker:lifecycle")
 
@@ -362,7 +362,7 @@ func TestPlainRequestCannotActAfterCodexHandoff(t *testing.T) {
 				pauseAt = "agent:" + worker
 			}
 			beforeNextRedisCommand(c, pauseAt, func() {
-				codexCall(t, replacement, codexRoot, "who", nil, false)
+				codexCall(t, replacement, codexRoot, "join", join, false)
 				client := nativeWatchClient(t, c.replicas[1].httpServer)
 				claim, err := client.ClaimWake()(t.Context(), &genwatch.ClaimWakePayload{
 					Agent: worker, ThreadID: codexRoot, WaitSec: 1,
@@ -410,7 +410,7 @@ func TestPublishedSendRetainsReceiptAcrossCodexHandoff(t *testing.T) {
 	}()
 	assert.Contains(t, lead.call("read", map[string]any{"wait_sec": 3}), "The original outbound message.")
 	const pending = "The reply belongs to the new conversation."
-	codexCall(t, replacement, codexRoot, "who", nil, false)
+	codexCall(t, replacement, codexRoot, "join", join, false)
 	client := nativeWatchClient(t, c.replicas[1].httpServer)
 	claim, err := client.ClaimWake()(t.Context(), &genwatch.ClaimWakePayload{
 		Agent: worker, ThreadID: codexRoot, WaitSec: 1,

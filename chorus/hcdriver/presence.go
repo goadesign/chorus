@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -159,6 +160,23 @@ func (b *Bindings) OwnerIdentity(
 		return "", false, nil
 	}
 	return term.Labels[processIdentityLabel], true, nil
+}
+
+// ProgramStopped confirms that the verified program which registered the
+// agent has ended. Labels can change while their former program still runs.
+func (b *Bindings) ProgramStopped(owner string) (bool, error) {
+	pidText, start, ok := strings.Cut(owner, ":")
+	pid, err := strconv.Atoi(pidText)
+	if !ok || start == "" || err != nil || pid <= 0 {
+		return false, errors.New("the registered program has no verified process identity")
+	}
+	if current := b.processIdentity(pid); current != "" {
+		return current != start, nil
+	}
+	if b.processAlive(pid) {
+		return false, errors.New("could not verify the registered program's process lifetime")
+	}
+	return true, nil
 }
 
 // VerifyPresence rechecks that the same local terminal holds the Chorus

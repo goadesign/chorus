@@ -270,7 +270,7 @@ func TestLaunchedAgentJoinsTheConfirmedChannel(t *testing.T) {
 	other := c.newAgent(1, swarm, handle)
 	client.Transport = claimedTerminalTransport{RoundTripper: transport, address: address}
 	defaultJoin := map[string]any{"channels": []string{"#billing"}, "topic": "client default"}
-	peer.callExpectingError("who", nil)
+	assert.NotContains(t, peer.call("who", nil), "@"+handle)
 	other.callExpectingError("join", defaultJoin)
 
 	// A cold replica sees the same invisible preparation during a Core outage.

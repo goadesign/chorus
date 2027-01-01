@@ -61,21 +61,18 @@ func TestJoinRecoversFromTheSameConversation(t *testing.T) {
 	assert.Contains(t, codexCall(t, retry, codexChild, "join", args, false), "Use @reviewer-2")
 }
 
-// TestJoinRecoversFromTheSameTerminal checks both the unidentifiable helper
-// and the identifiable competing conversation in the same running terminal.
+// TestJoinRecoversFromTheSameTerminal checks a helper, a different
+// conversation, and a restart of the owning conversation in that terminal.
 func TestJoinRecoversFromTheSameTerminal(t *testing.T) {
 	const swarm, address = "orders", "t3"
-	var replaced atomic.Bool
+	var generation atomic.Int32
 	terminal := testAgentTerminal(address, 17)
 	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{address: terminal}}
 	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string {
-		if replaced.Load() {
-			return strings.Repeat("b", 64)
-		}
-		return strings.Repeat("a", 64)
+		return strings.Repeat(string(rune('a'+generation.Load())), 64)
 	})
-	c := newTestCluster(t, 2, []chorus.Option{chorus.WithTerminalBindings(bindings)})
-	for _, replica := range c.replicas {
+	c := newTestCluster(t, 3, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+	for _, replica := range c.replicas[:2] {
 		client := replica.httpServer.Client()
 		client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: address}
 	}
@@ -96,8 +93,54 @@ func TestJoinRecoversFromTheSameTerminal(t *testing.T) {
 	after, _ := getView(t, retry.replica.httpServer.URL, swarm, "", 0, http.StatusOK)
 	assert.Equal(t, before.Agents, after.Agents, "recovery leaves the registered profile and subscriptions alone")
 	assert.Len(t, after.Channels, 1)
-	replaced.Store(true)
+	guide := c.newAgent(2, swarm, "guide")
+	guide.call("join", map[string]any{"channels": []string{"#review"}})
+	saveNativeOrigin(t, c, swarm, "reviewer-1", codexRoot, address, "17:"+strings.Repeat("a", 64))
+	guide.send("@reviewer-1", "Review waiting after restart", 0)
+	generation.Add(1)
+	result = codexCall(t, retry, codexRoot, "join", parts, false)
+	assert.Contains(t, result, "Use @reviewer-1")
+	assert.Contains(t, result, "joined #review")
+	assert.Contains(t, result, "1 unread. Call read")
+	assert.NotContains(t, result, "#elsewhere")
+	assert.Contains(t, codexCall(t, retry, codexRoot, "read", nil, false), "Review waiting after restart")
+	guide.send("@reviewer-1", "Review waiting for a named return", 0)
+	generation.Add(1)
+	result = codexCall(t, retry, codexRoot, "join", map[string]any{"channels": []string{"#review"}}, false)
+	assert.Contains(t, result, "Use @reviewer-1")
+	assert.Contains(t, codexCall(t, retry, codexRoot, "read", nil, false), "Review waiting for a named return")
+	generation.Add(1)
 	assert.Contains(t, codexCall(t, retry, codexChild, "join", args, false), "Use @reviewer-2")
+}
+
+// TestLiveTerminalRefusesDifferentThreadRegistration checks that discovery
+// followed by Join cannot take over a manually named agent that still runs.
+func TestLiveTerminalRefusesDifferentThreadRegistration(t *testing.T) {
+	const swarm, address = "orders", "t3"
+	var restarted atomic.Bool
+	terminal := testAgentTerminal(address, 17)
+	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{address: terminal}}
+	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string {
+		if restarted.Load() {
+			return strings.Repeat("b", 64)
+		}
+		return strings.Repeat("a", 64)
+	})
+	c := newTestCluster(t, 1, []chorus.Option{chorus.WithTerminalBindings(bindings)})
+	client := c.replicas[0].httpServer.Client()
+	client.Transport = claimedTerminalTransport{RoundTripper: client.Transport, address: address}
+	peer := c.newAgent(0, swarm, "reviewer")
+	args := map[string]any{"channels": []string{"#review"}}
+	assert.Contains(t, codexCall(t, peer, codexRoot, "join", args, false), "joined #review")
+	assert.Contains(t, codexCall(t, peer, codexChild, "who", nil, false), "@reviewer")
+	refusal, failed := codexTool(t, peer, codexChild, "join", args)
+	require.True(t, failed, refusal)
+	assert.Contains(t, refusal, "Resume the owning Codex conversation or use Add agent")
+	assert.Contains(t, codexCall(t, peer, codexRoot, "read", nil, false), "none")
+	restarted.Store(true)
+	assert.Contains(t, codexCall(t, peer, codexRoot, "join", map[string]any{
+		"agent": nil, "channels": []string{"#review"},
+	}, false), "Use @reviewer in swarm")
 }
 
 const (
@@ -114,7 +157,7 @@ func TestCodexOriginAllowsPlainRejoin(t *testing.T) {
 	api := c.newAgent(0, swarm, handle)
 	plain := c.newAgent(1, swarm, handle)
 	peer := c.newAgent(1, swarm, "lead")
-	peer.call("who", nil)
+	peer.call("join", map[string]any{"channels": []string{"#lead"}})
 	join := map[string]any{"channels": []string{"#work"}}
 	// Codex 0.179 can use the legacy protocol. Its Join must bind the same
 	// origin that the modern client checks on subsequent calls.
@@ -138,14 +181,12 @@ func TestCodexOriginAllowsPlainRejoin(t *testing.T) {
 	require.False(t, joined.Result.IsError)
 	require.Len(t, joined.Result.Content, 1)
 	assert.Contains(t, joined.Result.Content[0].Text, "joined #work")
-	plain.call("who", nil)
 	plain.call("join", join)
 	peer.send("@api", "Unread before switching threads", 0)
 	codexCall(t, api, codexChild, "read", nil, true)
-	// Reopening after a crash can first call Who while the handle is dormant.
+	// Reopening after a crash can call Join while the handle is dormant.
 	c.advanceClock(6 * time.Minute)
-	who := codexCall(t, api, codexChild, "who", nil, false)
-	assert.Contains(t, who, "#work [sub")
+	assert.Contains(t, codexCall(t, api, codexChild, "join", join, false), "joined #work")
 	for _, op := range []struct {
 		name string
 		args map[string]any
@@ -157,7 +198,7 @@ func TestCodexOriginAllowsPlainRejoin(t *testing.T) {
 		refusal := codexCall(t, api, codexRoot, op.name, op.args, true)
 		assert.Contains(t, refusal, "call Chorus join from this Codex conversation")
 	}
-	assert.Equal(t, "none", peer.call("read", nil))
+	assert.NotContains(t, peer.call("read", nil), "A different thread tried to send")
 	read := codexCall(t, api, codexChild, "read", nil, false)
 	assert.Contains(t, read, "Unread before switching threads")
 	peer.send("@api", "Unread before joining from the other thread", 0)
@@ -184,12 +225,13 @@ func TestCodexOriginRejectsEarlierPlainReadAfterSwitchBack(t *testing.T) {
 	c := newTestCluster(t, 2, nil)
 	api := c.newAgent(0, swarm, handle)
 	peer := c.newAgent(1, swarm, "lead")
-	peer.call("who", nil)
-	codexCall(t, api, codexRoot, "join", map[string]any{"channels": []string{"#work"}}, false)
+	peer.call("join", map[string]any{"channels": []string{"#lead"}})
+	join := map[string]any{"channels": []string{"#work"}}
+	codexCall(t, api, codexRoot, "join", join, false)
 	peer.send("@api", "Unread across both switches", 0)
 	beforeNextRedisCommand(c, "pulse:stream:chorus:"+swarm+":dm:api:lifecycle", func() {
-		codexCall(t, api, codexChild, "who", nil, false)
-		codexCall(t, api, codexRoot, "who", nil, false)
+		codexCall(t, api, codexChild, "join", join, false)
+		codexCall(t, api, codexRoot, "join", join, false)
 	})
 	codexCall(t, api, codexRoot, "read", nil, true)
 	read := codexCall(t, api, codexRoot, "read", nil, false)
@@ -204,7 +246,7 @@ func TestNativeCodexOriginRejectsEarlierReadAfterRejoin(t *testing.T) {
 	c := newTestCluster(t, 2, nil)
 	api := c.newAgent(0, swarm, handle)
 	peer := c.newAgent(1, swarm, "lead")
-	peer.call("who", nil)
+	peer.call("join", map[string]any{"channels": []string{"#lead"}})
 	join := map[string]any{"channels": []string{"#work"}}
 	codexCall(t, api, codexRoot, "join", join, false)
 	saveNativeOrigin(t, c, swarm, handle, codexRoot, "", "")
@@ -212,7 +254,7 @@ func TestNativeCodexOriginRejectsEarlierReadAfterRejoin(t *testing.T) {
 	require.NoError(t, c.replicas[0].svc.Close())
 	api = c.newAgent(1, swarm, handle)
 	codexCall(t, api, "", "read", nil, true)
-	codexCall(t, api, codexChild, "who", nil, true)
+	assert.Contains(t, codexCall(t, api, codexChild, "who", nil, false), "@api")
 	codexCall(t, api, codexChild, "join", join, true)
 	peer.send("@api", "Unread before the handoff", 0)
 	beforeNextRedisCommand(c, "pulse:stream:chorus:"+swarm+":dm:api:lifecycle", func() {
@@ -231,11 +273,18 @@ func TestNativeCodexOriginRejectsEarlierReadAfterRejoin(t *testing.T) {
 // terminal that owned native wake stops, while its old thread cannot read.
 func TestNativeCodexOriginAllowsReclaimAfterManagedProgramStops(t *testing.T) {
 	const swarm, handle = "codex-origin-reclaim", "api"
+	var stopped atomic.Bool
 	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{
 		"t1": testAgentTerminal("t1", 11),
 		"t2": testAgentTerminal("t2", 22),
 	}}
-	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, strconv.Itoa)
+	alive := func(pid int) bool { return pid != 11 || !stopped.Load() }
+	bindings := hcdriver.NewBindings(inventory, "zsh", alive, func(pid int) string {
+		if !alive(pid) {
+			return ""
+		}
+		return strconv.Itoa(pid)
+	})
 	c := newTestCluster(t, 2, []chorus.Option{chorus.WithTerminalBindings(bindings)})
 	for i, address := range []string{"t1", "t2"} {
 		client := c.replicas[i].httpServer.Client()
@@ -246,20 +295,20 @@ func TestNativeCodexOriginAllowsReclaimAfterManagedProgramStops(t *testing.T) {
 	join := map[string]any{"channels": []string{"#work"}}
 	codexCall(t, api, codexRoot, "join", join, false)
 	codexCall(t, replacement, codexChild, "join", join, true)
-	codexCall(t, api, codexChild, "who", nil, false)
 	owner, matched, err := bindings.OwnerIdentity(t.Context(), "t1", swarm, handle)
 	require.NoError(t, err)
 	require.True(t, matched)
 	require.NotEmpty(t, owner)
-	saveNativeOrigin(t, c, swarm, handle, codexChild, "t1", owner)
+	saveNativeOrigin(t, c, swarm, handle, codexRoot, "t1", owner)
 	codexCall(t, replacement, "", "join", join, true)
 
 	inventory.mu.Lock()
 	delete(inventory.records, "t1")
 	inventory.mu.Unlock()
+	stopped.Store(true)
 	replacement.call("join", join)
 	assert.Equal(t, "none", replacement.call("read", nil))
-	codexCall(t, api, codexChild, "read", nil, true)
+	codexCall(t, api, codexRoot, "read", nil, true)
 }
 
 // TestNativeCodexEntryTimeoutNamesTheFailedOperation checks the terminal
@@ -302,11 +351,11 @@ func TestNativeCodexEntryTimeoutNamesTheFailedOperation(t *testing.T) {
 	assert.Contains(t, peer.call("read", nil), "One post from the current thread")
 }
 
-// TestManagedWhoPreservesRegistrationDuringHerdrFailure checks that Who cannot
+// TestManagedJoinPreservesRegistrationDuringHerdrFailure checks that Join cannot
 // update the profile without proving the saved owner. The same ordinary
 // registration can still read and send when the terminal claim is unavailable.
-func TestManagedWhoPreservesRegistrationDuringHerdrFailure(t *testing.T) {
-	const swarm, handle = "managed-who", "api"
+func TestManagedJoinPreservesRegistrationDuringHerdrFailure(t *testing.T) {
+	const swarm, handle = "managed-join", "api"
 	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{
 		"t1": testAgentTerminal("t1", 11),
 	}}
@@ -338,10 +387,11 @@ func TestManagedWhoPreservesRegistrationDuringHerdrFailure(t *testing.T) {
 	inventory.mu.Lock()
 	inventory.lookupErr = context.DeadlineExceeded
 	inventory.mu.Unlock()
-	words, refused := codexTool(t, api, codexRoot, "who", map[string]any{"role": "New role"})
+	update := map[string]any{"channels": []string{"#work"}, "role": "New role"}
+	words, refused := codexTool(t, api, codexRoot, "join", update)
 	require.True(t, refused)
-	assert.Contains(t, words, "swarm not listed and profile unchanged: could not verify the calling terminal: read the terminal from Herdr: context deadline exceeded")
-	assert.Contains(t, words, "Retry who.")
+	assert.Contains(t, words, "no channels joined by this call: could not verify the calling terminal: read the terminal from Herdr: context deadline exceeded")
+	assert.Contains(t, words, "Retry join.")
 	t.Log(words)
 	assert.NotContains(t, words, "invalid caller state")
 	assert.Regexp(t, `label guard wait [0-9]+ms`, words)
@@ -350,14 +400,14 @@ func TestManagedWhoPreservesRegistrationDuringHerdrFailure(t *testing.T) {
 	inventory.unavailable = true
 	inventory.mu.Unlock()
 	for range 4 {
-		words, refused := codexTool(t, api, codexRoot, "who", map[string]any{"role": "New role"})
+		words, refused := codexTool(t, api, codexRoot, "join", update)
 		require.True(t, refused)
 		assert.Contains(t, words, "could not verify the calling terminal: read the terminal from Herdr: Herdr core stopped")
 	}
 	require.NoError(t, state.Sync(t.Context()))
 	saved, ok := state.Get("agent:" + handle)
 	require.True(t, ok)
-	assert.Equal(t, profile, saved, "failed Who cannot replace or refresh the registration")
+	assert.Equal(t, profile, saved, "failed Join cannot replace or refresh the registration")
 	role, _ := state.Get("role:" + handle)
 	assert.Equal(t, "Original role", role)
 
@@ -369,7 +419,7 @@ func TestManagedWhoPreservesRegistrationDuringHerdrFailure(t *testing.T) {
 	inventory.mu.Lock()
 	inventory.unavailable = false
 	inventory.mu.Unlock()
-	assert.Contains(t, codexCall(t, api, codexRoot, "who", map[string]any{"role": "New role"}, false), "#work [sub")
+	assert.Contains(t, codexCall(t, api, codexRoot, "join", update, false), "joined #work")
 	require.NoError(t, state.Sync(t.Context()))
 	saved, ok = state.Get("agent:" + handle)
 	require.True(t, ok)

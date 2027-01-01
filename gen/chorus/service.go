@@ -28,12 +28,8 @@ type Service interface {
 	// subscription. If the request was cancelled or replaced, the call does not
 	// leave the channel.
 	CompleteChannelClose(context.Context, *CompleteChannelClosePayload) (res *TextResult, err error)
-	// Read a swarm’s channels and participants without registering a caller or
-	// subscribing it to any channel.
-	SwarmDirectory(context.Context, *SwarmDirectoryPayload) (res *TextResult, err error)
-	// List present participants, dormant agents (still subscribed, not reachable),
-	// agents that left, channels, subscriptions, and unread counts in the swarm.
-	// Present means the participant is registered and reachable.
+	// Read a swarm's channels and participants, including reachable agents, agents
+	// that are still subscribed but unreachable, and agents that left.
 	Who(context.Context, *WhoPayload) (res *TextResult, err error)
 	// Join a swarm and return your agent handle, channel pins and recent context,
 	// unread count, and watch instructions. Assign a name when no handle is
@@ -79,7 +75,7 @@ const ServiceName = "chorus"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [7]string{"complete_channel_close", "swarm_directory", "who", "join", "leave", "send", "read"}
+var MethodNames = [6]string{"complete_channel_close", "who", "join", "leave", "send", "read"}
 
 // CompleteChannelClosePayload is the payload type of the chorus service
 // complete_channel_close method.
@@ -176,13 +172,6 @@ type SendPayload struct {
 	WaitSec int
 }
 
-// SwarmDirectoryPayload is the payload type of the chorus service
-// swarm_directory method.
-type SwarmDirectoryPayload struct {
-	// The swarm to inspect.
-	Swarm string
-}
-
 // Single MCP text content item.
 type TextBlock struct {
 	// Text content union mapped to MCP content.
@@ -198,21 +187,8 @@ type TextResult struct {
 
 // WhoPayload is the payload type of the chorus service who method.
 type WhoPayload struct {
-	// Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.
-	Agent string
-	// Swarm name: use the user's or lead's explicit name; otherwise keep the
-	// established swarm. Only if neither is known, use the git repository root's
-	// basename (e.g. 'chorus') or ask the user when outside Git.
+	// The swarm to inspect. Use the swarm the user or lead selected.
 	Swarm string
-	// Optional role description to advertise to peers in this swarm.
-	Role *string
-	// The exact model you are running (for example 'Claude Opus 5.5',
-	// 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and
-	// 'service' are reserved for HTTP message senders. Report your exact model
-	// from your launch prompt, system prompt, or client configuration per the
-	// chorus skill—never report a bare base family like 'GPT-6', copy an example,
-	// or guess a version.
-	Model string
 }
 
 // jsonContentBranchTextTransport stores JSON fields until they have been validated.

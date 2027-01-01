@@ -73,7 +73,7 @@ func (s *Service) Join(ctx context.Context, p *genchorus.JoinPayload) (res *genc
 		return nil, fmt.Errorf("%w: supply the swarm and selected channels, or join from the terminal opened with Add agent", errInvalidCallerState)
 	}
 	span.SetAttributes(attribute.String("chorus.swarm", swarm))
-	if caller.Thread(ctx) != "" && caller.Terminal(ctx) == "" {
+	if caller.Thread(ctx) != "" {
 		result, err := s.joinFromConversation(ctx, p, swarm, handle)
 		if result != nil || err != nil {
 			return result, err
@@ -104,6 +104,18 @@ func (s *Service) joinFromTerminal(
 	}
 	handle := terminal.Handle
 	raw, _ := sw.state.Get(agentMapKey(handle))
+	if raw == "" && !terminal.Assigned && p.Swarm != nil && *p.Swarm == sw.name &&
+		(p.Agent == nil || *p.Agent == handle) && len(p.Channels) > 0 {
+		state, err := readIssuedName(ctx, s.rdb, handle)
+		if err != nil {
+			return nil, err
+		}
+		if state == awaitingFirstJoin {
+			// The label update may have taken effect before Herdr reported an
+			// error. The verified terminal can finish that first assignment.
+			return s.joinParticipant(ctx, p, sw.name, participantName{handle: handle, firstJoin: true})
+		}
+	}
 	record, valid := parseAgentRecord(raw)
 	if !valid || record.ended() && record.InitialChannel == nil || record.Forgetting {
 		return nil, nil
@@ -157,7 +169,7 @@ func (s *Service) joinFromConversation(
 			continue
 		}
 		record, valid := parseAgentRecord(raw)
-		if !valid || record.ended() || record.Origin == nil || record.Origin.Terminal != "" || record.Origin.ThreadID != thread {
+		if !valid || record.ended() || record.Origin == nil || record.Origin.ThreadID != thread {
 			continue
 		}
 		bound, err := agentBinding(ctx, s.rdb, candidate)
@@ -174,6 +186,13 @@ func (s *Service) joinFromConversation(
 	}
 	if selected.Origin == nil {
 		return nil, nil
+	}
+	if selected.Origin.Terminal != "" {
+		name := participantName{handle: handle}
+		if p.Agent == nil {
+			name.resumeRegistration = selected.RegistrationID
+		}
+		return s.joinParticipant(ctx, p, swarm, name)
 	}
 	return s.resumeJoin(ctx, p, sw, handle, selected, nil)
 }
@@ -271,6 +290,10 @@ func (s *Service) joinParticipant(
 	var output string
 	subscribe := func(ctx context.Context, sw *swarmHandle, claim terminalClaim) error {
 		var err error
+		if name.resumeRegistration != "" {
+			output, err = sw.existingJoinContext(ctx, name.handle, p.Channels, p.Tail)
+			return err
+		}
 		output, err = sw.joinChannels(ctx, name.handle, p.Channels, joinText(p.Topic), p.Tail, claim)
 		if err != nil {
 			return err

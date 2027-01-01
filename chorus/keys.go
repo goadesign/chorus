@@ -14,12 +14,12 @@ const (
 	// prefixAgent prefixes agent presence records in the swarm rmap.
 	prefixAgent = "agent:"
 
-	// prefixRole prefixes the role each agent last declared on join or who.
-	// Only join and who write it, and only when they pass a role.
+	// prefixRole prefixes a participant's declared role. Join only updates an
+	// agent's role when the agent supplies it.
 	prefixRole = "role:"
 
-	// prefixModel prefixes the model each agent last declared on join or who
-	// ("human" for a person using the dashboard). Only join and who write it.
+	// prefixModel prefixes the model each agent last declared on Join, or
+	// "human" for a person using the dashboard.
 	prefixModel = "model:"
 
 	// prefixChannel prefixes channel topic records in the swarm rmap.

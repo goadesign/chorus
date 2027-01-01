@@ -30,6 +30,10 @@ type terminalInventory struct {
 	unavailable bool
 	// lookupErr is a failure returned by a named terminal lookup.
 	lookupErr error
+	// listErr makes registration fail after reading the calling terminal.
+	listErr error
+	// labelReplyLost loses one response after committing a label update.
+	labelReplyLost bool
 	// failRelease leaves the old labels in place when a participant leaves.
 	failRelease bool
 }
@@ -137,6 +141,9 @@ func (f *terminalInventory) Terminal(_ context.Context, address string) (hcdrive
 func (f *terminalInventory) Terminals(context.Context, bool) ([]hcdriver.Terminal, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	terminals := make([]hcdriver.Terminal, 0, len(f.records))
 	for _, terminal := range f.records {
 		terminals = append(terminals, terminal)
@@ -163,6 +170,10 @@ func (f *terminalInventory) SetLabels(_ context.Context, address string, updates
 		}
 	}
 	f.records[address] = terminal
+	if f.labelReplyLost {
+		f.labelReplyLost = false
+		return errors.New("Herdr did not acknowledge the label update")
+	}
 	return nil
 }
 

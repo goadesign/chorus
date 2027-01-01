@@ -38,7 +38,7 @@ func TestClaimedReadKeepsReplacementMessagesUnread(t *testing.T) {
 			}
 			replace := func() {
 				api.call("leave", map[string]any{"channels": []string{"#work"}})
-				api.call("who", map[string]any{})
+				api.call("join", map[string]any{"channels": []string{"#work"}})
 				peer.send("@api", "Waiting after the handoff", 0)
 			}
 			const stream = "pulse:stream:chorus:" + swarm + ":dm:api:lifecycle"
@@ -95,7 +95,7 @@ func TestClaimedReadChecksCurrentSubscription(t *testing.T) {
 		api.call("leave", map[string]any{"channels": []string{"#work"}})
 	})
 	claimant.callExpectingError("read", map[string]any{"from": "#work"})
-	assert.Contains(t, claimant.call("who", map[string]any{}), "#stay [sub")
+	assert.Equal(t, "#stay", claimant.send("#stay", "That subscription is still active", 0).target)
 }
 
 // TestClaimedReadDiscardsSelectionAfterRejoin keeps the registration and the
@@ -355,6 +355,6 @@ func terminalReadCluster(t *testing.T, swarm string) (*testCluster, *terminalInv
 	claimant := cluster.newAgent(0, swarm, "api")
 	claimant.call("join", map[string]any{"channels": []string{"#work"}})
 	peer := cluster.newAgent(1, swarm, "lead")
-	peer.call("who", map[string]any{})
+	peer.call("join", map[string]any{"channels": []string{"#lead"}})
 	return cluster, inventory, claimant, peer
 }

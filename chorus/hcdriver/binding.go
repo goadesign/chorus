@@ -45,6 +45,8 @@ type (
 		Handle string
 		// Owner identifies the exact lifetime of the bound process.
 		Owner string
+		// Assigned means the launcher owns this terminal's name.
+		Assigned bool
 	}
 
 	// claimDecision is what a claim found for the calling terminal before it
@@ -158,7 +160,7 @@ func (b *Bindings) Bind(ctx context.Context, address, swarm, handle string) erro
 
 // Claim reports whether the calling address owns the requested labels. It
 // also returns the exact process when the launcher assigned its identity.
-// Join and who call it for a registration they have accepted: when the
+// Join calls it for a registration it has accepted: when the
 // terminal's running program carries the same handle in another swarm, that
 // earlier registration is over and the labels move to swarm.
 func (b *Bindings) Claim(ctx context.Context, address, swarm, handle string) (*AssignedTerminal, bool, error) {
@@ -166,11 +168,29 @@ func (b *Bindings) Claim(ctx context.Context, address, swarm, handle string) (*A
 	return claim.assigned, claim.labeled, err
 }
 
-// ClaimRegistration binds the terminal for Join or Who and returns the owner
+// ClaimRegistration binds the terminal for Join and returns the owner
 // verified in that claim. Ordinary registration remains possible when the
 // claimant has labels but Herdr cannot establish a process lifetime yet.
 func (b *Bindings) ClaimRegistration(ctx context.Context, address, swarm, handle string) (RegistrationClaim, error) {
-	claim, err := b.claim(ctx, address, swarm, handle, true, nil)
+	return b.claimRegistration(ctx, address, swarm, handle, nil)
+}
+
+// ClaimVerifiedRegistration requires process evidence before writing labels
+// for a participant that needs this terminal to recover its name later.
+func (b *Bindings) ClaimVerifiedRegistration(ctx context.Context, address, swarm, handle string) (RegistrationClaim, error) {
+	return b.claimRegistration(ctx, address, swarm, handle, func(owner string) error {
+		if owner == "" {
+			return errors.New("could not verify the terminal program's process lifetime")
+		}
+		return nil
+	})
+}
+
+// claimRegistration returns the process evidence from the registration claim.
+func (b *Bindings) claimRegistration(
+	ctx context.Context, address, swarm, handle string, verify func(string) error,
+) (RegistrationClaim, error) {
+	claim, err := b.claim(ctx, address, swarm, handle, true, verify)
 	return RegistrationClaim{Assigned: claim.assigned, Labeled: claim.labeled, Owner: claim.owner, LaunchRow: claim.launchRow}, err
 }
 
@@ -201,6 +221,7 @@ func (b *Bindings) RegisteredProgram(ctx context.Context, address string) (*Term
 	}
 	return &TerminalRegistration{
 		Swarm: term.Labels[swarmLabel], Handle: term.Labels[handleLabel], Owner: owner,
+		Assigned: term.Labels[AssignedIdentityLabel] == "true",
 	}, nil
 }
 

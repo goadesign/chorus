@@ -347,8 +347,9 @@ func TestExpiredClosingChannelStaysExpiredWhenARequestEnds(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, stream.Destroy(t.Context()))
 	c.advanceClock(25 * time.Hour)
-	editor.call("who", map[string]any{})
+	editor.call("read", nil)
 	// The first pass records dormancy. The next forgets the old registration.
+	c.replicas[1].svc.CheckDepartures(t.Context())
 	c.replicas[1].svc.CheckDepartures(t.Context())
 	closing := readCloseChannel(t, c.replicas[1].httpServer.URL, swarm, "#daily")
 	assert.Empty(t, closing.Generation, "ending the request creates no new stream")
@@ -475,7 +476,7 @@ func TestExpiredArchiveDoesNotSurviveItsStream(t *testing.T) {
 		"channel": "#daily", "request": readCloseReference(t, writer),
 	})
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		writer.call("who", map[string]any{})
+		writer.call("join", map[string]any{"channels": []string{"#weekly"}, "tail": 0})
 		writer.call("send", map[string]any{"to": "#weekly", "text": "The weekly channel is still active."})
 		doc, _ := getView(t, base, swarm, "", 0, http.StatusOK)
 		assert.Len(collect, doc.Channels, 1, "only the live channel remains")

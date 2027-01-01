@@ -31,7 +31,7 @@ func (o *registrationOrigin) checkThread(ctx context.Context, handle string) err
 	return caller.CheckThread(ctx, handle, o.ThreadID, o.NativeWake)
 }
 
-// prepareRegistrationOrigin allows Join or Who to take over a plain
+// prepareRegistrationOrigin allows Join to take over a plain
 // registration from another local conversation. A live managed owner still requires
 // the same terminal. A native owner can be replaced only after its verified
 // process stops or it releases the handle. The caller holds the registration
@@ -54,40 +54,52 @@ func (s *Service) prepareRegistrationOrigin(
 		return false, nil
 	}
 	origin := record.Origin
-	if record.IssuedName {
-		// A generated name belongs to its original conversation or terminal.
-		// A replacement program joins with a fresh name.
-		if origin.NativeWake {
-			return false, s.checkRegistrationOrigin(ctx, sw, handle, origin)
-		}
-		if origin.Owner != "" {
-			if err := s.checkNativeTerminal(ctx, sw, handle, origin); err != nil {
-				return false, err
-			}
-			if thread != "" && origin.ThreadID != "" && thread != origin.ThreadID {
-				return false, caller.TerminalAlreadyJoined(handle)
-			}
-		} else if origin.ThreadID != "" && origin.ThreadID != thread {
+	changesThread := thread != "" && thread != origin.ThreadID
+	if origin.Owner != "" {
+		if !caller.Local(ctx) {
 			return false, caller.Refused(handle)
 		}
-		return false, nil
-	}
-	changesThread := thread != "" && thread != origin.ThreadID
-	if origin.Owner != "" && caller.Local(ctx) {
 		owner, err := s.managedOriginOwner(ctx, sw, handle, origin.Terminal)
 		if err != nil {
 			return false, err
 		}
 		if owner != origin.Owner {
+			if record.IssuedName && origin.ThreadID != thread {
+				return false, caller.Refused(handle)
+			}
+			stopped, err := s.terminalBindings.ProgramStopped(origin.Owner)
+			if err != nil {
+				return false, terminalOwnerCheckError{cause: err}
+			}
+			if !stopped {
+				return false, caller.Refused(handle)
+			}
 			record.Origin = &registrationOrigin{ThreadID: thread}
 			return true, nil
 		}
-		if (origin.NativeWake || changesThread) && caller.Terminal(ctx) != origin.Terminal {
+		if (origin.NativeWake || changesThread || record.IssuedName) && caller.Terminal(ctx) != origin.Terminal {
 			return false, caller.Refused(handle)
+		}
+		if changesThread && origin.ThreadID != "" {
+			return false, caller.TerminalAlreadyJoined(handle)
 		}
 		if origin.NativeWake {
 			return false, origin.checkThread(ctx, handle)
 		}
+		if record.IssuedName {
+			return false, nil
+		}
+	}
+	// Without terminal proof, preserve the exact conversation that received
+	// an issued name. Explicit legacy names still permit ordinary rejoining.
+	if record.IssuedName {
+		if origin.ThreadID != "" && origin.ThreadID != thread {
+			return false, caller.Refused(handle)
+		}
+		if origin.NativeWake {
+			return false, s.checkRegistrationOrigin(ctx, sw, handle, origin)
+		}
+		return false, nil
 	}
 	if !origin.NativeWake && changesThread {
 		record.Origin = &registrationOrigin{ThreadID: thread}
@@ -170,7 +182,7 @@ func (s *Service) managedOriginOwner(ctx context.Context, sw *swarmHandle, handl
 }
 
 // enableNativeOrigin opts a local registration into automatic wake. The
-// matching thread comes from an earlier Join or Who and cannot be created or
+// matching thread comes from an earlier Join and cannot be created or
 // changed by the watch. The caller holds the registration lease.
 func (s *Service) enableNativeOrigin(ctx context.Context, sw *swarmHandle, handle, threadID string) (string, error) {
 	for {

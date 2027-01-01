@@ -180,7 +180,7 @@ func TestPinnedManifestAndChannelMembersOnJoin(t *testing.T) {
 	present, departed, _ := strings.Cut(whoAfterAllLeft, "departed:\n")
 	if strings.Contains(whoAfterAllLeft, "#auth") ||
 		strings.Contains(present, "@api") || strings.Contains(present, "@db") || strings.Contains(present, "@qa") ||
-		!strings.HasPrefix(departed, "@api [left, last seen 0s ago]\n@db [left, last seen 0s ago]\n@qa [left, last seen 0s ago]\n") {
+		!strings.HasPrefix(departed, "@api [left, last seen 0s ago]\n@arch [left, last seen 0s ago]\n@db [left, last seen 0s ago]\n@qa [left, last seen 0s ago]\n") {
 		t.Fatalf("expected #auth removed and @api, @db, @qa listed as departed after leaving their last channel, got:\n%s", whoAfterAllLeft)
 	}
 	recreatedJoin := arch.call("join", map[string]any{

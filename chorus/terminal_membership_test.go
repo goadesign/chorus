@@ -27,7 +27,7 @@ func TestTerminalOutageDoesNotStopChorus(t *testing.T) {
 	guide := c.newAgent(0, swarm, "guide")
 	channels := map[string]any{"channels": []string{"#work"}}
 	assert.Contains(t, worker.call("join", channels), "joined #work")
-	assert.Contains(t, worker.call("who", map[string]any{}), "me: @worker")
+	assert.Contains(t, worker.call("who", nil), "@worker")
 	assert.Contains(t, worker.call("send", map[string]any{"to": "#work", "text": "ready"}), "sent #work#1")
 	assert.Equal(t, "none", worker.call("read", map[string]any{}))
 	guide.call("join", channels)
@@ -226,7 +226,13 @@ func TestTerminalKeepsItsSwarmAfterItsHandleMoves(t *testing.T) {
 	assert.Contains(t, body, `@api in this terminal registered in swarm \"first\"`)
 	assert.Equal(t, "first", labels()["chorus.swarm"], "a refused call leaves the labels")
 	api.callExpectingError("leave", channels)
-	assert.Contains(t, api.call("who", map[string]any{}), "#work [sub,", "the refused leave keeps the other session's subscription")
+	view, _ := getView(t, cluster.replicas[0].httpServer.URL, "second", "", 0, http.StatusOK)
+	work := viewChannelNamed(t, view, "#work")
+	var subscribers []string
+	for _, position := range work.Positions {
+		subscribers = append(subscribers, position.Handle)
+	}
+	assert.Contains(t, subscribers, "api", "the refused leave keeps the other session's subscription")
 
 	api.call("join", channels)
 	assert.Equal(t, "second", labels()["chorus.swarm"])

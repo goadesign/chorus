@@ -95,7 +95,7 @@ func (s *Service) swarmHasRegisteredAgent(ctx context.Context, name string, agen
 }
 
 // Swarms lists, sorted, the swarms in which at least one participant bound by
-// join or who is still registered: a reachable or dormant agent, or a person
+// Join is still registered: a reachable or dormant agent, or a person
 // or local service that posted within the online window. A swarm whose agents
 // are all dormant stays listed, so its conversations stay discoverable until
 // they leave or the swarm forgets them. A swarm with nobody registered is left

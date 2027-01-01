@@ -1045,9 +1045,7 @@ func TestRedisHandover(t *testing.T) {
 
 	// 5. Server B tool calls succeed and access pre-existing swarm state.
 	whoRes, err := svcB.Who(context.Background(), &genchorus.WhoPayload{
-		Agent: "lead",
 		Swarm: "default",
-		Model: "test-model",
 	})
 	if err != nil {
 		t.Fatalf("Server B Who tool call failed: %v", err)
@@ -1062,8 +1060,8 @@ func TestRedisHandover(t *testing.T) {
 	if !strings.Contains(whoBranch.Text, "#foundry") {
 		t.Fatalf("expected Server B directory to contain #foundry, got: %q", whoBranch.Text)
 	}
-	if !strings.Contains(whoBranch.Text, "@lead") {
-		t.Fatalf("expected Server B directory to contain @lead, got: %q", whoBranch.Text)
+	if !strings.Contains(whoBranch.Text, "@reviewer") {
+		t.Fatalf("expected Server B directory to contain the existing @reviewer, got: %q", whoBranch.Text)
 	}
 
 	if _, err := callMCPTool(context.Background(), baseB, "read", map[string]any{
@@ -1163,7 +1161,7 @@ func TestStatusAndVersion(t *testing.T) {
 		}
 	}
 
-	for _, toolName := range []string{"swarm_directory", "who", "join", "leave", "send", "read", "complete_channel_close"} {
+	for _, toolName := range []string{"who", "join", "leave", "send", "read", "complete_channel_close"} {
 		err := dispatch([]string{toolName}, &bytes.Buffer{})
 		if err == nil || !strings.Contains(err.Error(), "is a Chorus MCP tool, not a CLI subcommand") {
 			t.Fatalf("expected MCP guidance error from dispatch(%q), got %v", toolName, err)

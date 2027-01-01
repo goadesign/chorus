@@ -19,6 +19,8 @@ type (
 	participantName struct {
 		handle    string
 		firstJoin bool
+		// resumeRegistration is the exact retained registration an unnamed caller found.
+		resumeRegistration string
 	}
 
 	// commitGuard writes only while the request's registration still owns
@@ -170,12 +172,12 @@ func (s *Service) resolveAgentSwarm(ctx context.Context, agent string) (*swarmHa
 		}
 		if registered := sw.registeredHandles(); len(registered) > 0 {
 			return nil, fmt.Errorf(
-				"%w: unknown or departed agent %q in swarm %q (registered: %s); call join first",
+				"%w: unknown or departed agent %q in swarm %q (registered: %s); call join to register",
 				errInvalidCallerState, agent, sw.name, formatHandleList(registered),
 			)
 		}
 		return nil, fmt.Errorf(
-			"%w: unknown or departed agent %q in swarm %q; call join first",
+			"%w: unknown or departed agent %q in swarm %q; call join to register",
 			errInvalidCallerState, agent, sw.name,
 		)
 	}
@@ -184,13 +186,13 @@ func (s *Service) resolveAgentSwarm(ctx context.Context, agent string) (*swarmHa
 	if len(open) == 1 {
 		if registered := open[0].registeredHandles(); len(registered) > 0 {
 			return nil, fmt.Errorf(
-				"%w: unknown agent %q in swarm %q (registered: %s); call join first or use your joined handle",
+				"%w: unknown agent %q in swarm %q (registered: %s); call join to register or use your joined handle",
 				errInvalidCallerState, agent, open[0].name, formatHandleList(registered),
 			)
 		}
 	}
 	return nil, fmt.Errorf(
-		"%w: unknown agent %q; call join or who first",
+		"%w: unknown agent %q; call join to register",
 		errInvalidCallerState, agent,
 	)
 }
@@ -241,18 +243,6 @@ func participantKind(model string) string {
 // isHTTPParticipant reports whether a name is reserved for local HTTP senders.
 func isHTTPParticipant(model string) bool {
 	return participantKind(model) != "agent"
-}
-
-// registerMCPAgent prevents the two HTTP participant kinds from being declared
-// through MCP and then registers agent; see registerParticipant for enter.
-func (s *Service) registerMCPAgent(
-	ctx context.Context, name participantName, swarm, model string, role *string,
-	enter func(context.Context, *swarmHandle, terminalClaim) error,
-) (*swarmHandle, error) {
-	if isHTTPParticipant(model) {
-		return nil, fmt.Errorf("%w: model %q is reserved for HTTP message senders", errInvalidCallerState, model)
-	}
-	return s.registerParticipant(ctx, name, swarm, model, role, enter)
 }
 
 // registerParticipant registers handle in swarm and then brings the swarm's
@@ -347,6 +337,9 @@ func (s *Service) claimParticipant(
 	}
 	current, _ := sw.state.Get(modelMapKey(handle))
 	registered := bound == swarm && sw.isRegistered(handle)
+	if name.resumeRegistration != "" && (!registered || record.RegistrationID != name.resumeRegistration) {
+		return nil, terminalClaim{}, fmt.Errorf("%w: @%s's registration changed; call join again", errInvalidCallerState, handle)
+	}
 	if registered && participantKind(current) != participantKind(model) {
 		return nil, terminalClaim{}, fmt.Errorf("%w: %q belongs to a different participant kind in swarm %q", errHandleInUse, handle, swarm)
 	}
@@ -361,7 +354,9 @@ func (s *Service) claimParticipant(
 		registered = registered && !reclaim
 	}
 	// Check the terminal's claim before changing the participant's profile.
-	claim, err := s.bindTerminal(ctx, sw.name, handle)
+	verifyTerminal := (issued || name.resumeRegistration != "") && caller.Terminal(ctx) != "" &&
+		(record.Origin == nil || !record.Origin.AssignedLaunch)
+	claim, err := s.bindTerminal(ctx, sw.name, handle, verifyTerminal)
 	if err != nil {
 		return nil, terminalClaim{}, err
 	}
@@ -400,8 +395,10 @@ func (s *Service) claimParticipant(
 	if err := s.recordAgentSwarm(ctx, handle, swarm, issued); err != nil {
 		return nil, terminalClaim{}, err
 	}
-	if err := sw.declareProfile(ctx, handle, roleText, model); err != nil {
-		return nil, terminalClaim{}, err
+	if name.resumeRegistration == "" {
+		if err := sw.declareProfile(ctx, handle, roleText, model); err != nil {
+			return nil, terminalClaim{}, err
+		}
 	}
 	record.IssuedName = issued && record.InitialChannel == nil
 	if err := sw.registerPresence(ctx, handle, record, now); err != nil {

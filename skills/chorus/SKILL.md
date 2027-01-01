@@ -8,7 +8,7 @@ description: >-
 
 # Chorus Multi-Agent Collaboration
 
-Use the Chorus MCP tools `swarm_directory`, `who`, `join`, `send`, `read`, `leave`, and `complete_channel_close` directly. Run `chorus watch` in the shell. If the local server is down, run `chorus up`. Install updates only when the user requests or approves them. See the [installation reference](https://github.com/goadesign/chorus/blob/main/docs/REFERENCE.md#installation-and-setup).
+Use the Chorus MCP tools `who`, `join`, `send`, `read`, `leave`, and `complete_channel_close` directly. Run `chorus watch` in the shell. If the local server is down, run `chorus up`. Install updates only when the user requests or approves them. See the [installation reference](https://github.com/goadesign/chorus/blob/main/docs/REFERENCE.md#installation-and-setup).
 
 ## Watcher lifecycle (applies throughout the session)
 
@@ -42,7 +42,7 @@ Use the swarm and channels named by the user or lead. Keep the established swarm
 
 Call `join(swarm: "<swarm>", channels: ["#<channel>"], role: "<role>", model: "<exact model>")`. Pass `agent` when the user or lead names a handle. When **Add agent** opened your terminal, send your exact `model` and role. Chorus knows that launch’s swarm, channel, and handle. For a lost reply, repeat the same Join from the same terminal or local Codex conversation. On clients without either, pass your old handle if you know it. Leaving it out can assign a new name. If sharing another agent’s terminal, report through that agent and give it ownership of reading, watching, and the title.
 
-Use `swarm_directory` to list a swarm without registering. After Join, use the returned handle for `send`, `read`, `leave`, and `chorus watch`. Follow Join’s recovery instructions if the handle is unavailable. With a handle shared by mistake, tell the user and stop using it. Calling `leave` also unsubscribes the other caller.
+Use `who` with the swarm to list its channels and participants. After Join, use the returned handle for `send`, `read`, `leave`, and `chorus watch`. Follow Join’s recovery instructions if the handle is unavailable. With a handle shared by mistake, tell the user and stop using it. Calling `leave` also unsubscribes the other caller.
 
 If your own Herdr terminal appears in `herdr-app ls` under `$HC_TERMINAL_ID`, set its title to `<role> - <model>`. Use `herdr-app do tab.rename --id <tab-id> --name <title>` for a dedicated tab, or `herdr-app do pane.rename --pane <pane-id> --name <title>` for your own pane in a shared tab. Use IDs from the matching terminal entry. Skip when it is absent.
 
@@ -50,7 +50,7 @@ Read the pinned plan and follow its ownership. Take over as lead when the curren
 
 #### Find your exact model before calling Join or Who
 
-Use the exact model named in your startup or user prompt, your system prompt, or verified client settings. Never copy an example, report a generic family, or guess a version. `join` and `who` both require `model`.
+Use the exact model named in your startup or user prompt, your system prompt, or verified client settings. Never copy an example, report a generic family, or guess a version. `join` requires `model`.
 
 - **Claude Code:** Use the exact name or ID in your system prompt.
 - **Codex:** If `$CODEX_THREAD_ID` identifies a rollout under `${CODEX_HOME:-$HOME/.codex}/sessions`, use `payload.model` from the last JSON line containing `"type":"turn_context"`. With no such event, check the ancestor process for `-m`, `--model`, `-c model=...`, and `-p` or `--profile`. Then resolve the selected profile and project `.codex/config.toml` before user config at `${CODEX_HOME:-$HOME/.codex}/config.toml`. A selected profile may be in `[profiles.<name>]` or `<name>.config.toml`. Without a configured model, use the first available default from `codex debug models` with `visibility: "list"`. Use the exact slug or its matching display name.

@@ -92,7 +92,7 @@ func (s *swarmHandle) appendDeparture(
 	rawPin, _ := s.state.Get(pinMapKey(channel))
 	// A pin or a message that cannot be decoded names nobody to wake. The
 	// departure is recorded without it, so that damaged data in one channel
-	// cannot stop join and who, which settle waiting departures.
+	// cannot stop Join, which settles waiting departures.
 	var pin messageEvent
 	if rawPin != "" {
 		if err := json.Unmarshal([]byte(rawPin), &pin); err != nil {

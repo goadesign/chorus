@@ -38,7 +38,7 @@ func (v *viewService) PrepareAgentJoin(ctx context.Context, p *genview.PrepareAg
 
 	// The new terminal already carries the launcher's assigned swarm and
 	// handle. Only this call binds it before the chosen client is executed.
-	claim, err := v.svc.bindTerminal(ctx, p.Swarm, p.Agent)
+	claim, err := v.svc.bindTerminal(ctx, p.Swarm, p.Agent, false)
 	if err != nil {
 		return genview.MakeConflict(err)
 	}

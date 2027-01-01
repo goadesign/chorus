@@ -430,9 +430,9 @@ func TestDepartureRequestEndsWithItsRegistration(t *testing.T) {
 		lead.call("read", map[string]any{})
 
 		c.advanceClock(3 * time.Minute)
-		lead.call("who", map[string]any{})
+		lead.call("join", arch)
 		c.advanceClock(2 * time.Hour)
-		lead.call("who", map[string]any{})
+		lead.call("join", arch)
 		read := lead.call("read", map[string]any{})
 		assert.Contains(t, read, "! the request for api to leave #arch ended: api was forgotten")
 		doc, _ := getView(t, base, swarm, "", 0, http.StatusOK)

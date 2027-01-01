@@ -283,7 +283,7 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 
 	client.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t9"}
 	peer := c.newAgent(0, swarm, "peer-1")
-	assert.Contains(t, peer.callExpectingError("who", nil), "the agent prepared for #reports must call join first")
+	assert.NotContains(t, peer.call("who", nil), "@peer-1")
 
 	// Losing either the subscription or the final presence write leaves the
 	// same registration to finish. The second failure comes after Chorus

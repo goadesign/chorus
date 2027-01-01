@@ -14,9 +14,8 @@ import mcpruntime "goa.design/goa-ai/runtime/mcp"
 func mcpHTTPBindings() mcpruntime.HTTPBindings {
 	return mcpruntime.HTTPBindings{
 		Tools: map[string]mcpruntime.ToolBinding{
-			"leave":           {Idempotent: true},
-			"swarm_directory": {ReadOnly: true, Idempotent: true},
-			"who":             {ReadOnly: true, Idempotent: true},
+			"leave": {Idempotent: true},
+			"who":   {ReadOnly: true, Idempotent: true},
 		},
 	}
 }

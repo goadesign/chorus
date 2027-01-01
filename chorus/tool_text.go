@@ -43,7 +43,6 @@ const unreadContinuation = "Call read for more unread messages."
 //
 // Example output:
 //
-//	me: @lead (Tech Lead)
 //	present (registered):
 //	@api (API Engineer) [1 unread mention, 14m ago]
 //	@db (Database Specialist) [3 unread mentions, oldest 2h ago]
@@ -53,25 +52,16 @@ const unreadContinuation = "Call read for more unread messages."
 //	departed:
 //	@ops [left, last seen 22m ago]
 //	channels:
-//	#arch [sub, 1 unread, head #2] - Schema and API contract decisions
-//	dm: 0 unread
+//	#arch [head #2] - Schema and API contract decisions
 //	note: 1 stored message in #arch could not be decoded (skipped)
 func formatDirectory(
 	now time.Time,
-	caller string,
 	present, departed []handleState,
 	backlogs map[string]mentionBacklog,
 	undecoded map[string]int,
 	snap map[string]string,
-	subs []string,
 ) string {
 	var b strings.Builder
-
-	if caller != "" {
-		b.WriteString("me: ")
-		writeHandle(&b, caller, snap)
-		b.WriteByte('\n')
-	}
 
 	var channels []string
 	for k := range snap {
@@ -136,17 +126,7 @@ func formatDirectory(
 		for _, ch := range channels {
 			topic := snap[channelMapKey(ch)]
 			headSeq := parseSeq(snap[headMapKey(ch)])
-			b.WriteString(ch)
-			switch {
-			case caller == "":
-				fmt.Fprintf(&b, " [head #%d]", headSeq)
-			case slices.Contains(subs, ch):
-				curSeq := parseSeq(snap[cursorMapKey(caller, ch)])
-				unread := max(0, headSeq-curSeq)
-				fmt.Fprintf(&b, " [sub, %d unread, head #%d]", unread, headSeq)
-			default:
-				fmt.Fprintf(&b, " [unsub, head #%d]", headSeq)
-			}
+			fmt.Fprintf(&b, "%s [head #%d]", ch, headSeq)
 			if topic != "" {
 				b.WriteString(" - ")
 				b.WriteString(topic)
@@ -155,17 +135,6 @@ func formatDirectory(
 		}
 	}
 
-	if caller != "" {
-		dmTarget := "@" + caller
-		dmHeadSeq := parseSeq(snap[headMapKey(dmTarget)])
-		dmCurSeq := parseSeq(snap[cursorMapKey(caller, dmTarget)])
-		dmUnread := max(0, dmHeadSeq-dmCurSeq)
-		if dmHeadSeq > 0 {
-			fmt.Fprintf(&b, "dm: %d unread (head #%d)\n", dmUnread, dmHeadSeq)
-		} else {
-			fmt.Fprintf(&b, "dm: %d unread\n", dmUnread)
-		}
-	}
 	for _, ch := range slices.Sorted(maps.Keys(undecoded)) {
 		b.WriteString(formatUndecodedNote(ch, undecoded[ch]))
 		b.WriteByte('\n')

@@ -767,124 +767,10 @@ func ValidateSendResultcontentTextTransport(value *SendResultcontentTextTranspor
 	return err
 }
 
-// SwarmDirectoryPayloadTransport stores JSON fields until they have been validated.
-type SwarmDirectoryPayloadTransport struct {
-	// The swarm to inspect.
-	Swarm *string `json:"swarm"`
-}
-
-// ValidateSwarmDirectoryPayloadTransport checks decoded JSON before it becomes a service value.
-func ValidateSwarmDirectoryPayloadTransport(value *SwarmDirectoryPayloadTransport) (err error) {
-	if value == nil {
-		return goa.MissingFieldError("body", "JSON value")
-	}
-	if value.Swarm == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("swarm", "body"))
-	}
-	if value.Swarm != nil {
-		err = goa.MergeErrors(err, goa.ValidatePattern("body.swarm", *value.Swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
-	}
-	return err
-}
-
-// SwarmDirectoryResultTextBlockTransport stores JSON fields until they have been validated.
-type SwarmDirectoryResultTextBlockTransport struct {
-	// Text content union mapped to MCP content.
-	Content *SwarmDirectoryResultcontentTransport `json:"content"`
-}
-
-// ValidateSwarmDirectoryResultTextBlockTransport checks decoded JSON before it becomes a service value.
-func ValidateSwarmDirectoryResultTextBlockTransport(value *SwarmDirectoryResultTextBlockTransport) (err error) {
-	if value == nil {
-		return goa.MissingFieldError("body", "JSON value")
-	}
-	if value.Content == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("content", "body"))
-	}
-	if value.Content != nil {
-
-		if err2 := value.Content.Validate(); err2 != nil {
-			err = goa.MergeErrors(err, err2)
-		} else {
-			switch string(value.Content.Kind()) {
-			case "text":
-				actual, _ := value.Content.AsText()
-				if actual != nil {
-					if err2 := ValidateSwarmDirectoryResultcontentTextTransport(actual); err2 != nil {
-						err = goa.MergeErrors(err, err2)
-					}
-				}
-			}
-		}
-
-	}
-	return err
-}
-
-// SwarmDirectoryResultTransport stores JSON fields until they have been validated.
-type SwarmDirectoryResultTransport struct {
-	// MCP text content blocks.
-	Content []*SwarmDirectoryResultTextBlockTransport `json:"content"`
-}
-
-// ValidateSwarmDirectoryResultTransport checks decoded JSON before it becomes a service value.
-func ValidateSwarmDirectoryResultTransport(value *SwarmDirectoryResultTransport) (err error) {
-	if value == nil {
-		return goa.MissingFieldError("body", "JSON value")
-	}
-	if value.Content == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("content", "body"))
-	}
-	if len(value.Content) < 1 {
-		err = goa.MergeErrors(err, goa.InvalidLengthError("body.content", value.Content, len(value.Content), 1, true))
-	}
-	for _, e := range value.Content {
-		if e == nil {
-			err = goa.MergeErrors(err, goa.MissingFieldError("body.content", "[*]"))
-		}
-		if e != nil {
-			if err2 := ValidateSwarmDirectoryResultTextBlockTransport(e); err2 != nil {
-				err = goa.MergeErrors(err, err2)
-			}
-		}
-	}
-	return err
-}
-
-// SwarmDirectoryResultcontentTextTransport stores JSON fields until they have been validated.
-type SwarmDirectoryResultcontentTextTransport struct {
-	// Compact line-oriented Chorus wire text.
-	Text *string `json:"text"`
-}
-
-// ValidateSwarmDirectoryResultcontentTextTransport checks decoded JSON before it becomes a service value.
-func ValidateSwarmDirectoryResultcontentTextTransport(value *SwarmDirectoryResultcontentTextTransport) (err error) {
-	if value == nil {
-		return goa.MissingFieldError("body", "JSON value")
-	}
-	if value.Text == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("text", "body"))
-	}
-	return err
-}
-
 // WhoPayloadTransport stores JSON fields until they have been validated.
 type WhoPayloadTransport struct {
-	// Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.
-	Agent *string `json:"agent"`
-	// Swarm name: use the user's or lead's explicit name; otherwise keep the
-	// established swarm. Only if neither is known, use the git repository root's
-	// basename (e.g. 'chorus') or ask the user when outside Git.
+	// The swarm to inspect. Use the swarm the user or lead selected.
 	Swarm *string `json:"swarm"`
-	// Optional role description to advertise to peers in this swarm.
-	Role *string `json:"role,omitempty"`
-	// The exact model you are running (for example 'Claude Opus 5.5',
-	// 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and
-	// 'service' are reserved for HTTP message senders. Report your exact model
-	// from your launch prompt, system prompt, or client configuration per the
-	// chorus skill—never report a bare base family like 'GPT-6', copy an example,
-	// or guess a version.
-	Model *string `json:"model"`
 }
 
 // ValidateWhoPayloadTransport checks decoded JSON before it becomes a service value.
@@ -892,34 +778,11 @@ func ValidateWhoPayloadTransport(value *WhoPayloadTransport) (err error) {
 	if value == nil {
 		return goa.MissingFieldError("body", "JSON value")
 	}
-	if value.Agent == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("agent", "body"))
-	}
 	if value.Swarm == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("swarm", "body"))
 	}
-	if value.Model == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("model", "body"))
-	}
-	if value.Agent != nil {
-		err = goa.MergeErrors(err, goa.ValidatePattern("body.agent", *value.Agent, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
-	}
 	if value.Swarm != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.swarm", *value.Swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
-	}
-	if value.Role != nil {
-		if utf8.RuneCountInString(*value.Role) > 120 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("body.role", *value.Role, utf8.RuneCountInString(*value.Role), 120, false))
-		}
-	}
-	if value.Model != nil {
-		err = goa.MergeErrors(err, goa.ValidatePattern("body.model", *value.Model, "\\S"))
-		if utf8.RuneCountInString(*value.Model) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("body.model", *value.Model, utf8.RuneCountInString(*value.Model), 1, true))
-		}
-		if utf8.RuneCountInString(*value.Model) > 2048 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("body.model", *value.Model, utf8.RuneCountInString(*value.Model), 2048, false))
-		}
 	}
 	return err
 }
@@ -1262,58 +1125,6 @@ func (u SendResultcontentTransport) Validate() error {
 		return goa.MissingFieldError("type", "SendResultcontentTransport")
 	default:
 		return goa.InvalidEnumValueError("type", u.kind, []any{string(SendResultcontentTransportKindText)})
-	}
-}
-
-// SwarmDirectoryResultcontentTransport stores exactly one selected Goa OneOf branch.
-type SwarmDirectoryResultcontentTransport struct {
-	kind SwarmDirectoryResultcontentTransportKind
-	Text *SwarmDirectoryResultcontentTextTransport
-}
-
-// SwarmDirectoryResultcontentTransportKind identifies the selected branch of SwarmDirectoryResultcontentTransport.
-type SwarmDirectoryResultcontentTransportKind string
-
-const (
-	SwarmDirectoryResultcontentTransportKindText SwarmDirectoryResultcontentTransportKind = "text"
-)
-
-// Kind returns the selected branch.
-func (u SwarmDirectoryResultcontentTransport) Kind() SwarmDirectoryResultcontentTransportKind {
-	return u.kind
-}
-
-// NewSwarmDirectoryResultcontentTransportText creates SwarmDirectoryResultcontentTransport with its text branch selected.
-func NewSwarmDirectoryResultcontentTransportText(value *SwarmDirectoryResultcontentTextTransport) SwarmDirectoryResultcontentTransport {
-	return SwarmDirectoryResultcontentTransport{kind: SwarmDirectoryResultcontentTransportKindText, Text: value}
-}
-
-// AsText returns the text branch when it is selected.
-func (u SwarmDirectoryResultcontentTransport) AsText() (_ *SwarmDirectoryResultcontentTextTransport, ok bool) {
-	if u.kind != SwarmDirectoryResultcontentTransportKindText {
-		return
-	}
-	return u.Text, true
-}
-
-// SetText selects the text branch.
-func (u *SwarmDirectoryResultcontentTransport) SetText(value *SwarmDirectoryResultcontentTextTransport) {
-	u.kind = SwarmDirectoryResultcontentTransportKindText
-	u.Text = value
-}
-
-// Validate checks that one complete branch is selected.
-func (u SwarmDirectoryResultcontentTransport) Validate() error {
-	switch u.kind {
-	case SwarmDirectoryResultcontentTransportKindText:
-		if u.Text == nil {
-			return goa.MissingFieldError("value", "SwarmDirectoryResultcontentTransport")
-		}
-		return nil
-	case "":
-		return goa.MissingFieldError("type", "SwarmDirectoryResultcontentTransport")
-	default:
-		return goa.InvalidEnumValueError("type", u.kind, []any{string(SwarmDirectoryResultcontentTransportKindText)})
 	}
 }
 
@@ -1685,57 +1496,6 @@ func ValidateSendResultValue(in *chorus.TextResult) error {
 	return nil
 }
 
-// DecodeSwarmDirectoryPayload checks JSON field names from the Goa design and returns a service value.
-func DecodeSwarmDirectoryPayload(data []byte) (out *chorus.SwarmDirectoryPayload, err error) {
-	var body *SwarmDirectoryPayloadTransport
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&body); err != nil {
-		return out, fmt.Errorf("decode SwarmDirectoryPayload JSON: %w", err)
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		if err == nil {
-			return out, fmt.Errorf("decode SwarmDirectoryPayload JSON: multiple JSON values")
-		}
-		return out, fmt.Errorf("decode SwarmDirectoryPayload JSON after first value: %w", err)
-	}
-	if err := ValidateSwarmDirectoryPayloadTransport(body); err != nil {
-		return out, fmt.Errorf("validate SwarmDirectoryPayload JSON: %w", err)
-	}
-	{
-		out = &chorus.SwarmDirectoryPayload{
-			Swarm: *body.Swarm,
-		}
-	}
-	return out, nil
-}
-
-// ValidateSwarmDirectoryResultValue checks a service value against its declared field validation.
-
-func ValidateSwarmDirectoryResultValue(in *chorus.TextResult) error {
-
-	if in == nil {
-		return goa.MissingFieldError("result", "SwarmDirectoryResult")
-	}
-
-	var body *SwarmDirectoryResultTransport
-	{
-		body = &SwarmDirectoryResultTransport{}
-		body.Content = make([]*SwarmDirectoryResultTextBlockTransport, len(in.Content))
-		for i, val := range in.Content {
-			if val == nil {
-				body.Content[i] = nil
-				continue
-			}
-			body.Content[i] = encodeTextBlockToSwarmDirectoryResultTextBlockTransport(val)
-		}
-	}
-	if err := ValidateSwarmDirectoryResultTransport(body); err != nil {
-		return fmt.Errorf("validate SwarmDirectoryResult value: %w", err)
-	}
-	return nil
-}
-
 // DecodeWhoPayload checks JSON field names from the Goa design and returns a service value.
 func DecodeWhoPayload(data []byte) (out *chorus.WhoPayload, err error) {
 	var body *WhoPayloadTransport
@@ -1755,10 +1515,7 @@ func DecodeWhoPayload(data []byte) (out *chorus.WhoPayload, err error) {
 	}
 	{
 		out = &chorus.WhoPayload{
-			Agent: *body.Agent,
 			Swarm: *body.Swarm,
-			Role:  body.Role,
-			Model: *body.Model,
 		}
 	}
 	return out, nil
@@ -1824,14 +1581,6 @@ func encodeContentTextToReadResultcontentTextTransport(v *chorus.ContentBranchTe
 
 func encodeContentTextToSendResultcontentTextTransport(v *chorus.ContentBranchText) *SendResultcontentTextTransport {
 	res := &SendResultcontentTextTransport{
-		Text: &v.Text,
-	}
-
-	return res
-}
-
-func encodeContentTextToSwarmDirectoryResultcontentTextTransport(v *chorus.ContentBranchText) *SwarmDirectoryResultcontentTextTransport {
-	res := &SwarmDirectoryResultcontentTextTransport{
 		Text: &v.Text,
 	}
 
@@ -1934,25 +1683,6 @@ func encodeTextBlockToSendResultTextBlockTransport(v *chorus.TextBlock) *SendRes
 		}
 		u := contentValue
 		u.SetText((*SendResultcontentTextTransport)(obj))
-		contentValue = u
-	}
-	res.Content = &contentValue
-
-	return res
-}
-
-func encodeTextBlockToSwarmDirectoryResultTextBlockTransport(v *chorus.TextBlock) *SwarmDirectoryResultTextBlockTransport {
-	res := &SwarmDirectoryResultTextBlockTransport{}
-	var contentValue SwarmDirectoryResultcontentTransport
-	switch string(v.Content.Kind()) {
-	case "text":
-		actual, _ := v.Content.AsText()
-		var obj *SwarmDirectoryResultcontentTextTransport
-		if actual != nil {
-			obj = encodeContentTextToSwarmDirectoryResultcontentTextTransport(actual)
-		}
-		u := contentValue
-		u.SetText((*SwarmDirectoryResultcontentTextTransport)(obj))
 		contentValue = u
 	}
 	res.Content = &contentValue

@@ -78,7 +78,7 @@ func TestUnreadMentionsAndDepartedMembersAreVisible(t *testing.T) {
 	left := c.currentTime()
 	ops.call("leave", map[string]any{"channels": []string{"#ops"}})
 	for _, a := range []*emulatedAgent{api, db} {
-		a.call("who", map[string]any{})
+		a.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
 	}
 	lead.send("#ops", "@db is the deploy window still noon?", 0) // #ops#3
 	lead.send("#arch", "@qa any result?", 0)                     // #arch#4
@@ -87,12 +87,12 @@ func TestUnreadMentionsAndDepartedMembersAreVisible(t *testing.T) {
 	lead.send("#ops", "@all deploy at noon", 0)                              // #ops#4
 
 	// Another twenty minutes later the registrations of @qa and of the first
-	// person have run out. The who call records that and tells #arch about
+	// person have run out. The departure check tells #arch about
 	// @qa in #arch#7, which is not a mention of anyone.
 	c.advanceClock(20*time.Minute + 30*time.Second)
+	c.replicas[0].svc.CheckDepartures(t.Context())
 	who := lead.call("who", map[string]any{})
 	assert.Equal(t, strings.Join([]string{
-		"me: @lead (Tech Lead)",
 		"present (registered):",
 		"@api (API Engineer) [1 unread mention, 40m ago; no chorus watch running]",
 		"@db [3 unread mentions, oldest 40m ago; no chorus watch running]",
@@ -103,9 +103,8 @@ func TestUnreadMentionsAndDepartedMembersAreVisible(t *testing.T) {
 		"departed:",
 		"@ops [left, last seen 20m ago]",
 		"channels:",
-		"#arch [sub, 1 unread, head #7]",
-		"#ops [sub, 0 unread, head #4]",
-		"dm: 0 unread",
+		"#arch [head #7]",
+		"#ops [head #4]",
 	}, "\n"), who)
 
 	// The view gives the same counts, and names the oldest unread mention by
@@ -208,14 +207,12 @@ func TestUnreadMentionsCountOnlyWhatAMemberCanBeWaitingOn(t *testing.T) {
 	api.send("#busy", "@all I am in", 0)
 
 	assert.Equal(t, strings.Join([]string{
-		"me: @lead",
 		"present (registered):",
 		"@api [no chorus watch running]",
 		"@lead [1 unread mention, 0s ago; no chorus watch running]",
 		"channels:",
-		"#arch [sub, 0 unread, head #0]",
-		"#busy [sub, 1 unread, head #22]",
-		"dm: 0 unread",
+		"#arch [head #0]",
+		"#busy [head #22]",
 	}, "\n"), lead.call("who", map[string]any{}))
 }
 
@@ -417,7 +414,7 @@ func TestDamagedStoredMessageIsPassedOverAndReported(t *testing.T) {
 	// @lead stays registered and @ops joins the damaged channel afterwards.
 	assert.Equal(t, "left #work", api.call("leave", work))
 	c.advanceClock(90 * time.Second)
-	lead.call("who", map[string]any{})
+	lead.call("join", work)
 	c.advanceClock(60 * time.Second)
 	ops := c.newAgent(0, swarm, "ops")
 	// The join answers before it records that @db expired, so its head is the
