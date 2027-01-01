@@ -195,6 +195,7 @@ func TestDashboardReplyDeliversTheOriginalQuestion(t *testing.T) {
 	direct := view.Inboxes[1].Messages[0]
 	require.Equal(t, channelQuestion, channel.Text)
 	require.Equal(t, directQuestion, direct.Text)
+	renameAgentAt(t, base, "lead", "coordinator", http.StatusOK)
 
 	for _, tc := range []struct {
 		to     string
@@ -238,6 +239,7 @@ func TestDashboardReplyDeliversTheOriginalQuestion(t *testing.T) {
 	}
 
 	read := lead.call("read", map[string]any{"mentions_only": true})
+	assert.NotContains(t, read, "from @lead", "the quote belongs to this reader even after a rename")
 	assert.Contains(t, read, strconv.Quote(channelQuestion))
 	assert.Contains(t, read, strconv.Quote(directQuestion))
 	assert.Equal(t, 2, strings.Count(read, answer))

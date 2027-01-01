@@ -55,7 +55,7 @@ func newCurrentChannels(sw *swarmHandle) *currentChannels {
 // sender's registration lease with synchronized state. The publication
 // verifies the selected channel under its lease before storing the message.
 func (s *swarmHandle) placeDirectMessage(
-	ctx context.Context, sender, recipient, requested string,
+	ctx context.Context, sender string, recipient messageTarget, requested string,
 ) (directPlacement, error) {
 	switch requested {
 	case "none":
@@ -65,9 +65,8 @@ func (s *swarmHandle) placeDirectMessage(
 	}
 	if subs, _ := s.state.GetValues(subMapKey(sender)); !slices.Contains(subs, requested) {
 		return directPlacement{}, fmt.Errorf(
-			"%w: agent %q is not subscribed to %s, so the direct message cannot belong to it; "+
-				"pass a channel you joined, or none",
-			errInvalidCallerState, sender, requested,
+			"%w: you haven't joined %s. Choose a channel you joined or pass none",
+			errInvalidCallerState, requested,
 		)
 	}
 	return directPlacement{channel: requested}, nil
@@ -81,18 +80,20 @@ func (s *swarmHandle) placeDirectMessage(
 // stop the message: when the recipient's registration or the shared channel's
 // stream cannot be read, the message belongs to none, the span records why,
 // and the notice says it was delivered.
-func (s *swarmHandle) placeByDefault(ctx context.Context, sender, recipient string) directPlacement {
-	shared, err := s.sharedAgentChannels(ctx, sender, recipient)
+func (s *swarmHandle) placeByDefault(
+	ctx context.Context, sender string, recipient messageTarget,
+) directPlacement {
+	shared, err := s.sharedAgentChannels(ctx, sender, strings.TrimPrefix(recipient.Key, "@"))
 	switch {
 	case err != nil:
 	case len(shared) == 0:
 		return directPlacement{}
 	case len(shared) > 1:
-		return directPlacement{notice: formatUnplacedLine(recipient, shared)}
+		return directPlacement{notice: formatUnplacedLine(strings.TrimPrefix(recipient.Text, "@"), shared)}
 	default:
 		return directPlacement{channel: shared[0]}
 	}
-	err = fmt.Errorf("choose the channel of a direct message to @%s: %w", recipient, err)
+	err = fmt.Errorf("choose the channel of a direct message to %s: %w", recipient.Text, err)
 	trace.SpanFromContext(ctx).RecordError(err)
 	return directPlacement{notice: uncheckedChannelLine}
 }

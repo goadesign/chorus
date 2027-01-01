@@ -2,6 +2,7 @@
 package chorus
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -274,8 +275,8 @@ func writeReplyBody(b *strings.Builder, target, reader string, msg messageEvent)
 		if strings.HasPrefix(target, "@") {
 			source = "@" + msg.displaySender()
 		}
-		fmt.Fprintf(b, "Original message %s#%d from @%s (quoted): %s\n  Answer: ",
-			source, reply.Seq, reply.Sender, strconv.Quote(reply.Text))
+		fmt.Fprintf(b, "Your original message %s#%d (quoted): %s\n  Answer: ",
+			source, reply.Seq, strconv.Quote(reply.Text))
 	}
 	b.WriteString(msg.Text)
 }
@@ -474,14 +475,20 @@ func formatReadOutput(batch unreadBatch) string {
 	return messages
 }
 
-// formatHandleList renders a sorted slice of agent handles as "@a, @b".
-func formatHandleList(handles []string) string {
-	slices.Sort(handles)
-	prefixed := make([]string, len(handles))
-	for i, h := range handles {
-		prefixed[i] = "@" + h
+// membershipNames names the caller and sorts the suggested addresses by
+// the names the caller can see in the directory.
+func (s *swarmHandle) membershipNames(
+	ctx context.Context, agent string, handles []string,
+) (string, string, error) {
+	names, err := s.swarmDisplayNames(ctx, append(handles, agent))
+	if err != nil {
+		return "", "", err
 	}
-	return strings.Join(prefixed, ", ")
+	for i, h := range handles {
+		handles[i] = "@" + cmp.Or(names[h], h)
+	}
+	slices.Sort(handles)
+	return cmp.Or(names[agent], agent), strings.Join(handles, ", "), nil
 }
 
 // formatAnnouncedLine renders one chorus watch signal line for target: how

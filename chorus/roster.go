@@ -236,14 +236,14 @@ func (s *swarmHandle) firstUnreadSignalDeadline(snap map[string]string, handle s
 // reachabilityLine formats the send's observation of an older unread signal
 // or a missing CLI watch immediately before publication.
 func (s *swarmHandle) reachabilityLine(
-	snap map[string]string, handle string, now time.Time, watching bool,
+	snap map[string]string, handle, name string, now time.Time, watching bool,
 ) string {
 	due := s.firstUnreadSignalDeadline(snap, handle)
 	switch {
 	case !due.IsZero() && !now.Before(due):
-		return formatSignalledNotReadingLine(handle)
+		return formatSignalledNotReadingLine(name)
 	case !watching:
-		return formatUnreachableLine(handle)
+		return formatUnreachableLine(name)
 	default:
 		return ""
 	}
@@ -310,35 +310,37 @@ func (st handleState) dormant() bool {
 // line. Only a channel message that addresses someone reads the member list; a
 // direct message looks up its one recipient.
 func (s *swarmHandle) absentLines(
-	ctx context.Context, now time.Time, target, sender string, named map[string][]string,
+	ctx context.Context, now time.Time, target messageTarget, event *messageEvent, mentions sendMentions,
 ) ([]string, error) {
-	if recipient, direct := strings.CutPrefix(target, "@"); direct {
+	if recipient, direct := strings.CutPrefix(target.Key, "@"); direct {
 		bindings, err := s.bindings(ctx, []string{recipient})
 		if err != nil {
 			return nil, err
 		}
 		st, known := s.handleState(now, recipient, bindings)
+		name := strings.TrimPrefix(target.Text, "@")
 		switch {
-		case recipient == sender:
+		case recipient == event.Sender:
 		case !known:
-			return []string{formatUnknownHandleLine(recipient)}, nil
+			return []string{formatUnknownHandleLine(name)}, nil
 		case st.dormant():
-			return []string{formatNotReachableLine(st.handle, now.Sub(st.lastSeen), true)}, nil
+			return []string{formatNotReachableLine(name, now.Sub(st.lastSeen), true)}, nil
 		case st.agent && !st.present:
 			// Every handle keeps its inbox read position.
-			return []string{formatNotPresentLine(st.handle, now.Sub(st.lastSeen), true)}, nil
+			return []string{formatNotPresentLine(name, now.Sub(st.lastSeen), true)}, nil
 		case st.agent:
 			leases, err := s.watchLeases(ctx, []string{st.handle})
 			if err != nil {
 				return nil, err
 			}
-			if line := s.reachabilityLine(s.state.Map(), st.handle, now, leases[st.handle] > 0); line != "" {
+			if line := s.reachabilityLine(s.state.Map(), st.handle, name, now, leases[st.handle] > 0); line != "" {
 				return []string{line}, nil
 			}
 		}
 		return nil, nil
 	}
 
+	named := mentions.bySpelling
 	if len(named) == 0 {
 		return nil, nil
 	}
@@ -350,16 +352,26 @@ func (s *swarmHandle) absentLines(
 	if err != nil {
 		return nil, err
 	}
+	// A reply can address the original author without a written mention.
+	// Its saved key identifies the recipient even after another rename.
+	names := mentions.current
+	if author := event.ReplyToSender; author != "" && author != event.Sender && names[author] == "" {
+		names[author], err = s.publicName(ctx, author)
+		if err != nil {
+			return nil, err
+		}
+	}
 	lines := make([]string, 0, len(named))
 	watchSlots := make(map[string]int)
 	for _, lower := range slices.Sorted(maps.Keys(named)) {
 		var matches []handleState
 		for _, handle := range deduplicateStrings(named[lower]) {
 			if st, known := s.handleState(now, handle, bindings); known {
+				st.name = names[handle]
 				matches = append(matches, st)
 			}
 		}
-		line, watch := s.channelSendRecipient(now, target, lower, matches)
+		line, watch := s.channelSendRecipient(now, target.Key, lower, matches)
 		if watch != "" {
 			watchSlots[watch] = len(lines)
 		}
@@ -372,7 +384,7 @@ func (s *swarmHandle) absentLines(
 		}
 		snap := s.state.Map()
 		for handle, slot := range watchSlots {
-			lines[slot] = s.reachabilityLine(snap, handle, now, leases[handle] > 0)
+			lines[slot] = s.reachabilityLine(snap, handle, cmp.Or(names[handle], handle), now, leases[handle] > 0)
 		}
 	}
 	return slices.DeleteFunc(lines, func(line string) bool { return line == "" }), nil
@@ -418,12 +430,12 @@ func (s *swarmHandle) channelSendRecipient(
 	}
 	switch {
 	case waiting != nil:
-		return formatNotReachableLine(waiting.handle, now.Sub(waiting.lastSeen), true), ""
+		return formatNotReachableLine(waiting.displayName(), now.Sub(waiting.lastSeen), true), ""
 	case outside != nil:
-		return formatNotInChannelLine(outside.handle, channel), ""
+		return formatNotInChannelLine(outside.displayName(), channel), ""
 	case departed.dormant():
-		return formatNotReachableLine(departed.handle, now.Sub(departed.lastSeen), false), ""
+		return formatNotReachableLine(departed.displayName(), now.Sub(departed.lastSeen), false), ""
 	default:
-		return formatNotPresentLine(departed.handle, now.Sub(departed.lastSeen), saved), ""
+		return formatNotPresentLine(departed.displayName(), now.Sub(departed.lastSeen), saved), ""
 	}
 }

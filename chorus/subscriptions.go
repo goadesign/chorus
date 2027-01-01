@@ -68,15 +68,19 @@ func (s *swarmHandle) requireChannelMember(ctx context.Context, agent, channel s
 			members = append(members, h)
 		}
 	}
-	if len(members) == 0 {
+	name, list, err := s.membershipNames(ctx, agent, members)
+	if err != nil {
+		return err
+	}
+	if list == "" {
 		return fmt.Errorf(
 			"%w: agent %q has not joined %s in swarm %q; call join first",
-			errInvalidCallerState, agent, channel, s.name,
+			errInvalidCallerState, name, channel, s.name,
 		)
 	}
 	return fmt.Errorf(
 		"%w: agent %q has not joined %s in swarm %q (members: %s); call join first or use your joined handle",
-		errInvalidCallerState, agent, channel, s.name, formatHandleList(members),
+		errInvalidCallerState, name, channel, s.name, list,
 	)
 }
 

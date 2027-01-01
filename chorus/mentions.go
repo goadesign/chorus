@@ -8,6 +8,15 @@ import (
 )
 
 type (
+	// sendMentions keeps the addresses already resolved for one send.
+	// Notices may name the recipients, but never change the delivery decision.
+	sendMentions struct {
+		// bySpelling groups the matching registrations for each written name.
+		bySpelling map[string][]string
+		// current gives the public name of each renamed registration.
+		current map[string]string
+	}
+
 	// mentionBacklog is what one member has been addressed with in its
 	// channels and has not read; see addUnreadMentions for what counts.
 	mentionBacklog struct {
@@ -243,9 +252,10 @@ func (m messageEvent) addressees() []string {
 // resolveMentions resolves named recipients once while publishing a channel
 // message. The temporary map keeps each written name for send notices,
 // including names without a known member. Only the delivery decision is saved.
-func (s *swarmHandle) resolveMentions(ctx context.Context, m *messageEvent) (map[string][]string, error) {
+func (s *swarmHandle) resolveMentions(ctx context.Context, m *messageEvent) (sendMentions, error) {
 	m.Audience = &messageAudience{Recipients: []string{}}
 	named := make(map[string][]string)
+	current := make(map[string]string)
 	ordinary := make(map[string]string)
 	senderLower := strings.ToLower(m.Sender)
 	for _, spelling := range extractMentionedHandles(m.Text) {
@@ -256,11 +266,12 @@ func (s *swarmHandle) resolveMentions(ctx context.Context, m *messageEvent) (map
 		}
 		address, err := resolveAgentName(ctx, s.rdb, lower, true)
 		if err != nil {
-			return nil, err
+			return sendMentions{}, err
 		}
 		if address.Names.Swarm == s.name {
 			if address.Key != m.Sender {
 				named[lower] = []string{address.Key}
+				current[address.Key] = address.Names.Current
 			}
 		} else if lower != senderLower {
 			ordinary[lower] = spelling
@@ -307,7 +318,7 @@ func (s *swarmHandle) resolveMentions(ctx context.Context, m *messageEvent) (map
 	slices.Sort(m.Audience.BroadcastExcept)
 	slices.Sort(m.Audience.Unresolved)
 	m.Audience.Recipients = slices.Compact(m.Audience.Recipients)
-	return named, nil
+	return sendMentions{bySpelling: named, current: current}, nil
 }
 
 // wakes returns the wake records that publishing m, a channel message, raises

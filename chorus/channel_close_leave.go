@@ -177,30 +177,23 @@ func (s *swarmHandle) recordChannelDone(
 func (s *swarmHandle) publishClosingLeave(
 	ctx context.Context, agent, channel string, leave leaveRecord,
 ) error {
-	if leave.Close.Note != "" {
-		model, _ := s.state.Get(modelMapKey(agent))
-		event := messageEvent{
-			Sender: agent, Model: model, Text: leave.Close.Note, CloseRemoval: leave.Close.Reference,
+	if leave.Close.RemovedBy != "" || leave.Close.Note != "" {
+		event := messageEvent{Sender: agent, CloseRemoval: leave.Close.Reference}
+		if err := s.nameSender(ctx, &event); err != nil {
+			return err
 		}
+		if by := leave.Close.RemovedBy; by != "" {
+			event.Gone, event.LastSeenUnix = goneLeft, leave.LeftUnix
+			event.Text = fmt.Sprintf("@%s removed @%s from %s.", by, event.displaySender(), channel)
+			return s.publishCloseEvent(ctx, channel, leave.Close.Generation, event)
+		}
+		event.Model, _ = s.state.Get(modelMapKey(agent))
+		event.Text = leave.Close.Note
 		if err := s.publishCloseEvent(ctx, channel, leave.Close.Generation, event); err != nil {
 			return err
 		}
 	}
-	if leave.Close.RemovedBy == "" {
-		if err := s.appendDeparture(ctx, agent, channel, goneLeft, leave.LeftUnix, ""); err != nil {
-			return err
-		}
-	} else {
-		event := messageEvent{
-			Sender: agent, Gone: goneLeft, LastSeenUnix: leave.LeftUnix,
-			Text:         fmt.Sprintf("@%s removed @%s from %s.", leave.Close.RemovedBy, agent, channel),
-			CloseRemoval: leave.Close.Reference,
-		}
-		if err := s.publishCloseEvent(ctx, channel, leave.Close.Generation, event); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.appendDeparture(ctx, agent, channel, goneLeft, leave.LeftUnix, "")
 }
 
 // channelCloseInstruction tells a current subscriber how to finish after its

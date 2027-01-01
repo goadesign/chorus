@@ -294,6 +294,10 @@ func (s *swarmHandle) announceDepartureRequest(
 	if err := s.requireOpenChannel(ctx, channel); err != nil {
 		return departureRecord{}, err
 	}
+	name, err := s.publicName(ctx, handle)
+	if err != nil {
+		return departureRecord{}, err
+	}
 	if err := s.subscribePoster(ctx, rec.By, channel); err != nil {
 		return departureRecord{}, err
 	}
@@ -301,7 +305,8 @@ func (s *swarmHandle) announceDepartureRequest(
 		Sender:    rec.By,
 		Human:     true,
 		Model:     humanModel,
-		Text:      fmt.Sprintf("asked @%s to hand off its work and leave %s", handle, channel),
+		Text:      fmt.Sprintf("asked @%s to hand off its work and leave %s", name, channel),
+		Audience:  &messageAudience{Recipients: []string{handle}},
 		Departure: &departureLine{RequestID: rec.ID, Handle: handle, State: departureRequested},
 	}
 	if _, _, err := s.storeMessage(ctx, channel, &event); err != nil {
@@ -365,6 +370,10 @@ func (s *swarmHandle) withdrawDeparture(ctx context.Context, viewer, key, id str
 	if !pending || rec.ID != id {
 		return errDepartureRequestEnded
 	}
+	name, err := s.publicName(ctx, handle)
+	if err != nil {
+		return err
+	}
 	_, _, deleted, err := s.state.TestAndDeleteEx(ctx, key, snap[key])
 	if err != nil {
 		return fmt.Errorf("delete departure request %s: %w", id, err)
@@ -379,7 +388,8 @@ func (s *swarmHandle) withdrawDeparture(ctx context.Context, viewer, key, id str
 		Sender:    viewer,
 		Human:     true,
 		Model:     humanModel,
-		Text:      fmt.Sprintf("withdrew the request for @%s to leave %s", handle, channel),
+		Text:      fmt.Sprintf("withdrew the request for @%s to leave %s", name, channel),
+		Audience:  &messageAudience{Recipients: []string{handle}},
 		Departure: &departureLine{RequestID: id, Handle: handle, State: departureWithdrawn},
 	}, []string{strings.ToLower(handle)})
 }
@@ -408,9 +418,13 @@ func (s *swarmHandle) recordDepartureReport(
 	request := target + "#" + strconv.Itoa(rec.Seq)
 	lead := identifiedLead(snap, target, members)
 	if lead != "" && lead != sender && !slices.Contains(sent.event.Audience.Recipients, lead) {
+		name, err := s.publicName(ctx, lead)
+		if err != nil {
+			return "", err
+		}
 		return fmt.Sprintf(
 			"! %s: not recorded as your handoff report. Reply to %s again, mentioning @%s, the lead of %s.",
-			request, request, lead, target,
+			request, request, name, target,
 		), nil
 	}
 	rec.ReportSeq = sent.event.Seq
@@ -448,7 +462,11 @@ func (s *swarmHandle) checkRequestedLeave(ctx context.Context, agent, channel st
 	switch departureStep(snap, channel, agent, rec, members) {
 	case waitingForReport:
 		lead := identifiedLead(snap, channel, members)
-		return "", fmt.Errorf("%w: first %s", errDepartureNotReady, reportStep(channel, rec.Seq, agent, lead))
+		step, err := s.reportStep(ctx, channel, rec.Seq, agent, lead)
+		if err != nil {
+			return "", err
+		}
+		return "", fmt.Errorf("%w: first %s", errDepartureNotReady, step)
 	case waitingForNewLead:
 		return "", fmt.Errorf("%w: you lead %s, so first %s", errDepartureNotReady, channel, successorStep())
 	}
@@ -487,7 +505,11 @@ func (s *swarmHandle) departureInstruction(
 		), nil
 	}
 	lead := identifiedLead(snap, channel, members)
-	steps := []string{reportStep(channel, msg.Seq, agent, lead)}
+	report, err := s.reportStep(ctx, channel, msg.Seq, agent, lead)
+	if err != nil {
+		return "", err
+	}
+	steps := []string{report}
 	if needsSuccessor(snap, channel, agent, rec, members) {
 		steps = append(steps, successorStep())
 	}
@@ -521,6 +543,10 @@ func (s *swarmHandle) endDepartures(ctx context.Context, handle, reason string) 
 		if _, pending := pendingDeparture(snap, handle, channel); pending {
 			continue
 		}
+		event := messageEvent{Sender: handle}
+		if err := s.nameSender(ctx, &event); err != nil {
+			return err
+		}
 		_, _, deleted, err := s.state.TestAndDeleteEx(ctx, key, snap[key])
 		if err != nil {
 			return fmt.Errorf("end departure request %s: %w", key, err)
@@ -529,11 +555,9 @@ func (s *swarmHandle) endDepartures(ctx context.Context, handle, reason string) 
 		if !deleted || !ok {
 			continue
 		}
-		if err := s.publishDepartureLine(ctx, channel, messageEvent{
-			Sender:    handle,
-			Text:      fmt.Sprintf("the request for %s to leave %s ended: %s", handle, channel, reason),
-			Departure: &departureLine{RequestID: rec.ID, Handle: handle, State: departureDropped},
-		}, nil); err != nil {
+		event.Text = fmt.Sprintf("the request for %s to leave %s ended: %s", event.displaySender(), channel, reason)
+		event.Departure = &departureLine{RequestID: rec.ID, Handle: handle, State: departureDropped}
+		if err := s.publishDepartureLine(ctx, channel, event, nil); err != nil {
 			return err
 		}
 	}
@@ -699,12 +723,18 @@ func needsSuccessor(
 
 // reportStep tells agent how to send its handoff report for the request line
 // seq in channel.
-func reportStep(channel string, seq int, agent, lead string) string {
+func (s *swarmHandle) reportStep(
+	ctx context.Context, channel string, seq int, agent, lead string,
+) (string, error) {
 	step := fmt.Sprintf("reply to %s#%d with your handoff report", channel, seq)
 	if lead != "" && lead != agent {
-		step += fmt.Sprintf(", mentioning @%s, the lead", lead)
+		name, err := s.publicName(ctx, lead)
+		if err != nil {
+			return "", err
+		}
+		step += fmt.Sprintf(", mentioning @%s, the lead", name)
 	}
-	return step
+	return step, nil
 }
 
 // successorStep tells a departing lead how to hand over the lead.

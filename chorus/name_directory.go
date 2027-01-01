@@ -271,6 +271,19 @@ func namesOf(ctx context.Context, db redis.Cmdable, key string) (agentNames, err
 	return decodeAgentNames(raw)
 }
 
+// publicName names an agent in a new notice. A registration in another
+// swarm cannot rename a participant in this swarm's retained history.
+func (s *swarmHandle) publicName(ctx context.Context, key string) (string, error) {
+	names, err := namesOf(ctx, s.rdb, key)
+	if err != nil {
+		return "", err
+	}
+	if names.Swarm != s.name {
+		return key, nil
+	}
+	return names.Current, nil
+}
+
 // swarmDisplayNames returns the public names for the original keys a view
 // already needs. Earlier swarm history keeps its own names when a key moves.
 func (s *swarmHandle) swarmDisplayNames(ctx context.Context, handles []string) (map[string]string, error) {
