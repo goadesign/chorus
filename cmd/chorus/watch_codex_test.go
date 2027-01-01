@@ -216,7 +216,10 @@ func TestCodexWatchQueuesOneFixedCueAfterGrant(t *testing.T) {
 				require.NoError(t, err)
 				assert.Contains(t, output.String(), "Codex accepted a Chorus notification")
 			default:
-				assert.ErrorContains(t, err, tc.wantError)
+				require.ErrorContains(t, err, tc.wantError)
+				if tc.replies[len(tc.replies)-1].caller == "invalid_caller" {
+					assert.NotContains(t, err.Error(), "Use Chorus read")
+				}
 			}
 			const armedLine = "Idle wake armed for @api. You can end this turn."
 			if tc.wantArmed {

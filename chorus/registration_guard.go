@@ -103,7 +103,7 @@ func (s *Service) resolveTerminalCaller(
 		raw, _ := sw.state.Get(agentMapKey(handle))
 		record, _ := parseAgentRecord(raw)
 		origin = record.Origin
-		if err := s.checkRegistrationOrigin(ctx, sw, handle, origin); err != nil {
+		if err := s.checkRegistrationOrigin(ctx, sw, handle, &record); err != nil {
 			return resolvedTerminalAgent{}, err
 		}
 	}
@@ -228,7 +228,7 @@ func (s *Service) claimedCommit(
 			return terminalRegistrationEnded(sw.name, handle)
 		}
 		origin := record.Origin
-		if err := origin.checkThread(ctx, handle); err != nil {
+		if err := record.checkThread(handle, caller.Thread(ctx)); err != nil {
 			return fmt.Errorf("%w: %w", errReadNotDelivered, err)
 		}
 		native := origin != nil && origin.NativeWake

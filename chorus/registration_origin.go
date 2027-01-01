@@ -23,12 +23,25 @@ func (o *registrationOrigin) correlatesConversation() bool {
 	return o != nil && (o.ThreadID != "" || o.NativeWake)
 }
 
-// checkThread compares a saved origin, if present, with the current request.
-func (o *registrationOrigin) checkThread(ctx context.Context, handle string) error {
-	if o == nil {
+// checkThread checks the conversation from a tool call or wake request.
+// Only native wake requires a thread on every call. On a mismatch, suggest
+// joining again only for a name this conversation can take over.
+func (r *agentRecord) checkThread(handle, thread string) error {
+	o := r.Origin
+	if o == nil || thread == "" && !o.NativeWake {
 		return nil
 	}
-	return caller.CheckThread(ctx, handle, o.ThreadID, o.NativeWake)
+	if thread != "" && thread == o.ThreadID {
+		return nil
+	}
+	switch {
+	case o.AssignedLaunch:
+		return caller.LaunchRequired(handle)
+	case o.NativeWake || r.IssuedName || o.Owner != "" && o.ThreadID != "":
+		return caller.Refused(handle)
+	default:
+		return caller.JoinRequired(handle)
+	}
 }
 
 // prepareRegistrationOrigin allows Join to take over a plain
@@ -47,7 +60,7 @@ func (s *Service) prepareRegistrationOrigin(
 		if !registered {
 			record.Origin.ThreadID = thread
 		}
-		return false, record.Origin.checkThread(ctx, handle)
+		return false, record.checkThread(handle, thread)
 	}
 	if !registered || record.Origin == nil {
 		record.Origin = &registrationOrigin{ThreadID: thread}
@@ -84,7 +97,7 @@ func (s *Service) prepareRegistrationOrigin(
 			return false, caller.TerminalAlreadyJoined(handle)
 		}
 		if origin.NativeWake {
-			return false, origin.checkThread(ctx, handle)
+			return false, record.checkThread(handle, thread)
 		}
 		if record.IssuedName {
 			return false, nil
@@ -97,7 +110,7 @@ func (s *Service) prepareRegistrationOrigin(
 			return false, caller.Refused(handle)
 		}
 		if origin.NativeWake {
-			return false, s.checkRegistrationOrigin(ctx, sw, handle, origin)
+			return false, s.checkRegistrationOrigin(ctx, sw, handle, record)
 		}
 		return false, nil
 	}
@@ -105,7 +118,7 @@ func (s *Service) prepareRegistrationOrigin(
 		record.Origin = &registrationOrigin{ThreadID: thread}
 		return true, nil
 	}
-	return false, s.checkRegistrationOrigin(ctx, sw, handle, origin)
+	return false, s.checkRegistrationOrigin(ctx, sw, handle, record)
 }
 
 // rememberOriginTerminal stores the original terminal and its verified program
@@ -124,11 +137,12 @@ func rememberOriginTerminal(ctx context.Context, origin *registrationOrigin, own
 // checkRegistrationOrigin verifies the thread and, for a managed native
 // registration, the terminal program that enabled its watch.
 func (s *Service) checkRegistrationOrigin(
-	ctx context.Context, sw *swarmHandle, handle string, origin *registrationOrigin,
+	ctx context.Context, sw *swarmHandle, handle string, record *agentRecord,
 ) error {
-	if err := origin.checkThread(ctx, handle); err != nil {
+	if err := record.checkThread(handle, caller.Thread(ctx)); err != nil {
 		return err
 	}
+	origin := record.Origin
 	if origin != nil && origin.AssignedLaunch {
 		return s.checkLaunchedTerminal(ctx, sw.name, handle, origin)
 	}
@@ -293,11 +307,8 @@ func nativeOriginRecord(ctx context.Context, sw *swarmHandle, handle, threadID s
 	if !valid || record.ended() || record.RegistrationID == "" || record.Origin == nil {
 		return agentRecord{}, "", caller.JoinRequired(handle)
 	}
-	if record.Origin.ThreadID != threadID {
-		if record.Origin.NativeWake {
-			return agentRecord{}, "", caller.Refused(handle)
-		}
-		return agentRecord{}, "", caller.JoinRequired(handle)
+	if err := record.checkThread(handle, threadID); err != nil {
+		return agentRecord{}, "", err
 	}
 	return record, raw, nil
 }

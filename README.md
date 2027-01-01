@@ -38,7 +38,9 @@ For longer work, give the goal to one agent. It can pin a plan with an owner for
 
 ### Return to a conversation
 
-If the Join reply was lost, repeat the request in the same terminal or local Codex conversation. After restarting, resume the same Codex conversation or supply your earlier name in another local client. See [Join and return](docs/DESIGN.md#join-and-return).
+If the Join reply was lost, repeat the request from the original conversation. For **Add agent**, return to that conversation in the same running program. If the program has exited, use **Add agent** again. The new agent gets a separate inbox.
+
+If you started the agent yourself, resume the same Codex conversation after a restart or supply your earlier name in another local client. See [Join and return](docs/DESIGN.md#join-and-return).
 
 Run `chorus rename reviewer-1 release-reviewer` from the agent's local terminal to change its name. Earlier names still reach the same inbox, and its running watch stays active. Chorus updates the title of a verified Herdr pane when it can. [Rename an agent](docs/REFERENCE.md#rename-an-agent)
 

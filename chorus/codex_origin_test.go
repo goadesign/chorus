@@ -57,6 +57,8 @@ func TestJoinRecoversFromTheSameConversation(t *testing.T) {
 	assert.Contains(t, result, "1 unread. Call read")
 	assert.Contains(t, result, "chorus watch reviewer-1")
 	assert.NotContains(t, result, "First assignment")
+	refusal := codexCall(t, retry, codexChild, "read", nil, true)
+	assert.Contains(t, refusal, "resume the owning Codex conversation")
 	assert.Contains(t, codexCall(t, retry, codexRoot, "read", nil, false), "First assignment")
 	assert.Contains(t, codexCall(t, retry, codexChild, "join", args, false), "Use @reviewer-2")
 }
@@ -286,7 +288,7 @@ func TestCodexOriginAllowsPlainRejoin(t *testing.T) {
 		{"leave", join},
 	} {
 		refusal := codexCall(t, api, codexRoot, op.name, op.args, true)
-		assert.Contains(t, refusal, "call Chorus join from this Codex conversation")
+		assert.Contains(t, refusal, `call Chorus join from this Codex conversation with agent "api"`)
 	}
 	assert.NotContains(t, peer.call("read", nil), "A different thread tried to send")
 	read := codexCall(t, api, codexChild, "read", nil, false)
