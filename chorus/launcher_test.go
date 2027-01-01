@@ -43,6 +43,9 @@ type launchDesktop struct {
 	status genview.AgentStartState
 }
 
+// launchFixtureModelID is the exact model offered by the simulated launcher.
+const launchFixtureModelID = "gpt-6.1-sol"
+
 func (d *launchDesktop) Teams(_ context.Context, terms []hcdriver.Terminal) ([]chorus.HerdrTeam, error) {
 	teams := make([]chorus.HerdrTeam, 0, len(terms))
 	for _, term := range terms {
@@ -62,7 +65,7 @@ func (d *launchDesktop) Options(_ context.Context, target chorus.AgentStartTarge
 	return chorus.AgentStartOffer{
 		Clients: []*genview.AgentClient{{
 			Option: "r2d2c3pobb4ee5ff6gg7hh2iij", Client: "codex", Name: "Codex", ModelList: "listed",
-			Models:           []*genview.ClientModel{{ID: "gpt-6.1-sol", Name: "GPT-6.1 Sol", Efforts: []string{"high"}}},
+			Models:           []*genview.ClientModel{{ID: launchFixtureModelID, Name: "GPT-6.1 Sol", Efforts: []string{"high"}}},
 			DefaultModel:     &genview.DefaultModel{Efforts: []string{}},
 			CustomModel:      &genview.CustomModel{Allowed: true, Efforts: []string{}},
 			PermissionBypass: &genview.PermissionBypass{Available: true, Effect: "Runs commands without asking."},

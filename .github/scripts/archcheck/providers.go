@@ -17,6 +17,8 @@ var (
 	acronymBoundary = regexp.MustCompile(`([A-Z])([A-Z][a-z])`)
 	// camelBoundary splits ordinary camel case without treating decodeXML as Codex.
 	camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+	// gptModelName recognizes standalone model IDs and display names.
+	gptModelName = regexp.MustCompile(`^gpt-[0-9][a-z0-9]*([.-][a-z0-9]+)*( [a-z0-9]+)?$`)
 )
 
 // checkProviderCode reports client-specific identifiers and string literals
@@ -92,9 +94,12 @@ func providerOwnedFile(name string) bool {
 // Cursor configuration and executable names qualify.
 func providerReference(value string) string {
 	lower := strings.ToLower(value)
-	if strings.Contains(lower, "cursor-agent") || strings.Contains(lower, ".cursor/") ||
+	if lower == ".cursor" || strings.Contains(lower, ".cursor/") || strings.Contains(lower, "cursor-agent") ||
 		strings.HasPrefix(value, "CURSOR_") {
 		return "Cursor"
+	}
+	if gptModelName.MatchString(lower) {
+		return "GPT model"
 	}
 	for _, marker := range []string{"hc_terminal_id", "herdr-app", "herdr_app_home"} {
 		if strings.Contains(lower, marker) {

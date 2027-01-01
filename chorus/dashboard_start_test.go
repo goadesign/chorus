@@ -98,7 +98,7 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 	choice := func(edit func(map[string]any)) map[string]any {
 		body := map[string]any{
 			"generation": generation, "team": team, "client_option": "r2d2c3pobb4ee5ff6gg7hh2iij",
-			"model":              map[string]any{"kind": "exact", "value": "gpt-6.1-sol"},
+			"model":              map[string]any{"kind": "exact", "value": launchFixtureModelID},
 			"effort":             map[string]any{"kind": "level", "value": "high"},
 			"bypass_permissions": false,
 		}
@@ -181,7 +181,7 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 	assert.Equal(t, chorus.ChannelLifetime{Name: "#reports", Generation: generation}, started[0].Channel)
 	model, ok := choices[0].Model.AsExact()
 	require.True(t, ok)
-	assert.Equal(t, genview.ModelChoiceBranchExact("gpt-6.1-sol"), model)
+	assert.Equal(t, genview.ModelChoiceBranchExact(launchFixtureModelID), model)
 
 	// The second dialog's offer was used by the first: a definitive refusal.
 	assert.Equal(t, agentStartReply{status: http.StatusConflict, err: "offer_used"}, start(0, b, choice(nil)))

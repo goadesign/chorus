@@ -78,7 +78,7 @@ func TestProviderDetailsStayInAdapters(t *testing.T) {
 		},
 		{
 			name: "demo sample owns client name",
-			path: "cmd/chorus/demo_data.go", code: "var person = \"codex-demo\"",
+			path: "cmd/chorus/demo_data.go", code: "var person = \"codex-demo\"\nvar model = \"GPT-6.1-Sol\"",
 		},
 		{
 			name: "demo control cannot own client name",
@@ -86,12 +86,26 @@ func TestProviderDetailsStayInAdapters(t *testing.T) {
 			wantError: "codex details",
 		},
 		{
+			name: "demo control cannot own model ID",
+			path: "cmd/chorus/demo.go", code: `var model = "GPT-6.1-Sol"`,
+			wantError: "GPT model details",
+		},
+		{
 			name: "ordinary cursor and decoder",
 			path: "chorus/unread.go", code: "func decodeXML() { cursor := \"UNREAD_CURSOR_STATE\"; _ = cursor }",
 		},
 		{
+			name: "model description prose",
+			path: "chorus/service_test.go", code: `var constraint = "Never report a bare base family like 'GPT-6'."`,
+		},
+		{
 			name: "cursor executable in core",
 			path: "chorus/unread.go", code: "var program = \"cursor-agent\"",
+			wantError: "Cursor details",
+		},
+		{
+			name: "cursor configuration segment in core",
+			path: "cmd/chorus/demo.go", code: `var config = filepath.Join(homeDir, ".cursor", "mcp.json")`,
 			wantError: "Cursor details",
 		},
 		{
