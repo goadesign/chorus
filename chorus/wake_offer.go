@@ -1,4 +1,4 @@
-// This file grants a local Codex watch one attempt to signal retained messages.
+// This file grants a local watch one attempt to signal retained messages.
 package chorus
 
 import (
@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/goadesign/chorus/chorus/internal/caller"
 	genwatch "github.com/goadesign/chorus/gen/watch"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -17,24 +18,21 @@ type (
 	// WatchProcessMatch reports whether a local watch process descends from the
 	// registered Herdr terminal program without crossing into another terminal.
 	WatchProcessMatch int
-
-	// watchProcessContextKey stores the local ClaimWake caller's lifetime claim.
-	watchProcessContextKey struct{}
 )
 
 const (
 	// WatchProcessOutsideOwner reports that the watch process does not descend
-	// from the registered terminal program, such as when Codex runs commands
-	// inside its shared background server or a different session.
-	WatchProcessOutsideOwner WatchProcessMatch = iota
+	// from the registered terminal program, such as a command from a shared
+	// background process or a different session.
+	WatchProcessOutsideOwner WatchProcessMatch = WatchProcessMatch(caller.ProcessOutsideOwner)
 	// WatchProcessDifferentTerminal reports that the watch process descends
 	// from the registered terminal program through a separate controlling
 	// terminal, such as a command started with tty:true.
-	WatchProcessDifferentTerminal
+	WatchProcessDifferentTerminal WatchProcessMatch = WatchProcessMatch(caller.ProcessDifferentTerminal)
 	// WatchProcessMatched reports that the watch process stably descends from
 	// the registered terminal program without crossing another controlling
 	// terminal.
-	WatchProcessMatched
+	WatchProcessMatched WatchProcessMatch = WatchProcessMatch(caller.ProcessMatched)
 )
 
 // WithWatchProcessMatcher lets a trusted loopback watch verify that its local
@@ -43,13 +41,19 @@ const (
 // matcher, managed watches rely on their explicit terminal header.
 func WithWatchProcessMatcher(match func(caller, owner string) WatchProcessMatch) Option {
 	return func(s *Service) {
-		s.watchProcessMatches = match
+		if match == nil {
+			s.watchProcessMatches = nil
+			return
+		}
+		s.watchProcessMatches = func(process, owner string) caller.ProcessMatch {
+			return caller.ProcessMatch(match(process, owner))
+		}
 	}
 }
 
 // ClaimWake waits for directed unread work and reserves one offer before it
 // allows the local watcher to queue a cue. Chorus never consumes a message or
-// claims the cue was accepted by Codex.
+// claims the coding client accepted the cue.
 func (w *watchService) ClaimWake(
 	ctx context.Context, p *genwatch.ClaimWakePayload,
 ) (_ *genwatch.ClaimWakeResult, err error) {
@@ -70,9 +74,7 @@ func (w *watchService) ClaimWake(
 	if p.From != nil {
 		from = *p.From
 	}
-	if p.ProcessLifetime != nil && ctx.Value(watchProcessHeaderKey{}) == true {
-		ctx = context.WithValue(ctx, watchProcessContextKey{}, *p.ProcessLifetime)
-	}
+	ctx = caller.WithWatchProcess(ctx, p.ProcessLifetime)
 	sw, registrationID, err := w.wakeRegistration(ctx, p.Agent, from, p.ThreadID)
 	if err != nil {
 		return nil, err

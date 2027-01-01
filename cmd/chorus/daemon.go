@@ -344,7 +344,7 @@ func runWatch(args []string, out io.Writer) error {
 		wait            time.Duration
 		mentionsOnly    bool
 		limit           int
-		codex           bool
+		idleWake        bool
 	)
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		positionalAgent = args[0]
@@ -357,7 +357,7 @@ func runWatch(args []string, out io.Writer) error {
 	fs.DurationVar(&wait, "wait", defaultWatchWait, "Maximum duration to wait for unread messages (0s for instant hook check)")
 	fs.BoolVar(&mentionsOnly, "mentions", true, "Only wake on direct messages, @agent/@all mentions, or replies to your messages")
 	fs.IntVar(&limit, "limit", 20, "Maximum unread messages to drain per target")
-	fs.BoolVar(&codex, "codex", false, "Wake this local Codex session for a direct message, mention, or reply after its turn ends")
+	registerIdleWakeFlag(fs, &idleWake)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -414,12 +414,8 @@ func runWatch(args []string, out io.Writer) error {
 	watchCtx, stopOutputWatch := watchOutputContext(sigCtx, out)
 	defer stopOutputWatch()
 
-	if codex {
-		if wait == 0 || !mentionsOnly || limit != 20 {
-			return errors.New("chorus watch -codex requires a positive -wait and only accepts the default -mentions and -limit")
-		}
-		rearmCommand += " -codex"
-		return runCodexWatch(watchCtx, parsedURL, agent, from, wait, rearmCommand, out)
+	if idleWake {
+		return runIdleWatch(watchCtx, parsedURL, agent, from, wait, mentionsOnly, limit, rearmCommand, out)
 	}
 	rearm := "! watch: " + watchhint.Instruction(rearmCommand)
 

@@ -1,21 +1,37 @@
-// This file claims live handles and prevents callers from crossing between
-// agent, person, and local service identities.
+// This file binds handles to swarms and manages participant registration.
 package chorus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/goadesign/chorus/chorus/internal/caller"
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+	"goa.design/pulse/rmap"
+)
+
+type (
+	// commitGuard writes only while the request's registration still owns
+	// the handle. If ownership cannot be verified, it runs no write and
+	// returns an error that wraps errReadNotDelivered.
+	commitGuard func(ctx context.Context, positions []cursorUpdate, commit func(context.Context) error) error
 )
 
 // serviceModel identifies a local service in profiles and saved messages.
 const serviceModel = "service"
 
 var (
+	// errInvalidCallerState marks caller precondition errors (unregistered agent
+	// handle, unjoined channel target, or duplicate concurrent watch) so spans
+	// are not marked with codes.Error.
+	errInvalidCallerState = caller.ErrInvalidState
+
 	// errHandleInUse marks a registration that conflicts with a live participant.
 	errHandleInUse = fmt.Errorf("%w: handle in use", errInvalidCallerState)
+
 	// deleteBinding removes a handle only while it belongs to the swarm that
 	// is removing its profile. Expiration and reassignment can overlap.
 	deleteBinding = redis.NewScript(`if redis.call('HGET', KEYS[1], ARGV[1]) == ARGV[2] then
@@ -23,6 +39,163 @@ var (
 	end
 	return 0`)
 )
+
+// errClaimUnverified marks a temporary loss of terminal proof at an operation
+// guarded by the caller's registration. The operation owns the retry advice.
+var errClaimUnverified = errors.New("could not verify the calling terminal")
+
+// committedRegistrations reads each of agents' record and model from swarm
+// name's committed map, in one Redis call, without opening a replica or
+// reloading unrelated state. It returns them by map key, with registered,
+// which decides from them, as parseRegisteredRecord does for the swarm's own
+// copy, whether an agent is registered there. Only a handle already open in
+// this process can hold an agent's active watch.
+func (s *Service) committedRegistrations(
+	ctx context.Context, name string, agents []string,
+) (state map[string]string, registered func(agent string) bool, err error) {
+	fields := make([]string, 0, len(agents)*2)
+	for _, agent := range agents {
+		fields = append(fields, agentMapKey(agent), modelMapKey(agent))
+	}
+	state, err = rmap.ReadFields(ctx, swarmStateMapName(name), s.rdb, fields...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read swarm %q registrations: %w", name, err)
+	}
+
+	s.mu.Lock()
+	sw := s.swarms[name]
+	s.mu.Unlock()
+	now := s.clock()
+	return state, func(agent string) bool {
+		model := state[modelMapKey(agent)]
+		watching := sw != nil && isHTTPParticipant(model) && sw.hasActiveWatch(agent)
+		_, registered := parseRegisteredRecord(now, s.onlineWindow, state[agentMapKey(agent)], model, watching, false)
+		return registered
+	}, nil
+}
+
+// checkAgentSwarmAvailable verifies that agent is not registered in a
+// different swarm and returns the swarmHandle for swarmName. A dormant agent
+// is still registered (see parseRegisteredRecord), so its handle moves to
+// another swarm only after it leaves or the swarm forgets it: a stale client
+// of the earlier session can then never find its calls answered by another
+// swarm while the earlier registration is kept. The other swarm is read, not
+// opened (see committedRegistrations), so a handle moving out of a swarm
+// neither keeps that swarm open nor waits for its first open.
+func (s *Service) checkAgentSwarmAvailable(
+	ctx context.Context, agent, swarmName, boundSwarm string,
+) (*swarmHandle, error) {
+	if boundSwarm != "" && boundSwarm != swarmName {
+		state, registered, err := s.committedRegistrations(ctx, boundSwarm, []string{agent})
+		if err != nil {
+			return nil, err
+		}
+		record, _ := parseAgentRecord(state[agentMapKey(agent)])
+		if record.InitialChannel != nil || registered(agent) {
+			return nil, fmt.Errorf(
+				"%w: agent %q is already registered in swarm %q; choose a distinct handle or leave %q first",
+				errHandleInUse, agent, boundSwarm, boundSwarm,
+			)
+		}
+	}
+	return s.swarm(ctx, swarmName)
+}
+
+// recordAgentSwarm writes the binding before making the participant visible.
+// An explicit claim to a numbered spelling must still be valid when this
+// write commits, even if an allocation raced a caller whose lease was lost.
+func (s *Service) recordAgentSwarm(ctx context.Context, agent, swarmName string, issued bool) error {
+	write := func(pipe redis.Pipeliner) error {
+		pipe.HSet(ctx, agentSwarmHashKey, agent, swarmName)
+		pipe.Expire(ctx, agentSwarmHashKey, s.swarmTTL)
+		return nil
+	}
+	var err error
+	if stem, _, numbered := numberedAgentName(agent); issued || !numbered {
+		_, err = s.rdb.TxPipelined(ctx, write)
+	} else {
+		for {
+			err = s.rdb.Watch(ctx, func(tx *redis.Tx) error {
+				state, err := readIssuedName(ctx, s.rdb, agent)
+				if err != nil {
+					return err
+				}
+				if state != unissuedName {
+					return fmt.Errorf("%w: %q is a name issued by Chorus; use your own assigned name", errHandleInUse, agent)
+				}
+				_, err = tx.TxPipelined(ctx, write)
+				return err
+			}, nameCounterPrefix+stem)
+			if !errors.Is(err, redis.TxFailedErr) {
+				break
+			}
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("bind agent %q to swarm %q: %w", agent, swarmName, err)
+	}
+	return nil
+}
+
+// resolveAgentSwarm returns the swarmHandle in which agent is registered,
+// reachable or dormant, or an errInvalidCallerState error when agent is
+// unknown, left, or was forgotten. A dormant caller is accepted: the call
+// itself resumes it (see swarmHandle.touchAgent).
+func (s *Service) resolveAgentSwarm(ctx context.Context, agent string) (*swarmHandle, error) {
+	bound, err := agentBinding(ctx, s.rdb, agent)
+	if err != nil {
+		return nil, err
+	}
+	if bound != "" {
+		sw, err := s.swarm(ctx, bound)
+		if err != nil {
+			return nil, err
+		}
+		if err := sw.state.Sync(ctx); err != nil {
+			return nil, fmt.Errorf("sync participant %q: %w", agent, err)
+		}
+		current, err := agentBinding(ctx, s.rdb, agent)
+		if err != nil {
+			return nil, err
+		}
+		if current == bound && sw.isRegistered(agent) {
+			return sw, nil
+		}
+		if registered := sw.registeredHandles(); len(registered) > 0 {
+			return nil, fmt.Errorf(
+				"%w: unknown or departed agent %q in swarm %q (registered: %s); call join first",
+				errInvalidCallerState, agent, sw.name, formatHandleList(registered),
+			)
+		}
+		return nil, fmt.Errorf(
+			"%w: unknown or departed agent %q in swarm %q; call join first",
+			errInvalidCallerState, agent, sw.name,
+		)
+	}
+
+	open := s.openSwarms()
+	if len(open) == 1 {
+		if registered := open[0].registeredHandles(); len(registered) > 0 {
+			return nil, fmt.Errorf(
+				"%w: unknown agent %q in swarm %q (registered: %s); call join first or use your joined handle",
+				errInvalidCallerState, agent, open[0].name, formatHandleList(registered),
+			)
+		}
+	}
+	return nil, fmt.Errorf(
+		"%w: unknown agent %q; call join or who first",
+		errInvalidCallerState, agent,
+	)
+}
+
+// agentBinding reads the shared swarm index. An unbound handle is expected.
+func agentBinding(ctx context.Context, rdb *redis.Client, handle string) (string, error) {
+	bound, err := rdb.HGet(ctx, agentSwarmHashKey, handle).Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return "", fmt.Errorf("read swarm binding for %q: %w", handle, err)
+	}
+	return bound, nil
+}
 
 // unbindParticipant clears a registration left behind in the named swarm.
 func unbindParticipant(ctx context.Context, rdb *redis.Client, handle, swarm string) error {
@@ -240,4 +413,34 @@ func (s *Service) resolveMCPAgentSwarm(ctx context.Context, handle string) (*swa
 		return nil, fmt.Errorf("%w: %q uses the local HTTP interface", errInvalidCallerState, handle)
 	}
 	return sw, nil
+}
+
+// registrationIdentity reads the ID of a registered agent under its handle
+// lease. A legacy record acquires an ID before a verified caller can depend
+// on it. The conditional write preserves a concurrent presence refresh.
+func (s *swarmHandle) registrationIdentity(ctx context.Context, agent string) (string, error) {
+	key := agentMapKey(agent)
+	raw, _ := s.state.Get(key)
+	for {
+		record, valid := parseAgentRecord(raw)
+		if !valid || record.ended() {
+			return "", fmt.Errorf("%w: %q has no registration in swarm %q", errInvalidCallerState, agent, s.name)
+		}
+		if record.RegistrationID != "" {
+			return record.RegistrationID, nil
+		}
+		record.RegistrationID = uuid.NewString()
+		encoded, err := encodeAgentRecord(record)
+		if err != nil {
+			return "", err
+		}
+		current, _, updated, err := s.state.TestAndSetEx(ctx, key, raw, encoded)
+		if err != nil {
+			return "", fmt.Errorf("save registration identity for %q: %w", agent, err)
+		}
+		if updated {
+			return record.RegistrationID, nil
+		}
+		raw = current
+	}
 }

@@ -1,6 +1,4 @@
-// This file implements the dashboard's HTTP service. It reads swarm state
-// and retained messages, and publishes posts from local people and services.
-
+// This file serves dashboard snapshots and posts from people and services.
 package chorus
 
 import (
@@ -10,18 +8,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	genview "github.com/goadesign/chorus/gen/view"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"goa.design/pulse/rmap"
-
-	genview "github.com/goadesign/chorus/gen/view"
 )
 
 type (
@@ -31,33 +26,12 @@ type (
 		// svc owns the swarm handles and configuration the view reads from.
 		svc *Service
 	}
-
-	// localTerminalViewKey marks a view request from and to a loopback socket.
-	localTerminalViewKey struct{}
 )
 
 // errNotModified is returned by viewService.View when the caller's ETag still
 // matches the swarm after the wait ends. It is an expected outcome, so spans
 // do not record it as an error.
 var errNotModified = errors.New("swarm view not modified")
-
-// Swarms lists, sorted, the swarms in which at least one participant bound by
-// join or who is still registered: a reachable or dormant agent, or a person
-// or local service that posted within the online window. A swarm whose agents
-// are all dormant stays listed, so its conversations stay discoverable until
-// they leave or the swarm forgets them. A swarm with nobody registered is left
-// out even before the existing leave, resolve, and reap paths delete its
-// bindings, so the dashboard never offers a swarm with nobody in it.
-func (v *viewService) Swarms(ctx context.Context) (*genview.SwarmsResult, error) {
-	ctx, span := v.svc.tracer.Start(ctx, "chorus.view.swarms")
-	names, err := v.registeredSwarmNames(ctx)
-	span.SetAttributes(attribute.Int("chorus.swarm_count", len(names)))
-	finishSpan(span, err)
-	if err != nil {
-		return nil, err
-	}
-	return &genview.SwarmsResult{Swarms: names}, nil
-}
 
 // View returns the snapshot of p.Swarm. When p.IfNoneMatch equals the current
 // snapshot's ETag, View waits up to p.Wait seconds for the swarm's replicated
@@ -106,98 +80,6 @@ func (v *viewService) PostMessage(
 		return nil, genview.MakeChannelClosed(err)
 	default:
 		return res, err
-	}
-}
-
-// LocalOnly returns middleware that rejects requests a DNS-rebinding page or
-// another website could send, answering them with 403 Forbidden. The Host
-// header must name a loopback address (localhost, 127.0.0.1, or ::1), because a
-// rebound attacker page sends its own hostname as Host. When an Origin header
-// is present it must be one of origins, which the composition root seeds with
-// the server's own loopback origins. Requests without Origin (curl, tests) pass
-// once Host is loopback. A browser request whose Sec-Fetch-Site says another
-// site started it is rejected even without Origin, which covers <script src>
-// loads. NewHTTPHandler wraps the dashboard's view API with it, and the chorus
-// command wraps its own dashboard routes (such as /update) with the same rule.
-func LocalOnly(origins ...string) func(http.Handler) http.Handler {
-	allowed := make(map[string]struct{}, len(origins))
-	for _, o := range origins {
-		allowed[o] = struct{}{}
-	}
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !IsLoopbackHost(r.Host) || !viewOriginAllowed(r, allowed) || !sameSiteFetch(r) {
-				http.Error(w, "forbidden: request must be addressed to this machine", http.StatusForbidden)
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-}
-
-// localDashboardPeer checks the TCP peer so a remote caller cannot pose as a
-// local participant by sending a loopback Host header.
-func localDashboardPeer(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !dashboardLoopbackPeer(r) {
-			http.Error(w, "forbidden: request must come from this machine", http.StatusForbidden)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// dashboardLoopbackPeer checks the TCP peer instead of client-supplied headers.
-func dashboardLoopbackPeer(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	return err == nil && net.ParseIP(host).IsLoopback()
-}
-
-// localDashboardView protects the viewer's private projection and prevents
-// caches from serving one viewer's response to another request.
-func localDashboardView(next http.Handler) http.Handler {
-	local := localDashboardPeer(next)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Add("Vary", "Chorus-Viewer")
-		if dashboardLoopbackPeer(r) && localTerminalRequest(r.Context()) {
-			r = r.WithContext(context.WithValue(r.Context(), localTerminalViewKey{}, true))
-		}
-		if r.Header.Get("Chorus-Viewer") != "" {
-			w.Header().Set("Cache-Control", "private, no-store")
-			local.ServeHTTP(w, r)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// IsLoopbackHost reports whether hostport (an HTTP Host header value, with or
-// without a port) names localhost or a loopback IP address. The dashboard and
-// its view API answer only requests addressed to such a host; the chorus CLI
-// uses the same rule to decide whether it can print or open a dashboard URL.
-func IsLoopbackHost(hostport string) bool {
-	host := hostport
-	if h, _, err := net.SplitHostPort(hostport); err == nil {
-		host = h
-	}
-	host = strings.Trim(host, "[]")
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-// sameSiteFetch reports whether a browser marked r as coming from the page's
-// own origin or from the user directly. Browsers send Sec-Fetch-Site on every
-// request, including <script src> loads that carry no Origin header; requests
-// from non-browser clients omit it and are allowed.
-func sameSiteFetch(r *http.Request) bool {
-	switch r.Header.Get("Sec-Fetch-Site") {
-	case "", "same-origin", "none":
-		return true
-	default:
-		return false
 	}
 }
 
@@ -270,20 +152,6 @@ func (v *viewService) postMessage(
 		msg.Channel = &sent.event.Channel.Name
 	}
 	return &genview.PostMessageResult{Target: p.To, Message: msg}, nil
-}
-
-// viewOriginAllowed reports whether r carries no Origin header, or exactly
-// one whose value is in allowed.
-func viewOriginAllowed(r *http.Request, allowed map[string]struct{}) bool {
-	origins := r.Header.Values("Origin")
-	if len(origins) == 0 {
-		return true
-	}
-	if len(origins) > 1 {
-		return false
-	}
-	_, ok := allowed[origins[0]]
-	return ok
 }
 
 // viewETag hashes the swarm, present participants, dormant and departed
@@ -432,65 +300,6 @@ func (v *viewService) view(ctx context.Context, p *genview.ViewPayload) (*genvie
 			return res, nil
 		}
 	}
-}
-
-// swarmNames returns the sorted, de-duplicated swarm names stored in the
-// agent-to-swarm binding hash.
-func (v *viewService) swarmNames(ctx context.Context) ([]string, error) {
-	vals, err := v.svc.rdb.HVals(ctx, agentSwarmHashKey).Result()
-	if err != nil {
-		return nil, fmt.Errorf("list swarm bindings: %w", err)
-	}
-	slices.Sort(vals)
-	return slices.Compact(vals), nil
-}
-
-// registeredSwarmNames returns the sorted names of the bound swarms in which
-// at least one bound participant is registered in the swarm's latest
-// committed state. It writes nothing and leaves no swarm open that was not
-// open before.
-func (v *viewService) registeredSwarmNames(ctx context.Context) ([]string, error) {
-	bindings, err := v.svc.rdb.HGetAll(ctx, agentSwarmHashKey).Result()
-	if err != nil {
-		return nil, fmt.Errorf("list swarm bindings: %w", err)
-	}
-	agentsBySwarm := make(map[string][]string)
-	for agent, name := range bindings {
-		agentsBySwarm[name] = append(agentsBySwarm[name], agent)
-	}
-	names := []string{}
-	for name, agents := range agentsBySwarm {
-		registered, err := v.svc.swarmHasRegisteredAgent(ctx, name, agents)
-		if err != nil {
-			return nil, err
-		}
-		if registered {
-			names = append(names, name)
-		}
-	}
-	retained, err := v.svc.retainedCloseSwarms(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	names = append(names, retained...)
-	slices.Sort(names)
-	return slices.Compact(names), nil
-}
-
-// openBoundSwarm returns the handle for name when at least one agent is bound
-// to it, or nil when none is.
-func (v *viewService) openBoundSwarm(ctx context.Context, name string) (*swarmHandle, error) {
-	names, err := v.swarmNames(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if _, found := slices.BinarySearch(names, name); !found {
-		retained, err := v.svc.retainedCloseSwarms(ctx, name)
-		if err != nil || len(retained) == 0 {
-			return nil, err
-		}
-	}
-	return v.svc.swarm(ctx, name)
 }
 
 // build reads sw's replicated map snapshot and every channel and inbox stream,

@@ -1,0 +1,283 @@
+// This file binds the current conversation and terminal to the saved registration.
+package chorus
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/goadesign/chorus/chorus/internal/caller"
+)
+
+type (
+	// terminalOwnerCheckError reports an unavailable ownership check at a
+	// registration boundary. The caller still lacks proof to proceed.
+	terminalOwnerCheckError struct {
+		// cause describes the Herdr operation that could not finish.
+		cause error
+	}
+)
+
+// correlatesConversation reports that a plain request can race native activation or
+// is already subject to a native registration's stricter read contract.
+func (o *registrationOrigin) correlatesConversation() bool {
+	return o != nil && (o.ThreadID != "" || o.NativeWake)
+}
+
+// checkThread compares a saved origin, if present, with the current request.
+func (o *registrationOrigin) checkThread(ctx context.Context, handle string) error {
+	if o == nil {
+		return nil
+	}
+	return caller.CheckThread(ctx, handle, o.ThreadID, o.NativeWake)
+}
+
+// prepareRegistrationOrigin allows Join or Who to take over a plain
+// registration from another local conversation. A live managed owner still requires
+// the same terminal. A native owner can be replaced only after its verified
+// process stops or it releases the handle. The caller holds the registration
+// lease before binding Herdr and gives a replacement a fresh registration ID.
+func (s *Service) prepareRegistrationOrigin(
+	ctx context.Context, sw *swarmHandle, handle string, record *agentRecord, registered bool,
+) (bool, error) {
+	thread := caller.Thread(ctx)
+	if record.Origin != nil && record.Origin.AssignedLaunch && (registered || record.InitialChannel != nil) {
+		if err := s.checkLaunchedTerminal(ctx, sw.name, handle, record.Origin); err != nil {
+			return false, err
+		}
+		if !registered {
+			record.Origin.ThreadID = thread
+		}
+		return false, record.Origin.checkThread(ctx, handle)
+	}
+	if !registered || record.Origin == nil {
+		record.Origin = &registrationOrigin{ThreadID: thread}
+		return false, nil
+	}
+	origin := record.Origin
+	changesThread := thread != "" && thread != origin.ThreadID
+	if origin.Owner != "" && caller.Local(ctx) {
+		owner, err := s.managedOriginOwner(ctx, sw, handle, origin.Terminal)
+		if err != nil {
+			return false, err
+		}
+		if owner != origin.Owner {
+			record.Origin = &registrationOrigin{ThreadID: thread}
+			return true, nil
+		}
+		if (origin.NativeWake || changesThread) && caller.Terminal(ctx) != origin.Terminal {
+			return false, caller.Refused(handle)
+		}
+		if origin.NativeWake {
+			return false, origin.checkThread(ctx, handle)
+		}
+	}
+	if !origin.NativeWake && changesThread {
+		record.Origin = &registrationOrigin{ThreadID: thread}
+		return true, nil
+	}
+	return false, s.checkRegistrationOrigin(ctx, sw, handle, origin)
+}
+
+// rememberOriginTerminal saves the initial terminal and the proof from its
+// registration claim. A missing owner still permits ordinary participation.
+func rememberOriginTerminal(ctx context.Context, origin *registrationOrigin, owner string) {
+	address := caller.Terminal(ctx)
+	if origin == nil || origin.ThreadID == "" || origin.ThreadID != caller.Thread(ctx) ||
+		origin.NativeWake || origin.Owner != "" || address == "" ||
+		origin.Terminal != "" && origin.Terminal != address {
+		return
+	}
+	origin.Terminal = address
+	origin.Owner = owner
+}
+
+// checkRegistrationOrigin verifies the thread and, for a managed native
+// registration, the terminal program that enabled its watch.
+func (s *Service) checkRegistrationOrigin(
+	ctx context.Context, sw *swarmHandle, handle string, origin *registrationOrigin,
+) error {
+	if err := origin.checkThread(ctx, handle); err != nil {
+		return err
+	}
+	if origin != nil && origin.AssignedLaunch {
+		return s.checkLaunchedTerminal(ctx, sw.name, handle, origin)
+	}
+	if origin == nil || !origin.NativeWake {
+		return nil
+	}
+	return s.checkNativeTerminal(ctx, sw, handle, origin)
+}
+
+// checkNativeTerminal rejects a watch or tool call when its managed program
+// no longer owns the same terminal. A manual local registration has no Herdr
+// program to check.
+func (s *Service) checkNativeTerminal(
+	ctx context.Context, sw *swarmHandle, handle string, origin *registrationOrigin,
+) error {
+	if origin.Terminal != "" && caller.Terminal(ctx) != origin.Terminal {
+		return caller.Refused(handle)
+	}
+	return s.checkNativeTerminalOwner(ctx, sw, handle, origin)
+}
+
+// checkNativeTerminalOwner verifies that the managed terminal still runs the
+// registered program. Local registrations without a managed terminal need no check.
+func (s *Service) checkNativeTerminalOwner(
+	ctx context.Context, sw *swarmHandle, handle string, origin *registrationOrigin,
+) error {
+	if origin.Terminal == "" {
+		return nil
+	}
+	owner, err := s.managedOriginOwner(ctx, sw, handle, origin.Terminal)
+	if err != nil {
+		return err
+	}
+	if owner != origin.Owner {
+		return caller.Refused(handle)
+	}
+	return nil
+}
+
+// managedOriginOwner distinguishes a stopped terminal from one Chorus cannot
+// verify. Only a definitive ownership change permits automatic reclaim.
+func (s *Service) managedOriginOwner(ctx context.Context, sw *swarmHandle, handle, address string) (string, error) {
+	if s.terminalBindings == nil {
+		return "", fmt.Errorf("%w: cannot verify the managed Chorus terminal", errInvalidCallerState)
+	}
+	owner, _, err := s.ownerIdentity(ctx, address, sw.name, handle)
+	if err != nil {
+		return "", terminalOwnerCheckError{cause: err}
+	}
+	return owner, nil
+}
+
+// enableNativeOrigin opts a local registration into automatic wake. The
+// matching thread comes from an earlier Join or Who and cannot be created or
+// changed by the watch. The caller holds the registration lease.
+func (s *Service) enableNativeOrigin(ctx context.Context, sw *swarmHandle, handle, threadID string) (string, error) {
+	for {
+		record, raw, err := nativeOriginRecord(ctx, sw, handle, threadID)
+		if err != nil {
+			return "", err
+		}
+		origin := *record.Origin
+		address := caller.Terminal(ctx)
+		if origin.Terminal != "" && origin.Owner == "" && (address == "" || address == origin.Terminal) {
+			return "", caller.UnverifiedOwner(handle)
+		}
+		claimCtx, match := caller.VerifyWatchTerminal(
+			ctx, record.Origin.Terminal, record.Origin.Owner, s.watchProcessMatches,
+		)
+		if match != caller.ProcessMatched {
+			process := caller.WatchProcess(ctx)
+			if caller.Terminal(ctx) == "" && process == "" {
+				return "", caller.Refused(handle)
+			}
+			if match == caller.ProcessDifferentTerminal {
+				return "", caller.DifferentTerminal(handle)
+			}
+			return "", caller.OutsideTerminal(handle, threadID)
+		}
+		address = caller.Terminal(claimCtx)
+		if record.Origin.NativeWake {
+			if err := s.checkNativeTerminalOwner(claimCtx, sw, handle, record.Origin); err != nil {
+				return "", err
+			}
+			return record.RegistrationID, nil
+		}
+		origin.NativeWake = true
+		if address != "" {
+			process := caller.WatchProcess(ctx)
+			owner, err := s.bindWatchTerminal(claimCtx, sw.name, handle, func(candidate string) error {
+				if candidate == "" || origin.Owner != "" && origin.Owner != candidate {
+					return caller.Refused(handle)
+				}
+				if process != "" && s.watchProcessMatches != nil {
+					switch s.watchProcessMatches(process, candidate) {
+					case caller.ProcessMatched:
+					case caller.ProcessDifferentTerminal:
+						return caller.DifferentTerminal(handle)
+					default:
+						return caller.OutsideTerminal(handle, threadID)
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				return "", err
+			}
+			origin.Terminal, origin.Owner = address, owner
+		}
+		record.Origin = &origin
+		_, _, updated, err := sw.updatePresence(ctx, handle, raw, record)
+		if err != nil {
+			return "", err
+		}
+		if updated {
+			return record.RegistrationID, nil
+		}
+	}
+}
+
+// verifyNativeOrigin checks the opted-in registration before granting a wake.
+// The caller holds the registration lease and compares the ID to the one
+// captured when its wait began.
+func (s *Service) verifyNativeOrigin(ctx context.Context, sw *swarmHandle, handle, threadID string) (string, error) {
+	record, _, err := nativeOriginRecord(ctx, sw, handle, threadID)
+	if err != nil {
+		return "", err
+	}
+	if !record.Origin.NativeWake {
+		return "", caller.Refused(handle)
+	}
+	claimCtx, match := caller.VerifyWatchTerminal(
+		ctx, record.Origin.Terminal, record.Origin.Owner, s.watchProcessMatches,
+	)
+	if match != caller.ProcessMatched {
+		return "", caller.Refused(handle)
+	}
+	if err := s.checkNativeTerminal(claimCtx, sw, handle, record.Origin); err != nil {
+		return "", err
+	}
+	return record.RegistrationID, nil
+}
+
+// nativeOriginRecord selects the exact local registration eligible to opt in
+// or receive a native grant. It never establishes a thread binding.
+func nativeOriginRecord(ctx context.Context, sw *swarmHandle, handle, threadID string) (agentRecord, string, error) {
+	if !caller.Local(ctx) || !caller.CanonicalThreadID(threadID) {
+		return agentRecord{}, "", caller.Refused(handle)
+	}
+	bound, err := agentBinding(ctx, sw.rdb, handle)
+	if err != nil {
+		return agentRecord{}, "", err
+	}
+	if bound != sw.name {
+		return agentRecord{}, "", caller.Refused(handle)
+	}
+	if err := sw.state.Sync(ctx); err != nil {
+		return agentRecord{}, "", err
+	}
+	raw, _ := sw.state.Get(agentMapKey(handle))
+	record, valid := parseAgentRecord(raw)
+	if !valid || record.ended() || record.RegistrationID == "" || record.Origin == nil {
+		return agentRecord{}, "", caller.JoinRequired(handle)
+	}
+	if record.Origin.ThreadID != threadID {
+		if record.Origin.NativeWake {
+			return agentRecord{}, "", caller.Refused(handle)
+		}
+		return agentRecord{}, "", caller.JoinRequired(handle)
+	}
+	return record, raw, nil
+}
+
+// Error explains what happened to the caller without implying a wrong terminal.
+func (e terminalOwnerCheckError) Error() string {
+	return fmt.Sprintf("%s: %v", errClaimUnverified, e.cause)
+}
+
+// Unwrap keeps the caller refusal, the retry signal, and the original cause.
+func (e terminalOwnerCheckError) Unwrap() []error {
+	return []error{errInvalidCallerState, errClaimUnverified, e.cause}
+}

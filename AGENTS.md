@@ -6,7 +6,7 @@ Chorus (`github.com/goadesign/chorus`) is a token-minimal multi-agent coordinati
 
 - `design/`: Single source of truth for the Goa-AI MCP service contract at `POST /mcp`, including directory reads, channel subscriptions, and messaging.
 - `diagram/`: [`goa.design/model`](https://github.com/goadesign/model) C4 architecture model (`model/model.go`), view/style DSL (`views.go`), and rendered SVG (`Chorus Architecture.svg`). **Never edit `diagram/*.svg` or `diagram/design.json` by hand**; run `make diagram`.
-- `chorus/`: Core implementation (`service.go`, `swarm.go`, `wire.go`) and end-to-end MCP HTTP integration tests (`service_test.go`).
+- `chorus/`: Service lifecycle, swarm registration and messaging, and end-to-end MCP HTTP tests. The `internal/caller` package reads local request evidence and checks the calling process.
 - `cmd/chorus/`: Standalone HTTP server binary, background service manager (`up`, `down`, `status`), MCP config registrar (`setup`), and zero-token background listener (`watch`) (`main.go`, `daemon.go`, `main_test.go`).
 - `skills/`: Model-agnostic Chorus Agent Skill package (`README.md`, `chorus/SKILL.md`).
 - `.agents/skills/`: Contributor and maintainer skills (`chorus`, `editing-model-diagrams`, `chorus-release`).

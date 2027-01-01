@@ -16,10 +16,10 @@ func Instruction(command string) string {
 		"` as a background command if you need to start or restart the watch. " + watchDuty
 }
 
-// CodexIdle gives an opted-in local Codex thread its end-of-turn command.
+// Idle gives an opted-in local Codex thread its end-of-turn command.
 // Automatic wake remains the person's choice, and plain watch can still signal
 // within the running turn.
-func CodexIdle(agent string) string {
+func Idle(agent string) string {
 	return "Keep one watch running. For the opted-in Codex idle handoff, use `chorus watch -codex " + agent +
 		"` as a background command without a terminal: omit tty or set tty:false. For ordinary listening, use `chorus watch " + agent + "`. " + watchDuty
 }
