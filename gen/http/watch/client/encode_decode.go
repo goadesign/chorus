@@ -64,6 +64,14 @@ func EncodeCollectRequest(encoder func(*http.Request) goahttp.Encoder) func(*htt
 //   - "watch_lease_lost" (type *goa.ServiceError): http.StatusConflict
 //   - error: internal error
 func DecodeCollectResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeCollectResponse(decoder, restoreBody, nil)
+}
+
+// decodeCollectResponse decodes a response like DecodeCollectResponse and
+// calls responseErrorDecoder for a response no generated case recognizes. A
+// nil responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeCollectResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -163,12 +171,26 @@ func DecodeCollectResponse(decoder func(*http.Response) goahttp.Decoder, restore
 				if err != nil {
 					return nil, goahttp.ErrDecodingError("watch", "collect", err)
 				}
+				if responseErrorDecoder != nil {
+					errResp := *resp
+					errResp.Body = io.NopCloser(bytes.NewReader(body))
+					if err := responseErrorDecoder(&errResp); err != nil {
+						return nil, err
+					}
+				}
 				return nil, goahttp.ErrInvalidResponse("watch", "collect", resp.StatusCode, string(body))
 			}
 		default:
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("watch", "collect", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("watch", "collect", resp.StatusCode, string(body))
 		}
@@ -216,6 +238,14 @@ func EncodeConfirmRequest(encoder func(*http.Request) goahttp.Encoder) func(*htt
 //   - "invalid_caller" (type *goa.ServiceError): http.StatusConflict
 //   - error: internal error
 func DecodeConfirmResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeConfirmResponse(decoder, restoreBody, nil)
+}
+
+// decodeConfirmResponse decodes a response like DecodeConfirmResponse and
+// calls responseErrorDecoder for a response no generated case recognizes. A
+// nil responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeConfirmResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -256,6 +286,13 @@ func DecodeConfirmResponse(decoder func(*http.Response) goahttp.Decoder, restore
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("watch", "confirm", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("watch", "confirm", resp.StatusCode, string(body))
 		}
@@ -310,6 +347,14 @@ func EncodeClaimWakeRequest(encoder func(*http.Request) goahttp.Encoder) func(*h
 //   - "watch_lease_lost" (type *goa.ServiceError): http.StatusConflict
 //   - error: internal error
 func DecodeClaimWakeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeClaimWakeResponse(decoder, restoreBody, nil)
+}
+
+// decodeClaimWakeResponse decodes a response like DecodeClaimWakeResponse and
+// calls responseErrorDecoder for a response no generated case recognizes. A
+// nil responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeClaimWakeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -409,12 +454,26 @@ func DecodeClaimWakeResponse(decoder func(*http.Response) goahttp.Decoder, resto
 				if err != nil {
 					return nil, goahttp.ErrDecodingError("watch", "claim_wake", err)
 				}
+				if responseErrorDecoder != nil {
+					errResp := *resp
+					errResp.Body = io.NopCloser(bytes.NewReader(body))
+					if err := responseErrorDecoder(&errResp); err != nil {
+						return nil, err
+					}
+				}
 				return nil, goahttp.ErrInvalidResponse("watch", "claim_wake", resp.StatusCode, string(body))
 			}
 		default:
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("watch", "claim_wake", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("watch", "claim_wake", resp.StatusCode, string(body))
 		}

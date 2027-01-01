@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	view "github.com/goadesign/chorus/gen/view"
+	view2 "github.com/goadesign/chorus/gen/view"
 	"github.com/gorilla/websocket"
 	goahttp "goa.design/goa/v3/http"
 )
@@ -25,7 +25,7 @@ type ConnConfigurer struct {
 	ObserveTerminalFn goahttp.ConnConfigureFunc
 }
 
-// ObserveTerminalServerStream implements the view.ObserveTerminalServerStream
+// ObserveTerminalServerStream implements the view2.ObserveTerminalServerStream
 // interface.
 type ObserveTerminalServerStream struct {
 	once sync.Once
@@ -59,9 +59,9 @@ func NewConnConfigurer(fn goahttp.ConnConfigureFunc) *ConnConfigurer {
 	}
 }
 
-// Send streams instances of "view.TerminalEvent" to the "observe_terminal"
+// Send streams instances of "view2.TerminalEvent" to the "observe_terminal"
 // endpoint websocket connection.
-func (s *ObserveTerminalServerStream) Send(v *view.TerminalEvent) error {
+func (s *ObserveTerminalServerStream) Send(v *view2.TerminalEvent) error {
 	var err error
 	// Upgrade the HTTP connection to a websocket connection only once. Connection
 	// upgrade is done here so that authorization logic in the endpoint is executed
@@ -86,17 +86,17 @@ func (s *ObserveTerminalServerStream) Send(v *view.TerminalEvent) error {
 	return s.conn.WriteJSON(body)
 }
 
-// SendWithContext streams instances of "view.TerminalEvent" to the
+// SendWithContext streams instances of "view2.TerminalEvent" to the
 // "observe_terminal" endpoint websocket connection with context.
-func (s *ObserveTerminalServerStream) SendWithContext(ctx context.Context, v *view.TerminalEvent) error {
+func (s *ObserveTerminalServerStream) SendWithContext(ctx context.Context, v *view2.TerminalEvent) error {
 	return s.Send(v)
 }
 
-// Recv reads instances of "view.TerminalCredit" from the "observe_terminal"
+// Recv reads instances of "view2.TerminalCredit" from the "observe_terminal"
 // endpoint websocket connection.
-func (s *ObserveTerminalServerStream) Recv() (*view.TerminalCredit, error) {
+func (s *ObserveTerminalServerStream) Recv() (*view2.TerminalCredit, error) {
 	var (
-		rv  *view.TerminalCredit
+		rv  *view2.TerminalCredit
 		msg *ObserveTerminalStreamingBody
 		err error
 	)
@@ -132,9 +132,9 @@ func (s *ObserveTerminalServerStream) Recv() (*view.TerminalCredit, error) {
 	return NewObserveTerminalStreamingBody(msg), nil
 }
 
-// RecvWithContext reads instances of "view.TerminalCredit" from the
+// RecvWithContext reads instances of "view2.TerminalCredit" from the
 // "observe_terminal" endpoint websocket connection with context.
-func (s *ObserveTerminalServerStream) RecvWithContext(ctx context.Context) (*view.TerminalCredit, error) {
+func (s *ObserveTerminalServerStream) RecvWithContext(ctx context.Context) (*view2.TerminalCredit, error) {
 	return s.Recv()
 }
 

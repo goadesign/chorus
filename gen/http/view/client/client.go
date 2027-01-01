@@ -92,6 +92,17 @@ type Client struct {
 	// routes whose path is "/". The prefix is escaped once, so "%2F" is sent as
 	// "%252F". An empty BasePath or "/" leaves request paths unchanged.
 	BasePath string
+	// ResponseErrorDecoder decodes a response the generated decoder does not
+	// recognize, such as a validation error written with a custom formatter.
+	// It runs only for a response matched by no generated status or goa-error
+	// case, where the decoder would otherwise return goahttp.ErrInvalidResponse.
+	// A status code with a single declared error dispatches straight to that
+	// error without checking goa-error. A nil hook, or a hook that returns a
+	// nil error, keeps the fallback. The hook receives a copy of the response
+	// whose body it can read; the original body stays owned by the decoder.
+	// Like RestoreResponseBody, it is read when an endpoint closure is built
+	// (for example c.Read()), so set it before calling the endpoint constructors.
+	ResponseErrorDecoder func(*http.Response) error
 
 	scheme     string
 	host       string
@@ -148,7 +159,7 @@ func NewClient(
 func (c *Client) HerdrTeams() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeHerdrTeamsRequest(c.encoder)
-		decodeResponse = DecodeHerdrTeamsResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeHerdrTeamsResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildHerdrTeamsRequest(ctx, v)
@@ -172,7 +183,7 @@ func (c *Client) HerdrTeams() goa.Endpoint {
 func (c *Client) AgentStartOptions() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeAgentStartOptionsRequest(c.encoder)
-		decodeResponse = DecodeAgentStartOptionsResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeAgentStartOptionsResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildAgentStartOptionsRequest(ctx, v)
@@ -196,7 +207,7 @@ func (c *Client) AgentStartOptions() goa.Endpoint {
 func (c *Client) StartAgent() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeStartAgentRequest(c.encoder)
-		decodeResponse = DecodeStartAgentResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeStartAgentResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildStartAgentRequest(ctx, v)
@@ -220,7 +231,7 @@ func (c *Client) StartAgent() goa.Endpoint {
 func (c *Client) AgentStart() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeAgentStartRequest(c.encoder)
-		decodeResponse = DecodeAgentStartResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeAgentStartResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildAgentStartRequest(ctx, v)
@@ -244,7 +255,7 @@ func (c *Client) AgentStart() goa.Endpoint {
 func (c *Client) ShowAgentStart() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeShowAgentStartRequest(c.encoder)
-		decodeResponse = DecodeShowAgentStartResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeShowAgentStartResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildShowAgentStartRequest(ctx, v)
@@ -268,7 +279,7 @@ func (c *Client) ShowAgentStart() goa.Endpoint {
 func (c *Client) PrepareAgentJoin() goa.Endpoint {
 	var (
 		encodeRequest  = EncodePrepareAgentJoinRequest(c.encoder)
-		decodeResponse = DecodePrepareAgentJoinResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodePrepareAgentJoinResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildPrepareAgentJoinRequest(ctx, v)
@@ -292,7 +303,7 @@ func (c *Client) PrepareAgentJoin() goa.Endpoint {
 func (c *Client) CloseChannel() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeCloseChannelRequest(c.encoder)
-		decodeResponse = DecodeCloseChannelResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeCloseChannelResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildCloseChannelRequest(ctx, v)
@@ -316,7 +327,7 @@ func (c *Client) CloseChannel() goa.Endpoint {
 func (c *Client) CancelChannelClose() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeCancelChannelCloseRequest(c.encoder)
-		decodeResponse = DecodeCancelChannelCloseResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeCancelChannelCloseResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildCancelChannelCloseRequest(ctx, v)
@@ -340,7 +351,7 @@ func (c *Client) CancelChannelClose() goa.Endpoint {
 func (c *Client) RemoveChannelClosingMember() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeRemoveChannelClosingMemberRequest(c.encoder)
-		decodeResponse = DecodeRemoveChannelClosingMemberResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeRemoveChannelClosingMemberResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildRemoveChannelClosingMemberRequest(ctx, v)
@@ -363,7 +374,7 @@ func (c *Client) RemoveChannelClosingMember() goa.Endpoint {
 // swarms server.
 func (c *Client) Swarms() goa.Endpoint {
 	var (
-		decodeResponse = DecodeSwarmsResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeSwarmsResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildSwarmsRequest(ctx, v)
@@ -383,7 +394,7 @@ func (c *Client) Swarms() goa.Endpoint {
 func (c *Client) View() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeViewRequest(c.encoder)
-		decodeResponse = DecodeViewResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeViewResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildViewRequest(ctx, v)
@@ -407,7 +418,7 @@ func (c *Client) View() goa.Endpoint {
 func (c *Client) PostMessage() goa.Endpoint {
 	var (
 		encodeRequest  = EncodePostMessageRequest(c.encoder)
-		decodeResponse = DecodePostMessageResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodePostMessageResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildPostMessageRequest(ctx, v)
@@ -431,7 +442,7 @@ func (c *Client) PostMessage() goa.Endpoint {
 func (c *Client) RequestDeparture() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeRequestDepartureRequest(c.encoder)
-		decodeResponse = DecodeRequestDepartureResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeRequestDepartureResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildRequestDepartureRequest(ctx, v)
@@ -455,7 +466,7 @@ func (c *Client) RequestDeparture() goa.Endpoint {
 func (c *Client) WithdrawDeparture() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeWithdrawDepartureRequest(c.encoder)
-		decodeResponse = DecodeWithdrawDepartureResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeWithdrawDepartureResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildWithdrawDepartureRequest(ctx, v)
@@ -479,7 +490,7 @@ func (c *Client) WithdrawDeparture() goa.Endpoint {
 func (c *Client) Seen() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeSeenRequest(c.encoder)
-		decodeResponse = DecodeSeenResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeSeenResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildSeenRequest(ctx, v)
@@ -503,7 +514,7 @@ func (c *Client) Seen() goa.Endpoint {
 func (c *Client) DismissQuestions() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeDismissQuestionsRequest(c.encoder)
-		decodeResponse = DecodeDismissQuestionsResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeDismissQuestionsResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildDismissQuestionsRequest(ctx, v)
@@ -526,7 +537,7 @@ func (c *Client) DismissQuestions() goa.Endpoint {
 // service observe_terminal server.
 func (c *Client) ObserveTerminal() goa.Endpoint {
 	var (
-		decodeResponse = DecodeObserveTerminalResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeObserveTerminalResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildObserveTerminalRequest(ctx, v)

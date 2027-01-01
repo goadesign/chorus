@@ -18,7 +18,7 @@ import (
 	"path"
 	"strconv"
 
-	view "github.com/goadesign/chorus/gen/view"
+	view2 "github.com/goadesign/chorus/gen/view"
 	goahttp "goa.design/goa/v3/http"
 	goa "goa.design/goa/v3/pkg"
 )
@@ -31,9 +31,9 @@ func (c *Client) BuildHerdrTeamsRequest(ctx context.Context, v any) (*http.Reque
 		channel string
 	)
 	{
-		p, ok := v.(*view.HerdrTeamsPayload)
+		p, ok := v.(*view2.HerdrTeamsPayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "herdr_teams", "*view.HerdrTeamsPayload", v)
+			return nil, goahttp.ErrInvalidType("view", "herdr_teams", "*view2.HerdrTeamsPayload", v)
 		}
 		swarm = p.Swarm
 		channel = p.Channel
@@ -60,9 +60,9 @@ func (c *Client) BuildHerdrTeamsRequest(ctx context.Context, v any) (*http.Reque
 // herdr_teams server.
 func EncodeHerdrTeamsRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.HerdrTeamsPayload)
+		p, ok := v.(*view2.HerdrTeamsPayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "herdr_teams", "*view.HerdrTeamsPayload", v)
+			return goahttp.ErrInvalidType("view", "herdr_teams", "*view2.HerdrTeamsPayload", v)
 		}
 		values := req.URL.Query()
 		if p.Generation != nil {
@@ -82,6 +82,14 @@ func EncodeHerdrTeamsRequest(encoder func(*http.Request) goahttp.Encoder) func(*
 //   - "unavailable" (type *goa.ServiceError): http.StatusServiceUnavailable
 //   - error: internal error
 func DecodeHerdrTeamsResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeHerdrTeamsResponse(decoder, restoreBody, nil)
+}
+
+// decodeHerdrTeamsResponse decodes a response like DecodeHerdrTeamsResponse
+// and calls responseErrorDecoder for a response no generated case recognizes.
+// A nil responseErrorDecoder, or one that returns a nil error, keeps the
+// invalid response fallback.
+func decodeHerdrTeamsResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -164,6 +172,13 @@ func DecodeHerdrTeamsResponse(decoder func(*http.Response) goahttp.Decoder, rest
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "herdr_teams", err)
 			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
+			}
 			return nil, goahttp.ErrInvalidResponse("view", "herdr_teams", resp.StatusCode, string(body))
 		}
 	}
@@ -177,9 +192,9 @@ func (c *Client) BuildAgentStartOptionsRequest(ctx context.Context, v any) (*htt
 		channel string
 	)
 	{
-		p, ok := v.(*view.AgentStartOptionsPayload)
+		p, ok := v.(*view2.AgentStartOptionsPayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "agent_start_options", "*view.AgentStartOptionsPayload", v)
+			return nil, goahttp.ErrInvalidType("view", "agent_start_options", "*view2.AgentStartOptionsPayload", v)
 		}
 		swarm = p.Swarm
 		channel = p.Channel
@@ -206,9 +221,9 @@ func (c *Client) BuildAgentStartOptionsRequest(ctx context.Context, v any) (*htt
 // view agent_start_options server.
 func EncodeAgentStartOptionsRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.AgentStartOptionsPayload)
+		p, ok := v.(*view2.AgentStartOptionsPayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "agent_start_options", "*view.AgentStartOptionsPayload", v)
+			return goahttp.ErrInvalidType("view", "agent_start_options", "*view2.AgentStartOptionsPayload", v)
 		}
 		body := NewAgentStartOptionsRequestBody(p)
 		if err := encoder(req).Encode(&body); err != nil {
@@ -227,6 +242,14 @@ func EncodeAgentStartOptionsRequest(encoder func(*http.Request) goahttp.Encoder)
 //   - "unavailable" (type *goa.ServiceError): http.StatusServiceUnavailable
 //   - error: internal error
 func DecodeAgentStartOptionsResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeAgentStartOptionsResponse(decoder, restoreBody, nil)
+}
+
+// decodeAgentStartOptionsResponse decodes a response like
+// DecodeAgentStartOptionsResponse and calls responseErrorDecoder for a
+// response no generated case recognizes. A nil responseErrorDecoder, or one
+// that returns a nil error, keeps the invalid response fallback.
+func decodeAgentStartOptionsResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -309,6 +332,13 @@ func DecodeAgentStartOptionsResponse(decoder func(*http.Response) goahttp.Decode
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "agent_start_options", err)
 			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
+			}
 			return nil, goahttp.ErrInvalidResponse("view", "agent_start_options", resp.StatusCode, string(body))
 		}
 	}
@@ -323,9 +353,9 @@ func (c *Client) BuildStartAgentRequest(ctx context.Context, v any) (*http.Reque
 		attempt string
 	)
 	{
-		p, ok := v.(*view.StartAgentPayload)
+		p, ok := v.(*view2.StartAgentPayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "start_agent", "*view.StartAgentPayload", v)
+			return nil, goahttp.ErrInvalidType("view", "start_agent", "*view2.StartAgentPayload", v)
 		}
 		swarm = p.Swarm
 		channel = p.Channel
@@ -353,9 +383,9 @@ func (c *Client) BuildStartAgentRequest(ctx context.Context, v any) (*http.Reque
 // start_agent server.
 func EncodeStartAgentRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.StartAgentPayload)
+		p, ok := v.(*view2.StartAgentPayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "start_agent", "*view.StartAgentPayload", v)
+			return goahttp.ErrInvalidType("view", "start_agent", "*view2.StartAgentPayload", v)
 		}
 		body := NewStartAgentRequestBody(p)
 		if err := encoder(req).Encode(&body); err != nil {
@@ -377,6 +407,14 @@ func EncodeStartAgentRequest(encoder func(*http.Request) goahttp.Encoder) func(*
 //   - "unavailable" (type *goa.ServiceError): http.StatusServiceUnavailable
 //   - error: internal error
 func DecodeStartAgentResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeStartAgentResponse(decoder, restoreBody, nil)
+}
+
+// decodeStartAgentResponse decodes a response like DecodeStartAgentResponse
+// and calls responseErrorDecoder for a response no generated case recognizes.
+// A nil responseErrorDecoder, or one that returns a nil error, keeps the
+// invalid response fallback.
+func decodeStartAgentResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -490,6 +528,13 @@ func DecodeStartAgentResponse(decoder func(*http.Response) goahttp.Decoder, rest
 				if err != nil {
 					return nil, goahttp.ErrDecodingError("view", "start_agent", err)
 				}
+				if responseErrorDecoder != nil {
+					errResp := *resp
+					errResp.Body = io.NopCloser(bytes.NewReader(body))
+					if err := responseErrorDecoder(&errResp); err != nil {
+						return nil, err
+					}
+				}
 				return nil, goahttp.ErrInvalidResponse("view", "start_agent", resp.StatusCode, string(body))
 			}
 		case http.StatusServiceUnavailable:
@@ -511,6 +556,13 @@ func DecodeStartAgentResponse(decoder func(*http.Response) goahttp.Decoder, rest
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "start_agent", err)
 			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
+			}
 			return nil, goahttp.ErrInvalidResponse("view", "start_agent", resp.StatusCode, string(body))
 		}
 	}
@@ -525,9 +577,9 @@ func (c *Client) BuildAgentStartRequest(ctx context.Context, v any) (*http.Reque
 		attempt string
 	)
 	{
-		p, ok := v.(*view.AgentStartPayload)
+		p, ok := v.(*view2.AgentStartPayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "agent_start", "*view.AgentStartPayload", v)
+			return nil, goahttp.ErrInvalidType("view", "agent_start", "*view2.AgentStartPayload", v)
 		}
 		swarm = p.Swarm
 		channel = p.Channel
@@ -555,9 +607,9 @@ func (c *Client) BuildAgentStartRequest(ctx context.Context, v any) (*http.Reque
 // agent_start server.
 func EncodeAgentStartRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.AgentStartPayload)
+		p, ok := v.(*view2.AgentStartPayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "agent_start", "*view.AgentStartPayload", v)
+			return goahttp.ErrInvalidType("view", "agent_start", "*view2.AgentStartPayload", v)
 		}
 		values := req.URL.Query()
 		values.Add("generation", p.Generation)
@@ -576,6 +628,14 @@ func EncodeAgentStartRequest(encoder func(*http.Request) goahttp.Encoder) func(*
 //   - "unavailable" (type *goa.ServiceError): http.StatusServiceUnavailable
 //   - error: internal error
 func DecodeAgentStartResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeAgentStartResponse(decoder, restoreBody, nil)
+}
+
+// decodeAgentStartResponse decodes a response like DecodeAgentStartResponse
+// and calls responseErrorDecoder for a response no generated case recognizes.
+// A nil responseErrorDecoder, or one that returns a nil error, keeps the
+// invalid response fallback.
+func decodeAgentStartResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -658,6 +718,13 @@ func DecodeAgentStartResponse(decoder func(*http.Response) goahttp.Decoder, rest
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "agent_start", err)
 			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
+			}
 			return nil, goahttp.ErrInvalidResponse("view", "agent_start", resp.StatusCode, string(body))
 		}
 	}
@@ -672,9 +739,9 @@ func (c *Client) BuildShowAgentStartRequest(ctx context.Context, v any) (*http.R
 		attempt string
 	)
 	{
-		p, ok := v.(*view.ShowAgentStartPayload)
+		p, ok := v.(*view2.ShowAgentStartPayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "show_agent_start", "*view.ShowAgentStartPayload", v)
+			return nil, goahttp.ErrInvalidType("view", "show_agent_start", "*view2.ShowAgentStartPayload", v)
 		}
 		swarm = p.Swarm
 		channel = p.Channel
@@ -702,9 +769,9 @@ func (c *Client) BuildShowAgentStartRequest(ctx context.Context, v any) (*http.R
 // show_agent_start server.
 func EncodeShowAgentStartRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.ShowAgentStartPayload)
+		p, ok := v.(*view2.ShowAgentStartPayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "show_agent_start", "*view.ShowAgentStartPayload", v)
+			return goahttp.ErrInvalidType("view", "show_agent_start", "*view2.ShowAgentStartPayload", v)
 		}
 		body := NewShowAgentStartRequestBody(p)
 		if err := encoder(req).Encode(&body); err != nil {
@@ -723,6 +790,14 @@ func EncodeShowAgentStartRequest(encoder func(*http.Request) goahttp.Encoder) fu
 //   - "unavailable" (type *goa.ServiceError): http.StatusServiceUnavailable
 //   - error: internal error
 func DecodeShowAgentStartResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeShowAgentStartResponse(decoder, restoreBody, nil)
+}
+
+// decodeShowAgentStartResponse decodes a response like
+// DecodeShowAgentStartResponse and calls responseErrorDecoder for a response
+// no generated case recognizes. A nil responseErrorDecoder, or one that
+// returns a nil error, keeps the invalid response fallback.
+func decodeShowAgentStartResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -792,6 +867,13 @@ func DecodeShowAgentStartResponse(decoder func(*http.Response) goahttp.Decoder, 
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "show_agent_start", err)
 			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
+			}
 			return nil, goahttp.ErrInvalidResponse("view", "show_agent_start", resp.StatusCode, string(body))
 		}
 	}
@@ -805,9 +887,9 @@ func (c *Client) BuildPrepareAgentJoinRequest(ctx context.Context, v any) (*http
 		channel string
 	)
 	{
-		p, ok := v.(*view.PrepareAgentJoinPayload)
+		p, ok := v.(*view2.PrepareAgentJoinPayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "prepare_agent_join", "*view.PrepareAgentJoinPayload", v)
+			return nil, goahttp.ErrInvalidType("view", "prepare_agent_join", "*view2.PrepareAgentJoinPayload", v)
 		}
 		swarm = p.Swarm
 		channel = p.Channel
@@ -834,9 +916,9 @@ func (c *Client) BuildPrepareAgentJoinRequest(ctx context.Context, v any) (*http
 // view prepare_agent_join server.
 func EncodePrepareAgentJoinRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.PrepareAgentJoinPayload)
+		p, ok := v.(*view2.PrepareAgentJoinPayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "prepare_agent_join", "*view.PrepareAgentJoinPayload", v)
+			return goahttp.ErrInvalidType("view", "prepare_agent_join", "*view2.PrepareAgentJoinPayload", v)
 		}
 		body := NewPrepareAgentJoinRequestBody(p)
 		if err := encoder(req).Encode(&body); err != nil {
@@ -855,6 +937,14 @@ func EncodePrepareAgentJoinRequest(encoder func(*http.Request) goahttp.Encoder) 
 //   - "unavailable" (type *goa.ServiceError): http.StatusServiceUnavailable
 //   - error: internal error
 func DecodePrepareAgentJoinResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodePrepareAgentJoinResponse(decoder, restoreBody, nil)
+}
+
+// decodePrepareAgentJoinResponse decodes a response like
+// DecodePrepareAgentJoinResponse and calls responseErrorDecoder for a response
+// no generated case recognizes. A nil responseErrorDecoder, or one that
+// returns a nil error, keeps the invalid response fallback.
+func decodePrepareAgentJoinResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -924,6 +1014,13 @@ func DecodePrepareAgentJoinResponse(decoder func(*http.Response) goahttp.Decoder
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "prepare_agent_join", err)
 			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
+			}
 			return nil, goahttp.ErrInvalidResponse("view", "prepare_agent_join", resp.StatusCode, string(body))
 		}
 	}
@@ -937,9 +1034,9 @@ func (c *Client) BuildCloseChannelRequest(ctx context.Context, v any) (*http.Req
 		channel string
 	)
 	{
-		p, ok := v.(*view.CloseChannelPayload)
+		p, ok := v.(*view2.CloseChannelPayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "close_channel", "*view.CloseChannelPayload", v)
+			return nil, goahttp.ErrInvalidType("view", "close_channel", "*view2.CloseChannelPayload", v)
 		}
 		swarm = p.Swarm
 		channel = p.Channel
@@ -966,9 +1063,9 @@ func (c *Client) BuildCloseChannelRequest(ctx context.Context, v any) (*http.Req
 // close_channel server.
 func EncodeCloseChannelRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.CloseChannelPayload)
+		p, ok := v.(*view2.CloseChannelPayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "close_channel", "*view.CloseChannelPayload", v)
+			return goahttp.ErrInvalidType("view", "close_channel", "*view2.CloseChannelPayload", v)
 		}
 		{
 			head := p.Viewer
@@ -992,6 +1089,14 @@ func EncodeCloseChannelRequest(encoder func(*http.Request) goahttp.Encoder) func
 //   - "not_found" (type *goa.ServiceError): http.StatusNotFound
 //   - error: internal error
 func DecodeCloseChannelResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeCloseChannelResponse(decoder, restoreBody, nil)
+}
+
+// decodeCloseChannelResponse decodes a response like
+// DecodeCloseChannelResponse and calls responseErrorDecoder for a response no
+// generated case recognizes. A nil responseErrorDecoder, or one that returns a
+// nil error, keeps the invalid response fallback.
+func decodeCloseChannelResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -1077,6 +1182,13 @@ func DecodeCloseChannelResponse(decoder func(*http.Response) goahttp.Decoder, re
 				if err != nil {
 					return nil, goahttp.ErrDecodingError("view", "close_channel", err)
 				}
+				if responseErrorDecoder != nil {
+					errResp := *resp
+					errResp.Body = io.NopCloser(bytes.NewReader(body))
+					if err := responseErrorDecoder(&errResp); err != nil {
+						return nil, err
+					}
+				}
 				return nil, goahttp.ErrInvalidResponse("view", "close_channel", resp.StatusCode, string(body))
 			}
 		case http.StatusNotFound:
@@ -1098,6 +1210,13 @@ func DecodeCloseChannelResponse(decoder func(*http.Response) goahttp.Decoder, re
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "close_channel", err)
 			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
+			}
 			return nil, goahttp.ErrInvalidResponse("view", "close_channel", resp.StatusCode, string(body))
 		}
 	}
@@ -1113,9 +1232,9 @@ func (c *Client) BuildCancelChannelCloseRequest(ctx context.Context, v any) (*ht
 		requestID string
 	)
 	{
-		p, ok := v.(*view.CancelChannelClosePayload)
+		p, ok := v.(*view2.CancelChannelClosePayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "cancel_channel_close", "*view.CancelChannelClosePayload", v)
+			return nil, goahttp.ErrInvalidType("view", "cancel_channel_close", "*view2.CancelChannelClosePayload", v)
 		}
 		swarm = p.Swarm
 		channel = p.Channel
@@ -1143,9 +1262,9 @@ func (c *Client) BuildCancelChannelCloseRequest(ctx context.Context, v any) (*ht
 // view cancel_channel_close server.
 func EncodeCancelChannelCloseRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.CancelChannelClosePayload)
+		p, ok := v.(*view2.CancelChannelClosePayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "cancel_channel_close", "*view.CancelChannelClosePayload", v)
+			return goahttp.ErrInvalidType("view", "cancel_channel_close", "*view2.CancelChannelClosePayload", v)
 		}
 		{
 			head := p.Viewer
@@ -1164,6 +1283,14 @@ func EncodeCancelChannelCloseRequest(encoder func(*http.Request) goahttp.Encoder
 //   - "not_found" (type *goa.ServiceError): http.StatusNotFound
 //   - error: internal error
 func DecodeCancelChannelCloseResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeCancelChannelCloseResponse(decoder, restoreBody, nil)
+}
+
+// decodeCancelChannelCloseResponse decodes a response like
+// DecodeCancelChannelCloseResponse and calls responseErrorDecoder for a
+// response no generated case recognizes. A nil responseErrorDecoder, or one
+// that returns a nil error, keeps the invalid response fallback.
+func decodeCancelChannelCloseResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -1235,6 +1362,13 @@ func DecodeCancelChannelCloseResponse(decoder func(*http.Response) goahttp.Decod
 				if err != nil {
 					return nil, goahttp.ErrDecodingError("view", "cancel_channel_close", err)
 				}
+				if responseErrorDecoder != nil {
+					errResp := *resp
+					errResp.Body = io.NopCloser(bytes.NewReader(body))
+					if err := responseErrorDecoder(&errResp); err != nil {
+						return nil, err
+					}
+				}
 				return nil, goahttp.ErrInvalidResponse("view", "cancel_channel_close", resp.StatusCode, string(body))
 			}
 		case http.StatusNotFound:
@@ -1256,6 +1390,13 @@ func DecodeCancelChannelCloseResponse(decoder func(*http.Response) goahttp.Decod
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "cancel_channel_close", err)
 			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
+			}
 			return nil, goahttp.ErrInvalidResponse("view", "cancel_channel_close", resp.StatusCode, string(body))
 		}
 	}
@@ -1271,9 +1412,9 @@ func (c *Client) BuildRemoveChannelClosingMemberRequest(ctx context.Context, v a
 		requestID string
 	)
 	{
-		p, ok := v.(*view.RemoveChannelClosingMemberPayload)
+		p, ok := v.(*view2.RemoveChannelClosingMemberPayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "remove_channel_closing_member", "*view.RemoveChannelClosingMemberPayload", v)
+			return nil, goahttp.ErrInvalidType("view", "remove_channel_closing_member", "*view2.RemoveChannelClosingMemberPayload", v)
 		}
 		swarm = p.Swarm
 		channel = p.Channel
@@ -1301,9 +1442,9 @@ func (c *Client) BuildRemoveChannelClosingMemberRequest(ctx context.Context, v a
 // to the view remove_channel_closing_member server.
 func EncodeRemoveChannelClosingMemberRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.RemoveChannelClosingMemberPayload)
+		p, ok := v.(*view2.RemoveChannelClosingMemberPayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "remove_channel_closing_member", "*view.RemoveChannelClosingMemberPayload", v)
+			return goahttp.ErrInvalidType("view", "remove_channel_closing_member", "*view2.RemoveChannelClosingMemberPayload", v)
 		}
 		{
 			head := p.Viewer
@@ -1326,6 +1467,14 @@ func EncodeRemoveChannelClosingMemberRequest(encoder func(*http.Request) goahttp
 //   - "not_found" (type *goa.ServiceError): http.StatusNotFound
 //   - error: internal error
 func DecodeRemoveChannelClosingMemberResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeRemoveChannelClosingMemberResponse(decoder, restoreBody, nil)
+}
+
+// decodeRemoveChannelClosingMemberResponse decodes a response like
+// DecodeRemoveChannelClosingMemberResponse and calls responseErrorDecoder for
+// a response no generated case recognizes. A nil responseErrorDecoder, or one
+// that returns a nil error, keeps the invalid response fallback.
+func decodeRemoveChannelClosingMemberResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -1397,6 +1546,13 @@ func DecodeRemoveChannelClosingMemberResponse(decoder func(*http.Response) goaht
 				if err != nil {
 					return nil, goahttp.ErrDecodingError("view", "remove_channel_closing_member", err)
 				}
+				if responseErrorDecoder != nil {
+					errResp := *resp
+					errResp.Body = io.NopCloser(bytes.NewReader(body))
+					if err := responseErrorDecoder(&errResp); err != nil {
+						return nil, err
+					}
+				}
 				return nil, goahttp.ErrInvalidResponse("view", "remove_channel_closing_member", resp.StatusCode, string(body))
 			}
 		case http.StatusNotFound:
@@ -1417,6 +1573,13 @@ func DecodeRemoveChannelClosingMemberResponse(decoder func(*http.Response) goaht
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "remove_channel_closing_member", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("view", "remove_channel_closing_member", resp.StatusCode, string(body))
 		}
@@ -1445,6 +1608,14 @@ func (c *Client) BuildSwarmsRequest(ctx context.Context, v any) (*http.Request, 
 // swarms endpoint. restoreBody controls whether the response body should be
 // restored after having been read.
 func DecodeSwarmsResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeSwarmsResponse(decoder, restoreBody, nil)
+}
+
+// decodeSwarmsResponse decodes a response like DecodeSwarmsResponse and calls
+// responseErrorDecoder for a response no generated case recognizes. A nil
+// responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeSwarmsResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -1485,6 +1656,13 @@ func DecodeSwarmsResponse(decoder func(*http.Response) goahttp.Decoder, restoreB
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "swarms", err)
 			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
+			}
 			return nil, goahttp.ErrInvalidResponse("view", "swarms", resp.StatusCode, string(body))
 		}
 	}
@@ -1497,9 +1675,9 @@ func (c *Client) BuildViewRequest(ctx context.Context, v any) (*http.Request, er
 		swarm string
 	)
 	{
-		p, ok := v.(*view.ViewPayload)
+		p, ok := v.(*view2.ViewPayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "view", "*view.ViewPayload", v)
+			return nil, goahttp.ErrInvalidType("view", "view", "*view2.ViewPayload", v)
 		}
 		swarm = p.Swarm
 	}
@@ -1525,9 +1703,9 @@ func (c *Client) BuildViewRequest(ctx context.Context, v any) (*http.Request, er
 // server.
 func EncodeViewRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.ViewPayload)
+		p, ok := v.(*view2.ViewPayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "view", "*view.ViewPayload", v)
+			return goahttp.ErrInvalidType("view", "view", "*view2.ViewPayload", v)
 		}
 		if p.IfNoneMatch != nil {
 			head := *p.IfNoneMatch
@@ -1551,6 +1729,14 @@ func EncodeViewRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.R
 //   - "not_modified" (type *goa.ServiceError): http.StatusNotModified
 //   - error: internal error
 func DecodeViewResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeViewResponse(decoder, restoreBody, nil)
+}
+
+// decodeViewResponse decodes a response like DecodeViewResponse and calls
+// responseErrorDecoder for a response no generated case recognizes. A nil
+// responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeViewResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -1664,6 +1850,13 @@ func DecodeViewResponse(decoder func(*http.Response) goahttp.Decoder, restoreBod
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "view", err)
 			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
+			}
 			return nil, goahttp.ErrInvalidResponse("view", "view", resp.StatusCode, string(body))
 		}
 	}
@@ -1676,9 +1869,9 @@ func (c *Client) BuildPostMessageRequest(ctx context.Context, v any) (*http.Requ
 		swarm string
 	)
 	{
-		p, ok := v.(*view.PostMessagePayload)
+		p, ok := v.(*view2.PostMessagePayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "post_message", "*view.PostMessagePayload", v)
+			return nil, goahttp.ErrInvalidType("view", "post_message", "*view2.PostMessagePayload", v)
 		}
 		swarm = p.Swarm
 	}
@@ -1704,9 +1897,9 @@ func (c *Client) BuildPostMessageRequest(ctx context.Context, v any) (*http.Requ
 // post_message server.
 func EncodePostMessageRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.PostMessagePayload)
+		p, ok := v.(*view2.PostMessagePayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "post_message", "*view.PostMessagePayload", v)
+			return goahttp.ErrInvalidType("view", "post_message", "*view2.PostMessagePayload", v)
 		}
 		body := NewPostMessageRequestBody(p)
 		if err := encoder(req).Encode(&body); err != nil {
@@ -1726,6 +1919,14 @@ func EncodePostMessageRequest(encoder func(*http.Request) goahttp.Encoder) func(
 //   - "handle_in_use" (type *goa.ServiceError): http.StatusConflict
 //   - error: internal error
 func DecodePostMessageResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodePostMessageResponse(decoder, restoreBody, nil)
+}
+
+// decodePostMessageResponse decodes a response like DecodePostMessageResponse
+// and calls responseErrorDecoder for a response no generated case recognizes.
+// A nil responseErrorDecoder, or one that returns a nil error, keeps the
+// invalid response fallback.
+func decodePostMessageResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -1825,12 +2026,26 @@ func DecodePostMessageResponse(decoder func(*http.Response) goahttp.Decoder, res
 				if err != nil {
 					return nil, goahttp.ErrDecodingError("view", "post_message", err)
 				}
+				if responseErrorDecoder != nil {
+					errResp := *resp
+					errResp.Body = io.NopCloser(bytes.NewReader(body))
+					if err := responseErrorDecoder(&errResp); err != nil {
+						return nil, err
+					}
+				}
 				return nil, goahttp.ErrInvalidResponse("view", "post_message", resp.StatusCode, string(body))
 			}
 		default:
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "post_message", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("view", "post_message", resp.StatusCode, string(body))
 		}
@@ -1844,9 +2059,9 @@ func (c *Client) BuildRequestDepartureRequest(ctx context.Context, v any) (*http
 		swarm string
 	)
 	{
-		p, ok := v.(*view.RequestDeparturePayload)
+		p, ok := v.(*view2.RequestDeparturePayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "request_departure", "*view.RequestDeparturePayload", v)
+			return nil, goahttp.ErrInvalidType("view", "request_departure", "*view2.RequestDeparturePayload", v)
 		}
 		swarm = p.Swarm
 	}
@@ -1872,9 +2087,9 @@ func (c *Client) BuildRequestDepartureRequest(ctx context.Context, v any) (*http
 // view request_departure server.
 func EncodeRequestDepartureRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.RequestDeparturePayload)
+		p, ok := v.(*view2.RequestDeparturePayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "request_departure", "*view.RequestDeparturePayload", v)
+			return goahttp.ErrInvalidType("view", "request_departure", "*view2.RequestDeparturePayload", v)
 		}
 		{
 			head := p.Viewer
@@ -1897,6 +2112,14 @@ func EncodeRequestDepartureRequest(encoder func(*http.Request) goahttp.Encoder) 
 //   - "channel_changed" (type *goa.ServiceError): http.StatusConflict
 //   - error: internal error
 func DecodeRequestDepartureResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeRequestDepartureResponse(decoder, restoreBody, nil)
+}
+
+// decodeRequestDepartureResponse decodes a response like
+// DecodeRequestDepartureResponse and calls responseErrorDecoder for a response
+// no generated case recognizes. A nil responseErrorDecoder, or one that
+// returns a nil error, keeps the invalid response fallback.
+func decodeRequestDepartureResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -1982,12 +2205,26 @@ func DecodeRequestDepartureResponse(decoder func(*http.Response) goahttp.Decoder
 				if err != nil {
 					return nil, goahttp.ErrDecodingError("view", "request_departure", err)
 				}
+				if responseErrorDecoder != nil {
+					errResp := *resp
+					errResp.Body = io.NopCloser(bytes.NewReader(body))
+					if err := responseErrorDecoder(&errResp); err != nil {
+						return nil, err
+					}
+				}
 				return nil, goahttp.ErrInvalidResponse("view", "request_departure", resp.StatusCode, string(body))
 			}
 		default:
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "request_departure", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("view", "request_departure", resp.StatusCode, string(body))
 		}
@@ -2002,9 +2239,9 @@ func (c *Client) BuildWithdrawDepartureRequest(ctx context.Context, v any) (*htt
 		id    string
 	)
 	{
-		p, ok := v.(*view.WithdrawDeparturePayload)
+		p, ok := v.(*view2.WithdrawDeparturePayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "withdraw_departure", "*view.WithdrawDeparturePayload", v)
+			return nil, goahttp.ErrInvalidType("view", "withdraw_departure", "*view2.WithdrawDeparturePayload", v)
 		}
 		swarm = p.Swarm
 		id = p.ID
@@ -2031,9 +2268,9 @@ func (c *Client) BuildWithdrawDepartureRequest(ctx context.Context, v any) (*htt
 // view withdraw_departure server.
 func EncodeWithdrawDepartureRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.WithdrawDeparturePayload)
+		p, ok := v.(*view2.WithdrawDeparturePayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "withdraw_departure", "*view.WithdrawDeparturePayload", v)
+			return goahttp.ErrInvalidType("view", "withdraw_departure", "*view2.WithdrawDeparturePayload", v)
 		}
 		{
 			head := p.Viewer
@@ -2052,6 +2289,14 @@ func EncodeWithdrawDepartureRequest(encoder func(*http.Request) goahttp.Encoder)
 //   - "request_ended" (type *goa.ServiceError): http.StatusConflict
 //   - error: internal error
 func DecodeWithdrawDepartureResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeWithdrawDepartureResponse(decoder, restoreBody, nil)
+}
+
+// decodeWithdrawDepartureResponse decodes a response like
+// DecodeWithdrawDepartureResponse and calls responseErrorDecoder for a
+// response no generated case recognizes. A nil responseErrorDecoder, or one
+// that returns a nil error, keeps the invalid response fallback.
+func decodeWithdrawDepartureResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -2124,12 +2369,26 @@ func DecodeWithdrawDepartureResponse(decoder func(*http.Response) goahttp.Decode
 				if err != nil {
 					return nil, goahttp.ErrDecodingError("view", "withdraw_departure", err)
 				}
+				if responseErrorDecoder != nil {
+					errResp := *resp
+					errResp.Body = io.NopCloser(bytes.NewReader(body))
+					if err := responseErrorDecoder(&errResp); err != nil {
+						return nil, err
+					}
+				}
 				return nil, goahttp.ErrInvalidResponse("view", "withdraw_departure", resp.StatusCode, string(body))
 			}
 		default:
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "withdraw_departure", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("view", "withdraw_departure", resp.StatusCode, string(body))
 		}
@@ -2143,9 +2402,9 @@ func (c *Client) BuildSeenRequest(ctx context.Context, v any) (*http.Request, er
 		swarm string
 	)
 	{
-		p, ok := v.(*view.SeenPayload)
+		p, ok := v.(*view2.SeenPayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "seen", "*view.SeenPayload", v)
+			return nil, goahttp.ErrInvalidType("view", "seen", "*view2.SeenPayload", v)
 		}
 		swarm = p.Swarm
 	}
@@ -2171,9 +2430,9 @@ func (c *Client) BuildSeenRequest(ctx context.Context, v any) (*http.Request, er
 // server.
 func EncodeSeenRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.SeenPayload)
+		p, ok := v.(*view2.SeenPayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "seen", "*view.SeenPayload", v)
+			return goahttp.ErrInvalidType("view", "seen", "*view2.SeenPayload", v)
 		}
 		{
 			head := p.Viewer
@@ -2195,6 +2454,14 @@ func EncodeSeenRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.R
 //   - "invalid_position" (type *goa.ServiceError): http.StatusBadRequest
 //   - error: internal error
 func DecodeSeenResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeSeenResponse(decoder, restoreBody, nil)
+}
+
+// decodeSeenResponse decodes a response like DecodeSeenResponse and calls
+// responseErrorDecoder for a response no generated case recognizes. A nil
+// responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeSeenResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -2250,6 +2517,13 @@ func DecodeSeenResponse(decoder func(*http.Response) goahttp.Decoder, restoreBod
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "seen", err)
 			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
+			}
 			return nil, goahttp.ErrInvalidResponse("view", "seen", resp.StatusCode, string(body))
 		}
 	}
@@ -2262,9 +2536,9 @@ func (c *Client) BuildDismissQuestionsRequest(ctx context.Context, v any) (*http
 		swarm string
 	)
 	{
-		p, ok := v.(*view.DismissQuestionsPayload)
+		p, ok := v.(*view2.DismissQuestionsPayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "dismiss_questions", "*view.DismissQuestionsPayload", v)
+			return nil, goahttp.ErrInvalidType("view", "dismiss_questions", "*view2.DismissQuestionsPayload", v)
 		}
 		swarm = p.Swarm
 	}
@@ -2290,9 +2564,9 @@ func (c *Client) BuildDismissQuestionsRequest(ctx context.Context, v any) (*http
 // view dismiss_questions server.
 func EncodeDismissQuestionsRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
 	return func(req *http.Request, v any) error {
-		p, ok := v.(*view.DismissQuestionsPayload)
+		p, ok := v.(*view2.DismissQuestionsPayload)
 		if !ok {
-			return goahttp.ErrInvalidType("view", "dismiss_questions", "*view.DismissQuestionsPayload", v)
+			return goahttp.ErrInvalidType("view", "dismiss_questions", "*view2.DismissQuestionsPayload", v)
 		}
 		{
 			head := p.Viewer
@@ -2314,6 +2588,14 @@ func EncodeDismissQuestionsRequest(encoder func(*http.Request) goahttp.Encoder) 
 //   - "invalid_position" (type *goa.ServiceError): http.StatusBadRequest
 //   - error: internal error
 func DecodeDismissQuestionsResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeDismissQuestionsResponse(decoder, restoreBody, nil)
+}
+
+// decodeDismissQuestionsResponse decodes a response like
+// DecodeDismissQuestionsResponse and calls responseErrorDecoder for a response
+// no generated case recognizes. A nil responseErrorDecoder, or one that
+// returns a nil error, keeps the invalid response fallback.
+func decodeDismissQuestionsResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -2369,6 +2651,13 @@ func DecodeDismissQuestionsResponse(decoder func(*http.Response) goahttp.Decoder
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "dismiss_questions", err)
 			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
+			}
 			return nil, goahttp.ErrInvalidResponse("view", "dismiss_questions", resp.StatusCode, string(body))
 		}
 	}
@@ -2382,9 +2671,9 @@ func (c *Client) BuildObserveTerminalRequest(ctx context.Context, v any) (*http.
 		handle string
 	)
 	{
-		p, ok := v.(*view.ObserveTerminalPayload)
+		p, ok := v.(*view2.ObserveTerminalPayload)
 		if !ok {
-			return nil, goahttp.ErrInvalidType("view", "observe_terminal", "*view.ObserveTerminalPayload", v)
+			return nil, goahttp.ErrInvalidType("view", "observe_terminal", "*view2.ObserveTerminalPayload", v)
 		}
 		swarm = p.Swarm
 		handle = p.Handle
@@ -2421,6 +2710,14 @@ func (c *Client) BuildObserveTerminalRequest(ctx context.Context, v any) (*http.
 //   - "terminal_unavailable" (type *goa.ServiceError): http.StatusNotFound
 //   - error: internal error
 func DecodeObserveTerminalResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeObserveTerminalResponse(decoder, restoreBody, nil)
+}
+
+// decodeObserveTerminalResponse decodes a response like
+// DecodeObserveTerminalResponse and calls responseErrorDecoder for a response
+// no generated case recognizes. A nil responseErrorDecoder, or one that
+// returns a nil error, keeps the invalid response fallback.
+func decodeObserveTerminalResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -2475,15 +2772,22 @@ func DecodeObserveTerminalResponse(decoder func(*http.Response) goahttp.Decoder,
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("view", "observe_terminal", err)
 			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
+			}
 			return nil, goahttp.ErrInvalidResponse("view", "observe_terminal", resp.StatusCode, string(body))
 		}
 	}
 }
 
 // unmarshalHerdrTeamResponseBodyToViewHerdrTeam builds a value of type
-// *view.HerdrTeam from a value of type *HerdrTeamResponseBody.
-func unmarshalHerdrTeamResponseBodyToViewHerdrTeam(v *HerdrTeamResponseBody) *view.HerdrTeam {
-	res := &view.HerdrTeam{
+// *view2.HerdrTeam from a value of type *HerdrTeamResponseBody.
+func unmarshalHerdrTeamResponseBodyToViewHerdrTeam(v *HerdrTeamResponseBody) *view2.HerdrTeam {
+	res := &view2.HerdrTeam{
 		ID:      *v.ID,
 		Space:   *v.Space,
 		Folder:  *v.Folder,
@@ -2495,16 +2799,16 @@ func unmarshalHerdrTeamResponseBodyToViewHerdrTeam(v *HerdrTeamResponseBody) *vi
 }
 
 // unmarshalAgentClientResponseBodyToViewAgentClient builds a value of type
-// *view.AgentClient from a value of type *AgentClientResponseBody.
-func unmarshalAgentClientResponseBodyToViewAgentClient(v *AgentClientResponseBody) *view.AgentClient {
-	res := &view.AgentClient{
+// *view2.AgentClient from a value of type *AgentClientResponseBody.
+func unmarshalAgentClientResponseBodyToViewAgentClient(v *AgentClientResponseBody) *view2.AgentClient {
+	res := &view2.AgentClient{
 		Option:         *v.Option,
 		Client:         *v.Client,
 		Name:           *v.Name,
 		ModelList:      *v.ModelList,
 		MayAskApproval: *v.MayAskApproval,
 	}
-	res.Models = make([]*view.ClientModel, len(v.Models))
+	res.Models = make([]*view2.ClientModel, len(v.Models))
 	for i, val := range v.Models {
 		if val == nil {
 			res.Models[i] = nil
@@ -2520,9 +2824,9 @@ func unmarshalAgentClientResponseBodyToViewAgentClient(v *AgentClientResponseBod
 }
 
 // unmarshalClientModelResponseBodyToViewClientModel builds a value of type
-// *view.ClientModel from a value of type *ClientModelResponseBody.
-func unmarshalClientModelResponseBodyToViewClientModel(v *ClientModelResponseBody) *view.ClientModel {
-	res := &view.ClientModel{
+// *view2.ClientModel from a value of type *ClientModelResponseBody.
+func unmarshalClientModelResponseBodyToViewClientModel(v *ClientModelResponseBody) *view2.ClientModel {
+	res := &view2.ClientModel{
 		ID:   *v.ID,
 		Name: *v.Name,
 	}
@@ -2535,9 +2839,9 @@ func unmarshalClientModelResponseBodyToViewClientModel(v *ClientModelResponseBod
 }
 
 // unmarshalDefaultModelResponseBodyToViewDefaultModel builds a value of type
-// *view.DefaultModel from a value of type *DefaultModelResponseBody.
-func unmarshalDefaultModelResponseBodyToViewDefaultModel(v *DefaultModelResponseBody) *view.DefaultModel {
-	res := &view.DefaultModel{}
+// *view2.DefaultModel from a value of type *DefaultModelResponseBody.
+func unmarshalDefaultModelResponseBodyToViewDefaultModel(v *DefaultModelResponseBody) *view2.DefaultModel {
+	res := &view2.DefaultModel{}
 	res.Efforts = make([]string, len(v.Efforts))
 	for i, val := range v.Efforts {
 		res.Efforts[i] = val
@@ -2547,9 +2851,9 @@ func unmarshalDefaultModelResponseBodyToViewDefaultModel(v *DefaultModelResponse
 }
 
 // unmarshalCustomModelResponseBodyToViewCustomModel builds a value of type
-// *view.CustomModel from a value of type *CustomModelResponseBody.
-func unmarshalCustomModelResponseBodyToViewCustomModel(v *CustomModelResponseBody) *view.CustomModel {
-	res := &view.CustomModel{
+// *view2.CustomModel from a value of type *CustomModelResponseBody.
+func unmarshalCustomModelResponseBodyToViewCustomModel(v *CustomModelResponseBody) *view2.CustomModel {
+	res := &view2.CustomModel{
 		Allowed: *v.Allowed,
 	}
 	res.Efforts = make([]string, len(v.Efforts))
@@ -2561,10 +2865,10 @@ func unmarshalCustomModelResponseBodyToViewCustomModel(v *CustomModelResponseBod
 }
 
 // unmarshalPermissionBypassResponseBodyToViewPermissionBypass builds a value
-// of type *view.PermissionBypass from a value of type
+// of type *view2.PermissionBypass from a value of type
 // *PermissionBypassResponseBody.
-func unmarshalPermissionBypassResponseBodyToViewPermissionBypass(v *PermissionBypassResponseBody) *view.PermissionBypass {
-	res := &view.PermissionBypass{
+func unmarshalPermissionBypassResponseBodyToViewPermissionBypass(v *PermissionBypassResponseBody) *view2.PermissionBypass {
+	res := &view2.PermissionBypass{
 		Available: *v.Available,
 		Effect:    *v.Effect,
 	}
@@ -2573,29 +2877,29 @@ func unmarshalPermissionBypassResponseBodyToViewPermissionBypass(v *PermissionBy
 }
 
 // unmarshalUnavailableClientResponseBodyToViewUnavailableClient builds a value
-// of type *view.UnavailableClient from a value of type
+// of type *view2.UnavailableClient from a value of type
 // *UnavailableClientResponseBody.
-func unmarshalUnavailableClientResponseBodyToViewUnavailableClient(v *UnavailableClientResponseBody) *view.UnavailableClient {
-	res := &view.UnavailableClient{
+func unmarshalUnavailableClientResponseBodyToViewUnavailableClient(v *UnavailableClientResponseBody) *view2.UnavailableClient {
+	res := &view2.UnavailableClient{
 		Client: *v.Client,
 		Name:   *v.Name,
 	}
 	switch string(v.Problem.Kind()) {
 	case "issue":
 		actual, _ := v.Problem.AsIssue()
-		obj := view.ClientLaunchProblemBranchIssue(actual)
+		obj := view2.ClientLaunchProblemBranchIssue(actual)
 
 		u := res.Problem
-		u.SetIssue((view.ClientLaunchProblemBranchIssue)(obj))
+		u.SetIssue((view2.ClientLaunchProblemBranchIssue)(obj))
 		res.Problem = u
 	case "setup":
 		actual, _ := v.Problem.AsSetup()
-		var obj *view.ClientSetupStep
+		var obj *view2.ClientSetupStep
 		if actual != nil {
 			obj = unmarshalClientSetupStepResponseBodyToViewClientSetupStep(actual)
 		}
 		u := res.Problem
-		u.SetSetup((*view.ClientSetupStep)(obj))
+		u.SetSetup((*view2.ClientSetupStep)(obj))
 		res.Problem = u
 	}
 
@@ -2603,9 +2907,10 @@ func unmarshalUnavailableClientResponseBodyToViewUnavailableClient(v *Unavailabl
 }
 
 // unmarshalClientSetupStepResponseBodyToViewClientSetupStep builds a value of
-// type *view.ClientSetupStep from a value of type *ClientSetupStepResponseBody.
-func unmarshalClientSetupStepResponseBodyToViewClientSetupStep(v *ClientSetupStepResponseBody) *view.ClientSetupStep {
-	res := &view.ClientSetupStep{
+// type *view2.ClientSetupStep from a value of type
+// *ClientSetupStepResponseBody.
+func unmarshalClientSetupStepResponseBodyToViewClientSetupStep(v *ClientSetupStepResponseBody) *view2.ClientSetupStep {
+	res := &view2.ClientSetupStep{
 		Command: *v.Command,
 	}
 
@@ -2613,26 +2918,26 @@ func unmarshalClientSetupStepResponseBodyToViewClientSetupStep(v *ClientSetupSte
 }
 
 // marshalViewClientDefaultToClientDefaultRequestBody builds a value of type
-// *ClientDefaultRequestBody from a value of type *view.ClientDefault.
-func marshalViewClientDefaultToClientDefaultRequestBody(v *view.ClientDefault) *ClientDefaultRequestBody {
+// *ClientDefaultRequestBody from a value of type *view2.ClientDefault.
+func marshalViewClientDefaultToClientDefaultRequestBody(v *view2.ClientDefault) *ClientDefaultRequestBody {
 	res := &ClientDefaultRequestBody{}
 
 	return res
 }
 
 // marshalClientDefaultRequestBodyToViewClientDefault builds a value of type
-// *view.ClientDefault from a value of type *ClientDefaultRequestBody.
-func marshalClientDefaultRequestBodyToViewClientDefault(v *ClientDefaultRequestBody) *view.ClientDefault {
-	res := &view.ClientDefault{}
+// *view2.ClientDefault from a value of type *ClientDefaultRequestBody.
+func marshalClientDefaultRequestBodyToViewClientDefault(v *ClientDefaultRequestBody) *view2.ClientDefault {
+	res := &view2.ClientDefault{}
 
 	return res
 }
 
 // unmarshalLaunchedTerminalResponseBodyToViewLaunchedTerminal builds a value
-// of type *view.LaunchedTerminal from a value of type
+// of type *view2.LaunchedTerminal from a value of type
 // *LaunchedTerminalResponseBody.
-func unmarshalLaunchedTerminalResponseBodyToViewLaunchedTerminal(v *LaunchedTerminalResponseBody) *view.LaunchedTerminal {
-	res := &view.LaunchedTerminal{
+func unmarshalLaunchedTerminalResponseBodyToViewLaunchedTerminal(v *LaunchedTerminalResponseBody) *view2.LaunchedTerminal {
+	res := &view2.LaunchedTerminal{
 		Terminal: *v.Terminal,
 	}
 
@@ -2640,18 +2945,18 @@ func unmarshalLaunchedTerminalResponseBodyToViewLaunchedTerminal(v *LaunchedTerm
 }
 
 // unmarshalUnconfirmedStartResponseBodyToViewUnconfirmedStart builds a value
-// of type *view.UnconfirmedStart from a value of type
+// of type *view2.UnconfirmedStart from a value of type
 // *UnconfirmedStartResponseBody.
-func unmarshalUnconfirmedStartResponseBodyToViewUnconfirmedStart(v *UnconfirmedStartResponseBody) *view.UnconfirmedStart {
-	res := &view.UnconfirmedStart{}
+func unmarshalUnconfirmedStartResponseBodyToViewUnconfirmedStart(v *UnconfirmedStartResponseBody) *view2.UnconfirmedStart {
+	res := &view2.UnconfirmedStart{}
 
 	return res
 }
 
 // unmarshalOpenChannelResponseBodyToViewOpenChannel builds a value of type
-// *view.OpenChannel from a value of type *OpenChannelResponseBody.
-func unmarshalOpenChannelResponseBodyToViewOpenChannel(v *OpenChannelResponseBody) *view.OpenChannel {
-	res := &view.OpenChannel{
+// *view2.OpenChannel from a value of type *OpenChannelResponseBody.
+func unmarshalOpenChannelResponseBodyToViewOpenChannel(v *OpenChannelResponseBody) *view2.OpenChannel {
+	res := &view2.OpenChannel{
 		Revision: *v.Revision,
 		CanClose: *v.CanClose,
 	}
@@ -2660,14 +2965,14 @@ func unmarshalOpenChannelResponseBodyToViewOpenChannel(v *OpenChannelResponseBod
 }
 
 // unmarshalClosingChannelResponseBodyToViewClosingChannel builds a value of
-// type *view.ClosingChannel from a value of type *ClosingChannelResponseBody.
-func unmarshalClosingChannelResponseBodyToViewClosingChannel(v *ClosingChannelResponseBody) *view.ClosingChannel {
-	res := &view.ClosingChannel{
+// type *view2.ClosingChannel from a value of type *ClosingChannelResponseBody.
+func unmarshalClosingChannelResponseBodyToViewClosingChannel(v *ClosingChannelResponseBody) *view2.ClosingChannel {
+	res := &view2.ClosingChannel{
 		RequestID:     *v.RequestID,
 		RequestedBy:   *v.RequestedBy,
 		RequestedAtMs: *v.RequestedAtMs,
 	}
-	res.Remaining = make([]*view.ChannelClosingMember, len(v.Remaining))
+	res.Remaining = make([]*view2.ChannelClosingMember, len(v.Remaining))
 	for i, val := range v.Remaining {
 		if val == nil {
 			res.Remaining[i] = nil
@@ -2680,10 +2985,10 @@ func unmarshalClosingChannelResponseBodyToViewClosingChannel(v *ClosingChannelRe
 }
 
 // unmarshalChannelClosingMemberResponseBodyToViewChannelClosingMember builds a
-// value of type *view.ChannelClosingMember from a value of type
+// value of type *view2.ChannelClosingMember from a value of type
 // *ChannelClosingMemberResponseBody.
-func unmarshalChannelClosingMemberResponseBodyToViewChannelClosingMember(v *ChannelClosingMemberResponseBody) *view.ChannelClosingMember {
-	res := &view.ChannelClosingMember{
+func unmarshalChannelClosingMemberResponseBodyToViewChannelClosingMember(v *ChannelClosingMemberResponseBody) *view2.ChannelClosingMember {
+	res := &view2.ChannelClosingMember{
 		Handle:         *v.Handle,
 		RegistrationID: *v.RegistrationID,
 	}
@@ -2692,19 +2997,20 @@ func unmarshalChannelClosingMemberResponseBodyToViewChannelClosingMember(v *Chan
 }
 
 // unmarshalArchivedChannelResponseBodyToViewArchivedChannel builds a value of
-// type *view.ArchivedChannel from a value of type *ArchivedChannelResponseBody.
-func unmarshalArchivedChannelResponseBodyToViewArchivedChannel(v *ArchivedChannelResponseBody) *view.ArchivedChannel {
-	res := &view.ArchivedChannel{
+// type *view2.ArchivedChannel from a value of type
+// *ArchivedChannelResponseBody.
+func unmarshalArchivedChannelResponseBodyToViewArchivedChannel(v *ArchivedChannelResponseBody) *view2.ArchivedChannel {
+	res := &view2.ArchivedChannel{
 		ArchivedAtMs: *v.ArchivedAtMs,
 	}
 
 	return res
 }
 
-// unmarshalAgentResponseBodyToViewAgent builds a value of type *view.Agent
+// unmarshalAgentResponseBodyToViewAgent builds a value of type *view2.Agent
 // from a value of type *AgentResponseBody.
-func unmarshalAgentResponseBodyToViewAgent(v *AgentResponseBody) *view.Agent {
-	res := &view.Agent{
+func unmarshalAgentResponseBodyToViewAgent(v *AgentResponseBody) *view2.Agent {
+	res := &view2.Agent{
 		Handle:                *v.Handle,
 		Role:                  v.Role,
 		Model:                 v.Model,
@@ -2725,9 +3031,9 @@ func unmarshalAgentResponseBodyToViewAgent(v *AgentResponseBody) *view.Agent {
 }
 
 // unmarshalDepartedResponseBodyToViewDeparted builds a value of type
-// *view.Departed from a value of type *DepartedResponseBody.
-func unmarshalDepartedResponseBodyToViewDeparted(v *DepartedResponseBody) *view.Departed {
-	res := &view.Departed{
+// *view2.Departed from a value of type *DepartedResponseBody.
+func unmarshalDepartedResponseBodyToViewDeparted(v *DepartedResponseBody) *view2.Departed {
+	res := &view2.Departed{
 		Handle:                *v.Handle,
 		Gone:                  *v.Gone,
 		LastSeenUnix:          *v.LastSeenUnix,
@@ -2741,9 +3047,9 @@ func unmarshalDepartedResponseBodyToViewDeparted(v *DepartedResponseBody) *view.
 }
 
 // unmarshalChannelResponseBodyToViewChannel builds a value of type
-// *view.Channel from a value of type *ChannelResponseBody.
-func unmarshalChannelResponseBodyToViewChannel(v *ChannelResponseBody) *view.Channel {
-	res := &view.Channel{
+// *view2.Channel from a value of type *ChannelResponseBody.
+func unmarshalChannelResponseBodyToViewChannel(v *ChannelResponseBody) *view2.Channel {
+	res := &view2.Channel{
 		Name:         *v.Name,
 		Generation:   v.Generation,
 		Topic:        v.Topic,
@@ -2754,7 +3060,7 @@ func unmarshalChannelResponseBodyToViewChannel(v *ChannelResponseBody) *view.Cha
 	if v.Pin != nil {
 		res.Pin = unmarshalPinResponseBodyToViewPin(v.Pin)
 	}
-	res.Positions = make([]*view.Position, len(v.Positions))
+	res.Positions = make([]*view2.Position, len(v.Positions))
 	for i, val := range v.Positions {
 		if val == nil {
 			res.Positions[i] = nil
@@ -2762,7 +3068,7 @@ func unmarshalChannelResponseBodyToViewChannel(v *ChannelResponseBody) *view.Cha
 		}
 		res.Positions[i] = unmarshalPositionResponseBodyToViewPosition(val)
 	}
-	res.Messages = make([]*view.Message, len(v.Messages))
+	res.Messages = make([]*view2.Message, len(v.Messages))
 	for i, val := range v.Messages {
 		if val == nil {
 			res.Messages[i] = nil
@@ -2770,7 +3076,7 @@ func unmarshalChannelResponseBodyToViewChannel(v *ChannelResponseBody) *view.Cha
 		}
 		res.Messages[i] = unmarshalMessageResponseBodyToViewMessage(val)
 	}
-	res.Departures = make([]*view.DepartureRequest, len(v.Departures))
+	res.Departures = make([]*view2.DepartureRequest, len(v.Departures))
 	for i, val := range v.Departures {
 		if val == nil {
 			res.Departures[i] = nil
@@ -2781,40 +3087,40 @@ func unmarshalChannelResponseBodyToViewChannel(v *ChannelResponseBody) *view.Cha
 	switch string(v.Lifecycle.Kind()) {
 	case "open":
 		actual, _ := v.Lifecycle.AsOpen()
-		var obj *view.OpenChannel
+		var obj *view2.OpenChannel
 		if actual != nil {
 			obj = unmarshalOpenChannelResponseBodyToViewOpenChannel(actual)
 		}
 		u := res.Lifecycle
-		u.SetOpen((*view.OpenChannel)(obj))
+		u.SetOpen((*view2.OpenChannel)(obj))
 		res.Lifecycle = u
 	case "closing":
 		actual, _ := v.Lifecycle.AsClosing()
-		var obj *view.ClosingChannel
+		var obj *view2.ClosingChannel
 		if actual != nil {
 			obj = unmarshalClosingChannelResponseBodyToViewClosingChannel(actual)
 		}
 		u := res.Lifecycle
-		u.SetClosing((*view.ClosingChannel)(obj))
+		u.SetClosing((*view2.ClosingChannel)(obj))
 		res.Lifecycle = u
 	case "archived":
 		actual, _ := v.Lifecycle.AsArchived()
-		var obj *view.ArchivedChannel
+		var obj *view2.ArchivedChannel
 		if actual != nil {
 			obj = unmarshalArchivedChannelResponseBodyToViewArchivedChannel(actual)
 		}
 		u := res.Lifecycle
-		u.SetArchived((*view.ArchivedChannel)(obj))
+		u.SetArchived((*view2.ArchivedChannel)(obj))
 		res.Lifecycle = u
 	}
 
 	return res
 }
 
-// unmarshalPinResponseBodyToViewPin builds a value of type *view.Pin from a
+// unmarshalPinResponseBodyToViewPin builds a value of type *view2.Pin from a
 // value of type *PinResponseBody.
-func unmarshalPinResponseBodyToViewPin(v *PinResponseBody) *view.Pin {
-	res := &view.Pin{
+func unmarshalPinResponseBodyToViewPin(v *PinResponseBody) *view2.Pin {
+	res := &view2.Pin{
 		Seq:    *v.Seq,
 		Sender: *v.Sender,
 		Text:   *v.Text,
@@ -2827,9 +3133,9 @@ func unmarshalPinResponseBodyToViewPin(v *PinResponseBody) *view.Pin {
 }
 
 // unmarshalPositionResponseBodyToViewPosition builds a value of type
-// *view.Position from a value of type *PositionResponseBody.
-func unmarshalPositionResponseBodyToViewPosition(v *PositionResponseBody) *view.Position {
-	res := &view.Position{
+// *view2.Position from a value of type *PositionResponseBody.
+func unmarshalPositionResponseBodyToViewPosition(v *PositionResponseBody) *view2.Position {
+	res := &view2.Position{
 		Handle:    *v.Handle,
 		ReadSeq:   *v.ReadSeq,
 		Behind:    *v.Behind,
@@ -2840,9 +3146,9 @@ func unmarshalPositionResponseBodyToViewPosition(v *PositionResponseBody) *view.
 }
 
 // unmarshalMessageResponseBodyToViewMessage builds a value of type
-// *view.Message from a value of type *MessageResponseBody.
-func unmarshalMessageResponseBodyToViewMessage(v *MessageResponseBody) *view.Message {
-	res := &view.Message{
+// *view2.Message from a value of type *MessageResponseBody.
+func unmarshalMessageResponseBodyToViewMessage(v *MessageResponseBody) *view2.Message {
+	res := &view2.Message{
 		Seq:           *v.Seq,
 		Sender:        *v.Sender,
 		Text:          *v.Text,
@@ -2871,9 +3177,10 @@ func unmarshalMessageResponseBodyToViewMessage(v *MessageResponseBody) *view.Mes
 }
 
 // unmarshalMessagePositionResponseBodyToViewMessagePosition builds a value of
-// type *view.MessagePosition from a value of type *MessagePositionResponseBody.
-func unmarshalMessagePositionResponseBodyToViewMessagePosition(v *MessagePositionResponseBody) *view.MessagePosition {
-	res := &view.MessagePosition{
+// type *view2.MessagePosition from a value of type
+// *MessagePositionResponseBody.
+func unmarshalMessagePositionResponseBodyToViewMessagePosition(v *MessagePositionResponseBody) *view2.MessagePosition {
+	res := &view2.MessagePosition{
 		Generation: *v.Generation,
 		Anchor:     *v.Anchor,
 	}
@@ -2882,10 +3189,10 @@ func unmarshalMessagePositionResponseBodyToViewMessagePosition(v *MessagePositio
 }
 
 // unmarshalDepartureRequestEventResponseBodyToViewDepartureRequestEvent builds
-// a value of type *view.DepartureRequestEvent from a value of type
+// a value of type *view2.DepartureRequestEvent from a value of type
 // *DepartureRequestEventResponseBody.
-func unmarshalDepartureRequestEventResponseBodyToViewDepartureRequestEvent(v *DepartureRequestEventResponseBody) *view.DepartureRequestEvent {
-	res := &view.DepartureRequestEvent{
+func unmarshalDepartureRequestEventResponseBodyToViewDepartureRequestEvent(v *DepartureRequestEventResponseBody) *view2.DepartureRequestEvent {
+	res := &view2.DepartureRequestEvent{
 		RequestID: *v.RequestID,
 		Handle:    *v.Handle,
 		State:     *v.State,
@@ -2895,10 +3202,10 @@ func unmarshalDepartureRequestEventResponseBodyToViewDepartureRequestEvent(v *De
 }
 
 // unmarshalChannelCloseEventResponseBodyToViewChannelCloseEvent builds a value
-// of type *view.ChannelCloseEvent from a value of type
+// of type *view2.ChannelCloseEvent from a value of type
 // *ChannelCloseEventResponseBody.
-func unmarshalChannelCloseEventResponseBodyToViewChannelCloseEvent(v *ChannelCloseEventResponseBody) *view.ChannelCloseEvent {
-	res := &view.ChannelCloseEvent{
+func unmarshalChannelCloseEventResponseBodyToViewChannelCloseEvent(v *ChannelCloseEventResponseBody) *view2.ChannelCloseEvent {
+	res := &view2.ChannelCloseEvent{
 		RequestID: *v.RequestID,
 		By:        *v.By,
 		State:     *v.State,
@@ -2908,10 +3215,10 @@ func unmarshalChannelCloseEventResponseBodyToViewChannelCloseEvent(v *ChannelClo
 }
 
 // unmarshalDepartureRequestResponseBodyToViewDepartureRequest builds a value
-// of type *view.DepartureRequest from a value of type
+// of type *view2.DepartureRequest from a value of type
 // *DepartureRequestResponseBody.
-func unmarshalDepartureRequestResponseBodyToViewDepartureRequest(v *DepartureRequestResponseBody) *view.DepartureRequest {
-	res := &view.DepartureRequest{
+func unmarshalDepartureRequestResponseBodyToViewDepartureRequest(v *DepartureRequestResponseBody) *view2.DepartureRequest {
+	res := &view2.DepartureRequest{
 		ID:            *v.ID,
 		Channel:       *v.Channel,
 		Handle:        *v.Handle,
@@ -2924,16 +3231,16 @@ func unmarshalDepartureRequestResponseBodyToViewDepartureRequest(v *DepartureReq
 	return res
 }
 
-// unmarshalInboxResponseBodyToViewInbox builds a value of type *view.Inbox
+// unmarshalInboxResponseBodyToViewInbox builds a value of type *view2.Inbox
 // from a value of type *InboxResponseBody.
-func unmarshalInboxResponseBodyToViewInbox(v *InboxResponseBody) *view.Inbox {
-	res := &view.Inbox{
+func unmarshalInboxResponseBodyToViewInbox(v *InboxResponseBody) *view2.Inbox {
+	res := &view2.Inbox{
 		Recipient: *v.Recipient,
 		HeadSeq:   *v.HeadSeq,
 		ReadSeq:   *v.ReadSeq,
 		Behind:    *v.Behind,
 	}
-	res.Messages = make([]*view.Message, len(v.Messages))
+	res.Messages = make([]*view2.Message, len(v.Messages))
 	for i, val := range v.Messages {
 		if val == nil {
 			res.Messages[i] = nil
@@ -2946,13 +3253,13 @@ func unmarshalInboxResponseBodyToViewInbox(v *InboxResponseBody) *view.Inbox {
 }
 
 // unmarshalDashboardAttentionResponseBodyToViewDashboardAttention builds a
-// value of type *view.DashboardAttention from a value of type
+// value of type *view2.DashboardAttention from a value of type
 // *DashboardAttentionResponseBody.
-func unmarshalDashboardAttentionResponseBodyToViewDashboardAttention(v *DashboardAttentionResponseBody) *view.DashboardAttention {
-	res := &view.DashboardAttention{
+func unmarshalDashboardAttentionResponseBodyToViewDashboardAttention(v *DashboardAttentionResponseBody) *view2.DashboardAttention {
+	res := &view2.DashboardAttention{
 		Viewer: *v.Viewer,
 	}
-	res.Conversations = make([]*view.ConversationAttention, len(v.Conversations))
+	res.Conversations = make([]*view2.ConversationAttention, len(v.Conversations))
 	for i, val := range v.Conversations {
 		if val == nil {
 			res.Conversations[i] = nil
@@ -2960,7 +3267,7 @@ func unmarshalDashboardAttentionResponseBodyToViewDashboardAttention(v *Dashboar
 		}
 		res.Conversations[i] = unmarshalConversationAttentionResponseBodyToViewConversationAttention(val)
 	}
-	res.DismissedQuestions = make([]*view.QuestionPosition, len(v.DismissedQuestions))
+	res.DismissedQuestions = make([]*view2.QuestionPosition, len(v.DismissedQuestions))
 	for i, val := range v.DismissedQuestions {
 		if val == nil {
 			res.DismissedQuestions[i] = nil
@@ -2968,7 +3275,7 @@ func unmarshalDashboardAttentionResponseBodyToViewDashboardAttention(v *Dashboar
 		}
 		res.DismissedQuestions[i] = unmarshalQuestionPositionResponseBodyToViewQuestionPosition(val)
 	}
-	res.AnsweredQuestions = make([]*view.MessagePosition, len(v.AnsweredQuestions))
+	res.AnsweredQuestions = make([]*view2.MessagePosition, len(v.AnsweredQuestions))
 	for i, val := range v.AnsweredQuestions {
 		if val == nil {
 			res.AnsweredQuestions[i] = nil
@@ -2981,15 +3288,15 @@ func unmarshalDashboardAttentionResponseBodyToViewDashboardAttention(v *Dashboar
 }
 
 // unmarshalConversationAttentionResponseBodyToViewConversationAttention builds
-// a value of type *view.ConversationAttention from a value of type
+// a value of type *view2.ConversationAttention from a value of type
 // *ConversationAttentionResponseBody.
-func unmarshalConversationAttentionResponseBodyToViewConversationAttention(v *ConversationAttentionResponseBody) *view.ConversationAttention {
-	res := &view.ConversationAttention{
+func unmarshalConversationAttentionResponseBodyToViewConversationAttention(v *ConversationAttentionResponseBody) *view2.ConversationAttention {
+	res := &view2.ConversationAttention{
 		OldestSeq: *v.OldestSeq,
 		Count:     *v.Count,
 	}
 	res.Position = unmarshalSeenPositionResponseBodyToViewSeenPosition(v.Position)
-	res.Unseen = make([]*view.DashboardMessage, len(v.Unseen))
+	res.Unseen = make([]*view2.DashboardMessage, len(v.Unseen))
 	for i, val := range v.Unseen {
 		if val == nil {
 			res.Unseen[i] = nil
@@ -3002,9 +3309,9 @@ func unmarshalConversationAttentionResponseBodyToViewConversationAttention(v *Co
 }
 
 // unmarshalSeenPositionResponseBodyToViewSeenPosition builds a value of type
-// *view.SeenPosition from a value of type *SeenPositionResponseBody.
-func unmarshalSeenPositionResponseBodyToViewSeenPosition(v *SeenPositionResponseBody) *view.SeenPosition {
-	res := &view.SeenPosition{
+// *view2.SeenPosition from a value of type *SeenPositionResponseBody.
+func unmarshalSeenPositionResponseBodyToViewSeenPosition(v *SeenPositionResponseBody) *view2.SeenPosition {
+	res := &view2.SeenPosition{
 		Source:     *v.Source,
 		Peer:       v.Peer,
 		Generation: *v.Generation,
@@ -3014,10 +3321,10 @@ func unmarshalSeenPositionResponseBodyToViewSeenPosition(v *SeenPositionResponse
 }
 
 // unmarshalDashboardMessageResponseBodyToViewDashboardMessage builds a value
-// of type *view.DashboardMessage from a value of type
+// of type *view2.DashboardMessage from a value of type
 // *DashboardMessageResponseBody.
-func unmarshalDashboardMessageResponseBodyToViewDashboardMessage(v *DashboardMessageResponseBody) *view.DashboardMessage {
-	res := &view.DashboardMessage{
+func unmarshalDashboardMessageResponseBodyToViewDashboardMessage(v *DashboardMessageResponseBody) *view2.DashboardMessage {
+	res := &view2.DashboardMessage{
 		Seq:    *v.Seq,
 		Anchor: *v.Anchor,
 	}
@@ -3026,10 +3333,10 @@ func unmarshalDashboardMessageResponseBodyToViewDashboardMessage(v *DashboardMes
 }
 
 // unmarshalQuestionPositionResponseBodyToViewQuestionPosition builds a value
-// of type *view.QuestionPosition from a value of type
+// of type *view2.QuestionPosition from a value of type
 // *QuestionPositionResponseBody.
-func unmarshalQuestionPositionResponseBodyToViewQuestionPosition(v *QuestionPositionResponseBody) *view.QuestionPosition {
-	res := &view.QuestionPosition{
+func unmarshalQuestionPositionResponseBodyToViewQuestionPosition(v *QuestionPositionResponseBody) *view2.QuestionPosition {
+	res := &view2.QuestionPosition{
 		Source: *v.Source,
 	}
 	res.Position = unmarshalMessagePositionResponseBodyToViewMessagePosition(v.Position)
@@ -3038,8 +3345,8 @@ func unmarshalQuestionPositionResponseBodyToViewQuestionPosition(v *QuestionPosi
 }
 
 // marshalViewMessagePositionToMessagePositionRequestBody builds a value of
-// type *MessagePositionRequestBody from a value of type *view.MessagePosition.
-func marshalViewMessagePositionToMessagePositionRequestBody(v *view.MessagePosition) *MessagePositionRequestBody {
+// type *MessagePositionRequestBody from a value of type *view2.MessagePosition.
+func marshalViewMessagePositionToMessagePositionRequestBody(v *view2.MessagePosition) *MessagePositionRequestBody {
 	res := &MessagePositionRequestBody{
 		Generation: v.Generation,
 		Anchor:     v.Anchor,
@@ -3049,9 +3356,9 @@ func marshalViewMessagePositionToMessagePositionRequestBody(v *view.MessagePosit
 }
 
 // marshalMessagePositionRequestBodyToViewMessagePosition builds a value of
-// type *view.MessagePosition from a value of type *MessagePositionRequestBody.
-func marshalMessagePositionRequestBodyToViewMessagePosition(v *MessagePositionRequestBody) *view.MessagePosition {
-	res := &view.MessagePosition{
+// type *view2.MessagePosition from a value of type *MessagePositionRequestBody.
+func marshalMessagePositionRequestBodyToViewMessagePosition(v *MessagePositionRequestBody) *view2.MessagePosition {
+	res := &view2.MessagePosition{
 		Generation: v.Generation,
 		Anchor:     v.Anchor,
 	}
@@ -3061,8 +3368,8 @@ func marshalMessagePositionRequestBodyToViewMessagePosition(v *MessagePositionRe
 
 // marshalViewSeenConversationToSeenConversationRequestBody builds a value of
 // type *SeenConversationRequestBody from a value of type
-// *view.SeenConversation.
-func marshalViewSeenConversationToSeenConversationRequestBody(v *view.SeenConversation) *SeenConversationRequestBody {
+// *view2.SeenConversation.
+func marshalViewSeenConversationToSeenConversationRequestBody(v *view2.SeenConversation) *SeenConversationRequestBody {
 	res := &SeenConversationRequestBody{
 		Source:     v.Source,
 		Peer:       v.Peer,
@@ -3086,8 +3393,8 @@ func marshalViewSeenConversationToSeenConversationRequestBody(v *view.SeenConver
 
 // marshalViewDashboardMessageToDashboardMessageRequestBody builds a value of
 // type *DashboardMessageRequestBody from a value of type
-// *view.DashboardMessage.
-func marshalViewDashboardMessageToDashboardMessageRequestBody(v *view.DashboardMessage) *DashboardMessageRequestBody {
+// *view2.DashboardMessage.
+func marshalViewDashboardMessageToDashboardMessageRequestBody(v *view2.DashboardMessage) *DashboardMessageRequestBody {
 	res := &DashboardMessageRequestBody{
 		Seq:    v.Seq,
 		Anchor: v.Anchor,
@@ -3097,16 +3404,16 @@ func marshalViewDashboardMessageToDashboardMessageRequestBody(v *view.DashboardM
 }
 
 // marshalSeenConversationRequestBodyToViewSeenConversation builds a value of
-// type *view.SeenConversation from a value of type
+// type *view2.SeenConversation from a value of type
 // *SeenConversationRequestBody.
-func marshalSeenConversationRequestBodyToViewSeenConversation(v *SeenConversationRequestBody) *view.SeenConversation {
-	res := &view.SeenConversation{
+func marshalSeenConversationRequestBodyToViewSeenConversation(v *SeenConversationRequestBody) *view2.SeenConversation {
+	res := &view2.SeenConversation{
 		Source:     v.Source,
 		Peer:       v.Peer,
 		Generation: v.Generation,
 	}
 	if v.Messages != nil {
-		res.Messages = make([]*view.DashboardMessage, len(v.Messages))
+		res.Messages = make([]*view2.DashboardMessage, len(v.Messages))
 		for i, val := range v.Messages {
 			if val == nil {
 				res.Messages[i] = nil
@@ -3115,17 +3422,17 @@ func marshalSeenConversationRequestBodyToViewSeenConversation(v *SeenConversatio
 			res.Messages[i] = marshalDashboardMessageRequestBodyToViewDashboardMessage(val)
 		}
 	} else {
-		res.Messages = []*view.DashboardMessage{}
+		res.Messages = []*view2.DashboardMessage{}
 	}
 
 	return res
 }
 
 // marshalDashboardMessageRequestBodyToViewDashboardMessage builds a value of
-// type *view.DashboardMessage from a value of type
+// type *view2.DashboardMessage from a value of type
 // *DashboardMessageRequestBody.
-func marshalDashboardMessageRequestBodyToViewDashboardMessage(v *DashboardMessageRequestBody) *view.DashboardMessage {
-	res := &view.DashboardMessage{
+func marshalDashboardMessageRequestBodyToViewDashboardMessage(v *DashboardMessageRequestBody) *view2.DashboardMessage {
+	res := &view2.DashboardMessage{
 		Seq:    v.Seq,
 		Anchor: v.Anchor,
 	}
@@ -3135,8 +3442,8 @@ func marshalDashboardMessageRequestBodyToViewDashboardMessage(v *DashboardMessag
 
 // marshalViewQuestionPositionToQuestionPositionRequestBody builds a value of
 // type *QuestionPositionRequestBody from a value of type
-// *view.QuestionPosition.
-func marshalViewQuestionPositionToQuestionPositionRequestBody(v *view.QuestionPosition) *QuestionPositionRequestBody {
+// *view2.QuestionPosition.
+func marshalViewQuestionPositionToQuestionPositionRequestBody(v *view2.QuestionPosition) *QuestionPositionRequestBody {
 	res := &QuestionPositionRequestBody{
 		Source: v.Source,
 	}
@@ -3148,10 +3455,10 @@ func marshalViewQuestionPositionToQuestionPositionRequestBody(v *view.QuestionPo
 }
 
 // marshalQuestionPositionRequestBodyToViewQuestionPosition builds a value of
-// type *view.QuestionPosition from a value of type
+// type *view2.QuestionPosition from a value of type
 // *QuestionPositionRequestBody.
-func marshalQuestionPositionRequestBodyToViewQuestionPosition(v *QuestionPositionRequestBody) *view.QuestionPosition {
-	res := &view.QuestionPosition{
+func marshalQuestionPositionRequestBodyToViewQuestionPosition(v *QuestionPositionRequestBody) *view2.QuestionPosition {
+	res := &view2.QuestionPosition{
 		Source: v.Source,
 	}
 	if v.Position != nil {
@@ -3162,9 +3469,9 @@ func marshalQuestionPositionRequestBodyToViewQuestionPosition(v *QuestionPositio
 }
 
 // unmarshalTerminalSizeResponseBodyToViewTerminalSize builds a value of type
-// *view.TerminalSize from a value of type *TerminalSizeResponseBody.
-func unmarshalTerminalSizeResponseBodyToViewTerminalSize(v *TerminalSizeResponseBody) *view.TerminalSize {
-	res := &view.TerminalSize{
+// *view2.TerminalSize from a value of type *TerminalSizeResponseBody.
+func unmarshalTerminalSizeResponseBodyToViewTerminalSize(v *TerminalSizeResponseBody) *view2.TerminalSize {
+	res := &view2.TerminalSize{
 		Cols: *v.Cols,
 		Rows: *v.Rows,
 	}

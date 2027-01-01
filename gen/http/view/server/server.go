@@ -11,7 +11,7 @@ import (
 	"context"
 	"net/http"
 
-	view "github.com/goadesign/chorus/gen/view"
+	view2 "github.com/goadesign/chorus/gen/view"
 	goahttp "goa.design/goa/v3/http"
 	goa "goa.design/goa/v3/pkg"
 )
@@ -56,7 +56,7 @@ type MountPoint struct {
 // returned by the service methods prior to encoding. Both errhandler and
 // formatter are optional and can be nil.
 func New(
-	e *view.Endpoints,
+	e *view2.Endpoints,
 	mux goahttp.Muxer,
 	decoder func(*http.Request) goahttp.Decoder,
 	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
@@ -133,7 +133,7 @@ func (s *Server) Use(m func(http.Handler) http.Handler) {
 }
 
 // MethodNames returns the methods served.
-func (s *Server) MethodNames() []string { return view.MethodNames[:] }
+func (s *Server) MethodNames() []string { return view2.MethodNames[:] }
 
 // Mount configures the mux to serve the view endpoints.
 func Mount(mux goahttp.Muxer, h *Server) {
@@ -1044,7 +1044,7 @@ func NewObserveTerminalHandler(
 		}
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
-		v := &view.ObserveTerminalEndpointInput{
+		v := &view2.ObserveTerminalEndpointInput{
 			Stream: &ObserveTerminalServerStream{
 				upgrader:   upgrader,
 				configurer: configurer,

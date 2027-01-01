@@ -13,13 +13,13 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	view "github.com/goadesign/chorus/gen/view"
+	view2 "github.com/goadesign/chorus/gen/view"
 	goa "goa.design/goa/v3/pkg"
 )
 
 // BuildHerdrTeamsPayload builds the payload for the view herdr_teams endpoint
 // from CLI flags.
-func BuildHerdrTeamsPayload(viewHerdrTeamsSwarm *string, viewHerdrTeamsChannel *string, viewHerdrTeamsGeneration *string) (*view.HerdrTeamsPayload, error) {
+func BuildHerdrTeamsPayload(viewHerdrTeamsSwarm *string, viewHerdrTeamsChannel *string, viewHerdrTeamsGeneration *string) (*view2.HerdrTeamsPayload, error) {
 	var err error
 	var swarm string
 	{
@@ -53,7 +53,7 @@ func BuildHerdrTeamsPayload(viewHerdrTeamsSwarm *string, viewHerdrTeamsChannel *
 			}
 		}
 	}
-	v := &view.HerdrTeamsPayload{}
+	v := &view2.HerdrTeamsPayload{}
 	v.Swarm = swarm
 	v.Channel = channel
 	v.Generation = generation
@@ -63,7 +63,7 @@ func BuildHerdrTeamsPayload(viewHerdrTeamsSwarm *string, viewHerdrTeamsChannel *
 
 // BuildAgentStartOptionsPayload builds the payload for the view
 // agent_start_options endpoint from CLI flags.
-func BuildAgentStartOptionsPayload(viewAgentStartOptionsBody *string, viewAgentStartOptionsSwarm *string, viewAgentStartOptionsChannel *string) (*view.AgentStartOptionsPayload, error) {
+func BuildAgentStartOptionsPayload(viewAgentStartOptionsBody *string, viewAgentStartOptionsSwarm *string, viewAgentStartOptionsChannel *string) (*view2.AgentStartOptionsPayload, error) {
 	var err error
 	var body AgentStartOptionsRequestBody
 	{
@@ -102,7 +102,7 @@ func BuildAgentStartOptionsPayload(viewAgentStartOptionsBody *string, viewAgentS
 			return nil, err
 		}
 	}
-	v := &view.AgentStartOptionsPayload{
+	v := &view2.AgentStartOptionsPayload{
 		Generation: body.Generation,
 		Team:       body.Team,
 	}
@@ -114,7 +114,7 @@ func BuildAgentStartOptionsPayload(viewAgentStartOptionsBody *string, viewAgentS
 
 // BuildStartAgentPayload builds the payload for the view start_agent endpoint
 // from CLI flags.
-func BuildStartAgentPayload(viewStartAgentBody *string, viewStartAgentSwarm *string, viewStartAgentChannel *string, viewStartAgentAttempt *string) (*view.StartAgentPayload, error) {
+func BuildStartAgentPayload(viewStartAgentBody *string, viewStartAgentSwarm *string, viewStartAgentChannel *string, viewStartAgentAttempt *string) (*view2.StartAgentPayload, error) {
 	var err error
 	var body StartAgentRequestBody
 	{
@@ -195,7 +195,7 @@ func BuildStartAgentPayload(viewStartAgentBody *string, viewStartAgentSwarm *str
 			return nil, err
 		}
 	}
-	v := &view.StartAgentPayload{
+	v := &view2.StartAgentPayload{
 		Generation:        body.Generation,
 		Team:              body.Team,
 		Option:            body.Option,
@@ -205,19 +205,19 @@ func BuildStartAgentPayload(viewStartAgentBody *string, viewStartAgentSwarm *str
 		switch string(body.Model.Kind()) {
 		case "exact":
 			actual, _ := body.Model.AsExact()
-			obj := view.ModelChoiceBranchExact(actual)
+			obj := view2.ModelChoiceBranchExact(actual)
 
 			u := v.Model
-			u.SetExact((view.ModelChoiceBranchExact)(obj))
+			u.SetExact((view2.ModelChoiceBranchExact)(obj))
 			v.Model = u
 		case "client_default":
 			actual, _ := body.Model.AsClientDefault()
-			var obj *view.ClientDefault
+			var obj *view2.ClientDefault
 			if actual != nil {
 				obj = marshalClientDefaultRequestBodyToViewClientDefault(actual)
 			}
 			u := v.Model
-			u.SetClientDefault((*view.ClientDefault)(obj))
+			u.SetClientDefault((*view2.ClientDefault)(obj))
 			v.Model = u
 		}
 	}
@@ -225,19 +225,19 @@ func BuildStartAgentPayload(viewStartAgentBody *string, viewStartAgentSwarm *str
 		switch string(body.Effort.Kind()) {
 		case "level":
 			actual, _ := body.Effort.AsLevel()
-			obj := view.EffortChoiceBranchLevel(actual)
+			obj := view2.EffortChoiceBranchLevel(actual)
 
 			u := v.Effort
-			u.SetLevel((view.EffortChoiceBranchLevel)(obj))
+			u.SetLevel((view2.EffortChoiceBranchLevel)(obj))
 			v.Effort = u
 		case "client_default":
 			actual, _ := body.Effort.AsClientDefault()
-			var obj *view.ClientDefault
+			var obj *view2.ClientDefault
 			if actual != nil {
 				obj = marshalClientDefaultRequestBodyToViewClientDefault(actual)
 			}
 			u := v.Effort
-			u.SetClientDefault((*view.ClientDefault)(obj))
+			u.SetClientDefault((*view2.ClientDefault)(obj))
 			v.Effort = u
 		}
 	}
@@ -250,7 +250,7 @@ func BuildStartAgentPayload(viewStartAgentBody *string, viewStartAgentSwarm *str
 
 // BuildAgentStartPayload builds the payload for the view agent_start endpoint
 // from CLI flags.
-func BuildAgentStartPayload(viewAgentStartSwarm *string, viewAgentStartChannel *string, viewAgentStartAttempt *string, viewAgentStartGeneration *string, viewAgentStartTeam *string) (*view.AgentStartPayload, error) {
+func BuildAgentStartPayload(viewAgentStartSwarm *string, viewAgentStartChannel *string, viewAgentStartAttempt *string, viewAgentStartGeneration *string, viewAgentStartTeam *string) (*view2.AgentStartPayload, error) {
 	var err error
 	var swarm string
 	{
@@ -307,7 +307,7 @@ func BuildAgentStartPayload(viewAgentStartSwarm *string, viewAgentStartChannel *
 			return nil, err
 		}
 	}
-	v := &view.AgentStartPayload{}
+	v := &view2.AgentStartPayload{}
 	v.Swarm = swarm
 	v.Channel = channel
 	v.Attempt = attempt
@@ -319,7 +319,7 @@ func BuildAgentStartPayload(viewAgentStartSwarm *string, viewAgentStartChannel *
 
 // BuildShowAgentStartPayload builds the payload for the view show_agent_start
 // endpoint from CLI flags.
-func BuildShowAgentStartPayload(viewShowAgentStartBody *string, viewShowAgentStartSwarm *string, viewShowAgentStartChannel *string, viewShowAgentStartAttempt *string) (*view.ShowAgentStartPayload, error) {
+func BuildShowAgentStartPayload(viewShowAgentStartBody *string, viewShowAgentStartSwarm *string, viewShowAgentStartChannel *string, viewShowAgentStartAttempt *string) (*view2.ShowAgentStartPayload, error) {
 	var err error
 	var body ShowAgentStartRequestBody
 	{
@@ -369,7 +369,7 @@ func BuildShowAgentStartPayload(viewShowAgentStartBody *string, viewShowAgentSta
 			return nil, err
 		}
 	}
-	v := &view.ShowAgentStartPayload{
+	v := &view2.ShowAgentStartPayload{
 		Generation: body.Generation,
 		Team:       body.Team,
 	}
@@ -382,7 +382,7 @@ func BuildShowAgentStartPayload(viewShowAgentStartBody *string, viewShowAgentSta
 
 // BuildPrepareAgentJoinPayload builds the payload for the view
 // prepare_agent_join endpoint from CLI flags.
-func BuildPrepareAgentJoinPayload(viewPrepareAgentJoinBody *string, viewPrepareAgentJoinSwarm *string, viewPrepareAgentJoinChannel *string) (*view.PrepareAgentJoinPayload, error) {
+func BuildPrepareAgentJoinPayload(viewPrepareAgentJoinBody *string, viewPrepareAgentJoinSwarm *string, viewPrepareAgentJoinChannel *string) (*view2.PrepareAgentJoinPayload, error) {
 	var err error
 	var body PrepareAgentJoinRequestBody
 	{
@@ -421,7 +421,7 @@ func BuildPrepareAgentJoinPayload(viewPrepareAgentJoinBody *string, viewPrepareA
 			return nil, err
 		}
 	}
-	v := &view.PrepareAgentJoinPayload{
+	v := &view2.PrepareAgentJoinPayload{
 		Generation: body.Generation,
 		Agent:      body.Agent,
 	}
@@ -433,7 +433,7 @@ func BuildPrepareAgentJoinPayload(viewPrepareAgentJoinBody *string, viewPrepareA
 
 // BuildCloseChannelPayload builds the payload for the view close_channel
 // endpoint from CLI flags.
-func BuildCloseChannelPayload(viewCloseChannelBody *string, viewCloseChannelSwarm *string, viewCloseChannelChannel *string, viewCloseChannelViewer *string) (*view.CloseChannelPayload, error) {
+func BuildCloseChannelPayload(viewCloseChannelBody *string, viewCloseChannelSwarm *string, viewCloseChannelChannel *string, viewCloseChannelViewer *string) (*view2.CloseChannelPayload, error) {
 	var err error
 	var body CloseChannelRequestBody
 	{
@@ -484,7 +484,7 @@ func BuildCloseChannelPayload(viewCloseChannelBody *string, viewCloseChannelSwar
 			return nil, err
 		}
 	}
-	v := &view.CloseChannelPayload{
+	v := &view2.CloseChannelPayload{
 		Revision: body.Revision,
 	}
 	v.Swarm = swarm
@@ -496,7 +496,7 @@ func BuildCloseChannelPayload(viewCloseChannelBody *string, viewCloseChannelSwar
 
 // BuildCancelChannelClosePayload builds the payload for the view
 // cancel_channel_close endpoint from CLI flags.
-func BuildCancelChannelClosePayload(viewCancelChannelCloseSwarm *string, viewCancelChannelCloseChannel *string, viewCancelChannelCloseRequestID *string, viewCancelChannelCloseViewer *string) (*view.CancelChannelClosePayload, error) {
+func BuildCancelChannelClosePayload(viewCancelChannelCloseSwarm *string, viewCancelChannelCloseChannel *string, viewCancelChannelCloseRequestID *string, viewCancelChannelCloseViewer *string) (*view2.CancelChannelClosePayload, error) {
 	var err error
 	var swarm string
 	{
@@ -542,7 +542,7 @@ func BuildCancelChannelClosePayload(viewCancelChannelCloseSwarm *string, viewCan
 			return nil, err
 		}
 	}
-	v := &view.CancelChannelClosePayload{}
+	v := &view2.CancelChannelClosePayload{}
 	v.Swarm = swarm
 	v.Channel = channel
 	v.RequestID = requestID
@@ -553,7 +553,7 @@ func BuildCancelChannelClosePayload(viewCancelChannelCloseSwarm *string, viewCan
 
 // BuildRemoveChannelClosingMemberPayload builds the payload for the view
 // remove_channel_closing_member endpoint from CLI flags.
-func BuildRemoveChannelClosingMemberPayload(viewRemoveChannelClosingMemberBody *string, viewRemoveChannelClosingMemberSwarm *string, viewRemoveChannelClosingMemberChannel *string, viewRemoveChannelClosingMemberRequestID *string, viewRemoveChannelClosingMemberViewer *string) (*view.RemoveChannelClosingMemberPayload, error) {
+func BuildRemoveChannelClosingMemberPayload(viewRemoveChannelClosingMemberBody *string, viewRemoveChannelClosingMemberSwarm *string, viewRemoveChannelClosingMemberChannel *string, viewRemoveChannelClosingMemberRequestID *string, viewRemoveChannelClosingMemberViewer *string) (*view2.RemoveChannelClosingMemberPayload, error) {
 	var err error
 	var body RemoveChannelClosingMemberRequestBody
 	{
@@ -613,7 +613,7 @@ func BuildRemoveChannelClosingMemberPayload(viewRemoveChannelClosingMemberBody *
 			return nil, err
 		}
 	}
-	v := &view.RemoveChannelClosingMemberPayload{
+	v := &view2.RemoveChannelClosingMemberPayload{
 		Handle:         body.Handle,
 		RegistrationID: body.RegistrationID,
 	}
@@ -627,7 +627,7 @@ func BuildRemoveChannelClosingMemberPayload(viewRemoveChannelClosingMemberBody *
 
 // BuildViewPayload builds the payload for the view view endpoint from CLI
 // flags.
-func BuildViewPayload(viewViewSwarm *string, viewViewWait string, viewViewIfNoneMatch *string, viewViewViewer *string) (*view.ViewPayload, error) {
+func BuildViewPayload(viewViewSwarm *string, viewViewWait string, viewViewIfNoneMatch *string, viewViewViewer *string) (*view2.ViewPayload, error) {
 	var err error
 	var swarm string
 	{
@@ -674,7 +674,7 @@ func BuildViewPayload(viewViewSwarm *string, viewViewWait string, viewViewIfNone
 			}
 		}
 	}
-	v := &view.ViewPayload{}
+	v := &view2.ViewPayload{}
 	v.Swarm = swarm
 	v.Wait = wait
 	v.IfNoneMatch = ifNoneMatch
@@ -685,7 +685,7 @@ func BuildViewPayload(viewViewSwarm *string, viewViewWait string, viewViewIfNone
 
 // BuildPostMessagePayload builds the payload for the view post_message
 // endpoint from CLI flags.
-func BuildPostMessagePayload(viewPostMessageBody *string, viewPostMessageSwarm *string) (*view.PostMessagePayload, error) {
+func BuildPostMessagePayload(viewPostMessageBody *string, viewPostMessageSwarm *string) (*view2.PostMessagePayload, error) {
 	var err error
 	var body PostMessageRequestBody
 	{
@@ -737,7 +737,7 @@ func BuildPostMessagePayload(viewPostMessageBody *string, viewPostMessageSwarm *
 			return nil, err
 		}
 	}
-	v := &view.PostMessagePayload{
+	v := &view2.PostMessagePayload{
 		Sender:  body.Sender,
 		Kind:    body.Kind,
 		Role:    body.Role,
@@ -762,7 +762,7 @@ func BuildPostMessagePayload(viewPostMessageBody *string, viewPostMessageSwarm *
 
 // BuildRequestDeparturePayload builds the payload for the view
 // request_departure endpoint from CLI flags.
-func BuildRequestDeparturePayload(viewRequestDepartureBody *string, viewRequestDepartureSwarm *string, viewRequestDepartureViewer *string) (*view.RequestDeparturePayload, error) {
+func BuildRequestDeparturePayload(viewRequestDepartureBody *string, viewRequestDepartureSwarm *string, viewRequestDepartureViewer *string) (*view2.RequestDeparturePayload, error) {
 	var err error
 	var body RequestDepartureRequestBody
 	{
@@ -805,7 +805,7 @@ func BuildRequestDeparturePayload(viewRequestDepartureBody *string, viewRequestD
 			return nil, err
 		}
 	}
-	v := &view.RequestDeparturePayload{
+	v := &view2.RequestDeparturePayload{
 		Channel:        body.Channel,
 		Generation:     body.Generation,
 		Handle:         body.Handle,
@@ -819,7 +819,7 @@ func BuildRequestDeparturePayload(viewRequestDepartureBody *string, viewRequestD
 
 // BuildWithdrawDeparturePayload builds the payload for the view
 // withdraw_departure endpoint from CLI flags.
-func BuildWithdrawDeparturePayload(viewWithdrawDepartureSwarm *string, viewWithdrawDepartureID *string, viewWithdrawDepartureViewer *string) (*view.WithdrawDeparturePayload, error) {
+func BuildWithdrawDeparturePayload(viewWithdrawDepartureSwarm *string, viewWithdrawDepartureID *string, viewWithdrawDepartureViewer *string) (*view2.WithdrawDeparturePayload, error) {
 	var err error
 	var swarm string
 	{
@@ -856,7 +856,7 @@ func BuildWithdrawDeparturePayload(viewWithdrawDepartureSwarm *string, viewWithd
 			return nil, err
 		}
 	}
-	v := &view.WithdrawDeparturePayload{}
+	v := &view2.WithdrawDeparturePayload{}
 	v.Swarm = swarm
 	v.ID = id
 	v.Viewer = viewer
@@ -866,7 +866,7 @@ func BuildWithdrawDeparturePayload(viewWithdrawDepartureSwarm *string, viewWithd
 
 // BuildSeenPayload builds the payload for the view seen endpoint from CLI
 // flags.
-func BuildSeenPayload(viewSeenBody *string, viewSeenSwarm *string, viewSeenViewer *string) (*view.SeenPayload, error) {
+func BuildSeenPayload(viewSeenBody *string, viewSeenSwarm *string, viewSeenViewer *string) (*view2.SeenPayload, error) {
 	var err error
 	var body SeenRequestBody
 	{
@@ -916,9 +916,9 @@ func BuildSeenPayload(viewSeenBody *string, viewSeenSwarm *string, viewSeenViewe
 			return nil, err
 		}
 	}
-	v := &view.SeenPayload{}
+	v := &view2.SeenPayload{}
 	if body.Conversations != nil {
-		v.Conversations = make([]*view.SeenConversation, len(body.Conversations))
+		v.Conversations = make([]*view2.SeenConversation, len(body.Conversations))
 		for i, val := range body.Conversations {
 			if val == nil {
 				v.Conversations[i] = nil
@@ -927,7 +927,7 @@ func BuildSeenPayload(viewSeenBody *string, viewSeenSwarm *string, viewSeenViewe
 			v.Conversations[i] = marshalSeenConversationRequestBodyToViewSeenConversation(val)
 		}
 	} else {
-		v.Conversations = []*view.SeenConversation{}
+		v.Conversations = []*view2.SeenConversation{}
 	}
 	v.Swarm = swarm
 	v.Viewer = viewer
@@ -937,7 +937,7 @@ func BuildSeenPayload(viewSeenBody *string, viewSeenSwarm *string, viewSeenViewe
 
 // BuildDismissQuestionsPayload builds the payload for the view
 // dismiss_questions endpoint from CLI flags.
-func BuildDismissQuestionsPayload(viewDismissQuestionsBody *string, viewDismissQuestionsSwarm *string, viewDismissQuestionsViewer *string) (*view.DismissQuestionsPayload, error) {
+func BuildDismissQuestionsPayload(viewDismissQuestionsBody *string, viewDismissQuestionsSwarm *string, viewDismissQuestionsViewer *string) (*view2.DismissQuestionsPayload, error) {
 	var err error
 	var body DismissQuestionsRequestBody
 	{
@@ -987,9 +987,9 @@ func BuildDismissQuestionsPayload(viewDismissQuestionsBody *string, viewDismissQ
 			return nil, err
 		}
 	}
-	v := &view.DismissQuestionsPayload{}
+	v := &view2.DismissQuestionsPayload{}
 	if body.Questions != nil {
-		v.Questions = make([]*view.QuestionPosition, len(body.Questions))
+		v.Questions = make([]*view2.QuestionPosition, len(body.Questions))
 		for i, val := range body.Questions {
 			if val == nil {
 				v.Questions[i] = nil
@@ -998,7 +998,7 @@ func BuildDismissQuestionsPayload(viewDismissQuestionsBody *string, viewDismissQ
 			v.Questions[i] = marshalQuestionPositionRequestBodyToViewQuestionPosition(val)
 		}
 	} else {
-		v.Questions = []*view.QuestionPosition{}
+		v.Questions = []*view2.QuestionPosition{}
 	}
 	v.Swarm = swarm
 	v.Viewer = viewer
@@ -1008,7 +1008,7 @@ func BuildDismissQuestionsPayload(viewDismissQuestionsBody *string, viewDismissQ
 
 // BuildObserveTerminalPayload builds the payload for the view observe_terminal
 // endpoint from CLI flags.
-func BuildObserveTerminalPayload(viewObserveTerminalSwarm *string, viewObserveTerminalHandle *string) (*view.ObserveTerminalPayload, error) {
+func BuildObserveTerminalPayload(viewObserveTerminalSwarm *string, viewObserveTerminalHandle *string) (*view2.ObserveTerminalPayload, error) {
 	var err error
 	var swarm string
 	{
@@ -1032,7 +1032,7 @@ func BuildObserveTerminalPayload(viewObserveTerminalSwarm *string, viewObserveTe
 			return nil, err
 		}
 	}
-	v := &view.ObserveTerminalPayload{}
+	v := &view2.ObserveTerminalPayload{}
 	v.Swarm = swarm
 	v.Handle = handle
 

@@ -72,7 +72,9 @@ func EncodeCollectError(encoder func(context.Context, http.ResponseWriter) goaht
 		switch en.GoaErrorName() {
 		case "invalid_pattern":
 			var res *goa.ServiceError
-			errors.As(v, &res)
+			if !errors.As(v, &res) {
+				break
+			}
 			enc := encoder(ctx, w)
 			var body any
 			if formatter != nil {
@@ -80,12 +82,14 @@ func EncodeCollectError(encoder func(context.Context, http.ResponseWriter) goaht
 			} else {
 				body = NewCollectInvalidPatternResponseBody(res)
 			}
-			w.Header().Set("goa-error", res.GoaErrorName())
+			w.Header().Set("goa-error", "invalid_pattern")
 			w.WriteHeader(http.StatusBadRequest)
 			return enc.Encode(body)
 		case "invalid_caller":
 			var res *goa.ServiceError
-			errors.As(v, &res)
+			if !errors.As(v, &res) {
+				break
+			}
 			enc := encoder(ctx, w)
 			var body any
 			if formatter != nil {
@@ -93,12 +97,14 @@ func EncodeCollectError(encoder func(context.Context, http.ResponseWriter) goaht
 			} else {
 				body = NewCollectInvalidCallerResponseBody(res)
 			}
-			w.Header().Set("goa-error", res.GoaErrorName())
+			w.Header().Set("goa-error", "invalid_caller")
 			w.WriteHeader(http.StatusConflict)
 			return enc.Encode(body)
 		case "watch_in_use":
 			var res *goa.ServiceError
-			errors.As(v, &res)
+			if !errors.As(v, &res) {
+				break
+			}
 			enc := encoder(ctx, w)
 			var body any
 			if formatter != nil {
@@ -106,12 +112,14 @@ func EncodeCollectError(encoder func(context.Context, http.ResponseWriter) goaht
 			} else {
 				body = NewCollectWatchInUseResponseBody(res)
 			}
-			w.Header().Set("goa-error", res.GoaErrorName())
+			w.Header().Set("goa-error", "watch_in_use")
 			w.WriteHeader(http.StatusConflict)
 			return enc.Encode(body)
 		case "watch_lease_lost":
 			var res *goa.ServiceError
-			errors.As(v, &res)
+			if !errors.As(v, &res) {
+				break
+			}
 			enc := encoder(ctx, w)
 			var body any
 			if formatter != nil {
@@ -119,12 +127,11 @@ func EncodeCollectError(encoder func(context.Context, http.ResponseWriter) goaht
 			} else {
 				body = NewCollectWatchLeaseLostResponseBody(res)
 			}
-			w.Header().Set("goa-error", res.GoaErrorName())
+			w.Header().Set("goa-error", "watch_lease_lost")
 			w.WriteHeader(http.StatusConflict)
 			return enc.Encode(body)
-		default:
-			return encodeError(ctx, w, v)
 		}
+		return encodeError(ctx, w, v)
 	}
 }
 
@@ -179,7 +186,9 @@ func EncodeConfirmError(encoder func(context.Context, http.ResponseWriter) goaht
 		switch en.GoaErrorName() {
 		case "invalid_caller":
 			var res *goa.ServiceError
-			errors.As(v, &res)
+			if !errors.As(v, &res) {
+				break
+			}
 			enc := encoder(ctx, w)
 			var body any
 			if formatter != nil {
@@ -187,12 +196,11 @@ func EncodeConfirmError(encoder func(context.Context, http.ResponseWriter) goaht
 			} else {
 				body = NewConfirmInvalidCallerResponseBody(res)
 			}
-			w.Header().Set("goa-error", res.GoaErrorName())
+			w.Header().Set("goa-error", "invalid_caller")
 			w.WriteHeader(http.StatusConflict)
 			return enc.Encode(body)
-		default:
-			return encodeError(ctx, w, v)
 		}
+		return encodeError(ctx, w, v)
 	}
 }
 
@@ -264,7 +272,9 @@ func EncodeClaimWakeError(encoder func(context.Context, http.ResponseWriter) goa
 		switch en.GoaErrorName() {
 		case "invalid_caller":
 			var res *goa.ServiceError
-			errors.As(v, &res)
+			if !errors.As(v, &res) {
+				break
+			}
 			enc := encoder(ctx, w)
 			var body any
 			if formatter != nil {
@@ -272,12 +282,14 @@ func EncodeClaimWakeError(encoder func(context.Context, http.ResponseWriter) goa
 			} else {
 				body = NewClaimWakeInvalidCallerResponseBody(res)
 			}
-			w.Header().Set("goa-error", res.GoaErrorName())
+			w.Header().Set("goa-error", "invalid_caller")
 			w.WriteHeader(http.StatusConflict)
 			return enc.Encode(body)
 		case "watch_in_use":
 			var res *goa.ServiceError
-			errors.As(v, &res)
+			if !errors.As(v, &res) {
+				break
+			}
 			enc := encoder(ctx, w)
 			var body any
 			if formatter != nil {
@@ -285,12 +297,14 @@ func EncodeClaimWakeError(encoder func(context.Context, http.ResponseWriter) goa
 			} else {
 				body = NewClaimWakeWatchInUseResponseBody(res)
 			}
-			w.Header().Set("goa-error", res.GoaErrorName())
+			w.Header().Set("goa-error", "watch_in_use")
 			w.WriteHeader(http.StatusConflict)
 			return enc.Encode(body)
 		case "watch_owner_unavailable":
 			var res *goa.ServiceError
-			errors.As(v, &res)
+			if !errors.As(v, &res) {
+				break
+			}
 			enc := encoder(ctx, w)
 			var body any
 			if formatter != nil {
@@ -298,12 +312,14 @@ func EncodeClaimWakeError(encoder func(context.Context, http.ResponseWriter) goa
 			} else {
 				body = NewClaimWakeWatchOwnerUnavailableResponseBody(res)
 			}
-			w.Header().Set("goa-error", res.GoaErrorName())
+			w.Header().Set("goa-error", "watch_owner_unavailable")
 			w.WriteHeader(http.StatusConflict)
 			return enc.Encode(body)
 		case "watch_lease_lost":
 			var res *goa.ServiceError
-			errors.As(v, &res)
+			if !errors.As(v, &res) {
+				break
+			}
 			enc := encoder(ctx, w)
 			var body any
 			if formatter != nil {
@@ -311,12 +327,11 @@ func EncodeClaimWakeError(encoder func(context.Context, http.ResponseWriter) goa
 			} else {
 				body = NewClaimWakeWatchLeaseLostResponseBody(res)
 			}
-			w.Header().Set("goa-error", res.GoaErrorName())
+			w.Header().Set("goa-error", "watch_lease_lost")
 			w.WriteHeader(http.StatusConflict)
 			return enc.Encode(body)
-		default:
-			return encodeError(ctx, w, v)
 		}
+		return encodeError(ctx, w, v)
 	}
 }
 

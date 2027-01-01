@@ -49,8 +49,7 @@ const ServiceName = "mcp_chorus"
 var MethodNames = [3]string{"server/discover", "tools/list", "tools/call"}
 
 // Argument suggestions
-type CompletionsCapability struct {
-}
+type CompletionsCapability struct{}
 
 type ContentAnnotations struct {
 	// Roles that should see this content
@@ -127,11 +126,9 @@ type DiscoverResult struct {
 
 type ElicitationCapabilities struct {
 	// Support for non-sensitive form input
-	Form *struct {
-	}
+	Form *struct{}
 	// Support for external URL consent
-	URL *struct {
-	}
+	URL *struct{}
 }
 
 type ElicitationFormParams struct {
@@ -187,8 +184,7 @@ type RequiredClientCapabilities struct {
 	Extensions map[string]*RequiredExtension
 }
 
-type RequiredExtension struct {
-}
+type RequiredExtension struct{}
 
 type ResourceContent struct {
 	// Resource URI
@@ -386,8 +382,7 @@ func ValidatediscoverResultInt64Transport(value discoverResultInt64Transport) (e
 }
 
 // jsonCompletionsCapabilityTransport stores JSON fields until they have been validated.
-type jsonCompletionsCapabilityTransport struct {
-}
+type jsonCompletionsCapabilityTransport struct{}
 
 // validatejsonCompletionsCapabilityTransport checks decoded JSON before it becomes a service value.
 func validatejsonCompletionsCapabilityTransport(value *jsonCompletionsCapabilityTransport) (err error) {
@@ -608,11 +603,9 @@ func validatejsonDiscoverResultTransport(value *jsonDiscoverResultTransport) (er
 // jsonElicitationCapabilitiesTransport stores JSON fields until they have been validated.
 type jsonElicitationCapabilitiesTransport struct {
 	// Support for non-sensitive form input
-	Form *struct {
-	} `json:"form,omitempty"`
+	Form *struct{} `json:"form,omitempty"`
 	// Support for external URL consent
-	URL *struct {
-	} `json:"url,omitempty"`
+	URL *struct{} `json:"url,omitempty"`
 }
 
 // validatejsonElicitationCapabilitiesTransport checks decoded JSON before it becomes a service value.
@@ -801,8 +794,7 @@ func validatejsonRequiredClientCapabilitiesTransport(value *jsonRequiredClientCa
 }
 
 // jsonRequiredExtensionTransport stores JSON fields until they have been validated.
-type jsonRequiredExtensionTransport struct {
-}
+type jsonRequiredExtensionTransport struct{}
 
 // validatejsonRequiredExtensionTransport checks decoded JSON before it becomes a service value.
 func validatejsonRequiredExtensionTransport(value *jsonRequiredExtensionTransport) (err error) {
@@ -2513,12 +2505,10 @@ func EncodeElicitationCapabilities(in *ElicitationCapabilities) ([]byte, error) 
 	{
 		body = &jsonElicitationCapabilitiesTransport{}
 		if in.Form != nil {
-			body.Form = &struct {
-			}{}
+			body.Form = &struct{}{}
 		}
 		if in.URL != nil {
-			body.URL = &struct {
-			}{}
+			body.URL = &struct{}{}
 		}
 	}
 	if err := validatejsonElicitationCapabilitiesTransport(body); err != nil {
@@ -2547,12 +2537,10 @@ func ValidateElicitationCapabilitiesValue(in *ElicitationCapabilities) error {
 	{
 		body = &jsonElicitationCapabilitiesTransport{}
 		if in.Form != nil {
-			body.Form = &struct {
-			}{}
+			body.Form = &struct{}{}
 		}
 		if in.URL != nil {
-			body.URL = &struct {
-			}{}
+			body.URL = &struct{}{}
 		}
 	}
 	if err := validatejsonElicitationCapabilitiesTransport(body); err != nil {
@@ -2588,12 +2576,10 @@ func DecodeElicitationCapabilities(data []byte) (out *ElicitationCapabilities, e
 	{
 		out = &ElicitationCapabilities{}
 		if body.Form != nil {
-			out.Form = &struct {
-			}{}
+			out.Form = &struct{}{}
 		}
 		if body.URL != nil {
-			out.URL = &struct {
-			}{}
+			out.URL = &struct{}{}
 		}
 	}
 	return out, nil
@@ -4783,12 +4769,10 @@ func decodeContentItemTransportToContentItem(v *jsonContentItemTransport) *Conte
 func decodeElicitationCapabilitiesTransportToElicitationCapabilities(v *jsonElicitationCapabilitiesTransport) *ElicitationCapabilities {
 	res := &ElicitationCapabilities{}
 	if v.Form != nil {
-		res.Form = &struct {
-		}{}
+		res.Form = &struct{}{}
 	}
 	if v.URL != nil {
-		res.URL = &struct {
-		}{}
+		res.URL = &struct{}{}
 	}
 
 	return res
@@ -5098,12 +5082,10 @@ func encodeContentItemToContentItemTransport(v *ContentItem) *jsonContentItemTra
 func encodeElicitationCapabilitiesToElicitationCapabilitiesTransport(v *ElicitationCapabilities) *jsonElicitationCapabilitiesTransport {
 	res := &jsonElicitationCapabilitiesTransport{}
 	if v.Form != nil {
-		res.Form = &struct {
-		}{}
+		res.Form = &struct{}{}
 	}
 	if v.URL != nil {
-		res.URL = &struct {
-		}{}
+		res.URL = &struct{}{}
 	}
 
 	return res

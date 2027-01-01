@@ -360,8 +360,7 @@ type ChannelLifecycle struct {
 }
 
 // The client's own configured value, passed to the client by omitting its flag.
-type ClientDefault struct {
-}
+type ClientDefault struct{}
 
 // What setup is missing. connection_required: configure the client's Chorus
 // connection to this server. configuration_conflict: Antigravity's global
@@ -972,8 +971,7 @@ type UnavailableClient struct {
 
 // A start that may have opened a terminal, which Chorus cannot prove yet.
 // Start is never sent again for this attempt.
-type UnconfirmedStart struct {
-}
+type UnconfirmedStart struct{}
 
 // ViewPayload is the payload type of the view service view method.
 type ViewPayload struct {
@@ -1801,8 +1799,7 @@ func validatejsonChannelTransport(value *jsonChannelTransport) (err error) {
 }
 
 // jsonClientDefaultTransport stores JSON fields until they have been validated.
-type jsonClientDefaultTransport struct {
-}
+type jsonClientDefaultTransport struct{}
 
 // validatejsonClientDefaultTransport checks decoded JSON before it becomes a service value.
 func validatejsonClientDefaultTransport(value *jsonClientDefaultTransport) (err error) {
@@ -3097,8 +3094,7 @@ func validatejsonUnavailableClientTransport(value *jsonUnavailableClientTranspor
 }
 
 // jsonUnconfirmedStartTransport stores JSON fields until they have been validated.
-type jsonUnconfirmedStartTransport struct {
-}
+type jsonUnconfirmedStartTransport struct{}
 
 // validatejsonUnconfirmedStartTransport checks decoded JSON before it becomes a service value.
 func validatejsonUnconfirmedStartTransport(value *jsonUnconfirmedStartTransport) (err error) {
