@@ -19,113 +19,6 @@ import (
 	goa "goa.design/goa/v3/pkg"
 )
 
-// AllocateAgentNamePayloadTransport stores JSON fields until they have been validated.
-type AllocateAgentNamePayloadTransport struct {
-	// The swarm the new agent intends to join.
-	Swarm *string `json:"swarm"`
-	// A short role in lowercase ASCII letters, such as reviewer. Use peer when
-	// there is no role yet.
-	Stem *string `json:"stem,omitempty"`
-}
-
-// ValidateAllocateAgentNamePayloadTransport checks decoded JSON before it becomes a service value.
-func ValidateAllocateAgentNamePayloadTransport(value *AllocateAgentNamePayloadTransport) (err error) {
-	if value == nil {
-		return goa.MissingFieldError("body", "JSON value")
-	}
-	if value.Swarm == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("swarm", "body"))
-	}
-	if value.Swarm != nil {
-		err = goa.MergeErrors(err, goa.ValidatePattern("body.swarm", *value.Swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
-	}
-	if value.Stem != nil {
-		err = goa.MergeErrors(err, goa.ValidatePattern("body.stem", *value.Stem, "^[a-z]{1,12}$"))
-	}
-	return err
-}
-
-// AllocateAgentNameResultTextBlockTransport stores JSON fields until they have been validated.
-type AllocateAgentNameResultTextBlockTransport struct {
-	// Text content union mapped to MCP content.
-	Content *AllocateAgentNameResultcontentTransport `json:"content"`
-}
-
-// ValidateAllocateAgentNameResultTextBlockTransport checks decoded JSON before it becomes a service value.
-func ValidateAllocateAgentNameResultTextBlockTransport(value *AllocateAgentNameResultTextBlockTransport) (err error) {
-	if value == nil {
-		return goa.MissingFieldError("body", "JSON value")
-	}
-	if value.Content == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("content", "body"))
-	}
-	if value.Content != nil {
-
-		if err2 := value.Content.Validate(); err2 != nil {
-			err = goa.MergeErrors(err, err2)
-		} else {
-			switch string(value.Content.Kind()) {
-			case "text":
-				actual, _ := value.Content.AsText()
-				if actual != nil {
-					if err2 := ValidateAllocateAgentNameResultcontentTextTransport(actual); err2 != nil {
-						err = goa.MergeErrors(err, err2)
-					}
-				}
-			}
-		}
-
-	}
-	return err
-}
-
-// AllocateAgentNameResultTransport stores JSON fields until they have been validated.
-type AllocateAgentNameResultTransport struct {
-	// MCP text content blocks.
-	Content []*AllocateAgentNameResultTextBlockTransport `json:"content"`
-}
-
-// ValidateAllocateAgentNameResultTransport checks decoded JSON before it becomes a service value.
-func ValidateAllocateAgentNameResultTransport(value *AllocateAgentNameResultTransport) (err error) {
-	if value == nil {
-		return goa.MissingFieldError("body", "JSON value")
-	}
-	if value.Content == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("content", "body"))
-	}
-	if len(value.Content) < 1 {
-		err = goa.MergeErrors(err, goa.InvalidLengthError("body.content", value.Content, len(value.Content), 1, true))
-	}
-	for _, e := range value.Content {
-		if e == nil {
-			err = goa.MergeErrors(err, goa.MissingFieldError("body.content", "[*]"))
-		}
-		if e != nil {
-			if err2 := ValidateAllocateAgentNameResultTextBlockTransport(e); err2 != nil {
-				err = goa.MergeErrors(err, err2)
-			}
-		}
-	}
-	return err
-}
-
-// AllocateAgentNameResultcontentTextTransport stores JSON fields until they have been validated.
-type AllocateAgentNameResultcontentTextTransport struct {
-	// Compact line-oriented Chorus wire text.
-	Text *string `json:"text"`
-}
-
-// ValidateAllocateAgentNameResultcontentTextTransport checks decoded JSON before it becomes a service value.
-func ValidateAllocateAgentNameResultcontentTextTransport(value *AllocateAgentNameResultcontentTextTransport) (err error) {
-	if value == nil {
-		return goa.MissingFieldError("body", "JSON value")
-	}
-	if value.Text == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("text", "body"))
-	}
-	return err
-}
-
 // CompleteChannelClosePayloadTransport stores JSON fields until they have been validated.
 type CompleteChannelClosePayloadTransport struct {
 	// Your registered agent handle without its leading @.
@@ -282,10 +175,6 @@ func ValidateJoinPayloadIntTransport(value JoinPayloadIntTransport) (err error) 
 type JoinPayloadTransport struct {
 	// Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.
 	Agent *string `json:"agent"`
-	// Private claim returned by allocate_agent_name. Required to join for the
-	// first time with a name reserved by that tool. Omit for an explicitly
-	// assigned name or an ordinary rejoin.
-	NameClaim *string `json:"name_claim,omitempty"`
 	// Swarm name: use the user's or lead's explicit name; otherwise keep the
 	// established swarm. Only if neither is known, use the git repository root's
 	// basename (e.g. 'chorus') or ask the user when outside Git.
@@ -326,14 +215,6 @@ func ValidateJoinPayloadTransport(value *JoinPayloadTransport) (err error) {
 	}
 	if value.Agent != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.agent", *value.Agent, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
-	}
-	if value.NameClaim != nil {
-		if utf8.RuneCountInString(*value.NameClaim) < 20 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("body.name_claim", *value.NameClaim, utf8.RuneCountInString(*value.NameClaim), 20, true))
-		}
-		if utf8.RuneCountInString(*value.NameClaim) > 128 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("body.name_claim", *value.NameClaim, utf8.RuneCountInString(*value.NameClaim), 128, false))
-		}
 	}
 	if value.Swarm != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.swarm", *value.Swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
@@ -1135,58 +1016,6 @@ func ValidateWhoResultcontentTextTransport(value *WhoResultcontentTextTransport)
 	return err
 }
 
-// AllocateAgentNameResultcontentTransport stores exactly one selected Goa OneOf branch.
-type AllocateAgentNameResultcontentTransport struct {
-	kind AllocateAgentNameResultcontentTransportKind
-	Text *AllocateAgentNameResultcontentTextTransport
-}
-
-// AllocateAgentNameResultcontentTransportKind identifies the selected branch of AllocateAgentNameResultcontentTransport.
-type AllocateAgentNameResultcontentTransportKind string
-
-const (
-	AllocateAgentNameResultcontentTransportKindText AllocateAgentNameResultcontentTransportKind = "text"
-)
-
-// Kind returns the selected branch.
-func (u AllocateAgentNameResultcontentTransport) Kind() AllocateAgentNameResultcontentTransportKind {
-	return u.kind
-}
-
-// NewAllocateAgentNameResultcontentTransportText creates AllocateAgentNameResultcontentTransport with its text branch selected.
-func NewAllocateAgentNameResultcontentTransportText(value *AllocateAgentNameResultcontentTextTransport) AllocateAgentNameResultcontentTransport {
-	return AllocateAgentNameResultcontentTransport{kind: AllocateAgentNameResultcontentTransportKindText, Text: value}
-}
-
-// AsText returns the text branch when it is selected.
-func (u AllocateAgentNameResultcontentTransport) AsText() (_ *AllocateAgentNameResultcontentTextTransport, ok bool) {
-	if u.kind != AllocateAgentNameResultcontentTransportKindText {
-		return
-	}
-	return u.Text, true
-}
-
-// SetText selects the text branch.
-func (u *AllocateAgentNameResultcontentTransport) SetText(value *AllocateAgentNameResultcontentTextTransport) {
-	u.kind = AllocateAgentNameResultcontentTransportKindText
-	u.Text = value
-}
-
-// Validate checks that one complete branch is selected.
-func (u AllocateAgentNameResultcontentTransport) Validate() error {
-	switch u.kind {
-	case AllocateAgentNameResultcontentTransportKindText:
-		if u.Text == nil {
-			return goa.MissingFieldError("value", "AllocateAgentNameResultcontentTransport")
-		}
-		return nil
-	case "":
-		return goa.MissingFieldError("type", "AllocateAgentNameResultcontentTransport")
-	default:
-		return goa.InvalidEnumValueError("type", u.kind, []any{string(AllocateAgentNameResultcontentTransportKindText)})
-	}
-}
-
 // CompleteChannelCloseResultcontentTransport stores exactly one selected Goa OneOf branch.
 type CompleteChannelCloseResultcontentTransport struct {
 	kind CompleteChannelCloseResultcontentTransportKind
@@ -1551,63 +1380,6 @@ func (u WhoResultcontentTransport) Validate() error {
 	}
 }
 
-// DecodeAllocateAgentNamePayload checks JSON field names from the Goa design and returns a service value.
-func DecodeAllocateAgentNamePayload(data []byte) (out *chorus.AllocateAgentNamePayload, err error) {
-	var body *AllocateAgentNamePayloadTransport
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&body); err != nil {
-		return out, fmt.Errorf("decode AllocateAgentNamePayload JSON: %w", err)
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		if err == nil {
-			return out, fmt.Errorf("decode AllocateAgentNamePayload JSON: multiple JSON values")
-		}
-		return out, fmt.Errorf("decode AllocateAgentNamePayload JSON after first value: %w", err)
-	}
-	if err := ValidateAllocateAgentNamePayloadTransport(body); err != nil {
-		return out, fmt.Errorf("validate AllocateAgentNamePayload JSON: %w", err)
-	}
-	{
-		out = &chorus.AllocateAgentNamePayload{
-			Swarm: *body.Swarm,
-		}
-		if body.Stem != nil {
-			out.Stem = *body.Stem
-		}
-		if body.Stem == nil {
-			out.Stem = "peer"
-		}
-	}
-	return out, nil
-}
-
-// ValidateAllocateAgentNameResultValue checks a service value against its declared field validation.
-
-func ValidateAllocateAgentNameResultValue(in *chorus.TextResult) error {
-
-	if in == nil {
-		return goa.MissingFieldError("result", "AllocateAgentNameResult")
-	}
-
-	var body *AllocateAgentNameResultTransport
-	{
-		body = &AllocateAgentNameResultTransport{}
-		body.Content = make([]*AllocateAgentNameResultTextBlockTransport, len(in.Content))
-		for i, val := range in.Content {
-			if val == nil {
-				body.Content[i] = nil
-				continue
-			}
-			body.Content[i] = encodeTextBlockToAllocateAgentNameResultTextBlockTransport(val)
-		}
-	}
-	if err := ValidateAllocateAgentNameResultTransport(body); err != nil {
-		return fmt.Errorf("validate AllocateAgentNameResult value: %w", err)
-	}
-	return nil
-}
-
 // DecodeCompleteChannelClosePayload checks JSON field names from the Goa design and returns a service value.
 func DecodeCompleteChannelClosePayload(data []byte) (out *chorus.CompleteChannelClosePayload, err error) {
 	var body *CompleteChannelClosePayloadTransport
@@ -1681,12 +1453,11 @@ func DecodeJoinPayload(data []byte) (out *chorus.JoinPayload, err error) {
 	}
 	{
 		out = &chorus.JoinPayload{
-			Agent:     *body.Agent,
-			NameClaim: body.NameClaim,
-			Swarm:     *body.Swarm,
-			Topic:     body.Topic,
-			Role:      body.Role,
-			Model:     *body.Model,
+			Agent: *body.Agent,
+			Swarm: *body.Swarm,
+			Topic: body.Topic,
+			Role:  body.Role,
+			Model: *body.Model,
 		}
 		if body.Tail != nil {
 			out.Tail = int(*body.Tail)
@@ -2028,14 +1799,6 @@ func ValidateWhoResultValue(in *chorus.TextResult) error {
 	return nil
 }
 
-func encodeContentTextToAllocateAgentNameResultcontentTextTransport(v *chorus.ContentBranchText) *AllocateAgentNameResultcontentTextTransport {
-	res := &AllocateAgentNameResultcontentTextTransport{
-		Text: &v.Text,
-	}
-
-	return res
-}
-
 func encodeContentTextToCompleteChannelCloseResultcontentTextTransport(v *chorus.ContentBranchText) *CompleteChannelCloseResultcontentTextTransport {
 	res := &CompleteChannelCloseResultcontentTextTransport{
 		Text: &v.Text,
@@ -2088,25 +1851,6 @@ func encodeContentTextToWhoResultcontentTextTransport(v *chorus.ContentBranchTex
 	res := &WhoResultcontentTextTransport{
 		Text: &v.Text,
 	}
-
-	return res
-}
-
-func encodeTextBlockToAllocateAgentNameResultTextBlockTransport(v *chorus.TextBlock) *AllocateAgentNameResultTextBlockTransport {
-	res := &AllocateAgentNameResultTextBlockTransport{}
-	var contentValue AllocateAgentNameResultcontentTransport
-	switch string(v.Content.Kind()) {
-	case "text":
-		actual, _ := v.Content.AsText()
-		var obj *AllocateAgentNameResultcontentTextTransport
-		if actual != nil {
-			obj = encodeContentTextToAllocateAgentNameResultcontentTextTransport(actual)
-		}
-		u := contentValue
-		u.SetText((*AllocateAgentNameResultcontentTextTransport)(obj))
-		contentValue = u
-	}
-	res.Content = &contentValue
 
 	return res
 }

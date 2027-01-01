@@ -213,7 +213,7 @@ func (v *viewService) postMessage(
 		return nil, fmt.Errorf("%w: select one original message as a person", errInvalidReply)
 	}
 
-	sw, err := v.svc.registerParticipant(ctx, p.Sender, p.Swarm, p.Kind, p.Role, "", nil)
+	sw, err := v.svc.registerParticipant(ctx, p.Sender, p.Swarm, p.Kind, p.Role, nil)
 	if err != nil {
 		return nil, err
 	}

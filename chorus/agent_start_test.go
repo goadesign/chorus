@@ -267,18 +267,59 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 	assert.Equal(t, []string{"t9"}, desk.shown)
 	desk.mu.Unlock()
 
-	// The MCP caller comes from the prepared terminal and uses the issued
-	// handle without a manual claim. Its default channel cannot redirect Join.
+	// Only the prepared terminal can complete the first Join. The handle
+	// cannot receive messages or become lead while it is still provisional.
+	wrongTerminal := c.newAgent(0, swarm, "peer-1")
+	join := map[string]any{"channels": []string{"#payments"}}
+	wrongTerminal.callExpectingError("join", join)
+	caseVariant := c.newAgent(1, swarm, "Peer-1")
+	assert.Contains(t, caseVariant.callExpectingError("join", join), "exact agent name")
+	assert.Contains(t, anchor.callExpectingError("send", map[string]any{
+		"to": "@peer-1", "text": "Before Join",
+	}), "has not joined")
+	assert.Contains(t, anchor.callExpectingError("send", map[string]any{
+		"to": "#reports", "text": "Lead: @peer-1 | Before Join", "pin": true,
+	}), "has not joined")
+
 	client.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t9"}
 	peer := c.newAgent(0, swarm, "peer-1")
 	assert.Contains(t, peer.callExpectingError("who", nil), "the agent prepared for #reports must call join first")
-	joined := peer.call("join", map[string]any{"channels": []string{"#payments"}})
+
+	// Losing either the subscription or the final presence write leaves the
+	// same registration to finish. The second failure comes after Chorus
+	// marks the name as used, so the replica must still hide the participant.
+	failNextRedisCommand(c, "sub:peer-1")
+	peer.callExpectingError("join", join)
+	savedAgent, err := c.rdb.HGet(t.Context(), "map:chorus:payments:state:content", "agent:peer-1").Bytes()
+	require.NoError(t, err)
+	var pending struct {
+		RegistrationID string `json:"registration_id"`
+	}
+	require.NoError(t, json.Unmarshal(savedAgent, &pending))
+	require.NotEmpty(t, pending.RegistrationID)
+	beforeNextRedisCommand(c, "chorus:agent-name-exceptions", func() {
+		failNextRedisCommand(c, "agent:peer-1")
+	})
+	assert.Contains(t, peer.callExpectingError("join", join), "complete initial join")
+	view, _ := getView(t, servers[1], swarm, "", 0, http.StatusOK)
+	require.Len(t, view.Agents, 1)
+	assert.Equal(t, "builder", view.Agents[0].Handle)
+
+	// The prepared channel takes priority over the client's default.
+	joined := peer.call("join", join)
 	assert.Contains(t, joined, "joined #reports")
 	assert.NotContains(t, joined, "#payments")
-	view, _ := getView(t, servers[1], swarm, "", 0, http.StatusOK)
+	view, _ = getView(t, servers[1], swarm, "", 0, http.StatusOK)
 	require.Len(t, view.Agents, 2)
 	assert.Equal(t, "peer-1", view.Agents[1].Handle)
 	assert.Equal(t, []string{"#reports"}, view.Agents[1].Channels)
+	assert.Equal(t, pending.RegistrationID, view.Agents[1].RegistrationID)
+	client.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t1"}
+	anchor.call("send", map[string]any{"to": "@peer-1", "text": "Available after Join"})
+	client.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t9"}
+	inbox := peer.call("read", nil)
+	assert.Contains(t, inbox, "Available after Join")
+	assert.NotContains(t, inbox, "Before Join")
 	peer.call("leave", map[string]any{"channels": []string{"#reports"}})
 	client.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t1"}
 

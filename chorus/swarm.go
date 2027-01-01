@@ -618,14 +618,13 @@ func (s *swarmHandle) registerPresence(ctx context.Context, agent string, record
 		record.RegistrationID = uuid.NewString()
 	}
 	next := agentRecord{
-		LastSeenUnix:    now.Unix(),
-		RegistrationID:  record.RegistrationID,
-		Origin:          record.Origin,
-		InitialChannel:  record.InitialChannel,
-		IssuedName:      record.IssuedName,
-		NameJoinPending: record.NameJoinPending,
+		LastSeenUnix:   now.Unix(),
+		RegistrationID: record.RegistrationID,
+		Origin:         record.Origin,
+		InitialChannel: record.InitialChannel,
+		IssuedName:     record.IssuedName,
 	}
-	if next.InitialChannel != nil || next.NameJoinPending {
+	if next.InitialChannel != nil {
 		next.Gone = goneLeft
 	}
 	encoded, err := encodeAgentRecord(next)
@@ -903,8 +902,8 @@ func (s *swarmHandle) joinChannels(
 		}
 		joined = append(joined, jc)
 	}
-	if initialChannel != nil || claim.name.firstJoin {
-		if err := s.completeInitialJoin(ctx, agent, claim.name); err != nil {
+	if initialChannel != nil {
+		if err := s.completeInitialJoin(ctx, agent, claim.issuedName); err != nil {
 			return "", err
 		}
 	}
@@ -1206,7 +1205,7 @@ func (s *swarmHandle) departuresDue(
 			continue
 		}
 		switch {
-		case (rec.InitialChannel != nil || rec.NameJoinPending) && !rec.Forgetting:
+		case rec.InitialChannel != nil && !rec.Forgetting:
 			if now.Sub(time.Unix(rec.LastSeenUnix, 0)) > s.onlineWindow {
 				forgotten = append(forgotten, handle)
 			}
@@ -1486,9 +1485,6 @@ func (s *swarmHandle) forget(ctx context.Context, handle string, now time.Time) 
 		if err != nil || matched && owner == rec.Origin.Owner {
 			return nil
 		}
-		return s.dropRegistration(ctx, handle, raw)
-	}
-	if valid && rec.NameJoinPending && !rec.Forgetting && now.Sub(time.Unix(rec.LastSeenUnix, 0)) > s.onlineWindow {
 		return s.dropRegistration(ctx, handle, raw)
 	}
 	due := rec.Gone != "" && now.Sub(time.Unix(rec.LastSeenUnix, 0)) > s.swarmTTL
@@ -2488,7 +2484,7 @@ func (s *swarmHandle) handleState(
 		agent:    !isHTTPParticipant(model),
 		lastSeen: time.Unix(rec.LastSeenUnix, 0),
 	}
-	if rec.Forgetting || rec.InitialChannel != nil || rec.NameJoinPending ||
+	if rec.Forgetting || rec.InitialChannel != nil ||
 		rec.Gone != goneLeft && s.boundElsewhere(bindings, handle) {
 		return handleState{}, false
 	}

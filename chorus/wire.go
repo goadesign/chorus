@@ -158,9 +158,6 @@ type (
 		// IssuedName records a completed first Join with a server-issued name.
 		// It survives a normal departure for as long as this swarm retains the name.
 		IssuedName bool `json:"issued_name,omitempty"`
-		// NameJoinPending hides a first registration until its subscriptions
-		// are saved. Retrying the same claim can complete an interrupted join.
-		NameJoinPending bool `json:"name_join_pending,omitempty"`
 		// Gone is empty while the handle is reachable. The departure check
 		// sets it to goneExpired once it has found the handle unreachable
 		// and told its channels, and leave sets it to goneLeft when the

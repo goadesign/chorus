@@ -185,7 +185,7 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 	}
 
 	lead := c.newAgent(0, "", "lead")
-	wantTools := []string{"allocate_agent_name", "swarm_directory", "who", "join", "leave", "send", "read", "complete_channel_close"}
+	wantTools := []string{"swarm_directory", "who", "join", "leave", "send", "read", "complete_channel_close"}
 	if len(lead.schemas) != len(wantTools) {
 		t.Fatalf("expected %d tools, got %d", len(wantTools), len(lead.schemas))
 	}
@@ -194,7 +194,7 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing tool %q in tools/list", name)
 		}
-		unnamed := name == "allocate_agent_name" || name == "swarm_directory"
+		unnamed := name == "swarm_directory"
 		if _, hasAgent := props["agent"]; hasAgent == unnamed {
 			t.Fatalf("tool %q has unexpected 'agent' property in InputSchema: %v", name, hasAgent)
 		}

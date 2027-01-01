@@ -40,8 +40,8 @@ type terminalClaim struct {
 	labeled bool
 	// initialChannel is the saved choice for a verified pending launch.
 	initialChannel *ChannelLifetime
-	// name describes a verified issued name and any first Join still owed.
-	name nameAdmission
+	// issuedName reports whether Chorus issued this terminal's agent name.
+	issuedName bool
 }
 
 // resolvedTerminalAgent pairs a live registration with what Chorus verified

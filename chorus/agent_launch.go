@@ -226,14 +226,14 @@ func (s *Service) checkLaunchedTerminal(
 
 // completeInitialJoin makes the agent visible only after the selected
 // subscription is saved. The caller holds the agent's registration lease.
-func (s *swarmHandle) completeInitialJoin(ctx context.Context, agent string, name nameAdmission) error {
+func (s *swarmHandle) completeInitialJoin(ctx context.Context, agent string, issued bool) error {
 	key := agentMapKey(agent)
 	raw, _ := s.state.Get(key)
 	record, valid := parseAgentRecord(raw)
-	if !valid || record.InitialChannel == nil && !record.NameJoinPending {
+	if !valid || record.InitialChannel == nil {
 		return fmt.Errorf("complete initial join for %q: pending registration missing", agent)
 	}
-	if name.firstJoin {
+	if issued {
 		ctx, release, err := s.acquireTargetLease(ctx, "@"+agent)
 		if err != nil {
 			return err
@@ -241,11 +241,6 @@ func (s *swarmHandle) completeInitialJoin(ctx context.Context, agent string, nam
 		defer release()
 		if err := s.state.Sync(ctx); err != nil {
 			return err
-		}
-		if name.reservation != nil {
-			if err := s.redeemNameReservation(ctx, agent, record.RegistrationID, *name.reservation); err != nil {
-				return err
-			}
 		}
 		// Mail written before this name joined was never addressed to this
 		// participant. Start its inbox at the published head under the same
@@ -263,7 +258,6 @@ func (s *swarmHandle) completeInitialJoin(ctx context.Context, agent string, nam
 		}
 		record.IssuedName = true
 	}
-	record.NameJoinPending = false
 	record.InitialChannel, record.Gone = nil, ""
 	encoded, err := encodeAgentRecord(record)
 	if err != nil {

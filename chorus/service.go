@@ -7,7 +7,6 @@ package chorus
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -308,22 +307,6 @@ func (s *Service) Ping(ctx context.Context) error {
 	return s.rdb.Ping(pingCtx).Err()
 }
 
-// AllocateAgentName reserves a name without creating a participant or joining
-// it to a channel. The same JSON object is visible to every MCP client.
-func (s *Service) AllocateAgentName(ctx context.Context, p *genchorus.AllocateAgentNamePayload) (res *genchorus.TextResult, err error) {
-	ctx, span := startToolSpan(ctx, s.tracer, "allocate_agent_name", p.Swarm, "")
-	defer func() { finishSpan(span, err) }()
-	allocation, err := s.reserveManualName(ctx, p.Swarm, p.Stem)
-	if err != nil {
-		return nil, err
-	}
-	wire, err := json.Marshal(allocation)
-	if err != nil {
-		return nil, err
-	}
-	return textResult(string(wire)), nil
-}
-
 // SwarmDirectory reads the established roster for a caller who has not
 // registered. The temporary view never binds a handle or saves read positions.
 func (s *Service) SwarmDirectory(ctx context.Context, p *genchorus.SwarmDirectoryPayload) (res *genchorus.TextResult, err error) {
@@ -350,7 +333,7 @@ func (s *Service) Who(ctx context.Context, p *genchorus.WhoPayload) (res *gencho
 		finishSpan(span, err)
 	}()
 
-	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, "", nil)
+	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, nil)
 	if err != nil {
 		return nil, terminalRetryError(err, "swarm not listed and profile unchanged", "who")
 	}
@@ -386,11 +369,7 @@ func (s *Service) Join(ctx context.Context, p *genchorus.JoinPayload) (res *genc
 		guard = s.verifiedClaimGuard(ctx, sw, p.Agent, claim)
 		return nil
 	}
-	var nameClaim string
-	if p.NameClaim != nil {
-		nameClaim = *p.NameClaim
-	}
-	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, nameClaim, subscribe)
+	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, subscribe)
 	if err != nil {
 		return nil, terminalRetryError(err, "no channels joined by this call", "join")
 	}
@@ -734,7 +713,7 @@ func (s *Service) checkAgentSwarmAvailable(
 			return nil, err
 		}
 		record, _ := parseAgentRecord(state[agentMapKey(agent)])
-		if record.InitialChannel != nil || record.NameJoinPending || registered(agent) {
+		if record.InitialChannel != nil || registered(agent) {
 			return nil, fmt.Errorf(
 				"%w: agent %q is already registered in swarm %q; choose a distinct handle or leave %q first",
 				errHandleInUse, agent, boundSwarm, boundSwarm,
