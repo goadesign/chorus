@@ -213,7 +213,7 @@ func (v *viewService) postMessage(
 		return nil, fmt.Errorf("%w: select one original message as a person", errInvalidReply)
 	}
 
-	sw, err := v.svc.registerParticipant(ctx, p.Sender, p.Swarm, p.Kind, p.Role, nil)
+	sw, err := v.svc.registerParticipant(ctx, p.Sender, p.Swarm, p.Kind, p.Role, "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -735,19 +735,15 @@ func (v *viewService) build(
 	return res, nil
 }
 
-// channelPin decodes the displayed plan with the lead it declares, if any
-// (see declaredLead). A missing or unreadable plan cannot exclude any message
-// from the viewer's notification count.
-func channelPin(raw string) *genview.Pin {
-	if raw == "" {
-		return nil
-	}
-	var pin messageEvent
-	if err := json.Unmarshal([]byte(raw), &pin); err != nil || pin.Seq <= 0 {
+// channelPin shows the exact plan text and exposes a lead only when the pin's
+// declaration applies to that handle (see pinnedLead).
+func channelPin(raw string, snap map[string]string) *genview.Pin {
+	pin, ok := readChannelPin(raw)
+	if !ok {
 		return nil
 	}
 	result := &genview.Pin{Seq: pin.Seq, Sender: pin.Sender, Text: pin.Text}
-	if lead, ok := declaredLead(pin.Text); ok {
+	if lead, ok := pinnedLead(pin, snap); ok {
 		result.Lead = &lead
 	}
 	if pin.Human {
@@ -787,7 +783,7 @@ func viewChannel(
 	if topic != "" {
 		ch.Topic = &topic
 	}
-	ch.Pin = channelPin(snap[pinMapKey(name)])
+	ch.Pin = channelPin(snap[pinMapKey(name)], snap)
 	mentionAll := parseSeq(snap[mentionMapKey("all", name)])
 	var members channelMembers
 	for handle, subs := range subsByAgent {

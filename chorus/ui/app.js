@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  const { activeChannels, computeAttention: rawComputeAttention, questionKey, positionKey, matchesMember, viewShowsDMsTo, memberFilterLabel, mentionedHandles, mentionsHandle } = window.ChorusStream;
+  const { activeChannels, compareHandles, computeAttention: rawComputeAttention, questionKey, positionKey, matchesMember, viewShowsDMsTo, memberFilterLabel, mentionedHandles, mentionsHandle } = window.ChorusStream;
   // SWARM_HASH_RE validates workspace identifiers in URL location hashes.
   const SWARM_HASH_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
   const conversationFilters = { all: "All", channels: "Channels", mine: "My DMs", team: "Team DMs" };
@@ -574,15 +574,15 @@
         if (x.recipient === y.recipient && x.seq !== y.seq) return x.seq - y.seq;
         if (x.sent_at_ms !== y.sent_at_ms) return x.sent_at_ms - y.sent_at_ms;
         if (x.seq !== y.seq) return x.seq - y.seq;
-        return x.recipient.localeCompare(y.recipient);
+        return compareHandles(x.recipient, y.recipient);
       });
       pair.inboxA = inboxByRecipient.get(pair.a) || null;
       pair.inboxB = inboxByRecipient.get(pair.b) || null;
     }
     // Every pair contains at least one message. Break timestamp ties by the
-    // exact pair name so a refresh cannot reshuffle simultaneous posts.
+    // pair name in numeric handle order so a refresh cannot reshuffle simultaneous posts.
     pairs.sort((x, y) => y.messages.at(-1).sent_at_ms - x.messages.at(-1).sent_at_ms
-      || x.pairKey.localeCompare(y.pairKey));
+      || compareHandles(x.pairKey, y.pairKey));
     return pairs;
   }
 
@@ -997,7 +997,7 @@
       seenHandles.add(peer);
       dmHandles.push({ handle: peer, present: false, role: "", model: departed.get(peer)?.model });
     }
-    dmHandles.sort((a, b) => Number(b.present) - Number(a.present) || a.handle.localeCompare(b.handle));
+    dmHandles.sort((a, b) => Number(b.present) - Number(a.present) || compareHandles(a.handle, b.handle));
     const dmEntries = dmHandles.map((entry) => ({
       target: pairForHandles(me, entry.handle),
       address: `@${entry.handle}`,
@@ -3416,7 +3416,7 @@
       add(pairForHandles(pair.a, pair.b),
         peer ? `@${peer}` : `@${pair.a} ↔ @${pair.b}`, pair.messages, attention.byDMPair.has(pair.pairKey));
     }
-    rows.sort((a, b) => b.time - a.time || a.key.localeCompare(b.key));
+    rows.sort((a, b) => b.time - a.time || compareHandles(a.key, b.key));
     const buttons = rows.map(({ target, key, label, group, last, question }) => {
       const counter = unseen.get(key);
       const kind = { channels: "Channel", mine: "Direct message", team: "Team DM" }[group];
@@ -3640,8 +3640,11 @@
     // "Participants" when another human participant appears alongside them.
     const teamList = document.getElementById("team-list");
     // Only the person's exact handle is left out: Sam is someone else to sam.
-    const rosterAgents = agents.filter((a) => !(a.model === "human" && a.handle === handle));
-    const departed = [...(state.view?.departed || [])].sort((a, b) => b.last_seen_unix - a.last_seen_unix);
+    const rosterAgents = agents
+      .filter((a) => !(a.model === "human" && a.handle === handle))
+      .sort((a, b) => compareHandles(a.handle, b.handle));
+    const departed = [...(state.view?.departed || [])]
+      .sort((a, b) => b.last_seen_unix - a.last_seen_unix || compareHandles(a.handle, b.handle));
     const teamHeading = document.getElementById("team-heading");
     if (teamHeading) {
       const hasOtherHumans = rosterAgents.some((a) => a.model === "human")

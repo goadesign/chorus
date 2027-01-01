@@ -8,6 +8,17 @@
 package http
 
 type (
+	// AllocateAgentNamePayloadTransport is the internal JSON transport type for AllocateAgentNamePayload.
+	// It lives in the toolset-local http package and is used only for JSON
+	// decode + validation (missing-field detection) before transforming into
+	// the public tool type.
+	AllocateAgentNamePayloadTransport struct {
+		// The swarm the new agent intends to join.
+		Swarm *string `json:"swarm"`
+		// A short role in lowercase ASCII letters, such as reviewer. Use peer when
+		// there is no role yet.
+		Stem *string `json:"stem,omitempty"`
+	}
 	// CompleteChannelClosePayloadTransport is the internal JSON transport type for CompleteChannelClosePayload.
 	// It lives in the toolset-local http package and is used only for JSON
 	// decode + validation (missing-field detection) before transforming into
@@ -29,6 +40,10 @@ type (
 	JoinPayloadTransport struct {
 		// Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.
 		Agent *string `json:"agent"`
+		// Private claim returned by allocate_agent_name. Required to join for the
+		// first time with a name reserved by that tool. Omit for an explicitly
+		// assigned name or an ordinary rejoin.
+		NameClaim *string `json:"name_claim,omitempty"`
 		// Swarm name: use the user's or lead's explicit name; otherwise keep the
 		// established swarm. Only if neither is known, use the git repository root's
 		// basename (e.g. 'chorus') or ask the user when outside Git.
@@ -104,6 +119,14 @@ type (
 		// Seconds to wait for a reply, @mention, @all, or direct message after
 		// sending. Use 0 while a watch is running.
 		WaitSec *int `json:"wait_sec,omitempty"`
+	}
+	// SwarmDirectoryPayloadTransport is the internal JSON transport type for SwarmDirectoryPayload.
+	// It lives in the toolset-local http package and is used only for JSON
+	// decode + validation (missing-field detection) before transforming into
+	// the public tool type.
+	SwarmDirectoryPayloadTransport struct {
+		// The swarm to inspect.
+		Swarm *string `json:"swarm"`
 	}
 	// WhoPayloadTransport is the internal JSON transport type for WhoPayload.
 	// It lives in the toolset-local http package and is used only for JSON

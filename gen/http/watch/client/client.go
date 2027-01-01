@@ -39,6 +39,17 @@ type Client struct {
 	// routes whose path is "/". The prefix is escaped once, so "%2F" is sent as
 	// "%252F". An empty BasePath or "/" leaves request paths unchanged.
 	BasePath string
+	// ResponseErrorDecoder decodes a response the generated decoder does not
+	// recognize, such as a validation error written with a custom formatter.
+	// It runs only for a response matched by no generated status or goa-error
+	// case, where the decoder would otherwise return goahttp.ErrInvalidResponse.
+	// A status code with a single declared error dispatches straight to that
+	// error without checking goa-error. A nil hook, or a hook that returns a
+	// nil error, keeps the fallback. The hook receives a copy of the response
+	// whose body it can read; the original body stays owned by the decoder.
+	// Like RestoreResponseBody, it is read when an endpoint closure is built
+	// (for example c.Read()), so set it before calling the endpoint constructors.
+	ResponseErrorDecoder func(*http.Response) error
 
 	scheme  string
 	host    string
@@ -72,7 +83,7 @@ func NewClient(
 func (c *Client) Collect() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeCollectRequest(c.encoder)
-		decodeResponse = DecodeCollectResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeCollectResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildCollectRequest(ctx, v)
@@ -96,7 +107,7 @@ func (c *Client) Collect() goa.Endpoint {
 func (c *Client) Confirm() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeConfirmRequest(c.encoder)
-		decodeResponse = DecodeConfirmResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeConfirmResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildConfirmRequest(ctx, v)
@@ -120,7 +131,7 @@ func (c *Client) Confirm() goa.Endpoint {
 func (c *Client) ClaimWake() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeClaimWakeRequest(c.encoder)
-		decodeResponse = DecodeClaimWakeResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeClaimWakeResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildClaimWakeRequest(ctx, v)

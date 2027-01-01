@@ -48,6 +48,9 @@ type (
 		Model string `json:"model,omitempty"`
 		// Text is the raw message body authored by the sender.
 		Text string `json:"text"`
+		// IssuedLead records a verified subscriber named by a pin. A pin
+		// written before an issued agent joined cannot appoint it later.
+		IssuedLead string `json:"issued_lead,omitempty"`
 		// ReplyTo is the optional sequence number supplied by the sender. A
 		// channel reply names a message in that channel; a direct-message
 		// number does not identify which inbox contains its parent. Zero
@@ -152,6 +155,12 @@ type (
 		// InitialChannel holds the exact channel a person chose until Join
 		// saves the new terminal's first subscription.
 		InitialChannel *ChannelLifetime `json:"initial_channel,omitempty"`
+		// IssuedName records a completed first Join with a server-issued name.
+		// It survives a normal departure for as long as this swarm retains the name.
+		IssuedName bool `json:"issued_name,omitempty"`
+		// NameJoinPending hides a first registration until its subscriptions
+		// are saved. Retrying the same claim can complete an interrupted join.
+		NameJoinPending bool `json:"name_join_pending,omitempty"`
 		// Gone is empty while the handle is reachable. The departure check
 		// sets it to goneExpired once it has found the handle unreachable
 		// and told its channels, and leave sets it to goneLeft when the
@@ -285,7 +294,8 @@ const (
 // formatDirectory renders the who answer for caller in Chorus's compact
 // line-oriented wire format: the participants that are present, the dormant
 // agents (still registered and subscribed, but not reachable), the agents
-// that left, every channel, and caller's own unread counts. Present means
+// that left and every channel. When caller is set, it also includes that
+// participant's subscriptions and inbox count. Present means
 // registered and reachable, which the section's heading says; it does not
 // mean working. A member that has not read messages addressed to it shows
 // how many and how old the oldest is, from backlogs (keyed by handle). The
@@ -322,9 +332,11 @@ func formatDirectory(
 ) string {
 	var b strings.Builder
 
-	b.WriteString("me: ")
-	writeHandle(&b, caller, snap)
-	b.WriteByte('\n')
+	if caller != "" {
+		b.WriteString("me: ")
+		writeHandle(&b, caller, snap)
+		b.WriteByte('\n')
+	}
 
 	var channels []string
 	for k := range snap {
@@ -334,9 +346,10 @@ func formatDirectory(
 	}
 	slices.Sort(channels)
 
-	// The caller is registered by the call itself, so this list is never
-	// empty.
 	b.WriteString("present (registered):\n")
+	if len(present) == 0 {
+		b.WriteString("(none)\n")
+	}
 	for _, member := range present {
 		writeHandle(&b, member.handle, snap)
 		var notes []string
@@ -389,11 +402,14 @@ func formatDirectory(
 			topic := snap[channelMapKey(ch)]
 			headSeq := parseSeq(snap[headMapKey(ch)])
 			b.WriteString(ch)
-			if slices.Contains(subs, ch) {
+			switch {
+			case caller == "":
+				fmt.Fprintf(&b, " [head #%d]", headSeq)
+			case slices.Contains(subs, ch):
 				curSeq := parseSeq(snap[cursorMapKey(caller, ch)])
 				unread := max(0, headSeq-curSeq)
 				fmt.Fprintf(&b, " [sub, %d unread, head #%d]", unread, headSeq)
-			} else {
+			default:
 				fmt.Fprintf(&b, " [unsub, head #%d]", headSeq)
 			}
 			if topic != "" {
@@ -404,20 +420,22 @@ func formatDirectory(
 		}
 	}
 
-	dmTarget := "@" + caller
-	dmHeadSeq := parseSeq(snap[headMapKey(dmTarget)])
-	dmCurSeq := parseSeq(snap[cursorMapKey(caller, dmTarget)])
-	dmUnread := max(0, dmHeadSeq-dmCurSeq)
-	if dmHeadSeq > 0 {
-		fmt.Fprintf(&b, "dm: %d unread (head #%d)", dmUnread, dmHeadSeq)
-	} else {
-		fmt.Fprintf(&b, "dm: %d unread", dmUnread)
+	if caller != "" {
+		dmTarget := "@" + caller
+		dmHeadSeq := parseSeq(snap[headMapKey(dmTarget)])
+		dmCurSeq := parseSeq(snap[cursorMapKey(caller, dmTarget)])
+		dmUnread := max(0, dmHeadSeq-dmCurSeq)
+		if dmHeadSeq > 0 {
+			fmt.Fprintf(&b, "dm: %d unread (head #%d)\n", dmUnread, dmHeadSeq)
+		} else {
+			fmt.Fprintf(&b, "dm: %d unread\n", dmUnread)
+		}
 	}
 	for _, ch := range slices.Sorted(maps.Keys(undecoded)) {
-		b.WriteByte('\n')
 		b.WriteString(formatUndecodedNote(ch, undecoded[ch]))
+		b.WriteByte('\n')
 	}
-	return b.String()
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 // formatUndecodedNote renders the line that tells an agent that count stored
@@ -870,6 +888,29 @@ func extractMentionedHandles(text string) []string {
 		i = end - 1
 	}
 	return handles
+}
+
+// readChannelPin loads a published pin from the swarm's saved state.
+func readChannelPin(raw string) (messageEvent, bool) {
+	var pin messageEvent
+	if raw == "" || json.Unmarshal([]byte(raw), &pin) != nil || pin.Seq <= 0 {
+		return messageEvent{}, false
+	}
+	return pin, true
+}
+
+// pinnedLead recognizes a declaration naming a Chorus-issued agent only if
+// that agent had joined the channel when the pin was published.
+func pinnedLead(pin messageEvent, snap map[string]string) (string, bool) {
+	lead, ok := declaredLead(pin.Text)
+	if !ok {
+		return "", false
+	}
+	record, _ := parseAgentRecord(snap[agentMapKey(lead)])
+	if record.IssuedName && pin.IssuedLead != lead {
+		return "", false
+	}
+	return lead, true
 }
 
 // declaredLead returns the handle a pinned message's text declares as its

@@ -31,6 +31,8 @@ type terminalClaim struct {
 	assigned *hcdriver.AssignedTerminal
 	// owner is the process lifetime proved by a registration claim.
 	owner string
+	// launchRow ties a prepared terminal to the Start that reserved its name.
+	launchRow string
 	// unavailable leaves a blocking watch eligible to verify its owner later.
 	unavailable bool
 	// labeled reports that Herdr verified the request's terminal as the
@@ -38,6 +40,8 @@ type terminalClaim struct {
 	labeled bool
 	// initialChannel is the saved choice for a verified pending launch.
 	initialChannel *ChannelLifetime
+	// name describes a verified issued name and any first Join still owed.
+	name nameAdmission
 }
 
 // resolvedTerminalAgent pairs a live registration with what Chorus verified
@@ -121,7 +125,7 @@ func (s *Service) bindTerminal(
 ) (terminalClaim, error) {
 	return s.claimTerminal(ctx, func(ctx context.Context, address string) (terminalClaim, error) {
 		claim, err := s.terminalBindings.ClaimRegistration(ctx, address, swarm, handle)
-		return terminalClaim{assigned: claim.Assigned, labeled: claim.Labeled, owner: claim.Owner}, err
+		return terminalClaim{assigned: claim.Assigned, labeled: claim.Labeled, owner: claim.Owner, launchRow: claim.LaunchRow}, err
 	})
 }
 

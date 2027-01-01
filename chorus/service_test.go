@@ -185,7 +185,7 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 	}
 
 	lead := c.newAgent(0, "", "lead")
-	wantTools := []string{"who", "join", "leave", "send", "read", "complete_channel_close"}
+	wantTools := []string{"allocate_agent_name", "swarm_directory", "who", "join", "leave", "send", "read", "complete_channel_close"}
 	if len(lead.schemas) != len(wantTools) {
 		t.Fatalf("expected %d tools, got %d", len(wantTools), len(lead.schemas))
 	}
@@ -194,11 +194,12 @@ func TestMCPProtocolAndValidationFlows(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing tool %q in tools/list", name)
 		}
-		if _, hasAgent := props["agent"]; !hasAgent {
-			t.Fatalf("tool %q missing 'agent' property in InputSchema", name)
+		unnamed := name == "allocate_agent_name" || name == "swarm_directory"
+		if _, hasAgent := props["agent"]; hasAgent == unnamed {
+			t.Fatalf("tool %q has unexpected 'agent' property in InputSchema: %v", name, hasAgent)
 		}
 		_, hasSwarm := props["swarm"]
-		if name == "who" || name == "join" {
+		if name == "who" || name == "join" || unnamed {
 			if !hasSwarm {
 				t.Fatalf("tool %q missing 'swarm' property in InputSchema", name)
 			}
@@ -1754,27 +1755,25 @@ func (c *testCluster) advanceClock(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// withIdentity copies args and populates "agent" (and "swarm" for who and join)
-// if not already set by the caller.
+// withIdentity supplies the declared identity fields not set by the caller.
 func (a *emulatedAgent) withIdentity(toolName string, args map[string]any) map[string]any {
 	merged := make(map[string]any, len(args)+2)
 	for k, v := range args {
 		merged[k] = v
 	}
-	if _, ok := merged["agent"]; !ok {
+	props := a.schemas[toolName]
+	if _, ok := merged["agent"]; !ok && props["agent"] != nil {
 		merged["agent"] = a.handle
 	}
-	if toolName == "who" || toolName == "join" {
-		if _, ok := merged["model"]; !ok {
-			merged["model"] = "test-model"
+	if _, ok := merged["model"]; !ok && props["model"] != nil {
+		merged["model"] = "test-model"
+	}
+	if _, ok := merged["swarm"]; !ok && props["swarm"] != nil {
+		swarm := a.swarm
+		if swarm == "" {
+			swarm = "default"
 		}
-		if _, ok := merged["swarm"]; !ok {
-			swarm := a.swarm
-			if swarm == "" {
-				swarm = "default"
-			}
-			merged["swarm"] = swarm
-		}
+		merged["swarm"] = swarm
 	}
 	return merged
 }

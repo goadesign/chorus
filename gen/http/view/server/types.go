@@ -12,7 +12,7 @@ import (
 	"encoding/json"
 	"unicode/utf8"
 
-	view "github.com/goadesign/chorus/gen/view"
+	view2 "github.com/goadesign/chorus/gen/view"
 	goa "goa.design/goa/v3/pkg"
 )
 
@@ -36,8 +36,8 @@ type StartAgentRequestBody struct {
 	// Identifier of the Herdr team and checkout the person selected, from
 	// herdr_teams.
 	Team *string `form:"team,omitempty" json:"team,omitempty" xml:"team,omitempty"`
-	// Option of the chosen client, from agent_start_options.
-	Option *string `form:"option,omitempty" json:"option,omitempty" xml:"option,omitempty"`
+	// The chosen client's option, from agent_start_options.
+	ClientOption *string `form:"client_option,omitempty" json:"client_option,omitempty" xml:"client_option,omitempty"`
 	// Model the new agent starts with.
 	Model *ModelChoiceRequestBody `form:"model,omitempty" json:"model,omitempty" xml:"model,omitempty"`
 	// Effort level the new agent starts with.
@@ -151,10 +151,8 @@ type HerdrTeamsResponseBody struct {
 // "agent_start_options" endpoint HTTP response body.
 type AgentStartOptionsResponseBody struct {
 	// Attempt reserved by agent_start_options for one channel generation and team.
-	// It names the new agent's handle and its one start. Treat it as opaque.
+	// It names the new agent's one start, not its handle. Treat it as opaque.
 	Attempt string `form:"attempt" json:"attempt" xml:"attempt"`
-	// Chorus handle the new agent receives: peer- followed by the attempt.
-	Handle string `form:"handle" json:"handle" xml:"handle"`
 	// Installed clients that can start now, at most one per client family, in the
 	// order codex, claude, cursor, antigravity. A client that is not installed is
 	// left out.
@@ -1218,6 +1216,9 @@ type ClientSetupStepResponseBody struct {
 type LaunchedTerminalResponseBody struct {
 	// Herdr terminal address, such as t7.
 	Terminal string `form:"terminal" json:"terminal" xml:"terminal"`
+	// Chorus handle issued to this start's agent, such as peer-3. It joins, and is
+	// mentioned, by exactly this spelling.
+	Handle string `form:"handle" json:"handle" xml:"handle"`
 }
 
 // UnconfirmedStartResponseBody is used to define fields on response body types.
@@ -1373,14 +1374,15 @@ type PinResponseBody struct {
 	// followed by a character that cannot be part of a handle, as in 'Lead: @lead
 	// | Goal: ...'. Absent when the text starts any other way, for example
 	// '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in
-	// any letter case, which mentions every member rather than one agent. The
-	// handle keeps the pin's exact spelling. Handles that differ only in letter
-	// case belong to distinct agents, although a mention of either spelling
-	// addresses all of them, so use the lead only when exactly one subscribed
-	// agent's handle matches it without regard to case and that handle is spelled
-	// exactly as declared. The declaration only names a handle: it never shows
-	// that the agent is present, subscribed, or agreed to lead, and never
-	// establishes who the agent is.
+	// any letter case, which mentions every member rather than one agent. A
+	// declaration that predates the registration of a Chorus-issued name never
+	// appoints that agent. The handle keeps the pin's exact spelling. Handles that
+	// differ only in letter case belong to distinct agents, although a mention of
+	// either spelling addresses all of them, so use the lead only when exactly one
+	// subscribed agent's handle matches it without regard to case and that handle
+	// is spelled exactly as declared. The declaration only names a handle: it
+	// never shows that the agent is present, subscribed, or agreed to lead, and
+	// never establishes who the agent is.
 	Lead *string `form:"lead,omitempty" json:"lead,omitempty" xml:"lead,omitempty"`
 	// True when the sender had declared model 'human' when the message was pinned.
 	// Absent otherwise.
@@ -2665,7 +2667,7 @@ func (u *ModelChoiceRequestBody) UnmarshalJSON(data []byte) error {
 
 // NewHerdrTeamsResponseBody builds the HTTP response body from the result of
 // the "herdr_teams" endpoint of the "view" service.
-func NewHerdrTeamsResponseBody(res *view.HerdrTeamsResult) *HerdrTeamsResponseBody {
+func NewHerdrTeamsResponseBody(res *view2.HerdrTeamsResult) *HerdrTeamsResponseBody {
 	body := &HerdrTeamsResponseBody{
 		Generation: res.Generation,
 	}
@@ -2686,10 +2688,9 @@ func NewHerdrTeamsResponseBody(res *view.HerdrTeamsResult) *HerdrTeamsResponseBo
 
 // NewAgentStartOptionsResponseBody builds the HTTP response body from the
 // result of the "agent_start_options" endpoint of the "view" service.
-func NewAgentStartOptionsResponseBody(res *view.AgentStartOptions) *AgentStartOptionsResponseBody {
+func NewAgentStartOptionsResponseBody(res *view2.AgentStartOptions) *AgentStartOptionsResponseBody {
 	body := &AgentStartOptionsResponseBody{
 		Attempt: res.Attempt,
-		Handle:  res.Handle,
 	}
 	if res.Clients != nil {
 		body.Clients = make([]*AgentClientResponseBody, len(res.Clients))
@@ -2720,7 +2721,7 @@ func NewAgentStartOptionsResponseBody(res *view.AgentStartOptions) *AgentStartOp
 
 // NewStartAgentResponseBody builds the HTTP response body from the result of
 // the "start_agent" endpoint of the "view" service.
-func NewStartAgentResponseBody(res *view.AgentStart) *StartAgentResponseBody {
+func NewStartAgentResponseBody(res *view2.AgentStart) *StartAgentResponseBody {
 	body := &StartAgentResponseBody{}
 	if res.State.Kind() != "" {
 		switch string(res.State.Kind()) {
@@ -2758,7 +2759,7 @@ func NewStartAgentResponseBody(res *view.AgentStart) *StartAgentResponseBody {
 
 // NewAgentStartResponseBody builds the HTTP response body from the result of
 // the "agent_start" endpoint of the "view" service.
-func NewAgentStartResponseBody(res *view.AgentStart) *AgentStartResponseBody {
+func NewAgentStartResponseBody(res *view2.AgentStart) *AgentStartResponseBody {
 	body := &AgentStartResponseBody{}
 	if res.State.Kind() != "" {
 		switch string(res.State.Kind()) {
@@ -2796,7 +2797,7 @@ func NewAgentStartResponseBody(res *view.AgentStart) *AgentStartResponseBody {
 
 // NewCloseChannelResponseBody builds the HTTP response body from the result of
 // the "close_channel" endpoint of the "view" service.
-func NewCloseChannelResponseBody(res *view.ChannelLifecycle) *CloseChannelResponseBody {
+func NewCloseChannelResponseBody(res *view2.ChannelLifecycle) *CloseChannelResponseBody {
 	body := &CloseChannelResponseBody{}
 	if res.Lifecycle.Kind() != "" {
 		switch string(res.Lifecycle.Kind()) {
@@ -2834,7 +2835,7 @@ func NewCloseChannelResponseBody(res *view.ChannelLifecycle) *CloseChannelRespon
 
 // NewCancelChannelCloseResponseBody builds the HTTP response body from the
 // result of the "cancel_channel_close" endpoint of the "view" service.
-func NewCancelChannelCloseResponseBody(res *view.ChannelLifecycle) *CancelChannelCloseResponseBody {
+func NewCancelChannelCloseResponseBody(res *view2.ChannelLifecycle) *CancelChannelCloseResponseBody {
 	body := &CancelChannelCloseResponseBody{}
 	if res.Lifecycle.Kind() != "" {
 		switch string(res.Lifecycle.Kind()) {
@@ -2873,7 +2874,7 @@ func NewCancelChannelCloseResponseBody(res *view.ChannelLifecycle) *CancelChanne
 // NewRemoveChannelClosingMemberResponseBody builds the HTTP response body from
 // the result of the "remove_channel_closing_member" endpoint of the "view"
 // service.
-func NewRemoveChannelClosingMemberResponseBody(res *view.ChannelLifecycle) *RemoveChannelClosingMemberResponseBody {
+func NewRemoveChannelClosingMemberResponseBody(res *view2.ChannelLifecycle) *RemoveChannelClosingMemberResponseBody {
 	body := &RemoveChannelClosingMemberResponseBody{}
 	if res.Lifecycle.Kind() != "" {
 		switch string(res.Lifecycle.Kind()) {
@@ -2911,7 +2912,7 @@ func NewRemoveChannelClosingMemberResponseBody(res *view.ChannelLifecycle) *Remo
 
 // NewSwarmsResponseBody builds the HTTP response body from the result of the
 // "swarms" endpoint of the "view" service.
-func NewSwarmsResponseBody(res *view.SwarmsResult) *SwarmsResponseBody {
+func NewSwarmsResponseBody(res *view2.SwarmsResult) *SwarmsResponseBody {
 	body := &SwarmsResponseBody{}
 	if res.Swarms != nil {
 		body.Swarms = make([]string, len(res.Swarms))
@@ -2926,7 +2927,7 @@ func NewSwarmsResponseBody(res *view.SwarmsResult) *SwarmsResponseBody {
 
 // NewViewResponseBody builds the HTTP response body from the result of the
 // "view" endpoint of the "view" service.
-func NewViewResponseBody(res *view.SwarmView) *ViewResponseBody {
+func NewViewResponseBody(res *view2.SwarmView) *ViewResponseBody {
 	body := &ViewResponseBody{
 		Swarm:                res.Swarm,
 		AgentLaunchAvailable: res.AgentLaunchAvailable,
@@ -2987,7 +2988,7 @@ func NewViewResponseBody(res *view.SwarmView) *ViewResponseBody {
 
 // NewPostMessageResponseBody builds the HTTP response body from the result of
 // the "post_message" endpoint of the "view" service.
-func NewPostMessageResponseBody(res *view.PostMessageResult) *PostMessageResponseBody {
+func NewPostMessageResponseBody(res *view2.PostMessageResult) *PostMessageResponseBody {
 	body := &PostMessageResponseBody{
 		Target: res.Target,
 	}
@@ -2999,7 +3000,7 @@ func NewPostMessageResponseBody(res *view.PostMessageResult) *PostMessageRespons
 
 // NewRequestDepartureResponseBody builds the HTTP response body from the
 // result of the "request_departure" endpoint of the "view" service.
-func NewRequestDepartureResponseBody(res *view.DepartureRequest) *RequestDepartureResponseBody {
+func NewRequestDepartureResponseBody(res *view2.DepartureRequest) *RequestDepartureResponseBody {
 	body := &RequestDepartureResponseBody{
 		ID:            res.ID,
 		Channel:       res.Channel,
@@ -3014,7 +3015,7 @@ func NewRequestDepartureResponseBody(res *view.DepartureRequest) *RequestDepartu
 
 // NewObserveTerminalResponseBody builds the HTTP response body from the result
 // of the "observe_terminal" endpoint of the "view" service.
-func NewObserveTerminalResponseBody(res *view.TerminalEvent) *ObserveTerminalResponseBody {
+func NewObserveTerminalResponseBody(res *view2.TerminalEvent) *ObserveTerminalResponseBody {
 	body := &ObserveTerminalResponseBody{}
 	if res.Event.Kind() != "" {
 		switch string(res.Event.Kind()) {
@@ -3693,8 +3694,8 @@ func NewObserveTerminalTerminalUnavailableResponseBody(res *goa.ServiceError) *O
 }
 
 // NewHerdrTeamsPayload builds a view service herdr_teams endpoint payload.
-func NewHerdrTeamsPayload(swarm string, channel string, generation *string) *view.HerdrTeamsPayload {
-	v := &view.HerdrTeamsPayload{}
+func NewHerdrTeamsPayload(swarm string, channel string, generation *string) *view2.HerdrTeamsPayload {
+	v := &view2.HerdrTeamsPayload{}
 	v.Swarm = swarm
 	v.Channel = channel
 	v.Generation = generation
@@ -3704,8 +3705,8 @@ func NewHerdrTeamsPayload(swarm string, channel string, generation *string) *vie
 
 // NewAgentStartOptionsPayload builds a view service agent_start_options
 // endpoint payload.
-func NewAgentStartOptionsPayload(body *AgentStartOptionsRequestBody, swarm string, channel string) *view.AgentStartOptionsPayload {
-	v := &view.AgentStartOptionsPayload{
+func NewAgentStartOptionsPayload(body *AgentStartOptionsRequestBody, swarm string, channel string) *view2.AgentStartOptionsPayload {
+	v := &view2.AgentStartOptionsPayload{
 		Generation: *body.Generation,
 		Team:       *body.Team,
 	}
@@ -3716,47 +3717,47 @@ func NewAgentStartOptionsPayload(body *AgentStartOptionsRequestBody, swarm strin
 }
 
 // NewStartAgentPayload builds a view service start_agent endpoint payload.
-func NewStartAgentPayload(body *StartAgentRequestBody, swarm string, channel string, attempt string) *view.StartAgentPayload {
-	v := &view.StartAgentPayload{
+func NewStartAgentPayload(body *StartAgentRequestBody, swarm string, channel string, attempt string) *view2.StartAgentPayload {
+	v := &view2.StartAgentPayload{
 		Generation:        *body.Generation,
 		Team:              *body.Team,
-		Option:            *body.Option,
+		ClientOption:      *body.ClientOption,
 		BypassPermissions: *body.BypassPermissions,
 	}
 	switch string(body.Model.Kind()) {
 	case "exact":
 		actual, _ := body.Model.AsExact()
-		obj := view.ModelChoiceBranchExact(actual)
+		obj := view2.ModelChoiceBranchExact(actual)
 
 		u := v.Model
-		u.SetExact((view.ModelChoiceBranchExact)(obj))
+		u.SetExact((view2.ModelChoiceBranchExact)(obj))
 		v.Model = u
 	case "client_default":
 		actual, _ := body.Model.AsClientDefault()
-		var obj *view.ClientDefault
+		var obj *view2.ClientDefault
 		if actual != nil {
 			obj = unmarshalClientDefaultRequestBodyToViewClientDefault(actual)
 		}
 		u := v.Model
-		u.SetClientDefault((*view.ClientDefault)(obj))
+		u.SetClientDefault((*view2.ClientDefault)(obj))
 		v.Model = u
 	}
 	switch string(body.Effort.Kind()) {
 	case "level":
 		actual, _ := body.Effort.AsLevel()
-		obj := view.EffortChoiceBranchLevel(actual)
+		obj := view2.EffortChoiceBranchLevel(actual)
 
 		u := v.Effort
-		u.SetLevel((view.EffortChoiceBranchLevel)(obj))
+		u.SetLevel((view2.EffortChoiceBranchLevel)(obj))
 		v.Effort = u
 	case "client_default":
 		actual, _ := body.Effort.AsClientDefault()
-		var obj *view.ClientDefault
+		var obj *view2.ClientDefault
 		if actual != nil {
 			obj = unmarshalClientDefaultRequestBodyToViewClientDefault(actual)
 		}
 		u := v.Effort
-		u.SetClientDefault((*view.ClientDefault)(obj))
+		u.SetClientDefault((*view2.ClientDefault)(obj))
 		v.Effort = u
 	}
 	v.Swarm = swarm
@@ -3767,8 +3768,8 @@ func NewStartAgentPayload(body *StartAgentRequestBody, swarm string, channel str
 }
 
 // NewAgentStartPayload builds a view service agent_start endpoint payload.
-func NewAgentStartPayload(swarm string, channel string, attempt string, generation string, team string) *view.AgentStartPayload {
-	v := &view.AgentStartPayload{}
+func NewAgentStartPayload(swarm string, channel string, attempt string, generation string, team string) *view2.AgentStartPayload {
+	v := &view2.AgentStartPayload{}
 	v.Swarm = swarm
 	v.Channel = channel
 	v.Attempt = attempt
@@ -3780,8 +3781,8 @@ func NewAgentStartPayload(swarm string, channel string, attempt string, generati
 
 // NewShowAgentStartPayload builds a view service show_agent_start endpoint
 // payload.
-func NewShowAgentStartPayload(body *ShowAgentStartRequestBody, swarm string, channel string, attempt string) *view.ShowAgentStartPayload {
-	v := &view.ShowAgentStartPayload{
+func NewShowAgentStartPayload(body *ShowAgentStartRequestBody, swarm string, channel string, attempt string) *view2.ShowAgentStartPayload {
+	v := &view2.ShowAgentStartPayload{
 		Generation: *body.Generation,
 		Team:       *body.Team,
 	}
@@ -3794,8 +3795,8 @@ func NewShowAgentStartPayload(body *ShowAgentStartRequestBody, swarm string, cha
 
 // NewPrepareAgentJoinPayload builds a view service prepare_agent_join endpoint
 // payload.
-func NewPrepareAgentJoinPayload(body *PrepareAgentJoinRequestBody, swarm string, channel string) *view.PrepareAgentJoinPayload {
-	v := &view.PrepareAgentJoinPayload{
+func NewPrepareAgentJoinPayload(body *PrepareAgentJoinRequestBody, swarm string, channel string) *view2.PrepareAgentJoinPayload {
+	v := &view2.PrepareAgentJoinPayload{
 		Generation: *body.Generation,
 		Agent:      *body.Agent,
 	}
@@ -3806,8 +3807,8 @@ func NewPrepareAgentJoinPayload(body *PrepareAgentJoinRequestBody, swarm string,
 }
 
 // NewCloseChannelPayload builds a view service close_channel endpoint payload.
-func NewCloseChannelPayload(body *CloseChannelRequestBody, swarm string, channel string, viewer string) *view.CloseChannelPayload {
-	v := &view.CloseChannelPayload{
+func NewCloseChannelPayload(body *CloseChannelRequestBody, swarm string, channel string, viewer string) *view2.CloseChannelPayload {
+	v := &view2.CloseChannelPayload{
 		Revision: *body.Revision,
 	}
 	v.Swarm = swarm
@@ -3819,8 +3820,8 @@ func NewCloseChannelPayload(body *CloseChannelRequestBody, swarm string, channel
 
 // NewCancelChannelClosePayload builds a view service cancel_channel_close
 // endpoint payload.
-func NewCancelChannelClosePayload(swarm string, channel string, requestID string, viewer string) *view.CancelChannelClosePayload {
-	v := &view.CancelChannelClosePayload{}
+func NewCancelChannelClosePayload(swarm string, channel string, requestID string, viewer string) *view2.CancelChannelClosePayload {
+	v := &view2.CancelChannelClosePayload{}
 	v.Swarm = swarm
 	v.Channel = channel
 	v.RequestID = requestID
@@ -3831,8 +3832,8 @@ func NewCancelChannelClosePayload(swarm string, channel string, requestID string
 
 // NewRemoveChannelClosingMemberPayload builds a view service
 // remove_channel_closing_member endpoint payload.
-func NewRemoveChannelClosingMemberPayload(body *RemoveChannelClosingMemberRequestBody, swarm string, channel string, requestID string, viewer string) *view.RemoveChannelClosingMemberPayload {
-	v := &view.RemoveChannelClosingMemberPayload{
+func NewRemoveChannelClosingMemberPayload(body *RemoveChannelClosingMemberRequestBody, swarm string, channel string, requestID string, viewer string) *view2.RemoveChannelClosingMemberPayload {
+	v := &view2.RemoveChannelClosingMemberPayload{
 		Handle:         *body.Handle,
 		RegistrationID: *body.RegistrationID,
 	}
@@ -3845,8 +3846,8 @@ func NewRemoveChannelClosingMemberPayload(body *RemoveChannelClosingMemberReques
 }
 
 // NewViewPayload builds a view service view endpoint payload.
-func NewViewPayload(swarm string, wait int, ifNoneMatch *string, viewer *string) *view.ViewPayload {
-	v := &view.ViewPayload{}
+func NewViewPayload(swarm string, wait int, ifNoneMatch *string, viewer *string) *view2.ViewPayload {
+	v := &view2.ViewPayload{}
 	v.Swarm = swarm
 	v.Wait = wait
 	v.IfNoneMatch = ifNoneMatch
@@ -3856,8 +3857,8 @@ func NewViewPayload(swarm string, wait int, ifNoneMatch *string, viewer *string)
 }
 
 // NewPostMessagePayload builds a view service post_message endpoint payload.
-func NewPostMessagePayload(body *PostMessageRequestBody, swarm string) *view.PostMessagePayload {
-	v := &view.PostMessagePayload{
+func NewPostMessagePayload(body *PostMessageRequestBody, swarm string) *view2.PostMessagePayload {
+	v := &view2.PostMessagePayload{
 		Sender:  *body.Sender,
 		Kind:    *body.Kind,
 		Role:    body.Role,
@@ -3881,8 +3882,8 @@ func NewPostMessagePayload(body *PostMessageRequestBody, swarm string) *view.Pos
 
 // NewRequestDeparturePayload builds a view service request_departure endpoint
 // payload.
-func NewRequestDeparturePayload(body *RequestDepartureRequestBody, swarm string, viewer string) *view.RequestDeparturePayload {
-	v := &view.RequestDeparturePayload{
+func NewRequestDeparturePayload(body *RequestDepartureRequestBody, swarm string, viewer string) *view2.RequestDeparturePayload {
+	v := &view2.RequestDeparturePayload{
 		Channel:        *body.Channel,
 		Generation:     *body.Generation,
 		Handle:         *body.Handle,
@@ -3896,8 +3897,8 @@ func NewRequestDeparturePayload(body *RequestDepartureRequestBody, swarm string,
 
 // NewWithdrawDeparturePayload builds a view service withdraw_departure
 // endpoint payload.
-func NewWithdrawDeparturePayload(swarm string, id string, viewer string) *view.WithdrawDeparturePayload {
-	v := &view.WithdrawDeparturePayload{}
+func NewWithdrawDeparturePayload(swarm string, id string, viewer string) *view2.WithdrawDeparturePayload {
+	v := &view2.WithdrawDeparturePayload{}
 	v.Swarm = swarm
 	v.ID = id
 	v.Viewer = viewer
@@ -3906,9 +3907,9 @@ func NewWithdrawDeparturePayload(swarm string, id string, viewer string) *view.W
 }
 
 // NewSeenPayload builds a view service seen endpoint payload.
-func NewSeenPayload(body *SeenRequestBody, swarm string, viewer string) *view.SeenPayload {
-	v := &view.SeenPayload{}
-	v.Conversations = make([]*view.SeenConversation, len(body.Conversations))
+func NewSeenPayload(body *SeenRequestBody, swarm string, viewer string) *view2.SeenPayload {
+	v := &view2.SeenPayload{}
+	v.Conversations = make([]*view2.SeenConversation, len(body.Conversations))
 	for i, val := range body.Conversations {
 		if val == nil {
 			v.Conversations[i] = nil
@@ -3924,9 +3925,9 @@ func NewSeenPayload(body *SeenRequestBody, swarm string, viewer string) *view.Se
 
 // NewDismissQuestionsPayload builds a view service dismiss_questions endpoint
 // payload.
-func NewDismissQuestionsPayload(body *DismissQuestionsRequestBody, swarm string, viewer string) *view.DismissQuestionsPayload {
-	v := &view.DismissQuestionsPayload{}
-	v.Questions = make([]*view.QuestionPosition, len(body.Questions))
+func NewDismissQuestionsPayload(body *DismissQuestionsRequestBody, swarm string, viewer string) *view2.DismissQuestionsPayload {
+	v := &view2.DismissQuestionsPayload{}
+	v.Questions = make([]*view2.QuestionPosition, len(body.Questions))
 	for i, val := range body.Questions {
 		if val == nil {
 			v.Questions[i] = nil
@@ -3942,8 +3943,8 @@ func NewDismissQuestionsPayload(body *DismissQuestionsRequestBody, swarm string,
 
 // NewObserveTerminalPayload builds a view service observe_terminal endpoint
 // payload.
-func NewObserveTerminalPayload(swarm string, handle string) *view.ObserveTerminalPayload {
-	v := &view.ObserveTerminalPayload{}
+func NewObserveTerminalPayload(swarm string, handle string) *view2.ObserveTerminalPayload {
+	v := &view2.ObserveTerminalPayload{}
 	v.Swarm = swarm
 	v.Handle = handle
 
@@ -3952,8 +3953,8 @@ func NewObserveTerminalPayload(swarm string, handle string) *view.ObserveTermina
 
 // NewObserveTerminalStreamingBody builds a view service observe_terminal
 // endpoint payload.
-func NewObserveTerminalStreamingBody(body *ObserveTerminalStreamingBody) *view.TerminalCredit {
-	v := &view.TerminalCredit{
+func NewObserveTerminalStreamingBody(body *ObserveTerminalStreamingBody) *view2.TerminalCredit {
+	v := &view2.TerminalCredit{
 		Bytes: *body.Bytes,
 	}
 
@@ -3987,8 +3988,8 @@ func ValidateStartAgentRequestBody(body *StartAgentRequestBody) (err error) {
 	if body.Team == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("team", "body"))
 	}
-	if body.Option == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("option", "body"))
+	if body.ClientOption == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("client_option", "body"))
 	}
 	if body.Model == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("model", "body"))
@@ -4005,8 +4006,8 @@ func ValidateStartAgentRequestBody(body *StartAgentRequestBody) (err error) {
 	if body.Team != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.team", *body.Team, "^[a-f0-9]{64}$"))
 	}
-	if body.Option != nil {
-		err = goa.MergeErrors(err, goa.ValidatePattern("body.option", *body.Option, "^[a-z2-7]{26}$"))
+	if body.ClientOption != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.client_option", *body.ClientOption, "^[a-z2-7]{26}$"))
 	}
 	if body.Model != nil {
 

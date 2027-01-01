@@ -52,10 +52,10 @@ case "$1 $2" in
     ;;
   "get t9")
     printf '{"state":"live","labels":{"chorus.swarm":"payments","chorus.handle":"%s","chorus.row":"%s","chorus.project":"%s"}}\n' \
-      "$CHORUS_TEST_HANDLE" "$CHORUS_TEST_HANDLE" "$CHORUS_TEST_ROOT"
+      "$CHORUS_TEST_HANDLE" "$CHORUS_TEST_ROW" "$CHORUS_TEST_ROOT"
     ;;
   "ls --all")
-    if [ -e "$state/split" ] && [ "$5" = "chorus.row=$CHORUS_TEST_HANDLE" ]; then
+    if [ -e "$state/split" ] && [ "$5" = "chorus.row=$CHORUS_TEST_ROW" ]; then
       printf '{"terminals":[{"address":"t9"}]}\n'
     else
       printf '{"terminals":[]}\n'
@@ -147,7 +147,8 @@ func TestBundledHelperRepliesReachTheGoReader(t *testing.T) {
 	t.Setenv("CHORUS_TEST_HERDR", state)
 	t.Setenv("CHORUS_TEST_ROOT", root)
 	t.Setenv("CHORUS_TEST_PROCESS", team.Process)
-	t.Setenv("CHORUS_TEST_HANDLE", "peer-"+target.Attempt)
+	t.Setenv("CHORUS_TEST_HANDLE", "peer-3")
+	t.Setenv("CHORUS_TEST_ROW", "peer-"+target.Attempt)
 	t.Setenv("CHORUS_TEST_ORIGIN", teams.URL)
 	launcher := &herdrAgentLauncher{command: filepath.Join(bin, "herdr-app"), appHome: appHome, origin: teams.URL}
 
@@ -171,18 +172,19 @@ func TestBundledHelperRepliesReachTheGoReader(t *testing.T) {
 	assert.Equal(t, genview.AgentStartStateKindUncertain, state0.Kind())
 
 	// Start: the launcher checks the choice again and splits beside t1.
-	started, err := launcher.Start(t.Context(), target, chorus.AgentChoice{
+	started, err := launcher.Start(t.Context(), target, "peer-3", chorus.AgentChoice{
 		Option: client.Option, Model: genview.NewModelChoiceExact("gpt-6.1-sol"),
 		Effort: genview.NewEffortChoiceLevel("high"), BypassPermissions: true,
 	})
 	require.NoError(t, err)
 	running, ok := started.AsRunning()
 	require.True(t, ok, "start state %s", started.Kind())
-	assert.Equal(t, "t9", running.Terminal)
+	assert.Equal(t, &genview.LaunchedTerminal{Terminal: "t9", Handle: "peer-3"}, running)
 	split, err := os.ReadFile(filepath.Join(state, "split"))
 	require.NoError(t, err)
 	assert.Contains(t, string(split), `"pane": "p1"`)
 	assert.Contains(t, string(split), "chorus.row=peer-"+target.Attempt)
+	assert.Contains(t, string(split), "chorus.handle=peer-3")
 	assert.Contains(t, string(split), "--dangerously-bypass-approvals-and-sandbox")
 
 	// Status after the start finds the attempt's labeled terminal in the tab.
@@ -190,13 +192,13 @@ func TestBundledHelperRepliesReachTheGoReader(t *testing.T) {
 	require.NoError(t, err)
 	running, ok = state1.AsRunning()
 	require.True(t, ok, "status state %s", state1.Kind())
-	assert.Equal(t, "t9", running.Terminal)
+	assert.Equal(t, &genview.LaunchedTerminal{Terminal: "t9", Handle: "peer-3"}, running)
 
 	// Another attempt with a choice the client does not offer is refused
 	// before anything is claimed.
 	other := target
 	other.Attempt = "bcdefghijklmnopqrstuvwxyz2"
-	_, err = launcher.Start(t.Context(), other, chorus.AgentChoice{
+	_, err = launcher.Start(t.Context(), other, "peer-4", chorus.AgentChoice{
 		Option: client.Option, Model: genview.NewModelChoiceExact("gpt-6.1-sol"),
 		Effort: genview.NewEffortChoiceLevel("max"), BypassPermissions: false,
 	})

@@ -554,16 +554,15 @@ def launch_model_instruction(agent: dict) -> str:
 
 
 def initial_argv(agent: dict, root: str, swarm: str) -> list[str]:
-    """Keep unassigned panes distinct even when their MCP clients omit terminal identity."""
-    suffix = uuid.uuid4().hex[:12]
+    """Start an unassigned pane, which asks Chorus for its handle once its role is known."""
     prompt = (
         "Use the installed chorus skill now. "
         f"Your project is {root!r}. Join swarm {swarm!r}, channel {'#' + swarm!r}. "
         "This pane is part of a Chorus team tab. "
         f"{launch_model_instruction(agent)}"
         "Ask the person to choose from a few relevant roles before joining if your role is unclear. "
-        f"When choosing your first handle, use a short lowercase role name and append -{suffix}. "
-        "Keep the full handle within 32 characters and reuse it on rejoin. "
+        "No handle is assigned to this pane: once your role is known, get one as the chorus skill describes, "
+        "join with it exactly as returned, and reuse it on rejoin. "
         "Use the readable role by itself in the role field and keep listening after joining. "
         "Preserve the current pinned plan and report available. Do not claim or "
         "start tasks, edit files, run project checks, spawn helpers, or change the "

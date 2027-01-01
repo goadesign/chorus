@@ -96,7 +96,7 @@
   function readPending(target) {
     try {
       const saved = JSON.parse(sessionStorage.getItem(storageKey(target)));
-      if (saved?.attempt && saved.handle && saved.generation && saved.team && saved.place) {
+      if (saved?.attempt && saved.generation && saved.team && saved.place) {
         return { ...saved, phase: "uncertain" };
       }
     } catch {
@@ -127,24 +127,42 @@
       const label = channel ? "Add agent to " + channel : "Add agent";
       add.setAttribute("aria-label", label);
       add.title = label;
-      current = { route, channel, generation, pending: null };
+      current = { route, channel, generation, pending: null, present: new Set() };
       if (route) current.pending = readPending(current);
     } else if (generation) {
       current.generation = generation;
     }
-    const record = current?.pending;
+    current.present = new Set(agents.filter(agent => agent.channels.includes(channel)).map(agent => agent.handle));
+    const record = current.pending;
     if (record && generation && generation !== record.generation) {
       clearPending(current, record);
       current.message = "The channel changed. Check the " + record.place + " in Herdr for the previous start.";
-    } else if (record && record.generation === generation &&
-      agents.some(agent => agent.handle === record.handle && agent.channels.includes(channel))) {
-      clearPending(current, record);
-      current.message = "@" + record.handle + " joined " + channel + ".";
-      if (form?.target === current) closeForm(true);
-    } else if (changed && record) {
+    } else if (changed && record && !settleJoin(current)) {
       void reconcile(current);
+    } else {
+      followJoin(current);
     }
     renderNotice();
+  }
+
+  // settleJoin stops following a start once its named agent is in the channel.
+  function settleJoin(target) {
+    const record = target.pending;
+    if (!record?.handle || !target.present.has(record.handle)) return false;
+    clearPending(target, record);
+    target.message = "@" + record.handle + " joined " + target.channel + ".";
+    if (form?.target === target) closeForm(true);
+    return true;
+  }
+
+  // followJoin watches the channel for the started agent. Chorus names it
+  // only once Start is accepted, so after a lost reply the page cannot tell
+  // which arrival it is: each agent that was not here at the last check asks
+  // for the start's status once.
+  function followJoin(target) {
+    const record = target.pending;
+    if (!record || settleJoin(target) || record.handle || record.phase === "sending") return;
+    if ([...target.present].some(handle => !record.seen?.has(handle))) void reconcile(target);
   }
 
   function renderNotice() {
@@ -414,7 +432,7 @@
     const { target } = draft;
     const { start, fields, problem, destination } = ui;
     const identity = {
-      ...scope, attempt: options.attempt, handle: options.handle, place: tabPlace(team, draft.teams),
+      ...scope, attempt: options.attempt, place: tabPlace(team, draft.teams),
       mayAskApproval: client.may_ask_approval,
     };
     try {
@@ -436,7 +454,7 @@
     closeButton.focus({ preventScroll: true });
 
     const response = await request(startPath(target, record), {
-      ...scope, option: choice.client, model: choiceValue("exact", choice.model), effort: choiceValue("level", choice.effort),
+      ...scope, client_option: choice.client, model: choiceValue("exact", choice.model), effort: choiceValue("level", choice.effort),
       bypass_permissions: client.permission_bypass.available && draft.skipPrompts,
     });
     const here = current.route === target.route && current.pending?.attempt === record.attempt;
@@ -478,12 +496,24 @@
 
   function applyLaunchStatus(target, record, response) {
     const state = response.ok ? response.body?.state : null;
-    if (state?.kind === "ended" && state.value?.terminal) {
+    const proven = state?.value?.terminal && state.value.handle ? state.value : null;
+    if (proven && record.handle !== proven.handle) {
+      record.handle = proven.handle;
+      const { generation, team, attempt, handle, place, mayAskApproval } = record;
+      try {
+        sessionStorage.setItem(storageKey(target), JSON.stringify({ generation, team, attempt, handle, place, mayAskApproval }));
+      } catch {
+        // The saved attempt is enough: a reload reads the name from its status.
+      }
+    }
+    // The agent can join before this reply, with no later roster change.
+    if (settleJoin(target)) return "joined";
+    if (proven && state.kind === "ended") {
       clearPending(target, record);
       target.message = "The agent’s terminal in the " + record.place + " ended before Chorus saw it join.";
       return "ended";
     }
-    record.phase = state?.kind === "running" && state.value?.terminal ? "running" : "uncertain";
+    record.phase = proven && state.kind === "running" ? "running" : "uncertain";
     return record.phase;
   }
 
@@ -492,6 +522,7 @@
     if (!record || record.phase === "sending" || record.checking || record.showing) return;
     const phase = record.phase;
     record.checking = true;
+    record.seen = target.present;
     record.notice = undefined;
     renderNotice();
     const query = new URLSearchParams({ generation: record.generation, team: record.team });
@@ -502,6 +533,7 @@
       return;
     }
     applyLaunchStatus(target, record, response);
+    followJoin(target);
     renderNotice();
   }
 

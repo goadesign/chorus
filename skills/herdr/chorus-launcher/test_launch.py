@@ -163,7 +163,6 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(creations[0][1]["space"], "sp1")
         self.assertEqual(creations[0][1]["folder"], payload["root"])
         self.assertEqual([args["direction"] for name, args in creations if name == "pane.split"], ["right", "down", "down"])
-        suffixes = set()
         for name, args in creations:
             argv = args["argv"]
             if name == "pane.split":
@@ -172,10 +171,9 @@ class LaunchTests(unittest.TestCase):
             self.assertIn("Do not claim", argv[-1])
             self.assertNotIn("--dangerously", argv)
             self.assertNotIn("using handle", argv[-1])
-            suffix = launch.re.search(r"role name and append (-[0-9a-f]{12})\.", argv[-1])
-            self.assertIsNotNone(suffix)
-            suffixes.add(suffix[1])
-        self.assertEqual(len(suffixes), len(creations))
+            self.assertIn("No handle is assigned to this pane", argv[-1])
+            self.assertIn("as the chorus skill describes", argv[-1])
+            self.assertNotRegex(argv[-1], r"append|suffix|[0-9a-f]{12}")
         self.assertIn("--prompt-interactive", creations[2][1]["argv"])
         self.assertEqual(len(owner.listing["spaces"][0]["tabs"]), 1)
 

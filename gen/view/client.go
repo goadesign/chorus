@@ -95,7 +95,7 @@ func (c *Client) AgentStartOptions(ctx context.Context, p *AgentStartOptionsPayl
 //   - "option_changed" (type *goa.ServiceError): The chosen client's program, setup or choices changed after the options were read. Nothing was started; read the options again when the person asks.
 //   - "offer_used" (type *goa.ServiceError): Another Add agent dialog in this channel started first. Nothing was started for this attempt; read the options again when the person asks.
 //   - "busy" (type *goa.ServiceError): Another agent or team is starting in Herdr. Nothing was started for this attempt; read the options again when the person asks.
-//   - "unavailable" (type *goa.ServiceError): The local launcher is unavailable, does not match this Chorus release, or Herdr could not answer before the start. Nothing was started.
+//   - "unavailable" (type *goa.ServiceError): The local launcher is unavailable, does not match this Chorus release, Herdr could not answer before the start, or Chorus could not issue the agent's handle. Nothing was started.
 //   - error: internal error
 func (c *Client) StartAgent(ctx context.Context, p *StartAgentPayload) (res *AgentStart, err error) {
 	var ires any

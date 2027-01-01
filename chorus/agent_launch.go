@@ -9,10 +9,13 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/goadesign/chorus/chorus/hcdriver"
 	genview "github.com/goadesign/chorus/gen/view"
+	"github.com/redis/go-redis/v9"
 )
 
 type (
@@ -31,9 +34,11 @@ type (
 		Teams(context.Context, []hcdriver.Terminal) ([]HerdrTeam, error)
 		// Options lists the clients target's checkout can start now.
 		Options(context.Context, AgentStartTarget) (AgentStartOffer, error)
-		// Start opens one terminal for target's attempt with choice.
-		Start(context.Context, AgentStartTarget, AgentChoice) (genview.AgentStartState, error)
-		// Status reports the terminal labeled for target's attempt in its tab.
+		// Start opens one terminal for target's attempt with choice. Its agent
+		// joins as handle, which Chorus issued for this attempt.
+		Start(ctx context.Context, target AgentStartTarget, handle string, choice AgentChoice) (genview.AgentStartState, error)
+		// Status reports the terminal labeled for target's attempt in its tab
+		// and the handle on its label, which proves nothing by itself.
 		Status(context.Context, AgentStartTarget) (genview.AgentStartState, error)
 		// Show shows terminal's agent in the desktop app and raises its window.
 		Show(context.Context, string) error
@@ -139,6 +144,11 @@ func (v *viewService) PrepareAgentJoin(ctx context.Context, p *genview.PrepareAg
 		return err
 	}
 	origin := registrationOrigin{Terminal: address, Owner: process, AssignedLaunch: true}
+	nameState, err := readIssuedName(ctx, v.svc.rdb, p.Agent)
+	if err != nil {
+		return err
+	}
+	issued := nameState != unissuedName
 	bound, err := agentBinding(ctx, v.svc.rdb, p.Agent)
 	if err != nil {
 		return err
@@ -150,16 +160,33 @@ func (v *viewService) PrepareAgentJoin(ctx context.Context, p *genview.PrepareAg
 		record, _ := parseAgentRecord(raw)
 		if record.InitialChannel != nil && *record.InitialChannel == channel && !record.Forgetting && record.Origin != nil &&
 			record.Origin.AssignedLaunch && record.Origin.Terminal == address && record.Origin.Owner == process {
+			if issued && (record.Origin.LaunchAttempt == "" || claim.launchRow != "peer-"+record.Origin.LaunchAttempt) {
+				return genview.MakeConflict(errors.New("This terminal does not belong to the start that reserved its name."))
+			}
 			if bound == p.Swarm {
 				return nil
 			}
 			// The earlier preparation saved the selection but did not bind it.
-			return v.svc.recordAgentSwarm(ctx, p.Agent, p.Swarm)
+			return v.svc.recordAgentSwarm(ctx, p.Agent, p.Swarm, issued)
 		}
 		return genview.MakeConflict(errors.New("This agent handle already has a registration."))
 	}
 	if bound != "" {
 		return genview.MakeConflict(errors.New("This agent handle already has a registration."))
+	}
+	if issued {
+		if nameState != awaitingFirstJoin {
+			return genview.MakeConflict(errors.New("This agent name has already joined. Rejoin from its terminal."))
+		}
+		reserved, err := readNameReservation(ctx, v.svc.rdb, p.Agent)
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return err
+		}
+		if strings.ToLower(p.Agent) != p.Agent || reserved.Attempt == "" || reserved.Swarm != p.Swarm ||
+			claim.launchRow != "peer-"+reserved.Attempt {
+			return genview.MakeConflict(errors.New("This terminal does not belong to the start that reserved its name."))
+		}
+		origin.LaunchAttempt = reserved.Attempt
 	}
 	record, err := encodeAgentRecord(agentRecord{
 		LastSeenUnix: sw.clock().Unix(), Gone: goneLeft, InitialChannel: &channel, Origin: &origin,
@@ -170,7 +197,7 @@ func (v *viewService) PrepareAgentJoin(ctx context.Context, p *genview.PrepareAg
 	if _, err := sw.state.SetAndWait(ctx, agentMapKey(p.Agent), record); err != nil {
 		return fmt.Errorf("save the agent's first channel: %w", err)
 	}
-	return v.svc.recordAgentSwarm(ctx, p.Agent, p.Swarm)
+	return v.svc.recordAgentSwarm(ctx, p.Agent, p.Swarm, issued)
 }
 
 // checkLaunchedTerminal relies on Chorus's existing loopback caller trust
@@ -199,13 +226,44 @@ func (s *Service) checkLaunchedTerminal(
 
 // completeInitialJoin makes the agent visible only after the selected
 // subscription is saved. The caller holds the agent's registration lease.
-func (s *swarmHandle) completeInitialJoin(ctx context.Context, agent string) error {
+func (s *swarmHandle) completeInitialJoin(ctx context.Context, agent string, name nameAdmission) error {
 	key := agentMapKey(agent)
 	raw, _ := s.state.Get(key)
 	record, valid := parseAgentRecord(raw)
-	if !valid || record.InitialChannel == nil {
+	if !valid || record.InitialChannel == nil && !record.NameJoinPending {
 		return fmt.Errorf("complete initial join for %q: pending registration missing", agent)
 	}
+	if name.firstJoin {
+		ctx, release, err := s.acquireTargetLease(ctx, "@"+agent)
+		if err != nil {
+			return err
+		}
+		defer release()
+		if err := s.state.Sync(ctx); err != nil {
+			return err
+		}
+		if name.reservation != nil {
+			if err := s.redeemNameReservation(ctx, agent, record.RegistrationID, *name.reservation); err != nil {
+				return err
+			}
+		}
+		// Mail written before this name joined was never addressed to this
+		// participant. Start its inbox at the published head under the same
+		// lease that guards inbound delivery.
+		head, _ := s.state.Get(headMapKey("@" + agent))
+		if seq := parseSeq(head); seq > 0 {
+			if _, err := s.state.SetAndWait(ctx, cursorMapKey(agent, "@"+agent), strconv.Itoa(seq)); err != nil {
+				return err
+			}
+		}
+		// The proof and subscriptions are saved. Consume the durable exception
+		// first, so a return can finish publishing even if the profile write fails.
+		if err := s.rdb.HDel(ctx, nameExceptions, agent).Err(); err != nil {
+			return fmt.Errorf("record the first join of %q: %w", agent, err)
+		}
+		record.IssuedName = true
+	}
+	record.NameJoinPending = false
 	record.InitialChannel, record.Gone = nil, ""
 	encoded, err := encodeAgentRecord(record)
 	if err != nil {

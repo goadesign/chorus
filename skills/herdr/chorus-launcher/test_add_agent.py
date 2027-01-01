@@ -305,7 +305,7 @@ class AddPeerTest(unittest.TestCase):
                          [("codex", "listed"), ("antigravity", "failed")])
         self.assertEqual(result["options"]["unavailable"], [])
 
-    def dashboard_start(self, **choice):
+    def dashboard_start(self, handle="peer-3", **choice):
         """Use one verified Codex executable and a local fake model catalog."""
         def resolve(program, root, execute):
             if program["key"] != "codex":
@@ -321,7 +321,7 @@ class AddPeerTest(unittest.TestCase):
                 "supported_reasoning_levels": [{"effort": "high"}],
             }]})
 
-        request = {"target": self.target, "antigravity_connection": "setup_required", "choice": {
+        request = {"target": self.target, "handle": handle, "antigravity_connection": "setup_required", "choice": {
             "option": "a" * 26,
             "model": {"kind": "exact", "value": "gpt-6.2-sol"},
             "effort": {"kind": "level", "value": "high"},
@@ -332,9 +332,12 @@ class AddPeerTest(unittest.TestCase):
             return add_agent.dashboard_start(request, self.app, self.core, self.folder, self.folder, execute)
 
     def test_dashboard_start_runs_the_exact_client_and_reconciles_only_its_terminal(self):
-        running = {"running": {"terminal": "t3"}}
+        running = {"running": {"terminal": "t3", "handle": "peer-3"}}
         self.assertEqual(self.dashboard_start(), running)
-        self.assertEqual(self.dashboard_start(bypass_permissions=True), running)
+        # A repeated start finds the terminal by its attempt and keeps its name.
+        self.assertEqual(self.dashboard_start("peer-4", bypass_permissions=True), running)
+        self.assertIn("chorus.row=peer-" + "e" * 26, self.labels[0])
+        self.assertIn("chorus.handle=peer-3", self.labels[0])
         argv = self.starts[0]["argv"][15:]
         self.assertEqual(argv[:6], [
             str(self.folder / "codex"), "--no-daemon", "--model", "gpt-6.2-sol",
@@ -342,14 +345,23 @@ class AddPeerTest(unittest.TestCase):
         ])
         self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", argv)
         self.assertIn('exec "$@"', self.starts[0]["argv"][2])
-        self.assertIn("Join swarm 'billing'", argv[-1])
+        self.assertIn("Join swarm 'billing' as 'peer-3'", argv[-1])
+        self.assertNotIn("e" * 26, argv[-1])
         self.assertIn("Use '#reports' for channels", argv[-1])
         self.assertIn("After the join succeeds, send one short message to '#reports'", argv[-1])
         self.assertNotIn("#billing", argv[-1])
         target = {"target": self.target}
         self.assertEqual(add_agent.dashboard_start_status(target, self.app, self.core), running)
         self.peer_state = "finished"
-        self.assertEqual(add_agent.dashboard_start_status(target, self.app, self.core), {"ended": {"terminal": "t3"}})
+        self.assertEqual(add_agent.dashboard_start_status(target, self.app, self.core), {"ended": {"terminal": "t3", "handle": "peer-3"}})
+        named = self.labels[0].index("chorus.handle=peer-3")
+        # A terminal opened before Chorus issued names carries the attempt as its handle.
+        self.labels[0][named] = "chorus.handle=peer-" + "e" * 26
+        self.assertEqual(add_agent.dashboard_start_status(target, self.app, self.core),
+                         {"ended": {"terminal": "t3", "handle": "peer-" + "e" * 26}})
+        self.labels[0][named] = "chorus.handle=not a name"
+        self.assertEqual(add_agent.dashboard_start_status(target, self.app, self.core), {"uncertain": {}})
+        self.labels[0][named] = "chorus.handle=peer-3"
         self.labels[0].remove("chorus.swarm=billing")
         self.assertEqual(add_agent.dashboard_start_status(target, self.app, self.core), {"uncertain": {}})
         self.assertEqual(len(self.starts), 1)
@@ -357,6 +369,7 @@ class AddPeerTest(unittest.TestCase):
     def test_dashboard_start_refuses_changed_program_or_unsupported_effort_before_splitting(self):
         stale = {"refused": {"reason": "option_changed"}}
         self.assertEqual(self.dashboard_start(option="b" * 26), stale)
+        self.assertEqual(self.dashboard_start("not a name"), stale)
         self.assertEqual(self.dashboard_start(effort={"kind": "level", "value": "low"}), stale)
         self.assertEqual(self.dashboard_start(model={"kind": "exact", "value": "-config"}), stale)
         self.assertEqual(self.starts, [])
@@ -409,7 +422,7 @@ class AddPeerTest(unittest.TestCase):
         """An immediate join can already find its assigned Chorus identity."""
         self.assertTrue(self.labels, "write the assigned identity before executing the client")
         self.assertIn("chorus.assigned-identity=true", self.labels[-1])
-        self.prepare.assert_called_once_with(self.target["origin"], "billing", "#reports", "7", "peer-" + "e" * 26, "t3")
+        self.prepare.assert_called_once_with(self.target["origin"], "billing", "#reports", "7", "peer-3", "t3")
         self.assertIn('mcp_servers.chorus.env_http_headers.Chorus-Terminal="HC_TERMINAL_ID"', argv)
         self.assertEqual(argv[-2], "--")
 

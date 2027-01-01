@@ -1,13 +1,13 @@
 // Package chorus implements the Chorus multi-agent coordination service backed
 // by Pulse replicated maps, bounded Redis streams, and leased semaphores.
 //
-// This file owns the Service lifecycle, the five Goa-AI MCP tool implementations
-// (Who, Join, Leave, Send, Read), OpenTelemetry tracing, and HTTP handler
-// assembly.
+// This file owns the Service lifecycle, MCP tool implementations,
+// OpenTelemetry tracing, and HTTP handler assembly.
 package chorus
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -308,6 +308,40 @@ func (s *Service) Ping(ctx context.Context) error {
 	return s.rdb.Ping(pingCtx).Err()
 }
 
+// AllocateAgentName reserves a name without creating a participant or joining
+// it to a channel. The same JSON object is visible to every MCP client.
+func (s *Service) AllocateAgentName(ctx context.Context, p *genchorus.AllocateAgentNamePayload) (res *genchorus.TextResult, err error) {
+	ctx, span := startToolSpan(ctx, s.tracer, "allocate_agent_name", p.Swarm, "")
+	defer func() { finishSpan(span, err) }()
+	allocation, err := s.reserveManualName(ctx, p.Swarm, p.Stem)
+	if err != nil {
+		return nil, err
+	}
+	wire, err := json.Marshal(allocation)
+	if err != nil {
+		return nil, err
+	}
+	return textResult(string(wire)), nil
+}
+
+// SwarmDirectory reads the established roster for a caller who has not
+// registered. The temporary view never binds a handle or saves read positions.
+func (s *Service) SwarmDirectory(ctx context.Context, p *genchorus.SwarmDirectoryPayload) (res *genchorus.TextResult, err error) {
+	ctx, span := startToolSpan(ctx, s.tracer, "swarm_directory", p.Swarm, "")
+	defer func() { finishSpan(span, err) }()
+	sw, err := openSwarm(ctx, s.rdb, p.Swarm, s.swarmTTL, s.streamMaxLen, s.onlineWindow,
+		s.clock, s.releaseTerminal, s.verifyBoundProcess, s.ownerIdentity)
+	if err != nil {
+		return nil, err
+	}
+	defer sw.close()
+	directory, err := sw.directory(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	return textResult(directory), nil
+}
+
 // Who lists all participants, channels, subscriptions, and unread counts in the
 // caller's swarm from the local in-memory Pulse replicated map.
 func (s *Service) Who(ctx context.Context, p *genchorus.WhoPayload) (res *genchorus.TextResult, err error) {
@@ -316,7 +350,7 @@ func (s *Service) Who(ctx context.Context, p *genchorus.WhoPayload) (res *gencho
 		finishSpan(span, err)
 	}()
 
-	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, nil)
+	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, "", nil)
 	if err != nil {
 		return nil, terminalRetryError(err, "swarm not listed and profile unchanged", "who")
 	}
@@ -346,13 +380,17 @@ func (s *Service) Join(ctx context.Context, p *genchorus.JoinPayload) (res *genc
 	var out string
 	var guard commitGuard
 	subscribe := func(ctx context.Context, sw *swarmHandle, claim terminalClaim) (err error) {
-		if out, err = sw.joinChannels(ctx, p.Agent, p.Channels, topic, p.Tail, claim.initialChannel); err != nil {
+		if out, err = sw.joinChannels(ctx, p.Agent, p.Channels, topic, p.Tail, claim); err != nil {
 			return err
 		}
 		guard = s.verifiedClaimGuard(ctx, sw, p.Agent, claim)
 		return nil
 	}
-	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, subscribe)
+	var nameClaim string
+	if p.NameClaim != nil {
+		nameClaim = *p.NameClaim
+	}
+	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, nameClaim, subscribe)
 	if err != nil {
 		return nil, terminalRetryError(err, "no channels joined by this call", "join")
 	}
@@ -696,7 +734,7 @@ func (s *Service) checkAgentSwarmAvailable(
 			return nil, err
 		}
 		record, _ := parseAgentRecord(state[agentMapKey(agent)])
-		if record.InitialChannel != nil || registered(agent) {
+		if record.InitialChannel != nil || record.NameJoinPending || registered(agent) {
 			return nil, fmt.Errorf(
 				"%w: agent %q is already registered in swarm %q; choose a distinct handle or leave %q first",
 				errHandleInUse, agent, boundSwarm, boundSwarm,
@@ -706,13 +744,37 @@ func (s *Service) checkAgentSwarmAvailable(
 	return s.swarm(ctx, swarmName)
 }
 
-// recordAgentSwarm records the participant's binding before making its profile
-// live in the swarm.
-func (s *Service) recordAgentSwarm(ctx context.Context, agent, swarmName string) error {
-	pipe := s.rdb.Pipeline()
-	pipe.HSet(ctx, agentSwarmHashKey, agent, swarmName)
-	pipe.Expire(ctx, agentSwarmHashKey, s.swarmTTL)
-	if _, err := pipe.Exec(ctx); err != nil {
+// recordAgentSwarm writes the binding before making the participant visible.
+// An explicit claim to a numbered spelling must still be valid when this
+// write commits, even if an allocation raced a caller whose lease was lost.
+func (s *Service) recordAgentSwarm(ctx context.Context, agent, swarmName string, issued bool) error {
+	write := func(pipe redis.Pipeliner) error {
+		pipe.HSet(ctx, agentSwarmHashKey, agent, swarmName)
+		pipe.Expire(ctx, agentSwarmHashKey, s.swarmTTL)
+		return nil
+	}
+	var err error
+	if stem, _, numbered := numberedAgentName(agent); issued || !numbered {
+		_, err = s.rdb.TxPipelined(ctx, write)
+	} else {
+		for {
+			err = s.rdb.Watch(ctx, func(tx *redis.Tx) error {
+				state, err := readIssuedName(ctx, s.rdb, agent)
+				if err != nil {
+					return err
+				}
+				if state != unissuedName {
+					return fmt.Errorf("%w: %q is a name issued by Chorus; use your own assigned name", errHandleInUse, agent)
+				}
+				_, err = tx.TxPipelined(ctx, write)
+				return err
+			}, nameCounterPrefix+stem)
+			if !errors.Is(err, redis.TxFailedErr) {
+				break
+			}
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("bind agent %q to swarm %q: %w", agent, swarmName, err)
 	}
 	return nil

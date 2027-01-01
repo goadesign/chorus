@@ -17,18 +17,22 @@ import (
 func ToolSchema(name tools.Ident) (*genregistry.ToolSchema, bool) {
 	declarations := registryDeclarations{}
 	switch name {
-	case "chorus.complete_channel_close":
+	case "chorus.allocate_agent_name":
 		return declarations.schema1(), true
+	case "chorus.complete_channel_close":
+		return declarations.schema10(), true
 	case "chorus.join":
-		return declarations.schema14(), true
+		return declarations.schema23(), true
 	case "chorus.leave":
-		return declarations.schema35(), true
-	case "chorus.read":
 		return declarations.schema46(), true
+	case "chorus.read":
+		return declarations.schema57(), true
 	case "chorus.send":
-		return declarations.schema61(), true
+		return declarations.schema72(), true
+	case "chorus.swarm_directory":
+		return declarations.schema91(), true
 	case "chorus.who":
-		return declarations.schema80(), true
+		return declarations.schema98(), true
 	default:
 		return nil, false
 	}

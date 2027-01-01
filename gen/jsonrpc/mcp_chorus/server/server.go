@@ -377,7 +377,7 @@ func NewToolsListHandler(
 				case "invalid_params":
 					var res *goa.ServiceError
 					if !errors.As(err, &res) {
-						panic("JSON-RPC error name does not match its generated service error type")
+						break
 					}
 					body := NewToolsListInvalidParamsResponseBody(res)
 					data := struct {
@@ -432,7 +432,7 @@ func NewToolsCallHandler(
 				case "invalid_params":
 					var res *goa.ServiceError
 					if !errors.As(err, &res) {
-						panic("JSON-RPC error name does not match its generated service error type")
+						break
 					}
 					body := NewToolsCallInvalidParamsResponseBody(res)
 					data := struct {
@@ -447,7 +447,7 @@ func NewToolsCallHandler(
 				case "internal_error":
 					var res *goa.ServiceError
 					if !errors.As(err, &res) {
-						panic("JSON-RPC error name does not match its generated service error type")
+						break
 					}
 					body := NewToolsCallInternalErrorResponseBody(res)
 					data := struct {
@@ -462,7 +462,7 @@ func NewToolsCallHandler(
 				case "missing_client_capability":
 					var res *mcpchorus.MissingClientCapabilityError
 					if !errors.As(err, &res) {
-						panic("JSON-RPC error name does not match its generated service error type")
+						break
 					}
 					body := NewToolsCallMissingClientCapabilityResponseBody(res)
 					data := struct {

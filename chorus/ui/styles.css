@@ -1920,6 +1920,8 @@ html, body {
   font-family: var(--font-mono);
   font-size: 11.5px;
   font-weight: 600;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .map-lane-actor:hover .map-lane-label {
@@ -3380,6 +3382,11 @@ input[type="search"]::-webkit-search-decoration {
 .mention-suggestion[aria-selected="true"],
 .mention-suggestion:hover {
   background: var(--accent-soft);
+}
+
+.mention-suggestion .handle-with-logo {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .mention-suggestion-note {

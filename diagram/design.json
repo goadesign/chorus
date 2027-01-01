@@ -138,8 +138,8 @@
                 "tags": "Element,Software System,Agent",
                 "relationships": [
                     {
-                        "id": "pg2tej",
-                        "description": "Calls who, join, leave, send, and read; receives unread messages from join, send, and read",
+                        "id": "r8nejy",
+                        "description": "Reserves agent names, finds teammates, joins channels, and exchanges messages",
                         "tags": "Relationship",
                         "sourceId": "1gl0uzg",
                         "destinationId": "1fnj5rf",
@@ -226,8 +226,8 @@
                         "description": "Confirms text signals and claims Codex notifications while leaving messages unread"
                     },
                     {
-                        "id": "pg2tej",
-                        "description": "Calls who, join, leave, send, and read; receives unread messages from join, send, and read"
+                        "id": "r8nejy",
+                        "description": "Reserves agent names, finds teammates, joins channels, and exchanges messages"
                     },
                     {
                         "id": "ve0us6",

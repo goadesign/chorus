@@ -7,6 +7,13 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = await readFile(new URL('./ui/mention.js', import.meta.url), 'utf8');
+const markedSource = await readFile(new URL('./ui/marked.umd.js', import.meta.url), 'utf8');
+const streamSource = await readFile(new URL('./ui/stream.js', import.meta.url), 'utf8');
+const streamContext = { window: {}, document: { createElement: () => ({}) }, Intl };
+streamContext.globalThis = streamContext;
+vm.runInNewContext(markedSource, streamContext);
+vm.runInNewContext(streamSource, streamContext);
+const { compareHandles } = streamContext.window.ChorusStream;
 
 // nodeText concatenates visible text content across simulated DOM children.
 function nodeText(node) {
@@ -102,6 +109,7 @@ function harness({ agents, view = { agents }, me = 'richard', target = '#build',
   // mentions of known participants (ui_markdown_test.mjs owns that rule).
   const known = new Set((agents || view?.agents || []).map((a) => a.handle.toLowerCase()));
   const ChorusStream = {
+    compareHandles,
     mentionSpans: (text) => [...text.matchAll(/@([a-zA-Z0-9][a-zA-Z0-9_-]*)/g)].map((m) => ({
       start: m.index, end: m.index + m[0].length, handle: m[1], drawn: known.has(m[1].toLowerCase()),
     })),
@@ -434,4 +442,149 @@ test('the message box draws mentions of participants as sent messages do, and st
   h.box.value = '';
   h.mention.refresh();
   assert.equal(h.painted, '​');
+});
+
+test('ranks exact handle ahead of prefix, contains, and role, sorts numbered ties numerically, preserves warnings, and never silently switches @peer-1 to @peer-10', () => {
+  const numbered = [
+    { handle: 'peer-10', role: 'Build worker', model: 'GPT-6', channels: ['#build'] },
+    { handle: 'peer-2', role: 'Security review', model: 'Claude', channels: ['#docs'] },
+    { handle: 'peer-1', role: 'Auth migrations', model: 'Claude', channels: ['#docs'] },
+    { handle: 'peer-11', role: 'UI polish', model: 'Gemini', channels: ['#build'] },
+    { handle: 'peer-3', role: 'Design review', model: 'Claude', channels: ['#build'] },
+    { handle: 'reviewer-10', role: 'Docs', model: 'GPT-6', channels: ['#docs'] },
+    { handle: 'reviewer-2', role: 'Claude', model: 'Claude', channels: ['#build'] },
+    { handle: 'my-review', role: 'QA', model: 'GPT-6', channels: ['#docs'] },
+  ];
+
+  // Bare @ sorts channel members first, then non-members, using natural numeric order within each group.
+  const bare = harness({ agents: numbered, target: '#build' });
+  bare.type('@');
+  assert.deepEqual(bare.listed, [
+    'peer-3', 'peer-10', 'peer-11', 'reviewer-2',
+    'my-review', 'peer-1', 'peer-2', 'reviewer-10',
+    'all',
+  ]);
+  // Role appears after any wake warning, ahead of model; identical role and model are not duplicated.
+  assert.equal(bare.rows.find((r) => r.handle === 'peer-3').note, 'Design review · Claude');
+  assert.equal(bare.rows.find((r) => r.handle === 'peer-1').note, 'not in #build · Auth migrations · Claude');
+  assert.equal(bare.rows.find((r) => r.handle === 'reviewer-2').note, 'Claude');
+
+  // Typing @peer-1 character-by-character with peer-10 in #build and peer-1 outside #build:
+  // at @peer-, peer-10 leads as an in-channel prefix match; completing @peer-1 promotes exact
+  // peer-1 to row 0 with its warning intact so Enter and Tab never silently switch to peer-10.
+  for (const confirmKey of ['Enter', 'Tab']) {
+    const exact = harness({ agents: numbered, target: '#build' });
+    exact.type('check @p');
+    exact.type('check @peer-');
+    assert.deepEqual(exact.listed, ['peer-3', 'peer-10', 'peer-11', 'peer-1', 'peer-2']);
+    assert.equal(exact.rows[0].handle, 'peer-3');
+    assert.equal(exact.rows[0].selected, 'true');
+
+    exact.type('check @peer-1');
+    assert.deepEqual(exact.listed, ['peer-1', 'peer-10', 'peer-11']);
+    assert.equal(exact.rows[0].handle, 'peer-1');
+    assert.equal(exact.rows[0].selected, 'true');
+    assert.equal(exact.rows[0].note, 'not in #build · Auth migrations · Claude');
+
+    assert.equal(exact.key(confirmKey).taken, true);
+    assert.equal(exact.box.value, 'check @peer-1 ');
+    assert.equal(exact.listed, null);
+  }
+
+  // Exact > prefix > contains > role, with channel members prioritized within each tier.
+  const tiered = harness({ agents: numbered, target: '#build' });
+  tiered.type('ask @review');
+  assert.deepEqual(tiered.listed, ['reviewer-2', 'reviewer-10', 'my-review', 'peer-3', 'peer-2']);
+  assert.equal(tiered.rows[3].note, 'Design review · Claude');
+  assert.equal(tiered.rows[4].note, 'not in #build · Security review · Claude');
+
+  // Role-only query picks the exact immutable handle.
+  tiered.type('ask @migrations');
+  assert.deepEqual(tiered.listed, ['peer-1']);
+  assert.equal(tiered.rows[0].note, 'not in #build · Auth migrations · Claude');
+  assert.equal(tiered.key('Enter').taken, true);
+  assert.equal(tiered.box.value, 'ask @peer-1 ');
+
+  // @all stays ahead of role matches containing "all".
+  const allTier = harness({
+    agents: [
+      { handle: 'peer-1', role: 'All hands coordinator', model: 'Claude', channels: ['#build'] },
+      { handle: 'marshall', role: 'Backend', model: 'GPT-6', channels: ['#build'] },
+    ],
+    target: '#build',
+  });
+  allTier.type('ping @all');
+  assert.deepEqual(allTier.listed, ['all', 'marshall', 'peer-1']);
+  allTier.type('ping @ll');
+  assert.deepEqual(allTier.listed, ['marshall', 'all', 'peer-1']);
+
+  // Exact-case handle stays ahead of a case-variant even if the variant is in the channel.
+  const caseExact = harness({
+    agents: [
+      { handle: 'Sam', role: 'Lead', model: 'Claude', channels: ['#build'] },
+      { handle: 'sam', role: 'Docs', model: 'GPT-6', channels: ['#docs'] },
+    ],
+    me: 'richard',
+    target: '#build',
+  });
+  caseExact.type('ask @sam');
+  assert.deepEqual(caseExact.listed, ['sam', 'Sam']);
+  assert.equal(caseExact.rows[0].note, 'not in #build · Docs · GPT-6');
+});
+
+test('intentional selection and role changes during live refresh keep the chosen recipient and redraw updated role and warnings', () => {
+  const initial = [
+    { handle: 'peer-1', role: 'Auth migrations', model: 'Claude', channels: ['#docs'] },
+    { handle: 'peer-10', role: 'Build worker', model: 'GPT-6', channels: ['#build'] },
+  ];
+  const h = harness({ agents: initial, target: '#build' });
+  h.type('ping @peer-1');
+  assert.deepEqual(h.listed, ['peer-1', 'peer-10']);
+  assert.equal(h.rows[0].selected, 'true');
+
+  // Intentionally move highlight to peer-10, then refresh with a role update on peer-1 and a new peer-11.
+  h.key('ArrowDown');
+  assert.equal(h.rows[1].selected, 'true');
+  const drawsBefore = h.draws;
+  const scrollsBefore = h.scrolls;
+  const announcementsBefore = h.announcements;
+
+  h.state.view = {
+    agents: [
+      { handle: 'peer-1', role: 'Billing review', model: 'Claude', channels: ['#docs'] },
+      { handle: 'peer-10', role: 'Build worker', model: 'GPT-6', channels: ['#build'] },
+      { handle: 'peer-11', role: 'Release check', model: 'Gemini', channels: ['#build'] },
+    ],
+  };
+  h.mention.refresh();
+  assert.equal(h.draws, drawsBefore + 1);
+  assert.equal(h.scrolls, scrollsBefore);
+  assert.equal(h.announcements, announcementsBefore);
+  assert.deepEqual(h.listed, ['peer-1', 'peer-10', 'peer-11']);
+  assert.equal(h.rows[0].note, 'not in #build · Billing review · Claude');
+  assert.equal(h.rows[1].selected, 'true');
+
+  // Confirming inserts the intentionally chosen peer-10, not peer-1.
+  assert.equal(h.key('Enter').taken, true);
+  assert.equal(h.box.value, 'ping @peer-10 ');
+
+  // When peer-1 itself is highlighted and its role changes during refresh, its updated role renders
+  // and its warning stays preserved ahead of the role without switching recipient.
+  h.type('ping @peer-1');
+  assert.equal(h.rows[0].handle, 'peer-1');
+  assert.equal(h.rows[0].selected, 'true');
+  const drawsBeforeRoleEdit = h.draws;
+  h.state.view = {
+    agents: [
+      { handle: 'peer-1', role: 'Docs audit', model: 'Claude', channels: ['#docs'] },
+      { handle: 'peer-10', role: 'Build worker', model: 'GPT-6', channels: ['#build'] },
+    ],
+  };
+  h.mention.refresh();
+  assert.equal(h.draws, drawsBeforeRoleEdit + 1);
+  assert.equal(h.rows[0].handle, 'peer-1');
+  assert.equal(h.rows[0].selected, 'true');
+  assert.equal(h.rows[0].note, 'not in #build · Docs audit · Claude');
+  assert.equal(h.key('Tab').taken, true);
+  assert.equal(h.box.value, 'ping @peer-1 ');
 });

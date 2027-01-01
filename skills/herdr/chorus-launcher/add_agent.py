@@ -15,8 +15,8 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from launch import (
-    CLIENTS, agent_command, app_command, client_argv, discover, launch_model_instruction, model_choices,
-    model_rows, validate,
+    CLIENTS, NAME_PATTERN, agent_command, app_command, client_argv, discover, launch_model_instruction,
+    model_choices, model_rows, validate,
 )
 
 
@@ -273,7 +273,8 @@ def checkout_command(argv, root):
 
 def dashboard_start(request, app, core, app_home, directory, execute):
     """Recheck and launch the choice from the request that consumed the server offer."""
-    if (not isinstance(request, dict) or set(request) != {"target", "choice", "antigravity_connection"}
+    if (not isinstance(request, dict) or set(request) != {"target", "handle", "choice", "antigravity_connection"}
+            or not isinstance(request["handle"], str) or not NAME_PATTERN.fullmatch(request["handle"])
             or request["antigravity_connection"] not in ANTIGRAVITY_CONNECTIONS):
         return refused("option_changed")
     try:
@@ -286,8 +287,8 @@ def dashboard_start(request, app, core, app_home, directory, execute):
     except (OSError, RuntimeError, TimeoutError, subprocess.SubprocessError):
         return refused("herdr_unavailable")
 
-    handle = "peer-" + target["attempt"]
-    pending = directory / f"{handle}.starting"
+    handle = request["handle"]
+    pending = directory / f"{attempt_row(target)}.starting"
     claimed = pending.exists()
     try:
         previous = attempt_terminal(target, tab, core)
@@ -302,13 +303,13 @@ def dashboard_start(request, app, core, app_home, directory, execute):
     except (ClientUnavailable, ValueError):
         return refused("option_changed")
     try:
-        result = split_peer(target, agent, connection, anchor, app, pending)
+        result = split_peer(target, handle, agent, connection, anchor, app, pending)
         terminal = result["terminal"]
         if not TERMINAL_ADDRESS.fullmatch(terminal):
             return {"uncertain": {}}
     except (KeyError, TypeError, OSError, ValueError, RuntimeError, TimeoutError, subprocess.SubprocessError):
         return {"uncertain": {}}
-    return {"running": {"terminal": terminal}}
+    return {"running": {"terminal": terminal, "handle": handle}}
 
 
 def select_dashboard_agent(choice, target, app_home, execute, antigravity_connection):
@@ -347,7 +348,7 @@ def select_dashboard_agent(choice, target, app_home, execute, antigravity_connec
         raise ValueError("This client does not offer a permission bypass")
     if effort is not None and model in variants:
         model, effort = variants[model][effort], None
-    agent.update(id="peer-" + target["attempt"], model=model, thinking=effort, yolo=bypass)
+    agent.update(id=attempt_row(target), model=model, thinking=effort, yolo=bypass)
     validate({
         "space": target["space"], "root": target["root"], "swarm": target["channel"][1:],
         "agents": [agent],
@@ -378,10 +379,19 @@ def dashboard_start_status(request, app, core):
     return observed if observed is not None else {"uncertain": {}}
 
 
+def attempt_row(target):
+    """Name the attempt's chorus.row label and start file, which never change with the agent's handle."""
+    return "peer-" + target["attempt"]
+
+
 def attempt_terminal(target, tab, core):
-    """Check the exact attempt's terminal, distinguishing absence from mismatched evidence."""
-    handle = "peer-" + target["attempt"]
-    rows = core(["ls", "--all", "--json", "--label", f"chorus.row={handle}"])["terminals"]
+    """Find the exact attempt's terminal and the handle on its label.
+
+    Absence is distinct from mismatched evidence. The label only says which
+    handle Chorus should check: the server proves it against its own record.
+    """
+    row = attempt_row(target)
+    rows = core(["ls", "--all", "--json", "--label", f"chorus.row={row}"])["terminals"]
     if not rows:
         return None
     if len(rows) != 1:
@@ -393,17 +403,18 @@ def attempt_terminal(target, tab, core):
     expected = {
         "chorus.project": target["root"],
         "chorus.swarm": target["swarm"],
-        "chorus.handle": handle,
-        "chorus.row": handle,
+        "chorus.row": row,
     }
     labels = terminal.get("labels", {})
-    if any(labels.get(key) != value for key, value in expected.items()):
+    handle = labels.get("chorus.handle")
+    if (any(labels.get(key) != value for key, value in expected.items())
+            or not isinstance(handle, str) or not NAME_PATTERN.fullmatch(handle)):
         return {"uncertain": {}}
     state = terminal.get("state")
     if state == "live":
-        return {"running": {"terminal": address}}
+        return {"running": {"terminal": address, "handle": handle}}
     if state == "finished":
-        return {"ended": {"terminal": address}}
+        return {"ended": {"terminal": address, "handle": handle}}
     return {"uncertain": {}}
 
 
@@ -649,16 +660,15 @@ def same_chorus_endpoint(url, origin):
             and not (actual.username or actual.password or actual.query or actual.fragment))
 
 
-def split_peer(target, agent, connection, anchor, app, pending):
-    """Claim the attempt before opening a terminal that will label and join itself."""
-    handle = agent["id"]
+def split_peer(target, handle, agent, connection, anchor, app, pending):
+    """Claim the attempt before opening a terminal that will label itself and join as handle."""
     # The desktop split cannot set labels at creation. Give the terminal
     # process a short entry point that claims its own address before it
     # executes the agent, so even an immediate join gets the right binding.
     labels = [
         f"chorus.project={target['root']}", f"chorus.swarm={target['swarm']}",
         f"chorus.handle={handle}", "chorus.assigned-identity=true",
-        f"chorus.agent={agent['key']}", f"chorus.row={handle}",
+        f"chorus.agent={agent['key']}", f"chorus.row={agent['id']}",
         "chorus.options=" + json.dumps({key: agent[key] for key in ("model", "thinking", "yolo")}),
     ]
     client = client_argv(agent, peer_prompt(target, agent, handle))

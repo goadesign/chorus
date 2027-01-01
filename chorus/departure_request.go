@@ -172,7 +172,7 @@ func (v *viewService) requestDeparture(
 	if sw == nil {
 		return nil, errDepartureAgentUnavailable
 	}
-	if sw, err = v.svc.registerParticipant(ctx, p.Viewer, p.Swarm, humanModel, nil, nil); err != nil {
+	if sw, err = v.svc.registerParticipant(ctx, p.Viewer, p.Swarm, humanModel, nil, "", nil); err != nil {
 		return nil, err
 	}
 	lifetime := ChannelLifetime{Name: p.Channel, Generation: p.Generation}
@@ -201,7 +201,7 @@ func (v *viewService) withdrawDeparture(ctx context.Context, swarm, viewer, id s
 	if !found {
 		return errDepartureRequestEnded
 	}
-	if sw, err = v.svc.registerParticipant(ctx, viewer, swarm, humanModel, nil, nil); err != nil {
+	if sw, err = v.svc.registerParticipant(ctx, viewer, swarm, humanModel, nil, "", nil); err != nil {
 		return err
 	}
 	return sw.withdrawDeparture(ctx, viewer, key, id)
@@ -653,15 +653,11 @@ func pendingDeparture(snap map[string]string, handle, channel string) (departure
 // case, that subscriber is an agent, and its handle is spelled exactly as
 // declared.
 func identifiedLead(snap map[string]string, channel string, members channelMembers) string {
-	raw := snap[pinMapKey(channel)]
-	if raw == "" {
+	pin, ok := readChannelPin(snap[pinMapKey(channel)])
+	if !ok {
 		return ""
 	}
-	var pin messageEvent
-	if err := json.Unmarshal([]byte(raw), &pin); err != nil {
-		return ""
-	}
-	lead, ok := declaredLead(pin.Text)
+	lead, ok := pinnedLead(pin, snap)
 	if !ok {
 		return ""
 	}
@@ -690,8 +686,8 @@ func needsSuccessor(
 	if lead == "" || lead == agent {
 		return true
 	}
-	var pin messageEvent
-	if err := json.Unmarshal([]byte(snap[pinMapKey(channel)]), &pin); err != nil {
+	pin, ok := readChannelPin(snap[pinMapKey(channel)])
+	if !ok {
 		return true
 	}
 	return pin.Sender != lead

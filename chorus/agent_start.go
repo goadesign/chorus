@@ -33,7 +33,8 @@ type (
 		Swarm string
 		// Channel is the channel lifetime the new agent joins first.
 		Channel ChannelLifetime
-		// Attempt names this start; the new agent's handle is peer-<Attempt>.
+		// Attempt names this start. Its terminal is labeled peer-<Attempt>,
+		// whatever handle the new agent receives.
 		Attempt string
 	}
 
@@ -172,8 +173,7 @@ func (v *viewService) AgentStartOptions(
 		return nil, launchRefusalError(ctx, err)
 	}
 	return &genview.AgentStartOptions{
-		Attempt: target.Attempt, Handle: agentStartHandle(target.Attempt),
-		Clients: offer.Clients, Unavailable: offer.Unavailable,
+		Attempt: target.Attempt, Clients: offer.Clients, Unavailable: offer.Unavailable,
 	}, nil
 }
 
@@ -213,8 +213,13 @@ func (v *viewService) StartAgent(ctx context.Context, p *genview.StartAgentPaylo
 	if err != nil {
 		return nil, err
 	}
-	state, err := v.svc.agentLauncher.Start(ctx, target, AgentChoice{
-		Option: p.Option, Model: p.Model, Effort: p.Effort, BypassPermissions: p.BypassPermissions,
+	handle, err := v.svc.reserveLaunchName(ctx, p.Swarm, p.Attempt)
+	if err != nil {
+		trace.SpanFromContext(ctx).RecordError(err)
+		return nil, genview.MakeUnavailable(errors.New("Chorus could not name the new agent. Nothing was started."))
+	}
+	state, err := v.svc.agentLauncher.Start(ctx, target, handle, AgentChoice{
+		Option: p.ClientOption, Model: p.Model, Effort: p.Effort, BypassPermissions: p.BypassPermissions,
 	})
 	if err != nil {
 		return nil, launchRefusalError(ctx, err)
@@ -296,8 +301,9 @@ func (v *viewService) reconcileAgentStart(
 }
 
 // agentStartState proves what attempt produced. The launcher proves the
-// terminal labeled for the attempt in the team's tab; the agent record proves
-// that terminal prepared its first join in this channel, or completed it.
+// terminal labeled for the attempt in the team's tab and reads the handle on
+// its label; the agent record of that handle proves that this attempt's
+// terminal prepared its first join in this channel, or completed it.
 func (v *viewService) agentStartState(
 	ctx context.Context, binding attemptBinding, attempt string,
 ) (genview.AgentStartState, error) {
@@ -320,7 +326,7 @@ func (v *viewService) agentStartState(
 	if err != nil {
 		return genview.AgentStartState{}, err
 	}
-	if !sw.launchedInto(agentStartHandle(attempt), terminal.Terminal, binding.channel) {
+	if !sw.launchedInto(terminal, attempt, binding.channel) {
 		return genview.NewAgentStartStateUncertain(&genview.UnconfirmedStart{}), nil
 	}
 	return state, nil
@@ -437,23 +443,35 @@ func (s *swarmHandle) claimLaunch(ctx context.Context, channel, attempt, epoch s
 	}
 }
 
-// launchedInto reports whether handle's registration belongs to terminal
-// and was prepared for channel's lifetime, or has since joined channel.
-func (s *swarmHandle) launchedInto(handle, terminal string, channel ChannelLifetime) bool {
-	raw, ok := s.state.Get(agentMapKey(handle))
+// launchedInto reports whether launched's handle is registered to its
+// terminal for attempt, and was prepared for channel's lifetime or has since
+// joined channel. The handle comes from the terminal's label, so the saved
+// attempt is what ties the registration to this start.
+func (s *swarmHandle) launchedInto(launched *genview.LaunchedTerminal, attempt string, channel ChannelLifetime) bool {
+	raw, ok := s.state.Get(agentMapKey(launched.Handle))
 	if !ok {
 		return false
 	}
 	record, valid := parseAgentRecord(raw)
 	if !valid || record.Forgetting || record.Origin == nil || !record.Origin.AssignedLaunch ||
-		record.Origin.Terminal != terminal {
+		record.Origin.Terminal != launched.Terminal || !record.Origin.launchedBy(attempt, launched.Handle) {
 		return false
 	}
 	if record.InitialChannel != nil {
 		return *record.InitialChannel == channel
 	}
-	subs, _ := s.state.GetValues(subMapKey(handle))
+	subs, _ := s.state.GetValues(subMapKey(launched.Handle))
 	return slices.Contains(subs, channel.Name)
+}
+
+// launchedBy reports whether attempt prepared this origin for handle. An
+// origin saved before Chorus issued names holds no attempt: that agent's
+// handle is peer-<attempt> itself.
+func (o *registrationOrigin) launchedBy(attempt, handle string) bool {
+	if o.LaunchAttempt == "" {
+		return handle == "peer-"+attempt
+	}
+	return o.LaunchAttempt == attempt
 }
 
 // launchRefusalError maps a launcher error to the calling method's error.
@@ -547,9 +565,4 @@ func newLaunchEpoch() string {
 	var epoch [8]byte
 	rand.Read(epoch[:]) // crypto/rand.Read never returns an error.
 	return hex.EncodeToString(epoch[:])
-}
-
-// agentStartHandle is the handle a started agent receives.
-func agentStartHandle(attempt string) string {
-	return "peer-" + attempt
 }
