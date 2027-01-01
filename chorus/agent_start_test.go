@@ -35,7 +35,7 @@ type agentStartReply struct {
 // two Chorus servers sharing one Redis, with only Herdr simulated.
 func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 	const swarm = "payments"
-	desk := &launchDesktop{gate: make(chan struct{})}
+	desk := &launchDesktop{gate: make(chan struct{}), firstStart: make(chan struct{})}
 	inventory := &terminalInventory{records: map[string]hcdriver.Terminal{"t1": testAgentTerminal("t1", 11)}}
 	bindings := hcdriver.NewBindings(inventory, "zsh", func(int) bool { return true }, func(int) string {
 		return strings.Repeat("a", 64)
@@ -160,8 +160,11 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 	}
 	// Duplicate requests can return while the consuming request reserves its
 	// name. Keep the launcher blocked until that request has actually entered.
-	require.Eventually(t, func() bool { return desk.startCount() == 1 },
-		5*time.Second, 10*time.Millisecond, "the consuming Start did not reach the launcher")
+	select {
+	case <-desk.firstStart:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the consuming Start did not reach the launcher")
+	}
 	release()
 	select {
 	case got := <-replies:

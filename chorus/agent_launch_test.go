@@ -35,6 +35,8 @@ type launchDesktop struct {
 	shown []string
 	// gate, when set, holds every Start until it is closed.
 	gate chan struct{}
+	// firstStart closes when the first Start records its attempt and name.
+	firstStart chan struct{}
 	// startErr, when set, is Start's refusal or failure.
 	startErr error
 	// status is what Status reports; the zero value means uncertain.
@@ -76,6 +78,9 @@ func (d *launchDesktop) Start(
 	d.started = append(d.started, target)
 	d.choices = append(d.choices, choice)
 	d.handles = append(d.handles, handle)
+	if d.firstStart != nil && len(d.started) == 1 {
+		close(d.firstStart)
+	}
 	gate, err := d.gate, d.startErr
 	d.mu.Unlock()
 	if gate != nil {
