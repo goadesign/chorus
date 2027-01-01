@@ -22,81 +22,34 @@ var (
 	errChannelRequiresDirectMessage = errors.New("invalid arguments: channel is only valid for @agent targets")
 )
 
-// SwarmDirectory reads the established roster for a caller who has not
-// registered. The temporary view never binds a handle or saves read positions.
-func (s *Service) SwarmDirectory(ctx context.Context, p *genchorus.SwarmDirectoryPayload) (res *genchorus.TextResult, err error) {
-	ctx, span := startToolSpan(ctx, s.tracer, "swarm_directory", p.Swarm, "")
-	defer func() { finishSpan(span, err) }()
-	sw, err := openSwarm(ctx, s.rdb, p.Swarm, s.swarmTTL, s.streamMaxLen, s.onlineWindow,
-		s.clock, s.releaseTerminal, s.verifyBoundProcess, s.ownerIdentity)
-	if err != nil {
-		return nil, err
-	}
-	defer sw.close()
-	directory, err := sw.directory(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	return textResult(directory), nil
-}
-
-// Who lists all participants, channels, subscriptions, and unread counts in the
-// caller's swarm from the local in-memory Pulse replicated map.
+// Who reads a swarm's roster and channels without registering a caller or
+// saving any read positions.
 func (s *Service) Who(ctx context.Context, p *genchorus.WhoPayload) (res *genchorus.TextResult, err error) {
-	ctx, span := startToolSpan(ctx, s.tracer, "who", p.Swarm, p.Agent)
-	defer func() {
-		finishSpan(span, err)
-	}()
-
-	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, nil)
-	if err != nil {
-		return nil, terminalRetryError(err, "swarm not listed and profile unchanged", "who")
+	ctx, span := startToolSpan(ctx, s.tracer, "who", p.Swarm, "")
+	defer func() { finishSpan(span, err) }()
+	// An open handle includes the blocking watchers served by this process.
+	// A read of an unopened swarm should not open it for the service lifetime.
+	s.mu.Lock()
+	sw, closed := s.swarms[p.Swarm], s.closed
+	s.mu.Unlock()
+	if closed {
+		return nil, errors.New("chorus: service is closed")
 	}
-	directory, err := sw.directory(ctx, p.Agent)
+	if sw == nil {
+		sw, err = openSwarm(ctx, s.rdb, p.Swarm, s.swarmTTL, s.streamMaxLen, s.onlineWindow,
+			s.clock, s.releaseTerminal, s.verifyBoundProcess, s.ownerIdentity)
+		if err != nil {
+			return nil, err
+		}
+		defer sw.close()
+	} else if err := sw.state.Sync(ctx); err != nil {
+		return nil, fmt.Errorf("sync roster for %q: %w", p.Swarm, err)
+	}
+	directory, err := sw.directory(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return textResult(directory), nil
-}
-
-// Join creates or subscribes the calling agent to one or more channels,
-// returning a compact summary and the most recent tail messages.
-func (s *Service) Join(ctx context.Context, p *genchorus.JoinPayload) (res *genchorus.TextResult, err error) {
-	ctx, span := startToolSpan(ctx, s.tracer, "join", p.Swarm, p.Agent)
-	defer func() {
-		finishSpan(span, err)
-	}()
-
-	topic := ""
-	if p.Topic != nil {
-		topic = *p.Topic
-	}
-	// The subscriptions are written under the same registration lease as the
-	// registration itself; see registerParticipant. The terminal claim this
-	// join verified is recorded under that lease too, so its backlog is
-	// committed only while that claim still holds.
-	var out string
-	var guard commitGuard
-	subscribe := func(ctx context.Context, sw *swarmHandle, claim terminalClaim) (err error) {
-		if out, err = sw.joinChannels(ctx, p.Agent, p.Channels, topic, p.Tail, claim); err != nil {
-			return err
-		}
-		guard = s.verifiedClaimGuard(ctx, sw, p.Agent, claim)
-		return nil
-	}
-	sw, err := s.registerMCPAgent(ctx, p.Agent, p.Swarm, p.Model, p.Role, subscribe)
-	if err != nil {
-		return nil, terminalRetryError(err, "no channels joined by this call", "join")
-	}
-	// Drain only after registration and subscriptions have succeeded. The
-	// ordinary read path owns the limit and the positions it delivers. The
-	// join has already subscribed, so a claim that stops holding leaves its
-	// answer and says that reading is unavailable.
-	backlog, err := sw.drainUnread(ctx, guard)(ctx, p.Agent, "", defaultReadLimit, false)
-	if err != nil {
-		out += "\n" + readingUnavailableLine(ctx, err)
-	}
-	return sw.withWatchHint(ctx, p.Agent, formatJoinOutput(out, backlog), ""), nil
 }
 
 // Leave unsubscribes the calling agent from one or more channels and removes

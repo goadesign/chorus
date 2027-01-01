@@ -51,15 +51,6 @@ func ValidateCompleteChannelClosePayloadTransport(body *CompleteChannelClosePayl
 
 // ValidateJoinPayloadTransport runs the validations defined on JoinPayloadTransport.
 func ValidateJoinPayloadTransport(body *JoinPayloadTransport) (err error) {
-	if body.Agent == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("agent", "body"))
-	}
-	if body.Swarm == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("swarm", "body"))
-	}
-	if body.Channels == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("channels", "body"))
-	}
 	if body.Model == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("model", "body"))
 	}
@@ -68,9 +59,6 @@ func ValidateJoinPayloadTransport(body *JoinPayloadTransport) (err error) {
 	}
 	if body.Swarm != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.swarm", *body.Swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
-	}
-	if len(body.Channels) < 1 {
-		err = goa.MergeErrors(err, goa.InvalidLengthError("body.channels", body.Channels, len(body.Channels), 1, true))
 	}
 	if len(body.Channels) > 20 {
 		err = goa.MergeErrors(err, goa.InvalidLengthError("body.channels", body.Channels, len(body.Channels), 20, false))
@@ -205,47 +193,13 @@ func ValidateSendPayloadTransport(body *SendPayloadTransport) (err error) {
 	return
 }
 
-// ValidateSwarmDirectoryPayloadTransport runs the validations defined on SwarmDirectoryPayloadTransport.
-func ValidateSwarmDirectoryPayloadTransport(body *SwarmDirectoryPayloadTransport) (err error) {
-	if body.Swarm == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("swarm", "body"))
-	}
-	if body.Swarm != nil {
-		err = goa.MergeErrors(err, goa.ValidatePattern("body.swarm", *body.Swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
-	}
-	return
-}
-
 // ValidateWhoPayloadTransport runs the validations defined on WhoPayloadTransport.
 func ValidateWhoPayloadTransport(body *WhoPayloadTransport) (err error) {
-	if body.Agent == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("agent", "body"))
-	}
 	if body.Swarm == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("swarm", "body"))
 	}
-	if body.Model == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("model", "body"))
-	}
-	if body.Agent != nil {
-		err = goa.MergeErrors(err, goa.ValidatePattern("body.agent", *body.Agent, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
-	}
 	if body.Swarm != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.swarm", *body.Swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
-	}
-	if body.Role != nil {
-		if utf8.RuneCountInString(*body.Role) > 120 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("body.role", *body.Role, utf8.RuneCountInString(*body.Role), 120, false))
-		}
-	}
-	if body.Model != nil {
-		err = goa.MergeErrors(err, goa.ValidatePattern("body.model", *body.Model, "\\S"))
-		if utf8.RuneCountInString(*body.Model) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("body.model", *body.Model, utf8.RuneCountInString(*body.Model), 1, true))
-		}
-		if utf8.RuneCountInString(*body.Model) > 2048 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("body.model", *body.Model, utf8.RuneCountInString(*body.Model), 2048, false))
-		}
 	}
 	return
 }

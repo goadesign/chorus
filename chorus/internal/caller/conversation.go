@@ -20,6 +20,13 @@ func Refused(handle string) error {
 		ErrInvalidState, errOriginChanged, handle)
 }
 
+// TerminalAlreadyJoined explains how to resume the earlier conversation or
+// start a separate agent without changing the live terminal's registration.
+func TerminalAlreadyJoined(handle string) error {
+	return fmt.Errorf("%w: this terminal already runs @%s. Resume the owning Codex conversation or use Add agent to open a new terminal",
+		ErrInvalidState, handle)
+}
+
 // JoinRequired tells a conversation how to take over a plain
 // registration before it tries to read, send or leave again.
 func JoinRequired(handle string) error {

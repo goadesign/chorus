@@ -25,7 +25,6 @@ import (
 	genmcpchorusclient "github.com/goadesign/chorus/gen/jsonrpc/mcp_chorus/client"
 	genmcpchorus "github.com/goadesign/chorus/gen/mcp_chorus"
 	"github.com/redis/go-redis/v9"
-	"github.com/stretchr/testify/require"
 	goahttp "goa.design/goa/v3/http"
 )
 
@@ -219,6 +218,8 @@ func parseWireMessages(t *testing.T, raw string) []parsedMessage {
 		if line == "" || line == "--- unread ---" || line == "Call read for more unread messages." ||
 			strings.HasPrefix(line, "joined ") ||
 			strings.HasPrefix(line, "members: ") ||
+			strings.HasPrefix(line, "Use @") ||
+			strings.HasSuffix(line, " unread. Call read before watching.") ||
 			strings.HasPrefix(line, "! watch:") {
 			continue
 		}
@@ -257,16 +258,6 @@ func parseWireMessages(t *testing.T, raw string) []parsedMessage {
 		t.Fatalf("unrecognized Chorus message wire line: %q", line)
 	}
 	return out
-}
-
-// joinUnreadLines selects the messages a joining session actually reads,
-// excluding the recent preview and its wake instructions.
-func joinUnreadLines(t *testing.T, joined string) []string {
-	t.Helper()
-	_, unread, hasUnread := strings.Cut(joined, "\n--- unread ---\n")
-	require.True(t, hasUnread, "expected join to deliver unread messages")
-	unread, _, _ = strings.Cut(unread, "\n! watch:")
-	return strings.Split(unread, "\n")
 }
 
 // startSharedRedis starts an isolated Redis server for the test binary using:
@@ -428,6 +419,14 @@ func (a *emulatedAgent) withIdentity(toolName string, args map[string]any) map[s
 			swarm = "default"
 		}
 		merged["swarm"] = swarm
+	}
+	if toolName == "join" {
+		// A nil identity override lets a test exercise an omitted optional argument.
+		for _, field := range []string{"agent", "swarm"} {
+			if merged[field] == nil {
+				delete(merged, field)
+			}
+		}
 	}
 	return merged
 }

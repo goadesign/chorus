@@ -543,8 +543,7 @@ func TestRunWatch(t *testing.T) {
 	ctx := context.Background()
 	for _, agent := range []string{"api", "db", "qa"} {
 		if _, err := svc.Join(ctx, &genchorus.JoinPayload{
-			Agent:    agent,
-			Swarm:    "default",
+			Agent: new(agent), Swarm: new("default"),
 			Channels: []string{"#auth"},
 			Model:    "test-model",
 			Tail:     5,
@@ -718,7 +717,7 @@ func TestRunWatch(t *testing.T) {
 		const channel = "#retry"
 		for _, agent := range []string{"api", "db"} {
 			_, err := svc.Join(ctx, &genchorus.JoinPayload{
-				Agent: agent, Swarm: "default", Channels: []string{channel}, Model: "test-model",
+				Agent: new(agent), Swarm: new("default"), Channels: []string{channel}, Model: "test-model",
 			})
 			require.NoError(t, err)
 		}
@@ -767,7 +766,7 @@ func TestRunWatch(t *testing.T) {
 		const channel = "#confirm"
 		for _, agent := range []string{"api", "db"} {
 			_, err := svc.Join(ctx, &genchorus.JoinPayload{
-				Agent: agent, Swarm: "default", Channels: []string{channel}, Model: "test-model",
+				Agent: new(agent), Swarm: new("default"), Channels: []string{channel}, Model: "test-model",
 			})
 			require.NoError(t, err)
 		}
@@ -828,7 +827,7 @@ func TestRunWatch(t *testing.T) {
 		const channel = "#stalled-terminal"
 		for _, agent := range []string{"api", "db"} {
 			_, err := svc.Join(ctx, &genchorus.JoinPayload{
-				Agent: agent, Swarm: "default", Channels: []string{channel}, Model: "test-model",
+				Agent: new(agent), Swarm: new("default"), Channels: []string{channel}, Model: "test-model",
 			})
 			require.NoError(t, err)
 		}
@@ -923,8 +922,7 @@ func TestRedisHandover(t *testing.T) {
 	// Populate initial channel state on Server A.
 	for _, agent := range []string{"lead", "watcher", "reviewer"} {
 		if _, err := svcA.Join(context.Background(), &genchorus.JoinPayload{
-			Agent:    agent,
-			Swarm:    "default",
+			Agent: new(agent), Swarm: new("default"),
 			Channels: []string{"#foundry"},
 			Model:    "test-model",
 			Tail:     5,
@@ -1047,9 +1045,7 @@ func TestRedisHandover(t *testing.T) {
 
 	// 5. Server B tool calls succeed and access pre-existing swarm state.
 	whoRes, err := svcB.Who(context.Background(), &genchorus.WhoPayload{
-		Agent: "lead",
 		Swarm: "default",
-		Model: "test-model",
 	})
 	if err != nil {
 		t.Fatalf("Server B Who tool call failed: %v", err)
@@ -1064,8 +1060,8 @@ func TestRedisHandover(t *testing.T) {
 	if !strings.Contains(whoBranch.Text, "#foundry") {
 		t.Fatalf("expected Server B directory to contain #foundry, got: %q", whoBranch.Text)
 	}
-	if !strings.Contains(whoBranch.Text, "@lead") {
-		t.Fatalf("expected Server B directory to contain @lead, got: %q", whoBranch.Text)
+	if !strings.Contains(whoBranch.Text, "@reviewer") {
+		t.Fatalf("expected Server B directory to contain the existing @reviewer, got: %q", whoBranch.Text)
 	}
 
 	if _, err := callMCPTool(context.Background(), baseB, "read", map[string]any{
@@ -1165,7 +1161,7 @@ func TestStatusAndVersion(t *testing.T) {
 		}
 	}
 
-	for _, toolName := range []string{"swarm_directory", "who", "join", "leave", "send", "read", "complete_channel_close"} {
+	for _, toolName := range []string{"who", "join", "leave", "send", "read", "complete_channel_close"} {
 		err := dispatch([]string{toolName}, &bytes.Buffer{})
 		if err == nil || !strings.Contains(err.Error(), "is a Chorus MCP tool, not a CLI subcommand") {
 			t.Fatalf("expected MCP guidance error from dispatch(%q), got %v", toolName, err)

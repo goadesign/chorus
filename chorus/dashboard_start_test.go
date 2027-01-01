@@ -283,7 +283,7 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 
 	client.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t9"}
 	peer := c.newAgent(0, swarm, "peer-1")
-	assert.Contains(t, peer.callExpectingError("who", nil), "the agent prepared for #reports must call join first")
+	assert.NotContains(t, peer.call("who", nil), "@peer-1")
 
 	// Losing either the subscription or the final presence write leaves the
 	// same registration to finish. The second failure comes after Chorus
@@ -341,5 +341,6 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, saved, "the old roster entry expired while the terminal stayed open")
 	client.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t9"}
-	assert.Contains(t, peer.call("join", map[string]any{"channels": []string{"#reports"}}), "joined #reports")
+	refusal := peer.callExpectingError("join", map[string]any{"channels": []string{"#reports"}})
+	assert.Contains(t, refusal, `Chorus already issued "peer-1". Open a new terminal with Add agent`)
 }

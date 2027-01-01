@@ -133,16 +133,17 @@ func TestSendReportsAbsentHandles(t *testing.T) {
 		assert.Equal(t, tc.want, noticeLines(out), "%s:\n%s", tc.name, out)
 	}
 
-	// who records the expired registrations. The answer to the sender stays
+	// Join settles the expired registrations. The answer to the sender stays
 	// the same.
-	lead.call("who", map[string]any{})
+	lead.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
 	out := lead.call("send", map[string]any{"to": "#arch", "text": "@api still there?"})
 	assert.Equal(t, []string{apiExpired}, noticeLines(out), out)
 
-	// Join delivers @api's backlog. Who restores @qa's registration and
-	// leaves its backlog for read. Both include the departure lines.
+	// Join restores the registrations. Read delivers the saved
+	// messages, including the departure lines.
 	rejoined := api.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
 	assert.Contains(t, rejoined, "joined #arch (head #9, 7 unread)")
+	assert.Contains(t, rejoined, "8 unread. Call read before watching.")
 	assert.Equal(t, []string{
 		"@lead->me#1 (#arch): ping",
 		"#arch#3 ! db left #arch",
@@ -152,17 +153,18 @@ func TestSendReportsAbsentHandles(t *testing.T) {
 		"#arch#7 ! api became unreachable",
 		"#arch#8 ! qa became unreachable",
 		"#arch#9 @lead: @api still there?",
-	}, joinUnreadLines(t, rejoined))
+	}, strings.Split(api.call("read", nil), "\n"))
 	assert.Equal(t, "none", api.call("read", map[string]any{}))
 
-	assert.Contains(t, qa.call("who", map[string]any{}), "#arch [sub, 9 unread, head #9]")
+	assert.Contains(t, qa.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0}), "#arch (head #9, 9 unread)")
 	assert.Len(t, parseWireMessages(t, qa.call("read", map[string]any{})), 9)
 
-	// @db left, so it starts again at the channel head and is shown only the
+	// @db left, so it starts again at the channel head and reads only the
 	// direct message kept for it.
 	returned := db.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
 	assert.Contains(t, returned, "joined #arch (head #9)")
-	assert.Equal(t, []string{"@lead->me#1: ping"}, joinUnreadLines(t, returned))
+	assert.Contains(t, returned, "1 unread. Call read before watching.")
+	assert.Equal(t, "@lead->me#1: ping", db.call("read", nil))
 	assert.Equal(t, "none", db.call("read", map[string]any{}))
 }
 
@@ -206,12 +208,12 @@ func TestForgettingResumesAfterFailure(t *testing.T) {
 	api.call("join", map[string]any{"channels": []string{"#arch"}})
 	lead.send("#arch", "one", 0)
 	c.advanceClock(3 * time.Minute)
-	lead.call("who", map[string]any{})
+	lead.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
 
 	c.advanceClock(2 * time.Hour)
 	failNextRedisCommand(c, "sub:api")
-	lead.callExpectingError("who", map[string]any{})
-	lead.call("who", map[string]any{})
+	lead.callExpectingError("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
+	lead.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
 
 	out := lead.call("send", map[string]any{"to": "#arch", "text": "@api ping"})
 	assert.Equal(t, []string{"! unknown handle: @api (no record in this swarm)"}, noticeLines(out))
@@ -236,10 +238,10 @@ func TestJoinFinishesAnInterruptedForget(t *testing.T) {
 	api.call("join", map[string]any{"channels": []string{"#arch"}})
 	lead.send("#arch", "one", 0)
 	c.advanceClock(3 * time.Minute)
-	lead.call("who", map[string]any{})
+	lead.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
 	c.advanceClock(2 * time.Hour)
 	failNextRedisCommand(c, "sub:api")
-	lead.callExpectingError("who", map[string]any{})
+	lead.callExpectingError("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
 	raw, err := c.rdb.HGet(t.Context(), "map:chorus:"+swarm+":state:content", "agent:api").Result()
 	require.NoError(t, err)
 	assert.Contains(t, raw, `"gone":"expired"`, "a reader that knows nothing of forgetting sees an ended registration")
@@ -278,7 +280,7 @@ func TestForgettingAndResumingDecideOnce(t *testing.T) {
 			api.call("join", map[string]any{"channels": []string{"#arch"}})
 			lead.send("#arch", "one", 0)
 			c.advanceClock(3 * time.Minute)
-			lead.call("who", map[string]any{})
+			lead.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
 			c.advanceClock(2 * time.Hour)
 
 			var resumed <-chan string
@@ -304,7 +306,7 @@ func TestForgettingAndResumingDecideOnce(t *testing.T) {
 			} else {
 				beforeNextRedisCommand(c, "sub:api", func() { api.callExpectingError("read", map[string]any{}) })
 			}
-			lead.call("who", map[string]any{})
+			lead.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
 
 			out := lead.call("send", map[string]any{"to": "#arch", "text": "@api ping"})
 			if tc.resumeFirst {
@@ -590,7 +592,7 @@ func TestLeaveKeepsTheChannelOfADormantMember(t *testing.T) {
 	require.NotEmpty(t, missed)
 	assert.Equal(t, 4, missed[0].seq, "the dormant member reads on from its position")
 	assert.Equal(t, "lead", missed[len(missed)-1].sender)
-	assert.Contains(t, api.call("who", map[string]any{}), "#arch [sub, 0 unread, head #")
+	assert.Equal(t, "none", api.call("read", nil))
 }
 
 // TestDepartedHandleForgottenAfterSwarmTTL verifies that the swarm keeps what
@@ -610,12 +612,12 @@ func TestDepartedHandleForgottenAfterSwarmTTL(t *testing.T) {
 	lead.send("#arch", "one", 0)
 
 	c.advanceClock(3 * time.Minute)
-	lead.call("who", map[string]any{})
+	lead.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
 	out := lead.call("send", map[string]any{"to": "#arch", "text": "@api ping"})
 	assert.Equal(t, []string{"! not reachable: @api (last seen 3m ago; saved for its next read)"}, noticeLines(out))
 
 	c.advanceClock(2 * time.Hour)
-	lead.call("who", map[string]any{})
+	lead.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
 	out = lead.call("send", map[string]any{"to": "#arch", "text": "@api ping again"})
 	assert.Equal(t, []string{"! unknown handle: @api (no record in this swarm)"}, noticeLines(out))
 	joined := api.call("join", map[string]any{"channels": []string{"#arch"}, "tail": 0})
@@ -642,13 +644,15 @@ func TestForgettingTheLastDormantMemberRemovesItsChannel(t *testing.T) {
 
 	c.advanceClock(3 * time.Minute)
 	lead.call("leave", map[string]any{"channels": []string{"#work"}})
-	assert.Contains(t, carol.call("who", map[string]any{}), "#work [unsub, head #", "the dormant member keeps #work")
+	assert.Contains(t, carol.call("who", nil), "#work [head #", "the dormant member keeps #work")
+	carol.call("read", nil)
+	c.replicas[0].svc.CheckDepartures(t.Context())
 
 	c.advanceClock(2 * time.Hour)
-	carol.call("who", map[string]any{})
+	carol.call("join", map[string]any{"channels": []string{"#live"}, "tail": 0})
 	who := carol.call("who", map[string]any{})
 	assert.NotContains(t, who, "#work", "forgetting the last member removes #work")
-	assert.Contains(t, who, "#live [sub, 0 unread, head #0]")
+	assert.Contains(t, who, "#live [head #0]")
 	assert.NotContains(t, who, "api")
 }
 
@@ -727,8 +731,7 @@ func TestPersonPostingElsewhereKeepsTheirChannel(t *testing.T) {
 	c.advanceClock(3 * time.Minute)
 	postLocalMessage(t, base, "second", "sam", "human", "#elsewhere", "hello", "")
 	observer := c.newAgent(0, "first", "observer")
-	observer.call("who", map[string]any{})
-	assert.Contains(t, observer.call("who", map[string]any{}), "#ops [unsub, head #3]")
+	assert.Contains(t, observer.call("who", nil), "#ops [head #3]")
 }
 
 // TestHandleReusedByAnotherKindStartsClean verifies that an agent registering
@@ -746,5 +749,6 @@ func TestHandleReusedByAnotherKindStartsClean(t *testing.T) {
 	}
 
 	sam := c.newAgent(0, swarm, "sam")
-	assert.Contains(t, sam.call("who", map[string]any{}), "#arch [unsub, head #1]")
+	sam.call("join", map[string]any{"channels": []string{"#other"}})
+	assert.Contains(t, sam.callExpectingError("read", map[string]any{"from": "#arch"}), "has not joined #arch")
 }

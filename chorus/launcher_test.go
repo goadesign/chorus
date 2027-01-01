@@ -270,7 +270,7 @@ func TestLaunchedAgentJoinsTheConfirmedChannel(t *testing.T) {
 	other := c.newAgent(1, swarm, handle)
 	client.Transport = claimedTerminalTransport{RoundTripper: transport, address: address}
 	defaultJoin := map[string]any{"channels": []string{"#billing"}, "topic": "client default"}
-	peer.callExpectingError("who", nil)
+	assert.NotContains(t, peer.call("who", nil), "@"+handle)
 	other.callExpectingError("join", defaultJoin)
 
 	// A cold replica sees the same invisible preparation during a Core outage.
@@ -319,6 +319,9 @@ func TestLaunchedAgentJoinsTheConfirmedChannel(t *testing.T) {
 	require.Len(t, view.Agents, 2)
 	require.Equal(t, handle, view.Agents[1].Handle)
 	assert.Equal(t, []string{"#reports"}, view.Agents[1].Channels)
+	resolved := peer.call("join", map[string]any{"agent": nil, "swarm": nil})
+	assert.Contains(t, resolved, "joined #reports")
+	assert.Contains(t, resolved, `Use @reviewer in swarm "billing"`)
 
 	assert.Contains(t, peer.call("join", defaultJoin), "joined #billing")
 	view, _ = getView(t, server.URL, swarm, "", 0, http.StatusOK)

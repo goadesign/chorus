@@ -157,7 +157,7 @@ func (s *swarmHandle) readOrWait(
 	return s.waitForUnread(ctx, agent, from, waitSec, limit, mentionsOnly, get, owner, lease)
 }
 
-// drainUnread selects messages for an MCP Join, Read, or Send. The guard saves
+// drainUnread selects messages for an MCP Read or Send. The guard saves
 // positions and returns the selected lines only while the registration that
 // admitted the request still owns the handle.
 //

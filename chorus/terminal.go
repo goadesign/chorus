@@ -42,15 +42,23 @@ func WithTerminalBindings(bindings *hcdriver.Bindings) Option {
 }
 
 // bindTerminal asks Herdr to verify and, when allowed, label the calling
-// terminal for a registration join or who accepted (see Bindings.Claim). The
+// terminal for a registration Join accepted (see Bindings.Claim). The
 // caller holds the participant lease while Herdr applies labels.
 func (s *Service) bindTerminal(
-	ctx context.Context, swarm, handle string,
+	ctx context.Context, swarm, handle string, verifyProgram bool,
 ) (terminalClaim, error) {
-	return s.claimTerminal(ctx, func(ctx context.Context, address string) (terminalClaim, error) {
-		claim, err := s.terminalBindings.ClaimRegistration(ctx, address, swarm, handle)
+	proof, err := s.claimTerminal(ctx, func(ctx context.Context, address string) (terminalClaim, error) {
+		claimRegistration := s.terminalBindings.ClaimRegistration
+		if verifyProgram {
+			claimRegistration = s.terminalBindings.ClaimVerifiedRegistration
+		}
+		claim, err := claimRegistration(ctx, address, swarm, handle)
 		return terminalClaim{assigned: claim.Assigned, labeled: claim.Labeled, owner: claim.Owner, launchRow: claim.LaunchRow}, err
 	})
+	if err == nil && verifyProgram && proof.owner == "" {
+		return terminalClaim{}, terminalOwnerCheckError{cause: errors.New("the terminal did not verify the calling program")}
+	}
+	return proof, err
 }
 
 // bindCallingTerminal is bindTerminal for any other call, which is refused

@@ -22,7 +22,7 @@ import (
 // work of swarmHandle.sweep).
 //
 // The server's composition root calls it on a timer, so a member that drops
-// out is announced even while nobody calls join or who, which run the same
+// out is announced even while nobody calls Join, which runs the same
 // check for their own swarm. Several servers may call it at the same time: a
 // departure is settled under the departed handle's registration lease. One
 // Redis call reads every binding for the whole pass; a swarm with nothing to
@@ -67,7 +67,7 @@ func (s *Service) CheckDepartures(ctx context.Context) {
 // registered. A leave that stopped partway is finished. A dormant or departed
 // handle last seen longer ago than the swarm TTL is forgotten entirely, and so
 // is an agent whose handle has since been registered in another swarm (see
-// dropSuperseded). join and who run sweep after registering their caller, and
+// dropSuperseded). Join runs sweep after registering its caller, and
 // Service.CheckDepartures does the same work for every open swarm. Each handle
 // is settled on its own; sweep returns the joined errors of the handles it
 // could not settle.
@@ -85,8 +85,8 @@ func (s *swarmHandle) sweep(ctx context.Context, now time.Time) error {
 // it must not be promised for its next read, since every call under that
 // handle now reaches the other swarm. Readers already ignore such a record
 // (see swarmHandle.bindings); this removes it, with any channel only it kept.
-// Every sweep runs this, including the one join and who run before they
-// answer, and so does Service.CheckDepartures. People and local services are
+// Every sweep runs this, including the one Join runs before it
+// answers, and so does Service.CheckDepartures. People and local services are
 // left alone: they are registered only while they post, so a person posting
 // in another swarm is no reason to touch what they posted here.
 func (s *swarmHandle) dropSuperseded(ctx context.Context) error {
@@ -228,7 +228,7 @@ func (s *swarmHandle) departuresDue(
 // expire records that handle is no longer reachable and tells its channels:
 // an agent becomes dormant and stays registered, while a person or local
 // service stops being registered. It holds the handle's registration lease,
-// the one join and who hold while they register, so it never marks a handle
+// the one Join holds during registration, so it never marks a handle
 // that is registering at the same moment. A handle whose bound terminal process Herdr
 // still verifies is refreshed instead (see keepRunningTerminal).
 //

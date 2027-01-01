@@ -355,9 +355,10 @@ func TestWatchSignalsOnceAndLeavesMessagesUnread(t *testing.T) {
 	assert.Contains(t, readOut, "@lead: @api third")
 }
 
-// TestWatchDoesNotSignalJoinBacklog proves the session-start contract: what a
-// join already delivered is backlog, and watch signals only newer messages.
-func TestWatchDoesNotSignalJoinBacklog(t *testing.T) {
+// TestJoinLeavesMessagesForReadAndWatch verifies that a lost Join reply leaves
+// the inbox and all subscriptions unread. A message published after Join
+// takes its snapshot still reaches the next watch.
+func TestJoinLeavesMessagesForReadAndWatch(t *testing.T) {
 	cluster := newTestCluster(t, 2, nil)
 	watchClient := func(replica int) *genwatchclient.Client {
 		t.Helper()
@@ -369,17 +370,17 @@ func TestWatchDoesNotSignalJoinBacklog(t *testing.T) {
 		)
 	}
 	ctx := t.Context()
-	const swarm = "watch-join"
-	channel := "#watch"
+	const swarm, channel, other = "watch-join", "#watch", "#other"
 	lead := cluster.newAgent(0, swarm, "lead")
 	api := cluster.newAgent(0, swarm, "api")
 	for _, peer := range []*emulatedAgent{lead, api} {
-		peer.call("join", map[string]any{"channels": []string{channel}})
+		peer.call("join", map[string]any{"channels": []string{channel, other}})
 	}
 	for i := 1; i <= 22; i++ {
 		lead.send(channel, fmt.Sprintf("backlog message %02d", i), 0)
 	}
 	lead.send("@api", "private follow-up", 0)
+	lead.send(other, "still subscribed here", 0)
 
 	// The old session printed and confirmed the signal without reading.
 	old := watchClient(0)
@@ -391,38 +392,43 @@ func TestWatchDoesNotSignalJoinBacklog(t *testing.T) {
 	_, err = old.Confirm()(ctx, &genwatch.ConfirmPayload{Agent: "api", Confirmation: delivery.Confirmation})
 	require.NoError(t, err)
 
-	// The new session joins on another daemon. Its preview can show the
-	// latest post, but only the bounded unread section counts as delivery.
+	// Discard the first Join reply on a second daemon. The retry counts the
+	// inbox and both subscriptions, though it only names one channel.
 	api = cluster.newAgent(1, swarm, "api")
-	joined := api.call("join", map[string]any{"channels": []string{channel}, "tail": 1})
-	preview, unread, found := strings.Cut(joined, "\n--- unread ---\n")
-	require.True(t, found)
-	assert.Contains(t, preview, "backlog message 22")
-	assert.NotContains(t, preview, "backlog message 01")
-	assert.Contains(t, unread, "private follow-up")
-	assert.Contains(t, unread, "backlog message 01")
-	assert.Contains(t, unread, "backlog message 20")
-	assert.NotContains(t, unread, "backlog message 21")
-	assert.NotContains(t, unread, "backlog message 22")
-	assert.Contains(t, unread, "Call read for more unread messages.")
-
-	client := watchClient(1)
-	result, err = client.Collect()(ctx, request)
-	require.NoError(t, err)
-	_, signalled := result.(*genwatch.CollectResult).Outcome.AsDelivery()
-	assert.False(t, signalled)
+	join := map[string]any{"channels": []string{channel}, "tail": 1}
+	api.call("join", join)
+	retry := api.call("join", join)
+	assert.Contains(t, retry, "backlog message 22")
+	assert.NotContains(t, retry, "backlog message 01")
+	assert.NotContains(t, retry, "private follow-up")
+	assert.NotContains(t, retry, "still subscribed here")
+	assert.Contains(t, retry, "24 unread. Call read before watching.")
+	first := api.call("read", nil)
+	assert.Contains(t, first, "private follow-up")
+	assert.Contains(t, first, "still subscribed here")
+	assert.Contains(t, first, "backlog message 01")
+	assert.Contains(t, first, "backlog message 20")
+	assert.Contains(t, first, "Call read for more unread messages.")
 	remaining := api.call("read", map[string]any{})
 	assert.Contains(t, remaining, "backlog message 21")
 	assert.Contains(t, remaining, "backlog message 22")
 	assert.NotContains(t, remaining, "backlog message 20")
 	assert.NotContains(t, remaining, "private follow-up")
 
-	lead.send(channel, "after join", 0)
+	// The roster binding lookup follows the Join snapshot. A DM posted there
+	// must still be announced even though it misses that snapshot's count.
+	beforeNextRedisCommand(cluster, "hmget", func() {
+		lead.send("@api", "arrived during join", 0)
+	})
+	joined := api.call("join", join)
+	assert.NotContains(t, joined, "Call read before watching.")
+	client := watchClient(1)
 	result, err = client.Collect()(ctx, request)
 	require.NoError(t, err)
 	delivery, ok = result.(*genwatch.CollectResult).Outcome.AsDelivery()
 	require.True(t, ok)
-	assert.Equal(t, "#watch: 1 new. Call read.", delivery.Text)
+	assert.Equal(t, "@api: 1 new. Call read.", delivery.Text)
+	assert.Contains(t, api.call("read", nil), "arrived during join")
 }
 
 // TestSignalledButNotReading checks the directory and dashboard while an

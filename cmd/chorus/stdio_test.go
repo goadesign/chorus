@@ -93,7 +93,7 @@ func TestRunStdioRelaysHTTPAndEmbedded(t *testing.T) {
 			`{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}`,
 			`{"jsonrpc":"2.0","id":2,"method":"ping"}`,
 			`{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}`,
-			`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"who","arguments":{"swarm":"stdio-test","agent":"probe","model":"Claude Opus 5.5"}}}`,
+			`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"who","arguments":{"swarm":"stdio-test"}}}`,
 			`{"jsonrpc":"2.0","id":5,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"stdio-2026","version":"1"}}}}`,
 			`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`,
 			`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":" who ","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`,
@@ -123,8 +123,8 @@ func TestRunStdioRelaysHTTPAndEmbedded(t *testing.T) {
 		for _, tool := range listRes.Tools {
 			names = append(names, tool.Name)
 		}
-		assert.ElementsMatch(t, []string{"swarm_directory", "who", "join", "leave", "send", "read", "complete_channel_close"}, names)
-		assert.Contains(t, string(responses["4"].Result), "@probe")
+		assert.ElementsMatch(t, []string{"who", "join", "leave", "send", "read", "complete_channel_close"}, names)
+		assert.Contains(t, string(responses["4"].Result), "present (registered)")
 		assert.NotNil(t, responses["5"].Result, "MCP 2026-07-28 server/discover must succeed")
 		// Empty and whitespace-padded tool names must pass Mcp-Name header validation
 		// and reach tool dispatch rather than failing with -32000 HeaderMismatch.
@@ -281,7 +281,7 @@ func TestRunStdioRelaysHTTPAndEmbedded(t *testing.T) {
 			`{"jsonrpc":"2.0","id":10,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"glama-sandbox","version":"1.0"}}}`,
 			`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 			`{"jsonrpc":"2.0","id":11,"method":"tools/list","params":{}}`,
-			`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"who","arguments":{"swarm":"stdio-embedded","agent":"solo","model":"Claude Opus 5.5"}}}`,
+			`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"join","arguments":{"swarm":"stdio-embedded","agent":"solo","channels":["#work"],"model":"Claude Opus 5.5"}}}`,
 		}, "\n")
 
 		var out bytes.Buffer

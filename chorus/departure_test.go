@@ -70,12 +70,12 @@ func TestExpiredMemberIsAnnounced(t *testing.T) {
 	out := lead.call("send", map[string]any{"to": "#arch", "text": "@api ping"})
 	assert.Equal(t, []string{"! not reachable: @api (last seen 2m ago; saved for its next read)"}, noticeLines(out))
 
-	// A second check adds nothing. Then @api returns (who keeps its
+	// A second check adds nothing. Then @api returns (Join keeps its
 	// subscriptions) and drops out again without reading the ping: #arch is
 	// told again because of the ping, #ops is not.
 	svc.CheckDepartures(ctx)
 	assert.Equal(t, "none", qa.call("read", map[string]any{}))
-	api.call("who", map[string]any{})
+	api.call("join", map[string]any{"channels": []string{"#arch", "#ops"}})
 	expire()
 	const second = "#arch#5 ! api became unreachable"
 	assert.Equal(t, second, lead.call("read", onlyAddressed))
@@ -84,7 +84,7 @@ func TestExpiredMemberIsAnnounced(t *testing.T) {
 
 	// @api returns, reads what it missed, including the lines that announced
 	// its own expiry, writes in #ops only, and drops out a third time.
-	api.call("who", map[string]any{})
+	api.call("join", map[string]any{"channels": []string{"#arch", "#ops"}})
 	assert.Equal(t, []string{
 		"#arch#1 @lead: Goal: ship the migration",
 		"#arch#2 @sam (human): looks good",
@@ -443,7 +443,7 @@ func TestRetriedDepartureWritesOneLine(t *testing.T) {
 // calling again. The first check tells the channel but is cut short while it
 // records the departure; the next check finishes it: senders are told the
 // handle left, and the handle is free to join another swarm. A handle that
-// registered without joining a channel is not touched by any of this.
+// registered in another channel is not touched by any of this.
 func TestPeriodicCheckFinishesLeaveOfLastChannel(t *testing.T) {
 	ctx := context.Background()
 	c := newTestCluster(t, 1, nil)
@@ -455,7 +455,7 @@ func TestPeriodicCheckFinishesLeaveOfLastChannel(t *testing.T) {
 	arch := map[string]any{"channels": []string{"#arch"}}
 	lead.call("join", arch)
 	api.call("join", arch)
-	guest.call("who", map[string]any{})
+	guest.call("join", map[string]any{"channels": []string{"#guest"}})
 	lead.call("send", map[string]any{"to": "#arch", "text": "Goal: ship the migration", "pin": true})
 	askAPI := map[string]any{"to": "#arch", "text": "@api can you review the migration?"}
 
@@ -496,7 +496,7 @@ func TestRegistrationSupersedesUnfinishedLeave(t *testing.T) {
 
 	failNextRedisCommand(c, "mention:lead:#arch")
 	api.callExpectingError("leave", arch)
-	assert.Contains(t, api.call("who", map[string]any{}), "me: @api")
+	assert.Contains(t, api.call("join", map[string]any{"channels": []string{"#ops"}}), "Use @api")
 	assert.Equal(t, "#arch#2 ! api left #arch", lead.call("read", map[string]any{"mentions_only": true}))
 
 	c.replicas[0].svc.CheckDepartures(context.Background())

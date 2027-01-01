@@ -33,7 +33,6 @@ func ToolSchemas() []*genregistry.ToolSchema {
 		declarations.schema46(),
 		declarations.schema61(),
 		declarations.schema80(),
-		declarations.schema87(),
 	}
 } // schema1 constructs one generated schema declaration.
 func (declarations registryDeclarations) schema1() *genregistry.ToolSchema {
@@ -221,29 +220,29 @@ func (registryDeclarations) field13() *genregistry.ToolFieldMetadata {
 
 // schema14 constructs one generated schema declaration.
 func (declarations registryDeclarations) schema14() *genregistry.ToolSchema {
-	registryText1 := "Join #channels in a swarm and advertise your role. Read any messages under '--- unread ---'. If reading is unavailable, follow the instruction in the result. Call read when more messages are waiting. The last line tells you how to listen while idle."
+	registryText1 := "Join a swarm and get your handle, channel context, unread count, and watch instruction. Supply the selected swarm and channels unless the user opened your terminal with Add agent. Call read when messages are waiting."
 	return &genregistry.ToolSchema{
 		Name:                   "chorus.join",
 		Description:            &registryText1,
-		PayloadSchema:          []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to create or subscribe to (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"channels\",\"model\"],\"type\":\"object\"}"),
-		ExecutionPayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to create or subscribe to (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"channels\",\"model\"],\"type\":\"object\"}"),
+		PayloadSchema:          []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your existing or preferred handle without '@'. Omit it to use the name Chorus assigns or recovers for this session.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel.\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"The swarm the user or lead selected. A terminal opened with Add agent can omit this and use its assigned swarm.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"model\"],\"type\":\"object\"}"),
+		ExecutionPayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your existing or preferred handle without '@'. Omit it to use the name Chorus assigns or recovers for this session.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel.\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"The swarm the user or lead selected. A terminal opened with Add agent can omit this and use its assigned swarm.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"model\"],\"type\":\"object\"}"),
 		ResultSchema:           []byte("{\"type\":\"null\"}"),
 		ConsumerContract: &genregistry.ConsumerContract{
 			Kind:  "service",
 			Title: "Join",
 			Search: &genregistry.ToolSearchDocument{
-				Length: 44,
-				Terms:  map[string]int{"a": 1, "advertise": 1, "and": 1, "any": 1, "are": 1, "call": 1, "channels": 1, "chorus": 1, "follow": 1, "how": 1, "idle": 1, "if": 1, "in": 2, "instruction": 1, "is": 1, "join": 3, "last": 1, "line": 1, "listen": 1, "messages": 2, "more": 1, "read": 2, "reading": 1, "result": 1, "role": 1, "swarm": 1, "tells": 1, "the": 3, "to": 1, "unavailable": 1, "under": 1, "unread": 1, "waiting": 1, "when": 1, "while": 1, "you": 1, "your": 1},
+				Length: 38,
+				Terms:  map[string]int{"a": 1, "add": 1, "agent": 1, "and": 3, "are": 1, "call": 1, "channel": 1, "channels": 1, "chorus": 1, "context": 1, "count": 1, "get": 1, "handle": 1, "instruction": 1, "join": 3, "messages": 1, "opened": 1, "read": 1, "selected": 1, "supply": 1, "swarm": 2, "terminal": 1, "the": 2, "unless": 1, "unread": 1, "user": 1, "waiting": 1, "watch": 1, "when": 1, "with": 1, "your": 2},
 			},
 			RequiresUI: false,
 			TextOnly: &genregistry.TextOnlyToolContract{
-				ExecutionSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to create or subscribe to (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"channels\",\"model\"],\"type\":\"object\"}"),
-				Description:     "Join #channels in a swarm and advertise your role. Read any messages under '--- unread ---'. If reading is unavailable, follow the instruction in the result. Call read when more messages are waiting. The last line tells you how to listen while idle.",
+				ExecutionSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your existing or preferred handle without '@'. Omit it to use the name Chorus assigns or recovers for this session.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel.\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"The swarm the user or lead selected. A terminal opened with Add agent can omit this and use its assigned swarm.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"model\"],\"type\":\"object\"}"),
+				Description:     "Join a swarm and get your handle, channel context, unread count, and watch instruction. Supply the selected swarm and channels unless the user opened your terminal with Add agent. Call read when messages are waiting.",
 				Search: &genregistry.ToolSearchDocument{
-					Length: 44,
-					Terms:  map[string]int{"a": 1, "advertise": 1, "and": 1, "any": 1, "are": 1, "call": 1, "channels": 1, "chorus": 1, "follow": 1, "how": 1, "idle": 1, "if": 1, "in": 2, "instruction": 1, "is": 1, "join": 3, "last": 1, "line": 1, "listen": 1, "messages": 2, "more": 1, "read": 2, "reading": 1, "result": 1, "role": 1, "swarm": 1, "tells": 1, "the": 3, "to": 1, "unavailable": 1, "under": 1, "unread": 1, "waiting": 1, "when": 1, "while": 1, "you": 1, "your": 1},
+					Length: 38,
+					Terms:  map[string]int{"a": 1, "add": 1, "agent": 1, "and": 3, "are": 1, "call": 1, "channel": 1, "channels": 1, "chorus": 1, "context": 1, "count": 1, "get": 1, "handle": 1, "instruction": 1, "join": 3, "messages": 1, "opened": 1, "read": 1, "selected": 1, "supply": 1, "swarm": 2, "terminal": 1, "the": 2, "unless": 1, "unread": 1, "user": 1, "waiting": 1, "watch": 1, "when": 1, "with": 1, "your": 2},
 				},
-				PayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to create or subscribe to (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"channels\",\"model\"],\"type\":\"object\"}"),
+				PayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your existing or preferred handle without '@'. Omit it to use the name Chorus assigns or recovers for this session.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel.\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"The swarm the user or lead selected. A terminal opened with Add agent can omit this and use its assigned swarm.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"model\"],\"type\":\"object\"}"),
 				Payload:       declarations.metadata25(),
 			},
 			Payload: declarations.metadata15(),
@@ -256,7 +255,7 @@ func (declarations registryDeclarations) metadata15() *genregistry.ToolTypeMetad
 	registryText1 := "JoinPayload"
 	return &genregistry.ToolTypeMetadata{
 		Name:                     &registryText1,
-		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to create or subscribe to (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"channels\",\"model\"],\"type\":\"object\"}"),
+		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your existing or preferred handle without '@'. Omit it to use the name Chorus assigns or recovers for this session.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel.\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"The swarm the user or lead selected. A terminal opened with Add agent can omit this and use its assigned swarm.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"model\"],\"type\":\"object\"}"),
 		Fields: []*genregistry.ToolFieldMetadata{
 			declarations.field16(),
 			declarations.field17(),
@@ -282,7 +281,7 @@ func (registryDeclarations) field16() *genregistry.ToolFieldMetadata {
 // field17 constructs one generated field declaration.
 func (registryDeclarations) field17() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
-	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
+	registryText2 := "Your existing or preferred handle without '@'. Omit it to use the name Chorus assigns or recovers for this session."
 	return &genregistry.ToolFieldMetadata{
 		Path: []*genregistry.ToolFieldPathSegment{
 			{Segment: genregistry.NewToolFieldSegmentField("agent")},
@@ -295,7 +294,7 @@ func (registryDeclarations) field17() *genregistry.ToolFieldMetadata {
 // field18 constructs one generated field declaration.
 func (registryDeclarations) field18() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
-	registryText2 := "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git."
+	registryText2 := "The swarm the user or lead selected. A terminal opened with Add agent can omit this and use its assigned swarm."
 	return &genregistry.ToolFieldMetadata{
 		Path: []*genregistry.ToolFieldPathSegment{
 			{Segment: genregistry.NewToolFieldSegmentField("swarm")},
@@ -308,7 +307,7 @@ func (registryDeclarations) field18() *genregistry.ToolFieldMetadata {
 // field19 constructs one generated field declaration.
 func (registryDeclarations) field19() *genregistry.ToolFieldMetadata {
 	registryText1 := "array"
-	registryText2 := "Channels to create or subscribe to (each prefixed with '#')."
+	registryText2 := "One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel."
 	return &genregistry.ToolFieldMetadata{
 		Path: []*genregistry.ToolFieldPathSegment{
 			{Segment: genregistry.NewToolFieldSegmentField("channels")},
@@ -321,7 +320,7 @@ func (registryDeclarations) field19() *genregistry.ToolFieldMetadata {
 // field20 constructs one generated field declaration.
 func (registryDeclarations) field20() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
-	registryText2 := "Channels to create or subscribe to (each prefixed with '#')."
+	registryText2 := "One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel."
 	return &genregistry.ToolFieldMetadata{
 		Path: []*genregistry.ToolFieldPathSegment{
 			{Segment: genregistry.NewToolFieldSegmentField("channels")},
@@ -389,7 +388,7 @@ func (declarations registryDeclarations) metadata25() *genregistry.ToolTypeMetad
 	registryText1 := "JoinPayload"
 	return &genregistry.ToolTypeMetadata{
 		Name:                     &registryText1,
-		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to create or subscribe to (each prefixed with '#').\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"channels\",\"model\"],\"type\":\"object\"}"),
+		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your existing or preferred handle without '@'. Omit it to use the name Chorus assigns or recovers for this session.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel.\",\"example\":[\"#arch\"],\"items\":{\"example\":\"#arch\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"The swarm the user or lead selected. A terminal opened with Add agent can omit this and use its assigned swarm.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"example\":5,\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"example\":\"Schema and API contract decisions\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"model\"],\"type\":\"object\"}"),
 		Fields: []*genregistry.ToolFieldMetadata{
 			declarations.field26(),
 			declarations.field27(),
@@ -415,7 +414,7 @@ func (registryDeclarations) field26() *genregistry.ToolFieldMetadata {
 // field27 constructs one generated field declaration.
 func (registryDeclarations) field27() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
-	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
+	registryText2 := "Your existing or preferred handle without '@'. Omit it to use the name Chorus assigns or recovers for this session."
 	return &genregistry.ToolFieldMetadata{
 		Path: []*genregistry.ToolFieldPathSegment{
 			{Segment: genregistry.NewToolFieldSegmentField("agent")},
@@ -428,7 +427,7 @@ func (registryDeclarations) field27() *genregistry.ToolFieldMetadata {
 // field28 constructs one generated field declaration.
 func (registryDeclarations) field28() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
-	registryText2 := "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git."
+	registryText2 := "The swarm the user or lead selected. A terminal opened with Add agent can omit this and use its assigned swarm."
 	return &genregistry.ToolFieldMetadata{
 		Path: []*genregistry.ToolFieldPathSegment{
 			{Segment: genregistry.NewToolFieldSegmentField("swarm")},
@@ -441,7 +440,7 @@ func (registryDeclarations) field28() *genregistry.ToolFieldMetadata {
 // field29 constructs one generated field declaration.
 func (registryDeclarations) field29() *genregistry.ToolFieldMetadata {
 	registryText1 := "array"
-	registryText2 := "Channels to create or subscribe to (each prefixed with '#')."
+	registryText2 := "One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel."
 	return &genregistry.ToolFieldMetadata{
 		Path: []*genregistry.ToolFieldPathSegment{
 			{Segment: genregistry.NewToolFieldSegmentField("channels")},
@@ -454,7 +453,7 @@ func (registryDeclarations) field29() *genregistry.ToolFieldMetadata {
 // field30 constructs one generated field declaration.
 func (registryDeclarations) field30() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
-	registryText2 := "Channels to create or subscribe to (each prefixed with '#')."
+	registryText2 := "One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel."
 	return &genregistry.ToolFieldMetadata{
 		Path: []*genregistry.ToolFieldPathSegment{
 			{Segment: genregistry.NewToolFieldSegmentField("channels")},
@@ -1157,29 +1156,29 @@ func (registryDeclarations) field79() *genregistry.ToolFieldMetadata {
 
 // schema80 constructs one generated schema declaration.
 func (declarations registryDeclarations) schema80() *genregistry.ToolSchema {
-	registryText1 := "List a swarm’s channels and participants without joining or changing a profile. Use who for your own subscriptions and inbox count."
+	registryText1 := "List a swarm's channels, participants, and their unread channel mentions. This leaves registrations and read positions unchanged. Call join to register or subscribe."
 	return &genregistry.ToolSchema{
-		Name:                   "chorus.swarm_directory",
+		Name:                   "chorus.who",
 		Description:            &registryText1,
-		PayloadSchema:          []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"swarm\":{\"description\":\"The swarm to inspect.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"type\":\"object\"}"),
-		ExecutionPayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"swarm\":{\"description\":\"The swarm to inspect.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"type\":\"object\"}"),
+		PayloadSchema:          []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"swarm\":{\"description\":\"The swarm to inspect. Use the swarm the user or lead selected.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"type\":\"object\"}"),
+		ExecutionPayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"swarm\":{\"description\":\"The swarm to inspect. Use the swarm the user or lead selected.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"type\":\"object\"}"),
 		ResultSchema:           []byte("{\"type\":\"null\"}"),
 		ConsumerContract: &genregistry.ConsumerContract{
 			Kind:  "service",
-			Title: "Swarm Directory",
+			Title: "Who",
 			Search: &genregistry.ToolSearchDocument{
 				Length: 27,
-				Terms:  map[string]int{"a": 2, "and": 2, "changing": 1, "channels": 1, "chorus": 1, "count": 1, "directory": 2, "for": 1, "inbox": 1, "joining": 1, "list": 1, "or": 1, "own": 1, "participants": 1, "profile": 1, "s": 1, "subscriptions": 1, "swarm": 3, "use": 1, "who": 1, "without": 1, "your": 1},
+				Terms:  map[string]int{"a": 1, "and": 2, "call": 1, "channel": 1, "channels": 1, "chorus": 1, "join": 1, "leaves": 1, "list": 1, "mentions": 1, "or": 1, "participants": 1, "positions": 1, "read": 1, "register": 1, "registrations": 1, "s": 1, "subscribe": 1, "swarm": 1, "their": 1, "this": 1, "to": 1, "unchanged": 1, "unread": 1, "who": 2},
 			},
 			RequiresUI: false,
 			TextOnly: &genregistry.TextOnlyToolContract{
-				ExecutionSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"swarm\":{\"description\":\"The swarm to inspect.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"type\":\"object\"}"),
-				Description:     "List a swarm’s channels and participants without joining or changing a profile. Use who for your own subscriptions and inbox count.",
+				ExecutionSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"swarm\":{\"description\":\"The swarm to inspect. Use the swarm the user or lead selected.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"type\":\"object\"}"),
+				Description:     "List a swarm's channels, participants, and their unread channel mentions. This leaves registrations and read positions unchanged. Call join to register or subscribe.",
 				Search: &genregistry.ToolSearchDocument{
 					Length: 27,
-					Terms:  map[string]int{"a": 2, "and": 2, "changing": 1, "channels": 1, "chorus": 1, "count": 1, "directory": 2, "for": 1, "inbox": 1, "joining": 1, "list": 1, "or": 1, "own": 1, "participants": 1, "profile": 1, "s": 1, "subscriptions": 1, "swarm": 3, "use": 1, "who": 1, "without": 1, "your": 1},
+					Terms:  map[string]int{"a": 1, "and": 2, "call": 1, "channel": 1, "channels": 1, "chorus": 1, "join": 1, "leaves": 1, "list": 1, "mentions": 1, "or": 1, "participants": 1, "positions": 1, "read": 1, "register": 1, "registrations": 1, "s": 1, "subscribe": 1, "swarm": 1, "their": 1, "this": 1, "to": 1, "unchanged": 1, "unread": 1, "who": 2},
 				},
-				PayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"swarm\":{\"description\":\"The swarm to inspect.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"type\":\"object\"}"),
+				PayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"swarm\":{\"description\":\"The swarm to inspect. Use the swarm the user or lead selected.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"type\":\"object\"}"),
 				Payload:       declarations.metadata84(),
 			},
 			Payload: declarations.metadata81(),
@@ -1189,10 +1188,10 @@ func (declarations registryDeclarations) schema80() *genregistry.ToolSchema {
 
 // metadata81 constructs one generated metadata declaration.
 func (declarations registryDeclarations) metadata81() *genregistry.ToolTypeMetadata {
-	registryText1 := "SwarmDirectoryPayload"
+	registryText1 := "WhoPayload"
 	return &genregistry.ToolTypeMetadata{
 		Name:                     &registryText1,
-		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"swarm\":{\"description\":\"The swarm to inspect.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"type\":\"object\"}"),
+		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"swarm\":{\"description\":\"The swarm to inspect. Use the swarm the user or lead selected.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"type\":\"object\"}"),
 		Fields: []*genregistry.ToolFieldMetadata{
 			declarations.field82(),
 			declarations.field83(),
@@ -1211,7 +1210,7 @@ func (registryDeclarations) field82() *genregistry.ToolFieldMetadata {
 // field83 constructs one generated field declaration.
 func (registryDeclarations) field83() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
-	registryText2 := "The swarm to inspect."
+	registryText2 := "The swarm to inspect. Use the swarm the user or lead selected."
 	return &genregistry.ToolFieldMetadata{
 		Path: []*genregistry.ToolFieldPathSegment{
 			{Segment: genregistry.NewToolFieldSegmentField("swarm")},
@@ -1223,10 +1222,10 @@ func (registryDeclarations) field83() *genregistry.ToolFieldMetadata {
 
 // metadata84 constructs one generated metadata declaration.
 func (declarations registryDeclarations) metadata84() *genregistry.ToolTypeMetadata {
-	registryText1 := "SwarmDirectoryPayload"
+	registryText1 := "WhoPayload"
 	return &genregistry.ToolTypeMetadata{
 		Name:                     &registryText1,
-		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"swarm\":{\"description\":\"The swarm to inspect.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"type\":\"object\"}"),
+		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"swarm\":{\"description\":\"The swarm to inspect. Use the swarm the user or lead selected.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"type\":\"object\"}"),
 		Fields: []*genregistry.ToolFieldMetadata{
 			declarations.field85(),
 			declarations.field86(),
@@ -1245,194 +1244,10 @@ func (registryDeclarations) field85() *genregistry.ToolFieldMetadata {
 // field86 constructs one generated field declaration.
 func (registryDeclarations) field86() *genregistry.ToolFieldMetadata {
 	registryText1 := "string"
-	registryText2 := "The swarm to inspect."
+	registryText2 := "The swarm to inspect. Use the swarm the user or lead selected."
 	return &genregistry.ToolFieldMetadata{
 		Path: []*genregistry.ToolFieldPathSegment{
 			{Segment: genregistry.NewToolFieldSegmentField("swarm")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// schema87 constructs one generated schema declaration.
-func (declarations registryDeclarations) schema87() *genregistry.ToolSchema {
-	registryText1 := "List present participants (@agent: registered and reachable) with the channel mentions each has not read, agents that are not reachable but still subscribed, agents that left with when they were last seen, channels (#channel), and your unread counts (call join first when you already know which #channel to enter)."
-	return &genregistry.ToolSchema{
-		Name:                   "chorus.who",
-		Description:            &registryText1,
-		PayloadSchema:          []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise to peers in this swarm.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"model\"],\"type\":\"object\"}"),
-		ExecutionPayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise to peers in this swarm.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"model\"],\"type\":\"object\"}"),
-		ResultSchema:           []byte("{\"type\":\"null\"}"),
-		ConsumerContract: &genregistry.ConsumerContract{
-			Kind:  "service",
-			Title: "Who",
-			Search: &genregistry.ToolSearchDocument{
-				Length: 52,
-				Terms:  map[string]int{"agent": 1, "agents": 2, "already": 1, "and": 2, "are": 1, "but": 1, "call": 1, "channel": 3, "channels": 1, "chorus": 1, "counts": 1, "each": 1, "enter": 1, "first": 1, "has": 1, "join": 1, "know": 1, "last": 1, "left": 1, "list": 1, "mentions": 1, "not": 2, "participants": 1, "present": 1, "reachable": 2, "read": 1, "registered": 1, "seen": 1, "still": 1, "subscribed": 1, "that": 2, "the": 1, "they": 1, "to": 1, "unread": 1, "were": 1, "when": 2, "which": 1, "who": 2, "with": 2, "you": 1, "your": 1},
-			},
-			RequiresUI: false,
-			TextOnly: &genregistry.TextOnlyToolContract{
-				ExecutionSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise to peers in this swarm.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"model\"],\"type\":\"object\"}"),
-				Description:     "List present participants (@agent: registered and reachable) with the channel mentions each has not read, agents that are not reachable but still subscribed, agents that left with when they were last seen, channels (#channel), and your unread counts (call join first when you already know which #channel to enter).",
-				Search: &genregistry.ToolSearchDocument{
-					Length: 52,
-					Terms:  map[string]int{"agent": 1, "agents": 2, "already": 1, "and": 2, "are": 1, "but": 1, "call": 1, "channel": 3, "channels": 1, "chorus": 1, "counts": 1, "each": 1, "enter": 1, "first": 1, "has": 1, "join": 1, "know": 1, "last": 1, "left": 1, "list": 1, "mentions": 1, "not": 2, "participants": 1, "present": 1, "reachable": 2, "read": 1, "registered": 1, "seen": 1, "still": 1, "subscribed": 1, "that": 2, "the": 1, "they": 1, "to": 1, "unread": 1, "were": 1, "when": 2, "which": 1, "who": 2, "with": 2, "you": 1, "your": 1},
-				},
-				PayloadSchema: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise to peers in this swarm.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"model\"],\"type\":\"object\"}"),
-				Payload:       declarations.metadata94(),
-			},
-			Payload: declarations.metadata88(),
-		},
-	}
-}
-
-// metadata88 constructs one generated metadata declaration.
-func (declarations registryDeclarations) metadata88() *genregistry.ToolTypeMetadata {
-	registryText1 := "WhoPayload"
-	return &genregistry.ToolTypeMetadata{
-		Name:                     &registryText1,
-		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise to peers in this swarm.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"model\"],\"type\":\"object\"}"),
-		Fields: []*genregistry.ToolFieldMetadata{
-			declarations.field89(),
-			declarations.field90(),
-			declarations.field91(),
-			declarations.field92(),
-			declarations.field93(),
-		},
-	}
-}
-
-// field89 constructs one generated field declaration.
-func (registryDeclarations) field89() *genregistry.ToolFieldMetadata {
-	registryText1 := "object"
-	return &genregistry.ToolFieldMetadata{
-		JSONType: &registryText1,
-	}
-}
-
-// field90 constructs one generated field declaration.
-func (registryDeclarations) field90() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("agent")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field91 constructs one generated field declaration.
-func (registryDeclarations) field91() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("swarm")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field92 constructs one generated field declaration.
-func (registryDeclarations) field92() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Optional role description to advertise to peers in this swarm."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("role")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field93 constructs one generated field declaration.
-func (registryDeclarations) field93() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("model")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// metadata94 constructs one generated metadata declaration.
-func (declarations registryDeclarations) metadata94() *genregistry.ToolTypeMetadata {
-	registryText1 := "WhoPayload"
-	return &genregistry.ToolTypeMetadata{
-		Name:                     &registryText1,
-		SchemaWithoutRootExample: []byte("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"example\":\"api\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"example\":\"Claude Opus 5.5\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise to peers in this swarm.\",\"example\":\"API Engineer · owns chorus/service.go\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"example\":\"chorus\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"model\"],\"type\":\"object\"}"),
-		Fields: []*genregistry.ToolFieldMetadata{
-			declarations.field95(),
-			declarations.field96(),
-			declarations.field97(),
-			declarations.field98(),
-			declarations.field99(),
-		},
-	}
-}
-
-// field95 constructs one generated field declaration.
-func (registryDeclarations) field95() *genregistry.ToolFieldMetadata {
-	registryText1 := "object"
-	return &genregistry.ToolFieldMetadata{
-		JSONType: &registryText1,
-	}
-}
-
-// field96 constructs one generated field declaration.
-func (registryDeclarations) field96() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("agent")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field97 constructs one generated field declaration.
-func (registryDeclarations) field97() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("swarm")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field98 constructs one generated field declaration.
-func (registryDeclarations) field98() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "Optional role description to advertise to peers in this swarm."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("role")},
-		},
-		JSONType:    &registryText1,
-		Description: &registryText2,
-	}
-}
-
-// field99 constructs one generated field declaration.
-func (registryDeclarations) field99() *genregistry.ToolFieldMetadata {
-	registryText1 := "string"
-	registryText2 := "The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version."
-	return &genregistry.ToolFieldMetadata{
-		Path: []*genregistry.ToolFieldPathSegment{
-			{Segment: genregistry.NewToolFieldSegmentField("model")},
 		},
 		JSONType:    &registryText1,
 		Description: &registryText2,

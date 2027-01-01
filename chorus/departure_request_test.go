@@ -377,10 +377,10 @@ func TestDepartureRequestEndsWithItsRegistration(t *testing.T) {
 		doc, _ := getView(t, base, swarm, "", 0, http.StatusOK)
 		assert.Empty(t, viewChannelNamed(t, doc, "#arch").Departures)
 		assert.Equal(t, "request_ended", withdrawDeparture(t, base, swarm, "sam", req.ID, http.StatusConflict))
-		joined := codexCall(t, replacement, codexRoot, "join", arch, false)
+		codexCall(t, replacement, codexRoot, "join", arch, false)
 		const ended = "#arch#2 ! the request for api to leave #arch ended: another session registered api"
-		assert.Contains(t, joined, "--- unread ---\n"+
-			"#arch#1 @sam (human): asked @api to hand off its work and leave #arch\n"+ended+"\n",
+		assert.Contains(t, codexCall(t, replacement, codexRoot, "read", nil, false),
+			"#arch#1 @sam (human): asked @api to hand off its work and leave #arch\n"+ended,
 			"the new session reads the request with its end, and no instructions")
 		assert.Equal(t, "none", lead.call("read", map[string]any{"mentions_only": true}), "the end wakes nobody")
 		assert.Contains(t, lead.call("read", map[string]any{}), ended)
@@ -430,9 +430,9 @@ func TestDepartureRequestEndsWithItsRegistration(t *testing.T) {
 		lead.call("read", map[string]any{})
 
 		c.advanceClock(3 * time.Minute)
-		lead.call("who", map[string]any{})
+		lead.call("join", arch)
 		c.advanceClock(2 * time.Hour)
-		lead.call("who", map[string]any{})
+		lead.call("join", arch)
 		read := lead.call("read", map[string]any{})
 		assert.Contains(t, read, "! the request for api to leave #arch ended: api was forgotten")
 		doc, _ := getView(t, base, swarm, "", 0, http.StatusOK)

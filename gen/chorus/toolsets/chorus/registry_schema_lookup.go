@@ -27,10 +27,8 @@ func ToolSchema(name tools.Ident) (*genregistry.ToolSchema, bool) {
 		return declarations.schema46(), true
 	case "chorus.send":
 		return declarations.schema61(), true
-	case "chorus.swarm_directory":
-		return declarations.schema80(), true
 	case "chorus.who":
-		return declarations.schema87(), true
+		return declarations.schema80(), true
 	default:
 		return nil, false
 	}

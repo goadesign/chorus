@@ -3,7 +3,7 @@
 //
 // Chorus exposes its tools at a single static
 // endpoint (POST /mcp). Agents specify their handle ("agent") and swarm name
-// ("swarm") when calling join or who, which binds the handle to that swarm so
+// ("swarm") when calling Join, which binds the handle to that swarm so
 // send, read, and leave require only "agent". All tools return TextResult via
 // ToolContent("content") so the generated MCP server omits outputSchema and
 // structuredContent on the wire.
@@ -70,39 +70,18 @@ var _ = Service("chorus", func() {
 	})
 
 	channelCloseTool()
-	swarmDirectoryTool()
 
 	Method("who", func() {
-		Description("List present participants, dormant agents (still subscribed, not reachable), agents that left, channels, subscriptions, and unread counts in the swarm. Present means the participant is registered and reachable.")
+		Description("Read a swarm's channels and participants, including reachable agents, agents that are still subscribed but unreachable, and agents that left.")
 		Payload(func() {
-			Attribute("agent", String, "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.", func() {
-				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
-				Example("api")
-			})
-			Attribute("swarm", String, "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.", func() {
+			Attribute("swarm", String, "The swarm to inspect. Use the swarm the user or lead selected.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 				Example("chorus")
 			})
-			Attribute("role", String, "Optional role description to advertise to peers in this swarm.", func() {
-				MaxLength(120)
-				Example("API Engineer · owns chorus/service.go")
-			})
-			// model is an opaque identifier kept exactly as given. Chorus has no
-			// request size limit at its HTTP edge, so this cap is what bounds the
-			// saved profile that every server replica keeps in memory and every
-			// dashboard refresh returns. 2048 characters is Chorus's budget for
-			// that profile; it admits the documented AWS Bedrock modelId forms,
-			// including full ARNs.
-			Attribute("model", String, "The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.", func() {
-				MinLength(1)
-				MaxLength(2048)
-				Pattern(`\S`)
-				Example("Claude Opus 5.5")
-			})
-			Required("agent", "swarm", "model")
+			Required("swarm")
 		})
 		Result(TextResult)
-		Tool("who", "List present participants (@agent: registered and reachable) with the channel mentions each has not read, agents that are not reachable but still subscribed, agents that left with when they were last seen, channels (#channel), and your unread counts (call join first when you already know which #channel to enter).", func() {
+		Tool("who", "List a swarm's channels, participants, and their unread channel mentions. This leaves registrations and read positions unchanged. Call join to register or subscribe.", func() {
 			ToolContent("content")
 			ReadOnlyHint(true)
 			IdempotentHint(true)
@@ -111,18 +90,17 @@ var _ = Service("chorus", func() {
 	})
 
 	Method("join", func() {
-		Description("Subscribe to channels and return their topics, members, pins, and recent context. A new subscription starts at the channel head. For existing subscriptions and direct messages, deliver up to 20 unread messages per target from the saved positions. If reading is unavailable after the subscriptions are saved, return the joined channels and say which session can read. If more messages are waiting, the result asks the caller to read again. The last line explains how Chorus can wake this session.")
+		Description("Join a swarm and return your agent handle, channel pins and recent context, unread count, and watch instructions. Assign a name when no handle is supplied. A first subscription starts at the channel head. An existing subscription and direct messages keep their read positions. Call read to receive unread messages.")
 		Payload(func() {
-			Attribute("agent", String, "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.", func() {
+			Attribute("agent", String, "Your existing or preferred handle without '@'. Omit it to use the name Chorus assigns or recovers for this session.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
 				Example("api")
 			})
-			Attribute("swarm", String, "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.", func() {
+			Attribute("swarm", String, "The swarm the user or lead selected. A terminal opened with Add agent can omit this and use its assigned swarm.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 				Example("chorus")
 			})
-			Attribute("channels", ArrayOf(String), "Channels to create or subscribe to (each prefixed with '#').", func() {
-				MinLength(1)
+			Attribute("channels", ArrayOf(String), "One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel.", func() {
 				MaxLength(20)
 				Elem(func() {
 					Pattern(`^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
@@ -156,10 +134,10 @@ var _ = Service("chorus", func() {
 				Maximum(50)
 				Example(5)
 			})
-			Required("agent", "swarm", "channels", "model")
+			Required("model")
 		})
 		Result(TextResult)
-		Tool("join", "Join #channels in a swarm and advertise your role. Read any messages under '--- unread ---'. If reading is unavailable, follow the instruction in the result. Call read when more messages are waiting. The last line tells you how to listen while idle.", func() {
+		Tool("join", "Join a swarm and get your handle, channel context, unread count, and watch instruction. Supply the selected swarm and channels unless the user opened your terminal with Add agent. Call read when messages are waiting.", func() {
 			ToolContent("content")
 			DestructiveHint(false)
 		})

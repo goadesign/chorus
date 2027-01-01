@@ -36,7 +36,7 @@ func TestDashboardSeenScopesPositionsToViewerAndConversation(t *testing.T) {
 	for _, agent := range []*emulatedAgent{lead, leaver} {
 		agent.call("join", join)
 	}
-	otherPeer.call("who", nil)
+	otherPeer.call("join", map[string]any{"channels": []string{"#other"}})
 	postLocalMessage(t, first, swarm, viewer, "human", "#review", "topic author", "")
 	lead.send("#review", "@Maria the figures are in", 0)
 	lead.send("#review", "@all status update", 0)
@@ -78,7 +78,7 @@ func TestDashboardSeenScopesPositionsToViewerAndConversation(t *testing.T) {
 	assert.NotEqual(t, etag, otherETag)
 	view, unscopedETag := getView(t, first, swarm, "", 0, http.StatusOK)
 	assert.NotEqual(t, etag, unscopedETag)
-	retained := view.Channels[0].Messages
+	retained := viewChannelNamed(t, view, "#review").Messages
 	require.Len(t, retained, 8)
 	assert.Equal(t, 2, retained[0].Seq, "the reply's parent is no longer in the channel")
 	assert.Equal(t, viewer, retained[reply.seq-2].ReplyToSender)

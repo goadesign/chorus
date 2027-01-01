@@ -108,12 +108,11 @@ func (s *swarmHandle) registeredHandles() []string {
 	return handles
 }
 
-// directory lists a swarm's channels and participants. A registered caller
-// also sees its own subscription and inbox counts. It reads channel messages
+// directory lists a swarm's channels and participants. It reads messages
 // when a listed agent has been addressed there after its read position, to count
 // those messages and date the oldest. A stored entry that cannot be decoded
 // is passed over and the answer says so for its channel.
-func (s *swarmHandle) directory(ctx context.Context, caller string) (string, error) {
+func (s *swarmHandle) directory(ctx context.Context) (string, error) {
 	now := s.clock()
 	snap := s.state.Map()
 	bindings, err := s.rosterBindings(ctx, snap)
@@ -141,11 +140,7 @@ func (s *swarmHandle) directory(ctx context.Context, caller string) (string, err
 		}
 		addUnreadMentions(backlogs, msgs, parseSeq(snap[headMapKey(channel)]), readers[channel])
 	}
-	var subs []string
-	if caller != "" {
-		subs, _ = s.state.GetValues(subMapKey(caller))
-	}
-	return formatDirectory(now, caller, present, departed, backlogs, undecoded, snap, subs), nil
+	return formatDirectory(now, present, departed, backlogs, undecoded, snap), nil
 }
 
 // members returns every handle snap holds a record for in two lists, each

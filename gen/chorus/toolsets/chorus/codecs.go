@@ -62,14 +62,6 @@ func SendPayloadCodec() tools.JSONCodec[*SendPayload] {
 	}
 }
 
-// SwarmDirectoryPayloadCodec returns a fresh codec for *SwarmDirectoryPayload.
-func SwarmDirectoryPayloadCodec() tools.JSONCodec[*SwarmDirectoryPayload] {
-	return tools.JSONCodec[*SwarmDirectoryPayload]{
-		ToJSON:   MarshalSwarmDirectoryPayload,
-		FromJSON: UnmarshalSwarmDirectoryPayload,
-	}
-}
-
 // WhoPayloadCodec returns a fresh codec for *WhoPayload.
 func WhoPayloadCodec() tools.JSONCodec[*WhoPayload] {
 	return tools.JSONCodec[*WhoPayload]{
@@ -144,19 +136,6 @@ var (
 			return UnmarshalSendPayload(data)
 		},
 	}
-	// swarmDirectoryPayloadCodec provides an untyped codec for *SwarmDirectoryPayload.
-	swarmDirectoryPayloadCodec = tools.JSONCodec[any]{
-		ToJSON: func(v any) ([]byte, error) {
-			// Prefer typed marshal when the value matches the expected type.
-			if typed, ok := v.(*SwarmDirectoryPayload); ok {
-				return MarshalSwarmDirectoryPayload(typed)
-			}
-			return nil, fmt.Errorf("invalid value type for *SwarmDirectoryPayload: %T", v)
-		},
-		FromJSON: func(data []byte) (any, error) {
-			return UnmarshalSwarmDirectoryPayload(data)
-		},
-	}
 	// whoPayloadCodec provides an untyped codec for *WhoPayload.
 	whoPayloadCodec = tools.JSONCodec[any]{
 		ToJSON: func(v any) ([]byte, error) {
@@ -203,22 +182,22 @@ var joinPayloadFields = []tools.FieldMetadata{
 	{
 		Path:        []tools.FieldPathSegment{tools.FixedField("agent")},
 		JSONType:    "string",
-		Description: "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.",
+		Description: "Your existing or preferred handle without '@'. Omit it to use the name Chorus assigns or recovers for this session.",
 	},
 	{
 		Path:        []tools.FieldPathSegment{tools.FixedField("swarm")},
 		JSONType:    "string",
-		Description: "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.",
+		Description: "The swarm the user or lead selected. A terminal opened with Add agent can omit this and use its assigned swarm.",
 	},
 	{
 		Path:        []tools.FieldPathSegment{tools.FixedField("channels")},
 		JSONType:    "array",
-		Description: "Channels to create or subscribe to (each prefixed with '#').",
+		Description: "One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel.",
 	},
 	{
 		Path:        []tools.FieldPathSegment{tools.FixedField("channels"), tools.DynamicField{}},
 		JSONType:    "string",
-		Description: "Channels to create or subscribe to (each prefixed with '#').",
+		Description: "One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel.",
 	},
 	{
 		Path:        []tools.FieldPathSegment{tools.FixedField("topic")},
@@ -331,39 +310,14 @@ var sendPayloadFields = []tools.FieldMetadata{
 		Description: "Seconds to wait for a reply, @mention, @all, or direct message after sending. Use 0 while a watch is running.",
 	},
 }
-var swarmDirectoryPayloadFields = []tools.FieldMetadata{
-	{
-		JSONType: "object",
-	},
-	{
-		Path:        []tools.FieldPathSegment{tools.FixedField("swarm")},
-		JSONType:    "string",
-		Description: "The swarm to inspect.",
-	},
-}
 var whoPayloadFields = []tools.FieldMetadata{
 	{
 		JSONType: "object",
 	},
 	{
-		Path:        []tools.FieldPathSegment{tools.FixedField("agent")},
-		JSONType:    "string",
-		Description: "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.",
-	},
-	{
 		Path:        []tools.FieldPathSegment{tools.FixedField("swarm")},
 		JSONType:    "string",
-		Description: "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.",
-	},
-	{
-		Path:        []tools.FieldPathSegment{tools.FixedField("role")},
-		JSONType:    "string",
-		Description: "Optional role description to advertise to peers in this swarm.",
-	},
-	{
-		Path:        []tools.FieldPathSegment{tools.FixedField("model")},
-		JSONType:    "string",
-		Description: "The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.",
+		Description: "The swarm to inspect. Use the swarm the user or lead selected.",
 	},
 }
 
@@ -478,23 +432,6 @@ func enrichSendPayloadValidationError(err error) error {
 	m := make(map[string]string)
 	for _, is := range issues {
 		if field, ok := tools.LookupFieldMetadata(sendPayloadFields, is.Field); ok && field.Description != "" {
-			m[is.Field] = field.Description
-		}
-	}
-	return tools.NewValidationError(ve.Error(), issues, m)
-}
-func enrichSwarmDirectoryPayloadValidationError(err error) error {
-	var ve *tools.ValidationError
-	if !errors.As(err, &ve) {
-		return err
-	}
-	issues := ve.Issues()
-	if len(issues) == 0 {
-		return err
-	}
-	m := make(map[string]string)
-	for _, is := range issues {
-		if field, ok := tools.LookupFieldMetadata(swarmDirectoryPayloadFields, is.Field); ok && field.Description != "" {
 			m[is.Field] = field.Description
 		}
 	}
@@ -672,37 +609,6 @@ func invalidSendPayloadFieldTypeError(err error) error {
 		nil,
 	)
 }
-func invalidSwarmDirectoryPayloadFieldTypeError(err error) error {
-	var typeErr *json.UnmarshalTypeError
-	if !errors.As(err, &typeErr) {
-		return err
-	}
-	field := typeErr.Field
-	field = strings.TrimPrefix(field, "SwarmDirectoryPayloadTransport.")
-	if field == "" {
-		field = "$payload"
-	}
-	metadata, ok := tools.LookupFieldMetadata(swarmDirectoryPayloadFields, field)
-	if !ok || metadata.JSONType == "" {
-		return err
-	}
-	actual := generatedUnmarshalJSONType(typeErr.Value)
-	if actual == "" {
-		return err
-	}
-	return tools.NewValidationError(
-		err.Error(),
-		[]*tools.FieldIssue{
-			{
-				Field:            field,
-				Constraint:       "invalid_field_type",
-				ExpectedJSONType: metadata.JSONType,
-				ActualJSONType:   actual,
-			},
-		},
-		nil,
-	)
-}
 func invalidWhoPayloadFieldTypeError(err error) error {
 	var typeErr *json.UnmarshalTypeError
 	if !errors.As(err, &typeErr) {
@@ -790,16 +696,18 @@ func MarshalJoinPayload(v *JoinPayload) ([]byte, error) {
 	_ = in
 	var out *toolhttp.JoinPayloadTransport
 	out = &toolhttp.JoinPayloadTransport{
-		Agent: &in.Agent,
-		Swarm: &in.Swarm,
+		Agent: in.Agent,
+		Swarm: in.Swarm,
 		Topic: in.Topic,
 		Role:  in.Role,
 		Model: &in.Model,
 		Tail:  &in.Tail,
 	}
-	out.Channels = make([]string, len(in.Channels))
-	for i, val := range in.Channels {
-		out.Channels[i] = val
+	if in.Channels != nil {
+		out.Channels = make([]string, len(in.Channels))
+		for i, val := range in.Channels {
+			out.Channels[i] = val
+		}
 	}
 	return json.Marshal(out)
 }
@@ -825,8 +733,8 @@ func UnmarshalJoinPayload(data []byte) (*JoinPayload, error) {
 	_ = in
 	var out *JoinPayload
 	out = &JoinPayload{
-		Agent: *in.Agent,
-		Swarm: *in.Swarm,
+		Agent: in.Agent,
+		Swarm: in.Swarm,
 		Topic: in.Topic,
 		Role:  in.Role,
 		Model: *in.Model,
@@ -834,9 +742,11 @@ func UnmarshalJoinPayload(data []byte) (*JoinPayload, error) {
 	if in.Tail != nil {
 		out.Tail = *in.Tail
 	}
-	out.Channels = make([]string, len(in.Channels))
-	for i, val := range in.Channels {
-		out.Channels[i] = val
+	if in.Channels != nil {
+		out.Channels = make([]string, len(in.Channels))
+		for i, val := range in.Channels {
+			out.Channels[i] = val
+		}
 	}
 	if in.Tail == nil {
 		out.Tail = 5
@@ -1017,46 +927,6 @@ func UnmarshalSendPayload(data []byte) (*SendPayload, error) {
 	return out, nil
 }
 
-// MarshalSwarmDirectoryPayload serializes *SwarmDirectoryPayload into JSON.
-func MarshalSwarmDirectoryPayload(v *SwarmDirectoryPayload) ([]byte, error) {
-	if v == nil {
-		return nil, fmt.Errorf("swarmDirectoryPayload is nil")
-	}
-	in := v
-	_ = in
-	var out *toolhttp.SwarmDirectoryPayloadTransport
-	out = &toolhttp.SwarmDirectoryPayloadTransport{
-		Swarm: &in.Swarm,
-	}
-	return json.Marshal(out)
-}
-
-// UnmarshalSwarmDirectoryPayload deserializes JSON into *SwarmDirectoryPayload.
-func UnmarshalSwarmDirectoryPayload(data []byte) (*SwarmDirectoryPayload, error) {
-	if len(data) == 0 {
-		return nil, fmt.Errorf("swarmDirectoryPayload JSON is empty")
-	}
-	var tv toolhttp.SwarmDirectoryPayloadTransport
-	if err := validateSwarmDirectoryPayloadJSON(data); err != nil {
-		return nil, invalidSwarmDirectoryPayloadFieldTypeError(err)
-	}
-	if err := json.Unmarshal(data, &tv); err != nil {
-		return nil, invalidSwarmDirectoryPayloadFieldTypeError(err)
-	}
-	if err := toolhttp.ValidateSwarmDirectoryPayloadTransport(&tv); err != nil {
-		err = newValidationError(err)
-		err = enrichSwarmDirectoryPayloadValidationError(err)
-		return nil, err
-	}
-	in := &tv
-	_ = in
-	var out *SwarmDirectoryPayload
-	out = &SwarmDirectoryPayload{
-		Swarm: *in.Swarm,
-	}
-	return out, nil
-}
-
 // MarshalWhoPayload serializes *WhoPayload into JSON.
 func MarshalWhoPayload(v *WhoPayload) ([]byte, error) {
 	if v == nil {
@@ -1066,10 +936,7 @@ func MarshalWhoPayload(v *WhoPayload) ([]byte, error) {
 	_ = in
 	var out *toolhttp.WhoPayloadTransport
 	out = &toolhttp.WhoPayloadTransport{
-		Agent: &in.Agent,
 		Swarm: &in.Swarm,
-		Role:  in.Role,
-		Model: &in.Model,
 	}
 	return json.Marshal(out)
 }
@@ -1095,10 +962,7 @@ func UnmarshalWhoPayload(data []byte) (*WhoPayload, error) {
 	_ = in
 	var out *WhoPayload
 	out = &WhoPayload{
-		Agent: *in.Agent,
 		Swarm: *in.Swarm,
-		Role:  in.Role,
-		Model: *in.Model,
 	}
 	return out, nil
 }
@@ -1111,16 +975,6 @@ func validateCompleteChannelClosePayloadJSON(data []byte) error {
 		return err
 	}
 	return validateCompleteChannelClosePayloadJSONValue("", root, "")
-}
-
-// validateSwarmDirectoryPayloadJSON parses one JSON document and checks the exact value
-// shapes known from this generated Goa type.
-func validateSwarmDirectoryPayloadJSON(data []byte) error {
-	root, err := readStrictToolJSON(data)
-	if err != nil {
-		return err
-	}
-	return validateSwarmDirectoryPayloadJSONValue("", root, "")
 }
 
 // validateWhoPayloadJSON parses one JSON document and checks the exact value
@@ -1371,42 +1225,6 @@ func validateStringJSONValue(path string, value any, description string) error {
 	return nil
 }
 
-// validateSwarmDirectoryPayloadJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
-func validateSwarmDirectoryPayloadJSONValue(path string, value any, description string) error {
-	field := path
-	if field == "" {
-		field = "$payload"
-	}
-	if value == nil {
-		return invalidGeneratedFieldTypeError(field, "object", "null", description)
-	}
-	typed, ok := value.(map[string]any)
-	if !ok {
-		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
-	}
-	keys := make([]string, 0, len(typed))
-	for key := range typed {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		switch key {
-		case "swarm":
-			if err := validateStringJSONValue(
-				generatedJSONChildPath(path, key, false),
-				typed[key], "The swarm to inspect.",
-			); err != nil {
-				return err
-			}
-		default:
-			return unknownJSONFieldError(path, key, []string{
-				"swarm",
-			})
-		}
-	}
-	return nil
-}
-
 // validateWhoPayloadJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
 func validateWhoPayloadJSONValue(path string, value any, description string) error {
 	field := path
@@ -1427,39 +1245,15 @@ func validateWhoPayloadJSONValue(path string, value any, description string) err
 	sort.Strings(keys)
 	for _, key := range keys {
 		switch key {
-		case "agent":
-			if err := validateStringJSONValue(
-				generatedJSONChildPath(path, key, false),
-				typed[key], "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.",
-			); err != nil {
-				return err
-			}
-		case "model":
-			if err := validateStringJSONValue(
-				generatedJSONChildPath(path, key, false),
-				typed[key], "The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.",
-			); err != nil {
-				return err
-			}
-		case "role":
-			if err := validateStringJSONValue(
-				generatedJSONChildPath(path, key, false),
-				typed[key], "Optional role description to advertise to peers in this swarm.",
-			); err != nil {
-				return err
-			}
 		case "swarm":
 			if err := validateStringJSONValue(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.",
+				typed[key], "The swarm to inspect. Use the swarm the user or lead selected.",
 			); err != nil {
 				return err
 			}
 		default:
 			return unknownJSONFieldError(path, key, []string{
-				"agent",
-				"model",
-				"role",
 				"swarm",
 			})
 		}
@@ -1490,14 +1284,14 @@ func validateJoinPayloadJSONValue(path string, value any, description string) er
 		case "agent":
 			if err := validateStringJSONValue(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.",
+				typed[key], "Your existing or preferred handle without '@'. Omit it to use the name Chorus assigns or recovers for this session.",
 			); err != nil {
 				return err
 			}
 		case "channels":
 			if err := validateJoinPayloadRootChannelsJSONValue(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Channels to create or subscribe to (each prefixed with '#').",
+				typed[key], "One or more channels to subscribe to (each prefixed with '#'). A terminal opened with Add agent can omit this and use its selected channel.",
 			); err != nil {
 				return err
 			}
@@ -1518,7 +1312,7 @@ func validateJoinPayloadJSONValue(path string, value any, description string) er
 		case "swarm":
 			if err := validateStringJSONValue(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.",
+				typed[key], "The swarm the user or lead selected. A terminal opened with Add agent can omit this and use its assigned swarm.",
 			); err != nil {
 				return err
 			}

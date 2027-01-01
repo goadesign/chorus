@@ -20,15 +20,14 @@ func TestDirectoryLayout(t *testing.T) {
 	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
 	sent := func(ago time.Duration) int64 { return now.Add(-ago).UnixMilli() }
 	snap := map[string]string{
-		roleMapKey("api"):             "API Engineer",
-		roleMapKey("db"):              "Database Specialist",
-		roleMapKey("lead"):            "Tech Lead",
-		roleMapKey("qa"):              "QA Engineer",
-		roleMapKey("sam"):             "Reviewer",
-		modelMapKey("sam"):            humanModel,
-		channelMapKey("#arch"):        "Schema and API contract decisions",
-		headMapKey("#arch"):           "2",
-		cursorMapKey("lead", "#arch"): "1",
+		roleMapKey("api"):      "API Engineer",
+		roleMapKey("db"):       "Database Specialist",
+		roleMapKey("lead"):     "Tech Lead",
+		roleMapKey("qa"):       "QA Engineer",
+		roleMapKey("sam"):      "Reviewer",
+		modelMapKey("sam"):     humanModel,
+		channelMapKey("#arch"): "Schema and API contract decisions",
+		headMapKey("#arch"):    "2",
 	}
 	present := []handleState{
 		{handle: "api", agent: true, present: true},
@@ -47,7 +46,6 @@ func TestDirectoryLayout(t *testing.T) {
 	}
 
 	want := strings.Join([]string{
-		"me: @lead (Tech Lead)",
 		"present (registered):",
 		"@api (API Engineer) [1 unread mention, 14m ago]",
 		"@db (Database Specialist) [3 unread mentions, oldest 2h ago]",
@@ -58,13 +56,11 @@ func TestDirectoryLayout(t *testing.T) {
 		"departed:",
 		"@ops [left, last seen 22m ago]",
 		"channels:",
-		"#arch [sub, 1 unread, head #2] - Schema and API contract decisions",
-		"dm: 0 unread",
+		"#arch [head #2] - Schema and API contract decisions",
 	}, "\n")
-	subs := []string{"#arch"}
-	assert.Equal(t, want, formatDirectory(now, "lead", present, departed, backlogs, nil, snap, subs))
+	assert.Equal(t, want, formatDirectory(now, present, departed, backlogs, nil, snap))
 
-	nobodyGone := formatDirectory(now, "lead", present, nil, backlogs, nil, snap, subs)
+	nobodyGone := formatDirectory(now, present, nil, backlogs, nil, snap)
 	assert.Equal(t, strings.Replace(want, "not reachable (still subscribed):\n"+
 		"@qa (QA Engineer) [last seen 8h ago, 6 unread mentions, oldest 7h ago]\n"+
 		"departed:\n@ops [left, last seen 22m ago]\n", "", 1), nobodyGone)
@@ -73,5 +69,5 @@ func TestDirectoryLayout(t *testing.T) {
 	assert.Equal(t, want+
 		"\nnote: 1 stored message in #arch could not be decoded (skipped)"+
 		"\nnote: 2 stored messages in #ops could not be decoded (skipped)",
-		formatDirectory(now, "lead", present, departed, backlogs, undecoded, snap, subs))
+		formatDirectory(now, present, departed, backlogs, undecoded, snap))
 }

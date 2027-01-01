@@ -20,6 +20,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"goa.design/pulse/rmap"
 )
 
 type (
@@ -389,17 +390,16 @@ func TestLocalMessageIdentity(t *testing.T) {
 	assert.Equal(t, "service", *service.Model)
 	assert.Contains(t, agent.call("read", map[string]any{"mentions_only": true}), "@coordinator->me#2: ready")
 
-	// Reserved handles cannot enter any MCP method under any model claim.
+	// Reserved handles cannot register or send messages through MCP.
 	for _, handle := range []string{"person", "coordinator"} {
 		fake := cluster.newAgent(0, swarm, handle)
-		fake.callExpectingError("who", map[string]any{})
 		fake.callExpectingError("join", map[string]any{"channels": []string{"#review"}})
 		fake.callExpectingError("send", map[string]any{"to": "#review", "text": "fake"})
 		fake.callExpectingError("read", map[string]any{})
 		fake.callExpectingError("leave", map[string]any{"channels": []string{"#review"}})
 	}
 	newcomer := cluster.newAgent(1, swarm, "newcomer")
-	newcomer.callExpectingError("who", map[string]any{"model": " HuMaN "})
+	newcomer.callExpectingError("join", map[string]any{"model": " HuMaN ", "channels": []string{"#review"}})
 	newcomer.callExpectingError("join", map[string]any{"model": "SERVICE", "channels": []string{"#review"}})
 
 	for _, tc := range []struct {
@@ -465,20 +465,21 @@ func TestLocalMessageRejectsRemotePeer(t *testing.T) {
 func TestForgottenProfileCannotRemoveNewBinding(t *testing.T) {
 	cluster := newTestCluster(t, 2, []chorus.Option{chorus.WithSwarmTTL(time.Hour)})
 	old := cluster.newAgent(0, "old", "moving")
-	old.call("who", map[string]any{})
+	join := map[string]any{"channels": []string{"#work"}}
+	old.call("join", join)
 	cluster.advanceClock(6 * time.Minute)
 	observer := cluster.newAgent(0, "old", "observer")
-	observer.call("who", map[string]any{})
+	observer.call("join", join)
 	require.NoError(t, cluster.rdb.HSet(t.Context(), "chorus:agents", "moving", "new").Err())
 	cluster.advanceClock(2 * time.Hour)
-	observer.call("who", map[string]any{})
+	observer.call("join", join)
 	assert.NotContains(t, observer.call("who", map[string]any{}), "moving", "the old swarm forgot the handle")
 	bound, err := cluster.rdb.HGet(t.Context(), "chorus:agents", "moving").Result()
 	require.NoError(t, err)
 	assert.Equal(t, "new", bound)
 }
 
-// TestJoinRequiresDeclaredModel verifies that who and join reject a missing
+// TestJoinRequiresDeclaredModel verifies that Join rejects a missing
 // or blank model, that the declared model is stored with the agent and
 // returned by the view, that ordinary calls keep it, and that a later join
 // with another model replaces it.
@@ -489,7 +490,6 @@ func TestJoinRequiresDeclaredModel(t *testing.T) {
 
 	api.callExpectingError("join", map[string]any{"channels": []string{"#m"}, "model": nil})
 	api.callExpectingError("join", map[string]any{"channels": []string{"#m"}, "model": "   "})
-	api.callExpectingError("who", map[string]any{"model": nil})
 
 	api.call("join", map[string]any{"channels": []string{"#m"}, "model": "claude-opus-5-5"})
 	api.send("#m", "hello", 0)
@@ -599,7 +599,7 @@ func TestSwarmListKeepsSwarmsWithDormantMembers(t *testing.T) {
 	assert.Equal(t, []string{"busy-swarm", "idle-swarm"}, listSwarms(t, base))
 
 	cluster.advanceClock(3 * time.Minute)
-	active.call("who", map[string]any{})
+	active.call("read", nil)
 	assert.Equal(t, []string{"busy-swarm", "idle-swarm"}, listSwarms(t, base))
 
 	doc, _ := getView(t, base, "idle-swarm", "", 0, http.StatusOK)
@@ -620,10 +620,17 @@ func TestViewChangesWhenADormantAgentLeaves(t *testing.T) {
 	const swarm = "tag-departed"
 	base := cluster.replicas[0].httpServer.URL
 	solo := cluster.newAgent(0, swarm, "solo")
-	solo.call("who", map[string]any{})
+	join := map[string]any{"channels": []string{"#work"}}
+	solo.call("join", join)
+	// Earlier versions could register an agent without a subscription.
+	state, err := rmap.Join(t.Context(), "chorus:"+swarm+":state", cluster.rdb)
+	require.NoError(t, err)
+	t.Cleanup(state.Close)
+	_, err = state.Delete(t.Context(), "sub:solo")
+	require.NoError(t, err)
 	observer := cluster.newAgent(0, swarm, "observer")
 	cluster.advanceClock(3 * time.Minute)
-	observer.call("who", map[string]any{})
+	observer.call("join", join)
 	dormant, tag := getView(t, base, swarm, "", 0, http.StatusOK)
 	require.Len(t, dormant.Departed, 1)
 	require.Equal(t, "expired", dormant.Departed[0].Gone)

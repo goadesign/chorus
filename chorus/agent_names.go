@@ -28,6 +28,8 @@ type (
 )
 
 const (
+	// nameStemLength reserves room for a hyphen and a positive int64 suffix.
+	nameStemLength = 12
 	// nameCounterPrefix keeps the last decided number for each stem across swarms.
 	nameCounterPrefix = "chorus:agent-name-counter:"
 	// nameExceptions records only skipped numbers and issued names still
@@ -38,7 +40,7 @@ const (
 	// unissuedName and skippedName leave the spelling to existing explicit callers.
 	unissuedName issuedNameState = ""
 	skippedName  issuedNameState = "skipped"
-	// awaitingFirstJoin requires a prepared terminal.
+	// awaitingFirstJoin keeps an issued name private until its first join completes.
 	awaitingFirstJoin issuedNameState = "awaiting-join"
 	// issuedAndJoined allows ordinary registration under the exact issued spelling.
 	issuedAndJoined issuedNameState = "joined"
@@ -48,21 +50,26 @@ const (
 // advances the counter with each reservation or skip. The assigned terminal
 // prepares the participant before the coding client runs.
 func (s *Service) reserveLaunchName(ctx context.Context, swarm, attempt string) (string, error) {
-	const stem = "peer"
 	encoded, err := json.Marshal(nameReservation{Swarm: swarm, Attempt: attempt})
 	if err != nil {
 		return "", err
 	}
+	return s.reserveAgentName(ctx, "peer", swarm, encoded)
+}
+
+// reserveAgentName decides the next unoccupied name for stem on the shared
+// counter. A dashboard start also saves the launch attempt that can claim it.
+func (s *Service) reserveAgentName(ctx context.Context, stem, swarm string, reservation []byte) (string, error) {
 	for {
 		last, err := s.rdb.Get(ctx, nameCounterPrefix+stem).Int64()
 		if err != nil && !errors.Is(err, redis.Nil) {
 			return "", fmt.Errorf("read the last decided agent name: %w", err)
 		}
 		if last == math.MaxInt64 {
-			return "", fmt.Errorf("%w: no dashboard agent names remain", errInvalidCallerState)
+			return "", fmt.Errorf("%w: no agent names remain for %q", errInvalidCallerState, stem)
 		}
 		name := stem + "-" + strconv.FormatInt(last+1, 10)
-		reserved, err := s.reserveNameCandidate(ctx, stem, name, last, swarm, encoded)
+		reserved, err := s.reserveNameCandidate(ctx, stem, name, last, swarm, reservation)
 		if errors.Is(err, redis.TxFailedErr) {
 			continue
 		}
@@ -125,7 +132,9 @@ func (s *Service) reserveNameCandidate(
 				pipe.HSet(ctx, nameExceptions, name, string(skippedName))
 			} else {
 				pipe.HSet(ctx, nameExceptions, name, string(awaitingFirstJoin))
-				pipe.Set(ctx, nameReservationPrefix+name, reservation, s.onlineWindow)
+				if reservation != nil {
+					pipe.Set(ctx, nameReservationPrefix+name, reservation, s.onlineWindow)
+				}
 			}
 			return nil
 		})
@@ -208,7 +217,7 @@ func readIssuedName(ctx context.Context, rdb *redis.Client, handle string) (issu
 // fit inside the existing 32-byte handle budget.
 func numberedAgentName(handle string) (stem string, number int64, valid bool) {
 	stem, suffix, ok := strings.Cut(strings.ToLower(handle), "-")
-	if !ok || len(stem) < 1 || len(stem) > 12 {
+	if !ok || len(stem) < 1 || len(stem) > nameStemLength {
 		return "", 0, false
 	}
 	for _, c := range stem {
@@ -218,6 +227,16 @@ func numberedAgentName(handle string) (stem string, number int64, valid bool) {
 	}
 	number, err := strconv.ParseInt(suffix, 10, 64)
 	return stem, number, err == nil && number > 0 && strconv.FormatInt(number, 10) == suffix
+}
+
+// agentNameStem uses the first word of ASCII letters in the role. Roles
+// without one use peer, and every stem fits the numbered handle contract.
+func agentNameStem(role string) string {
+	words := strings.FieldsFunc(strings.ToLower(role), func(r rune) bool { return r < 'a' || r > 'z' })
+	if len(words) == 0 {
+		return "peer"
+	}
+	return words[0][:min(len(words[0]), nameStemLength)]
 }
 
 // readNameReservation loads the dashboard start that may claim this name.
@@ -231,9 +250,9 @@ func readNameReservation(ctx context.Context, rdb *redis.Client, handle string) 
 	return reservation, err
 }
 
-// acceptIssuedRecipient refuses a provisional or forgotten issued name.
-// Direct messages may reach a joined agent that is still retained after
-// departure. A lead must also be a current subscriber of the named channel.
+// acceptIssuedRecipient refuses addresses whose issued names have no way to
+// return. Dormant agents still receive direct messages. A lead must also
+// be a current subscriber of the named channel.
 func (s *swarmHandle) acceptIssuedRecipient(ctx context.Context, handle, channel string) (bool, error) {
 	state, err := readIssuedName(ctx, s.rdb, handle)
 	if err != nil || state == unissuedName {
@@ -241,8 +260,11 @@ func (s *swarmHandle) acceptIssuedRecipient(ctx context.Context, handle, channel
 	}
 	raw, _ := s.state.Get(agentMapKey(handle))
 	record, _ := parseAgentRecord(raw)
-	if strings.ToLower(handle) != handle || !record.IssuedName || record.Forgetting {
+	if state != issuedAndJoined || strings.ToLower(handle) != handle || !record.IssuedName {
 		return false, fmt.Errorf("%w: issued agent %q has not joined this swarm", errInvalidCallerState, handle)
+	}
+	if record.ended() {
+		return false, fmt.Errorf("%w: @%s's registration ended and its name is retired. Check who for an agent to contact", errInvalidCallerState, handle)
 	}
 	if channel != "" {
 		subs, _ := s.state.GetValues(subMapKey(handle))
@@ -253,11 +275,13 @@ func (s *swarmHandle) acceptIssuedRecipient(ctx context.Context, handle, channel
 	return true, nil
 }
 
-// admitName reports whether Chorus issued the name. Only Join from the
-// prepared dashboard launch can register a name that has never joined.
+// admitName reports whether Chorus issued the name. A retained issued name
+// can resume its registration. Only the Join that owns a first assignment or
+// a prepared dashboard launch can claim a name that has never joined.
 func (s *Service) admitName(
-	ctx context.Context, handle, model string, record agentRecord,
+	ctx context.Context, name participantName, model string, record agentRecord,
 ) (bool, error) {
+	handle := name.handle
 	state, err := readIssuedName(ctx, s.rdb, handle)
 	if err != nil {
 		return false, err
@@ -268,11 +292,17 @@ func (s *Service) admitName(
 	if strings.ToLower(handle) != handle || isHTTPParticipant(model) {
 		return false, fmt.Errorf("%w: use the exact agent name that Chorus reserved", errInvalidCallerState)
 	}
-	if state == issuedAndJoined {
-		return true, nil
-	}
 	if !record.Forgetting && record.InitialChannel != nil &&
 		record.Origin != nil && record.Origin.LaunchAttempt != "" {
+		return true, nil
+	}
+	if state == issuedAndJoined {
+		if record.IssuedName && !record.ended() {
+			return true, nil
+		}
+		return false, fmt.Errorf("%w: Chorus already issued %q. Open a new terminal with Add agent, or join independently with another name", errHandleInUse, handle)
+	}
+	if name.firstJoin {
 		return true, nil
 	}
 	return false, fmt.Errorf("%w: this issued name has not joined here; use the terminal opened for it or choose a different name", errInvalidCallerState)

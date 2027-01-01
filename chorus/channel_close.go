@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"goa.design/pulse/rmap"
 	"goa.design/pulse/streaming"
 	"goa.design/pulse/streaming/options"
 
@@ -116,6 +117,35 @@ func (r channelClose) closing() bool {
 
 // readOnly reports whether ordinary joins and posts are refused.
 func (r channelClose) readOnly() bool { return r.closing() || r.ArchivedAt != 0 }
+
+// allowsJoin lets a returning subscriber read a closing channel while
+// refusing a new subscription or a dashboard launch there.
+func (r channelClose) allowsJoin(returning bool) bool {
+	return !r.readOnly() || (returning && r.closing())
+}
+
+// checkFirstJoinChannels avoids issuing a fresh name for a closed channel.
+// Joining still checks the current state under each channel's lease.
+func (s *Service) checkFirstJoinChannels(ctx context.Context, swarm string, channels []string) error {
+	keys := make([]string, 0, len(channels))
+	for _, channel := range channels {
+		keys = append(keys, channelCloseKey(channel))
+	}
+	fields, err := rmap.ReadFields(ctx, swarmStateMapName(swarm), s.rdb, keys...)
+	if err != nil {
+		return fmt.Errorf("read selected channels in %q: %w", swarm, err)
+	}
+	for _, key := range keys {
+		record, err := readChannelClose(fields[key])
+		if err != nil {
+			return err
+		}
+		if !record.allowsJoin(false) {
+			return errChannelClosed
+		}
+	}
+	return nil
+}
 
 // reference binds the request to the registration Chorus is answering.
 func (r channelClose) reference(handle, id string) string {

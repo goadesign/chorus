@@ -33,8 +33,6 @@ func NewMCPExecutor(caller mcpruntime.Caller) runtime.ToolCallExecutor {
 			return runtime.ExecuteMCPTool(ctx, caller, call, "read", genchorus.SpecRead())
 		case genchorus.Send:
 			return runtime.ExecuteMCPTool(ctx, caller, call, "send", genchorus.SpecSend())
-		case genchorus.SwarmDirectory:
-			return runtime.ExecuteMCPTool(ctx, caller, call, "swarm_directory", genchorus.SpecSwarmDirectory())
 		case genchorus.Who:
 			return runtime.ExecuteMCPTool(ctx, caller, call, "who", genchorus.SpecWho())
 		default:

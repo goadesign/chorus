@@ -21,13 +21,14 @@ type (
 	}
 	// JoinPayload defines the JSON payload for the chorus.join tool.
 	JoinPayload = struct {
-		// Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.
-		Agent string
-		// Swarm name: use the user's or lead's explicit name; otherwise keep the
-		// established swarm. Only if neither is known, use the git repository root's
-		// basename (e.g. 'chorus') or ask the user when outside Git.
-		Swarm string
-		// Channels to create or subscribe to (each prefixed with '#').
+		// Your existing or preferred handle without '@'. Omit it to use the name
+		// Chorus assigns or recovers for this session.
+		Agent *string
+		// The swarm the user or lead selected. A terminal opened with Add agent can
+		// omit this and use its assigned swarm.
+		Swarm *string
+		// One or more channels to subscribe to (each prefixed with '#'). A terminal
+		// opened with Add agent can omit this and use its selected channel.
 		Channels []string
 		// Optional channel topic to set on the joined channel(s).
 		Topic *string
@@ -90,27 +91,9 @@ type (
 		// sending. Use 0 while a watch is running.
 		WaitSec int
 	}
-	// SwarmDirectoryPayload defines the JSON payload for the chorus.swarm_directory tool.
-	SwarmDirectoryPayload = struct {
-		// The swarm to inspect.
-		Swarm string
-	}
 	// WhoPayload defines the JSON payload for the chorus.who tool.
 	WhoPayload = struct {
-		// Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.
-		Agent string
-		// Swarm name: use the user's or lead's explicit name; otherwise keep the
-		// established swarm. Only if neither is known, use the git repository root's
-		// basename (e.g. 'chorus') or ask the user when outside Git.
+		// The swarm to inspect. Use the swarm the user or lead selected.
 		Swarm string
-		// Optional role description to advertise to peers in this swarm.
-		Role *string
-		// The exact model you are running (for example 'Claude Opus 5.5',
-		// 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and
-		// 'service' are reserved for HTTP message senders. Report your exact model
-		// from your launch prompt, system prompt, or client configuration per the
-		// chorus skill—never report a bare base family like 'GPT-6', copy an example,
-		// or guess a version.
-		Model string
 	}
 )
