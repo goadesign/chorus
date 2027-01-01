@@ -341,5 +341,7 @@ func TestAgentStartLaunchesOncePerEpoch(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, saved, "the old roster entry expired while the terminal stayed open")
 	client.Transport = claimedTerminalTransport{RoundTripper: transport, address: "t9"}
-	assert.Contains(t, peer.call("join", map[string]any{"channels": []string{"#reports"}}), "joined #reports")
+	refusal, failed := codexTool(t, peer, "", "join", map[string]any{"channels": []string{"#reports"}})
+	require.True(t, failed, refusal)
+	assert.Contains(t, refusal, `Chorus already issued "peer-1". Open a new terminal with Add agent`)
 }

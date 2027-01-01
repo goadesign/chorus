@@ -126,6 +126,9 @@ func TestDirectMessageLeavesARemovedChannel(t *testing.T) {
 	assert.Equal(t, "quiet plan", delivered[0].text)
 	assert.Empty(t, delivered[0].channel, "a recreated channel must not claim the message")
 	assert.Nil(t, inboxMessage(t, base, swarm, "kai", toKai).Channel)
+	ivyReply := ivy.call("read", nil)
+	assert.Contains(t, ivyReply, "Answer: yes")
+	assert.NotContains(t, ivyReply, "(#quiet)")
 
 	// A post gives the new channel a generation of its own.
 	ivy.send("#quiet", "fresh start", 0)

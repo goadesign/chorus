@@ -188,6 +188,12 @@ func (s *Service) resumeJoin(
 	trace.SpanFromContext(ctx).SetAttributes(
 		attribute.String("chorus.swarm", sw.name), attribute.String("chorus.agent", handle),
 	)
+	// An explicit legacy registration can finish departure work interrupted
+	// by an earlier Join, or establish terminal proof that Join could not
+	// obtain during a terminal outage.
+	if p.Agent != nil && !record.IssuedName && (record.Origin == nil || !record.Origin.AssignedLaunch) {
+		return s.joinParticipant(ctx, p, sw.name, participantName{handle: handle})
+	}
 	if record.IssuedName {
 		state, err := readIssuedName(ctx, s.rdb, handle)
 		if err != nil {

@@ -446,12 +446,17 @@ func TestEmulatedLLMAgentSwarmWorkflow(t *testing.T) {
 	// Turn 4: @api on replica 1 joins #arch and #release, while @qa on replica 0
 	// joins #arch (advancing its watermark to #2) and starts a blocking
 	// read(from="#arch", wait_sec=5) waiting for @api's update.
-	apiJoinMsgs := parseWireMessages(t, api.call("join", map[string]any{
+	apiJoin := api.call("join", map[string]any{
 		"channels": []string{"#arch", "#release"},
 		"role":     "API Engineer",
-	}))
-	if len(apiJoinMsgs) != 3 || apiJoinMsgs[1].seq != 2 || apiJoinMsgs[2].target != "@me" || apiJoinMsgs[2].seq != 1 {
-		t.Fatalf("expected @api join to include the #arch tail and @lead's direct message, got %+v", apiJoinMsgs)
+	})
+	apiJoinMsgs := parseWireMessages(t, apiJoin)
+	if len(apiJoinMsgs) != 2 || apiJoinMsgs[1].seq != 2 || !strings.Contains(apiJoin, "1 unread. Call read") {
+		t.Fatalf("expected @api join to include the #arch tail and one waiting message, got %q", apiJoin)
+	}
+	apiInbox := parseWireMessages(t, api.call("read", nil))
+	if len(apiInbox) != 1 || apiInbox[0].target != "@me" || apiInbox[0].seq != 1 {
+		t.Fatalf("expected @api read to deliver @lead's direct message, got %+v", apiInbox)
 	}
 
 	qaJoinMsgs := parseWireMessages(t, qa.call("join", map[string]any{
@@ -473,7 +478,7 @@ func TestEmulatedLLMAgentSwarmWorkflow(t *testing.T) {
 	time.Sleep(40 * time.Millisecond)
 
 	// @api posts #arch#3 on replica 1. The send does not redeliver the
-	// direct message it received when joining.
+	// direct message it received from read.
 	apiArchSend := api.send("#arch", "/v2/login handler implemented and ready for QA", apiJoinMsgs[1].seq)
 	if apiArchSend.seq != 3 {
 		t.Fatalf("expected #arch#3, got #%d", apiArchSend.seq)
@@ -482,8 +487,8 @@ func TestEmulatedLLMAgentSwarmWorkflow(t *testing.T) {
 		t.Fatalf("expected @api send to have no unread messages, got %+v", apiArchSend.unread)
 	}
 
-	// @api replies to the direct message from join.
-	apiDMReply := api.send("@"+apiJoinMsgs[2].sender, "ack, /v2/login is up", apiJoinMsgs[2].seq)
+	// @api replies to the direct message from read.
+	apiDMReply := api.send("@"+apiInbox[0].sender, "ack, /v2/login is up", apiInbox[0].seq)
 	if apiDMReply.seq != 1 || len(apiDMReply.unread) != 0 {
 		t.Fatalf("expected @lead#1 with no unread, got %+v", apiDMReply)
 	}

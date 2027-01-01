@@ -297,7 +297,7 @@ func (s *Service) admitName(
 		if record.IssuedName && !record.ended() {
 			return true, nil
 		}
-		return false, fmt.Errorf("%w: Chorus already issued %q; omit the name or choose another", errHandleInUse, handle)
+		return false, fmt.Errorf("%w: Chorus already issued %q. Open a new terminal with Add agent, or join independently with another name", errHandleInUse, handle)
 	}
 	if name.firstJoin {
 		return true, nil

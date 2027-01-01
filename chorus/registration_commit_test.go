@@ -292,36 +292,25 @@ func TestSendReturnsFullUnreadBatch(t *testing.T) {
 	}
 }
 
-// TestCompletedToolKeepsReceiptAfterReadFailure verifies that a snapshot
-// failure leaves pending work unread and reports the operation that completed.
-func TestCompletedToolKeepsReceiptAfterReadFailure(t *testing.T) {
-	for _, tool := range []string{"join", "send"} {
-		t.Run(tool, func(t *testing.T) {
-			const swarm = "snapshot-failed"
-			c := newTestCluster(t, 1, nil)
-			lead := c.newAgent(0, swarm, "lead")
-			worker := c.newAgent(0, swarm, "worker")
-			lead.call("who", nil)
-			worker.call("who", nil)
-			lead.send("@worker", "Pending work", 0)
-			failNextRedisCommand(c, "pulse:stream:chorus:"+swarm+":dm:worker:lifecycle")
+// TestSendKeepsReceiptAfterReadFailure verifies an inbox snapshot failure
+// leaves pending work unread and reports the message that Send published.
+func TestSendKeepsReceiptAfterReadFailure(t *testing.T) {
+	const swarm = "snapshot-failed"
+	c := newTestCluster(t, 1, nil)
+	lead := c.newAgent(0, swarm, "lead")
+	worker := c.newAgent(0, swarm, "worker")
+	lead.call("who", nil)
+	worker.call("who", nil)
+	lead.send("@worker", "Pending work", 0)
+	failNextRedisCommand(c, "pulse:stream:chorus:"+swarm+":dm:worker:lifecycle")
 
-			var out string
-			switch tool {
-			case "join":
-				out = worker.call("join", map[string]any{"channels": []string{"#work"}})
-				assert.Contains(t, out, "joined #work")
-			case "send":
-				out = worker.call("send", map[string]any{"to": "@lead", "text": "Worker update"})
-				assert.Contains(t, out, "sent @lead#1")
-				assert.Equal(t, "@worker->me#1: Worker update", lead.call("read", nil))
-			}
-			assert.Contains(t, out, "reading unavailable. Call read to retry.")
-			assert.NotContains(t, out, "Pending work")
-			assert.Equal(t, "@lead->me#1: Pending work", worker.call("read", nil))
-			assert.Equal(t, "none", worker.call("read", nil))
-		})
-	}
+	out := worker.call("send", map[string]any{"to": "@lead", "text": "Worker update"})
+	assert.Contains(t, out, "sent @lead#1")
+	assert.Equal(t, "@worker->me#1: Worker update", lead.call("read", nil))
+	assert.Contains(t, out, "reading unavailable. Call read to retry.")
+	assert.NotContains(t, out, "Pending work")
+	assert.Equal(t, "@lead->me#1: Pending work", worker.call("read", nil))
+	assert.Equal(t, "none", worker.call("read", nil))
 }
 
 // TestPlainRequestCannotActAfterCodexHandoff pauses an ordinary request before
@@ -335,7 +324,6 @@ func TestPlainRequestCannotActAfterCodexHandoff(t *testing.T) {
 	}{
 		{name: "legacy read", tool: "read", legacy: true},
 		{name: "plain read", tool: "read"},
-		{name: "join backlog", tool: "join"},
 		{name: "send with unread", tool: "send"},
 		{name: "send with no unread", tool: "send", noUnread: true},
 	} {
@@ -380,17 +368,14 @@ func TestPlainRequestCannotActAfterCodexHandoff(t *testing.T) {
 					Agent: worker, ThreadID: codexRoot, WaitSec: 1,
 				})
 				require.NoError(t, err)
-				assert.Equal(t, !tc.noUnread && tc.tool != "join", claim.(*genwatch.ClaimWakeResult).Granted)
+				assert.Equal(t, !tc.noUnread, claim.(*genwatch.ClaimWakeResult).Granted)
 			})
 
 			var args map[string]any
-			switch tc.tool {
-			case "join":
-				args = join
-			case "send":
+			if tc.tool == "send" {
 				args = map[string]any{"to": "@lead", "text": "An outbound note."}
 			}
-			result := codexCall(t, plain, "", tc.tool, args, tc.tool != "join")
+			result := codexCall(t, plain, "", tc.tool, args, true)
 			assert.NotContains(t, result, pending)
 			assert.Contains(t, result, "reading unavailable")
 			leadResult := lead.call("read", nil)
