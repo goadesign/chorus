@@ -341,7 +341,8 @@ func TestDashboardAnswerSurvivesTheUpgrade(t *testing.T) {
 	pending, err := json.Marshal([]string{unpublished})
 	require.NoError(t, err)
 	require.NoError(t, c.rdb.HSet(t.Context(), stateKey, answersField, string(pending)).Err())
-	running := swarmSubscribers(t, c, swarm)
+	running, err := swarmSubscribers(t.Context(), c, swarm)
+	require.NoError(t, err)
 	defer chorus.SetEarlierAnswersLeaseWait(time.Second)()
 
 	// A start cut short after it removed the unpublished answer, before it
@@ -351,7 +352,7 @@ func TestDashboardAnswerSurvivesTheUpgrade(t *testing.T) {
 	_, err = startServer(t, c, chorus.WithStreamMaxLen(maxLen))
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "@lead")
-	assert.Equal(t, running, swarmSubscribers(t, c, swarm), "the failed start closed the swarm")
+	requireSwarmSubscribers(t, c, swarm, running)
 	assert.False(t, c.rdb.HExists(t.Context(), stateKey, answersField).Val(), "it removed the unpublished answer")
 
 	// A start that waits too long for one inbox's lease converts the other
@@ -453,7 +454,8 @@ func TestDashboardAnswerSurvivesReopening(t *testing.T) {
 	// The post that reopens the swarm fails while another server keeps the
 	// asker's lease, and keeps the swarm closed. The next post converts it.
 	c.advanceClock(window + time.Minute)
-	running := swarmSubscribers(t, c, swarm)
+	running, err := swarmSubscribers(t.Context(), c, swarm)
+	require.NoError(t, err)
 	holdCtx, cancelHold := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancelHold()
 	hold, err := chorus.HoldTargetLease(holdCtx, c.rdb, swarm, "@lead")
@@ -461,7 +463,7 @@ func TestDashboardAnswerSurvivesReopening(t *testing.T) {
 	back := map[string]any{"sender": viewer, "kind": "human", "to": "#review", "text": "Back here."}
 	postMessage(t, base, swarm, back, http.StatusInternalServerError)
 	hold()
-	assert.Equal(t, running, swarmSubscribers(t, c, swarm), "the failed open closed the swarm")
+	requireSwarmSubscribers(t, c, swarm, running)
 	postMessage(t, base, swarm, back, http.StatusCreated)
 	assert.Equal(t, []string{tag.Position["generation"] + " " + tag.Position["anchor"] + " @lead 1"},
 		savedAnswerValues(t, c, swarm, viewer))
@@ -654,12 +656,25 @@ func savedAnswerValues(t *testing.T, c *testCluster, swarm, person string) []str
 
 // swarmSubscribers returns how many Pulse replicas, across the servers on
 // c's Redis, have the swarm's state open.
-func swarmSubscribers(t *testing.T, c *testCluster, swarm string) int64 {
-	t.Helper()
+func swarmSubscribers(ctx context.Context, c *testCluster, swarm string) (int64, error) {
 	updates := "map:chorus:" + swarm + ":state:updates"
-	counts, err := c.rdb.PubSubNumSub(t.Context(), updates).Result()
-	require.NoError(t, err)
-	return counts[updates]
+	counts, err := c.rdb.PubSubNumSub(ctx, updates).Result()
+	return counts[updates], err
+}
+
+// requireSwarmSubscribers waits for Redis to observe the subscription closing
+// before checking that the failed start or open released its swarm.
+func requireSwarmSubscribers(t *testing.T, c *testCluster, swarm string, want int64) {
+	t.Helper()
+	const wait = 4 * time.Second
+	ctx, cancel := context.WithTimeout(t.Context(), wait)
+	defer cancel()
+	require.EventuallyWithT(t, func(check *assert.CollectT) {
+		count, err := swarmSubscribers(ctx, c, swarm)
+		if assert.NoError(check, err) {
+			assert.Equal(check, want, count, "subscribers to swarm %q after closing", swarm)
+		}
+	}, wait, 10*time.Millisecond)
 }
 
 // positionOf names a message's position as the view's answered list does.

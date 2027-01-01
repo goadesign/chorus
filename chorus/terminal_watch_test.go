@@ -109,10 +109,7 @@ func TestWatchBoundChildKeepsItsRegistration(t *testing.T) {
 	viewClient := genviewclient.NewClient(
 		base.Scheme, base.Host, server.Client(), goahttp.RequestEncoder, goahttp.ResponseDecoder, false, nil, nil,
 	)
-	// Observe the saved timestamp before advancing the test clock again.
-	for _, advance := range []time.Duration{0, time.Second, time.Second} {
-		c.advanceClock(advance)
-		wantSeen := c.currentTime().Unix()
+	waitForRegistration := func(wantSeen int64) {
 		require.EventuallyWithT(t, func(check *assert.CollectT) {
 			readCtx, stopReading := context.WithTimeout(ctx, time.Second)
 			defer stopReading()
@@ -127,6 +124,11 @@ func TestWatchBoundChildKeepsItsRegistration(t *testing.T) {
 				assert.False(check, view.Agents[0].WatchingOnThisServer, "the registration check does not start a watch")
 			}
 		}, 4*time.Second, 10*time.Millisecond)
+	}
+	// Observe the timestamp in the server's copy before advancing the test clock again.
+	for _, advance := range []time.Duration{0, time.Second, time.Second} {
+		c.advanceClock(advance)
+		waitForRegistration(c.currentTime().Unix())
 	}
 	cancel()
 	<-stopped
@@ -166,7 +168,11 @@ func TestWatchBoundChildKeepsItsRegistration(t *testing.T) {
 	}), "the dormant agent is listed as not reachable")
 	live.Store(true)
 	require.NoError(t, service.RefreshTerminalRegistration(ctx, swarm, agent, current))
-	assertStoredRegistration(t, c, swarm, agent, c.currentTime().Unix(), "")
+	unverifiedAt := c.currentTime().Unix()
+	assertStoredRegistration(t, c, swarm, agent, unverifiedAt, "")
+	// A departure pass chooses candidates from the server's copy. Wait for it
+	// to see the resumed registration before simulating the next outage.
+	waitForRegistration(unverifiedAt)
 
 	// When Herdr cannot answer, nothing can keep the agent reachable, so the
 	// departure check marks it dormant. Its own next request resumes it
@@ -174,7 +180,6 @@ func TestWatchBoundChildKeepsItsRegistration(t *testing.T) {
 	hc.mu.Lock()
 	hc.unavailable = true
 	hc.mu.Unlock()
-	unverifiedAt := c.currentTime().Unix()
 	c.advanceClock(time.Hour)
 	service.CheckDepartures(ctx)
 	assertStoredRegistration(t, c, swarm, agent, unverifiedAt, "expired")
