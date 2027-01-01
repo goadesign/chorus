@@ -1,8 +1,7 @@
-// This file checks conversation identity and reports its recovery steps.
+// This file gives recovery steps when a conversation cannot use a registration.
 package caller
 
 import (
-	"context"
 	"errors"
 	"fmt"
 )
@@ -16,7 +15,22 @@ var errOriginChanged = errors.New("this Chorus registration belongs to a differe
 // Refused leaves the current registration unchanged and names a safe
 // recovery without exposing either thread ID.
 func Refused(handle string) error {
-	return fmt.Errorf("%w: %w for %q; resume the owning Codex conversation or join with a different Chorus handle",
+	return fmt.Errorf("%w: %w for %q; resume the owning Codex conversation or join with a different Chorus handle in a separate terminal",
+		ErrInvalidState, errOriginChanged, handle)
+}
+
+// LaunchRequired explains that a dashboard registration belongs to the
+// original program as well as the conversation that joined there.
+func LaunchRequired(handle string) error {
+	return fmt.Errorf("%w: %w for %q. Return to the original conversation in the same running program or ask the user to start a new agent with Add agent",
+		ErrInvalidState, errOriginChanged, handle)
+}
+
+// RejoinAfterStop explains when a caller can recover an independent registration
+// without assuming that the registered program is still running.
+func RejoinAfterStop(handle string) error {
+	return fmt.Errorf("%w: %w. If the original program stopped, call Chorus join with agent %q to keep its inbox. "+
+		"If it is running, return to the original conversation or join under another name in a separate terminal.",
 		ErrInvalidState, errOriginChanged, handle)
 }
 
@@ -30,7 +44,7 @@ func TerminalAlreadyJoined(handle string) error {
 // JoinRequired tells a conversation how to take over a plain
 // registration before it tries to read, send or leave again.
 func JoinRequired(handle string) error {
-	return fmt.Errorf("%w: %w for %q; call Chorus join from this Codex conversation before retrying",
+	return fmt.Errorf("%w: %w; call Chorus join from this Codex conversation with agent %q before retrying",
 		ErrInvalidState, errOriginChanged, handle)
 }
 
@@ -61,19 +75,4 @@ func UnverifiedOwner(handle string) error {
 		"then call read and rearm one native watch. "+
 		"If verification is still unavailable, keep this turn active on one plain watch",
 		ErrInvalidState, handle)
-}
-
-// CheckThread accepts an ordinary caller without metadata. A local thread
-// must match the saved thread. Opting into native wake requires the same
-// thread on every call.
-func CheckThread(ctx context.Context, handle, registeredThread string, nativeWake bool) error {
-	thread := Thread(ctx)
-	if nativeWake {
-		if thread == "" || thread != registeredThread {
-			return Refused(handle)
-		}
-	} else if thread != "" && thread != registeredThread {
-		return JoinRequired(handle)
-	}
-	return nil
 }

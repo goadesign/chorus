@@ -81,7 +81,7 @@ func (s *Service) Leave(ctx context.Context, p *genchorus.LeavePayload) (res *ge
 	span.SetAttributes(attribute.String("chorus.swarm", sw.name))
 	raw, _ := sw.state.Get(agentMapKey(agent))
 	record, _ := parseAgentRecord(raw)
-	if err := s.checkRegistrationOrigin(ctx, sw, agent, record.Origin); err != nil {
+	if err := s.checkRegistrationOrigin(ctx, sw, agent, &record); err != nil {
 		return nil, terminalRetryError(err, "subscriptions unchanged by this call", "leave")
 	}
 	if err := s.checkTerminalLeave(ctx, sw.name, agent); err != nil {

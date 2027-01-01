@@ -163,8 +163,11 @@ launches and is released if the helper exits.
 
 A launcher can set `chorus.assigned-identity=true` with both `chorus.swarm`
 and `chorus.handle` to require that identity for claims from the local
-terminal. The current agent keeps its handle until its program ends. A
-replacement can then join under the same handle and read any pending messages.
+terminal. After a restart, an agent that joined independently can
+[join again to read waiting messages](../../../docs/DESIGN.md#join-and-return).
+An agent started with **Add agent** from a channel needs its original
+conversation in the same running program. If that program ended, use
+**Add agent** again. The new agent gets a separate inbox.
 Subagents sharing the terminal report their work through the assigned agent.
 
 The launcher assignment applies to MCP requests carrying the

@@ -78,7 +78,7 @@ func (s *Service) CompleteChannelClose(
 	}
 	raw, _ := sw.state.Get(agentMapKey(address.Key))
 	agent, _ := parseAgentRecord(raw)
-	if err := s.checkRegistrationOrigin(ctx, sw, address.Key, agent.Origin); err != nil {
+	if err := s.checkRegistrationOrigin(ctx, sw, address.Key, &agent); err != nil {
 		return nil, terminalRetryError(err, "close request not completed by this call", "complete_channel_close")
 	}
 	if err := s.checkTerminalLeave(ctx, sw.name, address.Key); err != nil {

@@ -17,6 +17,7 @@ import (
 	"github.com/goadesign/chorus/chorus/hcdriver"
 	genviewsrv "github.com/goadesign/chorus/gen/http/view/server"
 	genview "github.com/goadesign/chorus/gen/view"
+	genwatch "github.com/goadesign/chorus/gen/watch"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -306,7 +307,7 @@ func TestLaunchedAgentJoinsTheConfirmedChannel(t *testing.T) {
 		defer close(unrelatedDone)
 		other.callExpectingError("join", map[string]any{"channels": []string{"#unrelated"}})
 	}()
-	reply := peer.call("join", defaultJoin)
+	reply := codexCall(t, peer, codexRoot, "join", defaultJoin, false)
 	select {
 	case <-unrelatedDone:
 	case <-time.After(5 * time.Second):
@@ -323,7 +324,7 @@ func TestLaunchedAgentJoinsTheConfirmedChannel(t *testing.T) {
 	assert.Contains(t, resolved, "joined #reports")
 	assert.Contains(t, resolved, `Use @reviewer in swarm "billing"`)
 
-	assert.Contains(t, peer.call("join", defaultJoin), "joined #billing")
+	assert.Contains(t, codexCall(t, peer, codexRoot, "join", defaultJoin, false), "joined #billing")
 	view, _ = getView(t, server.URL, swarm, "", 0, http.StatusOK)
 	assert.ElementsMatch(t, []string{"#reports", "#billing"}, view.Agents[1].Channels)
 
@@ -331,6 +332,14 @@ func TestLaunchedAgentJoinsTheConfirmedChannel(t *testing.T) {
 	guide = c.newAgent(1, swarm, "guide")
 	guide.send("@"+handle, "Report waiting for review", 0)
 	send := map[string]any{"to": "#reports", "text": "Report reviewed"}
+	// A second conversation in the same program cannot take the launch.
+	const recovery = "Return to the original conversation in the same running program or ask the user to start a new agent with Add agent"
+	assert.Contains(t, codexCall(t, peer, codexChild, "read", nil, true), recovery)
+	assert.Contains(t, codexCall(t, peer, codexChild, "send", send, true), recovery)
+	_, err := nativeWatchClient(t, server).ClaimWake()(t.Context(), &genwatch.ClaimWakePayload{
+		Agent: handle, ThreadID: codexChild, WaitSec: 1,
+	})
+	assert.ErrorContains(t, err, recovery)
 	inventory.mu.Lock()
 	inventory.lookupErr = context.DeadlineExceeded
 	inventory.mu.Unlock()
@@ -353,7 +362,7 @@ func TestLaunchedAgentJoinsTheConfirmedChannel(t *testing.T) {
 	inventory.mu.Lock()
 	inventory.lookupErr = nil
 	inventory.mu.Unlock()
-	assert.Contains(t, peer.call("read", nil), "Report waiting for review")
+	assert.Contains(t, codexCall(t, peer, codexRoot, "read", nil, false), "Report waiting for review")
 	assert.Contains(t, peer.call("send", send), "sent #reports#")
 	assert.Equal(t, 1, strings.Count(guide.call("read", nil), "Report reviewed"))
 

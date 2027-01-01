@@ -116,6 +116,10 @@ func runIdleWatch(
 			if ctx.Err() != nil {
 				return nil
 			}
+			var refusal *goa.ServiceError
+			if errors.As(err, &refusal) && refusal.Name == "invalid_caller" {
+				return err
+			}
 			return fmt.Errorf("Chorus did not return a Codex wake grant. Use Chorus read to recover messages: %w", err)
 		}
 		reconnect = watchReconnect{}
