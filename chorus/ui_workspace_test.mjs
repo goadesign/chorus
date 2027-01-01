@@ -11066,3 +11066,207 @@ test('an archive leaves the active feed while the reader and retained links stay
   assert.equal(archiveNav.querySelector('[data-nav-key="channel:#reports"]').getAttribute('aria-current'), 'page');
   assert.equal(archiveOnly.byId.get('btn-toggle-search').hidden, false);
 });
+
+test('dashboard display sort orders numbered handles naturally while preserving grouping, recency, presence, and warnings', async () => {
+  const now = Date.UTC(2027, 0, 1, 12, 0, 0);
+  const nowUnix = Math.floor(now / 1000);
+  const initialView = {
+    swarm: 'orders',
+    agents: [
+      {
+        handle: 'peer-10', role: 'Payments', model: 'gpt-6', channels: ['#orders'],
+        last_seen_unix: nowUnix, watching_on_this_server: true, unread_mentions: 0,
+      },
+      {
+        handle: 'peer-2', role: 'Billing', model: 'claude-opus-5', channels: ['#orders'],
+        last_seen_unix: nowUnix - 120, watching_on_this_server: false,
+        unread_mentions: 2, oldest_unread_mention_ms: now - 5 * 60000, wake_problem: 'no_wake_route',
+      },
+      {
+        handle: 'peer-1', role: 'API', model: 'gpt-6', channels: ['#orders'],
+        last_seen_unix: nowUnix, watching_on_this_server: true, unread_mentions: 0,
+      },
+    ],
+    departed: [
+      { handle: 'peer-12', gone: 'expired', last_seen_unix: nowUnix - 3600, role: 'QA', model: 'gpt-6', unread_mentions: 0 },
+      { handle: 'peer-3', gone: 'expired', last_seen_unix: nowUnix - 3600, role: 'Docs', model: 'claude-opus-5', unread_mentions: 0 },
+      { handle: 'peer-20', gone: 'expired', last_seen_unix: nowUnix - 600, role: 'Ops', model: 'gpt-6', unread_mentions: 0 },
+      { handle: 'peer-11', gone: 'left', last_seen_unix: nowUnix - 7200, unread_mentions: 0 },
+      { handle: 'peer-9', gone: 'left', last_seen_unix: nowUnix - 7200, unread_mentions: 0 },
+    ],
+    channels: [{
+      name: '#orders',
+      head_seq: 1,
+      positions: [],
+      messages: [{ seq: 1, sender: 'peer-1', sent_at_ms: now - 5000, text: 'Ready.' }],
+    }],
+    inboxes: [
+      {
+        recipient: 'sam',
+        messages: [
+          { seq: 1, sender: 'peer-12', sent_at_ms: now - 4000, text: 'From peer-12' },
+          { seq: 2, sender: 'peer-3', sent_at_ms: now - 4000, text: 'From peer-3' },
+          { seq: 3, sender: 'peer-20', sent_at_ms: now - 1000, text: 'Most recent DM' },
+        ],
+      },
+    ],
+  };
+
+  const h = createWorkspaceHarness({ initialView, handle: 'sam', swarms: ['orders'], now: () => now });
+  await h.flush();
+
+  // Present roster sorts numerically; expired rows follow preserving recency (peer-20 first)
+  // and breaking timestamp ties numerically (peer-3 before peer-12); warnings stay intact.
+  const team = h.byId.get('team-list');
+  const visibleHandles = [...team.querySelectorAll('.team-item')].map((row) => row.querySelector('.team-handle').textContent);
+  assert.deepEqual(visibleHandles, ['@peer-1', '@peer-2', '@peer-10', '@peer-20', '@peer-3', '@peer-12']);
+  const peer2Row = team.querySelector('[data-focus-key="team:peer-2"]');
+  assert.match(peer2Row.querySelector('.team-status').getAttribute('title'), /no Chorus watch running/);
+
+  // Former members disclosure preserves recency and breaks ties numerically.
+  await team.querySelector('[aria-controls="team-departed"]').click();
+  const formerHandles = [...team.querySelector('#team-departed').querySelectorAll('.team-handle')].map((el) => el.textContent);
+  assert.deepEqual(formerHandles, ['@peer-9', '@peer-11']);
+
+  // Direct message list keeps newest first (peer-20), breaking equal timestamps numerically (peer-3 before peer-12).
+  const dmLabels = [...h.byId.get('dm-nav').querySelectorAll('.nav-label')].map((el) => el.textContent);
+  assert.deepEqual(dmLabels, ['@peer-20', '@peer-3', '@peer-12']);
+
+  // Role change on a live refresh updates roster role text while leaving existing
+  // historical mentions, sender labels, and DM copy targets unchanged (@peer-1).
+  const withMention = structuredClone(initialView);
+  withMention.channels[0].head_seq = 2;
+  withMention.channels[0].messages.push({ seq: 2, sender: 'peer-10', sent_at_ms: now - 2000, text: 'Handing off to @peer-1 now.' });
+  h.pushLiveView(withMention, '"with-mention"');
+  await h.flush();
+  const streamEl = h.byId.get('message-stream');
+  const mentionBefore = streamEl.querySelector('.handle-mention-btn').textContent;
+  const senderBefore = streamEl.querySelector('[data-focus-key="sender:#orders:1"]').textContent;
+  assert.equal(mentionBefore, '@peer-1');
+  assert.equal(senderBefore, '@peer-1');
+
+  const roleChanged = structuredClone(withMention);
+  roleChanged.agents.find((a) => a.handle === 'peer-1').role = 'Billing review';
+  h.pushLiveView(roleChanged, '"role-changed"');
+  await h.flush();
+  assert.equal(team.querySelector('[data-focus-key="team:peer-1"] .team-role-about').textContent, 'Billing review');
+  assert.equal(streamEl.querySelector('.handle-mention-btn').textContent, '@peer-1');
+  assert.equal(streamEl.querySelector('[data-focus-key="sender:#orders:1"]').textContent, '@peer-1');
+
+  // Send-to picker in All conversations keeps channels first, present DMs sorted numerically,
+  // then historical departed DMs sorted numerically, and shows the updated role note.
+  await h.byId.get('nav-conversations').click();
+  await h.byId.get('btn-sendto-trigger').click();
+  const sendtoTargets = [...h.byId.get('sendto-list').querySelectorAll('[role="option"]')].map((o) => o.dataset.sendtoTarget);
+  assert.deepEqual(sendtoTargets, ['#orders', '@peer-1', '@peer-2', '@peer-10', '@peer-3', '@peer-12', '@peer-20']);
+
+  // Clicking the historical @peer-1 mention still addresses @peer-1 after its role changed.
+  await h.byId.get('btn-sendto-trigger').click();
+  await streamEl.querySelector('.handle-mention-btn').click();
+  assert.equal(h.window.ChorusUI.composerTarget(), '@peer-1');
+  assert.equal(h.window.ChorusUI.state.composeDestination.pairKey, 'peer-1↔sam');
+});
+
+test('compact 4-char timeline lane labels stay distinct while clicks, tooltips, cards, and inline mentions always use the full handle', async () => {
+  const handles = ['platform-reviewer-1', 'platform-reviewer-2', 'platform-reviewer-10', 'platform-reviewer-12'];
+  const baseMs = Date.UTC(2027, 0, 1, 14, 0, 0);
+  const messages = handles.map((sender, idx) => ({
+    seq: idx + 1,
+    sender,
+    sent_at_ms: baseMs + idx * 1000,
+    text: `Check @${handles[(idx + 1) % handles.length]} status`,
+  }));
+  const initialView = {
+    swarm: 'orders',
+    agents: handles.map((handle) => ({
+      handle, role: `Slice for ${handle}`, model: 'claude-opus-5', channels: ['#orders'],
+      last_seen_unix: Math.floor(baseMs / 1000), watching_on_this_server: true,
+    })),
+    channels: [{ name: '#orders', head_seq: messages.length, positions: [], messages }],
+    inboxes: [],
+  };
+
+  // Narrow viewport forces compact lane labels while keeping full handles in ARIA, tooltips,
+  // filter selection, participant card, sender buttons, and inline @mentions.
+  const h = createWorkspaceHarness({ initialView, handle: 'sam', swarms: ['orders'], hash: '#target=%23orders' });
+  h.byId.get('discussion-map').clientWidth = 300;
+  await h.flush();
+
+  const actors = [...h.byId.get('discussion-map').querySelectorAll('.map-lane-actor')];
+  assert.equal(actors.length, 4);
+  const shown = actors.map((a) => a.querySelector('.map-lane-label').textContent);
+  assert.equal(new Set(shown).size, 4, `compact lane labels must differ: ${shown.join(' | ')}`);
+  assert.ok(shown.some((s) => s.includes('…')), `expected compact label shortening at 300px, got: ${shown.join(' | ')}`);
+
+  // Every compact lane keeps the full handle in <title> and aria-label.
+  const actor10 = actors.find((a) => a.querySelector('title').textContent === '@platform-reviewer-10');
+  assert.ok(actor10);
+  assert.match(actor10.getAttribute('aria-label'), /@platform-reviewer-10/);
+
+  // Message sender buttons and inline @mentions always carry the full handle.
+  const senderBtns = [...h.byId.get('message-stream').querySelectorAll('.message-sender-btn')].map((b) => b.textContent);
+  assert.ok(senderBtns.includes('@platform-reviewer-10'));
+  assert.ok(senderBtns.includes('@platform-reviewer-12'));
+  const mentionBtns = [...h.byId.get('message-stream').querySelectorAll('.handle-mention-btn')].map((b) => b.textContent);
+  assert.ok(mentionBtns.includes('@platform-reviewer-10'));
+  assert.ok(mentionBtns.includes('@platform-reviewer-12'));
+
+  // Clicking the shortened lane filters by the exact full handle.
+  await actor10.dispatch('click', { stopPropagation() {} });
+  assert.equal(h.window.ChorusUI.state.memberFilter, 'platform-reviewer-10');
+
+  // Inspecting the participant opens the card with the full handle and full Direct message target.
+  h.window.ChorusUI.actions.inspectAgent('platform-reviewer-10', actor10);
+  const details = h.byId.get('agent-details');
+  assert.match(details.querySelector('.details-agent-title').textContent, /@platform-reviewer-10/);
+  assert.match(details.querySelector('[data-focus-key="dm:platform-reviewer-10"]').textContent, /@platform-reviewer-10/);
+
+  // Real 4-char room floor on two-digit numbered handles (larger monospace advance on compact width)
+  // keeps every shortened lane label distinct while clicks, tooltips, cards, and mentions keep the full handle.
+  const numbered = ['peer-1', 'peer-2', 'peer-10', 'peer-11', 'reviewer-1', 'reviewer-12'];
+  const compactMsgs = numbered.map((sender, idx) => ({
+    seq: idx + 1,
+    sender,
+    sent_at_ms: baseMs + idx * 1000,
+    text: `Ping @${numbered[(idx + 1) % numbered.length]}`,
+  }));
+  const compactHarness = createWorkspaceHarness({
+    initialView: {
+      swarm: 'orders',
+      agents: numbered.map((handle) => ({
+        handle, role: `Role ${handle}`, model: 'gpt-6', channels: ['#orders'],
+        last_seen_unix: Math.floor(baseMs / 1000), watching_on_this_server: true,
+      })),
+      channels: [{ name: '#orders', head_seq: compactMsgs.length, positions: [], messages: compactMsgs }],
+      inboxes: [],
+    },
+    handle: 'sam',
+    swarms: ['orders'],
+    hash: '#target=%23orders',
+  });
+  // Simulate a wide font advance (20px/char) so compact laneLabelLayout hits its 4-char floor.
+  const origCreate = compactHarness.document.createElement;
+  compactHarness.document.createElement = (tag) => {
+    if (tag === 'canvas') {
+      return { getContext: () => ({ font: '', measureText: (s) => ({ width: s.length * 20 }) }) };
+    }
+    return origCreate(tag);
+  };
+  compactHarness.byId.get('discussion-map').clientWidth = 300;
+  await compactHarness.flush();
+  const compactActors = [...compactHarness.byId.get('discussion-map').querySelectorAll('.map-lane-actor')];
+  assert.equal(compactActors.length, numbered.length);
+  const compactShown = compactActors.map((a) => a.querySelector('.map-lane-label').textContent);
+  assert.equal(new Set(compactShown).size, numbered.length, `4-char compact labels must differ: ${compactShown.join(' | ')}`);
+  for (const label of compactShown) {
+    assert.ok(label.length <= 5, `expected @ plus <=4 chars, got ${label}`);
+  }
+  const peer10Actor = compactActors.find((a) => a.querySelector('title').textContent === '@peer-10');
+  assert.ok(peer10Actor);
+  assert.equal(peer10Actor.querySelector('.map-lane-label').textContent, '@p…10');
+  assert.match(peer10Actor.getAttribute('aria-label'), /@peer-10/);
+  await peer10Actor.dispatch('click', { stopPropagation() {} });
+  assert.equal(compactHarness.window.ChorusUI.state.memberFilter, 'peer-10');
+  const compactMentions = [...compactHarness.byId.get('message-stream').querySelectorAll('.handle-mention-btn')].map((b) => b.textContent);
+  assert.ok(compactMentions.includes('@peer-11'));
+});

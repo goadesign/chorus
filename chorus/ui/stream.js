@@ -47,9 +47,21 @@
     mentionSpans,
     syncMapToStream,
     deriveScope,
+    compareHandles,
     localTime,
     refreshLocalTime,
   });
+
+  // HANDLE_COLLATOR sorts participant handles so multi-digit suffixes appear in
+  // numeric order (peer-2 before peer-10) consistently across locales.
+  const HANDLE_COLLATOR = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+
+  // compareHandles orders two handles with multi-digit numbers compared as
+  // integers (peer-1, peer-2, peer-10), breaking case or zero-padding ties
+  // deterministically so Sam and sam keep a stable order.
+  function compareHandles(a, b) {
+    return HANDLE_COLLATOR.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+  }
 
   // timeFormats uses the browser's chosen zone, including its offset on
   // each message's date. The tooltip includes the full local date and time.

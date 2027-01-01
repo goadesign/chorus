@@ -1,10 +1,10 @@
 // Chorus dashboard mention suggestions. While the person types an @ and the
-// start of a handle in the message box, a list of the swarm's participants
-// whose handle contains what they typed opens above the box. Up and Down
-// move through the list, Enter or Tab (or a click) writes the chosen handle
-// into the message, and Escape closes the list. A mention of a participant
-// is drawn in the box exactly as a sent message draws it, by a layer behind
-// the box that paints its text.
+// start of a handle or role in the message box, a list of matching swarm
+// participants opens above the box. Up and Down move through the list, Enter
+// or Tab (or a click) writes the chosen exact handle into the message, and
+// Escape closes the list. A mention of a participant is drawn in the box
+// exactly as a sent message draws it, by a layer behind the box that paints
+// its text.
 (() => {
   "use strict";
 
@@ -99,41 +99,62 @@
     }
     const wasOpen = Boolean(shown);
     const previousHandle = shown ? shown.handles[shown.active] : "";
-    const kept = shown ? handles.indexOf(previousHandle) : -1;
+    // Preserve the highlighted handle across passive swarm refreshes so live
+    // polls never hijack the recipient, while re-ranking to the top match when
+    // the person edits the typed query (e.g. completing @peer-1 past @peer-10).
+    const kept = !inputChanged && shown ? handles.indexOf(previousHandle) : -1;
     shown = { start, handles, active: Math.max(kept, 0) };
     draw(!wasOpen || inputChanged || shown.handles[shown.active] !== previousHandle);
   }
 
-  // matching lists the swarm handles that contain typed, ignoring case:
-  // handles that start with typed come first, participants reached by the
-  // current target (channel members for #channel, or the exact recipient for
-  // @agent) precede other handles within each group, and ties sort
-  // alphabetically. The person's own handle is left out, "all" is reserved for
-  // the channel-wide mention (placed last on bare @, and at the end of the
-  // prefix group when typed starts "all"), and an unloaded swarm offers
-  // nothing.
+  // matchTier classifies how agent matches the lowercased query wanted:
+  // 0 for an exact handle match (or bare @), 1 for a handle prefix, 2 for a
+  // handle substring, 3 for a role substring, and -1 for no match.
+  function matchTier(agent, wanted) {
+    if (wanted === "") return 0;
+    const handle = agent.handle.toLowerCase();
+    if (handle === wanted) return 0;
+    if (handle.startsWith(wanted)) return 1;
+    if (handle.includes(wanted)) return 2;
+    const role = String(agent.role || "").trim().toLowerCase();
+    return role && role.includes(wanted) ? 3 : -1;
+  }
+
+  // matching lists the swarm handles that match typed, ignoring case: exact
+  // handle matches come first, then handle prefixes, handle substrings, and
+  // role substrings. Within each tier, participants reached by the current
+  // target (channel members for #channel, or the exact recipient for @agent)
+  // precede others, and ties sort in natural numeric handle order. Exact-case
+  // handle matches break ties within tier 0 so typing @Sam never switches to
+  // @sam. The person's own handle is left out, "all" is reserved for the
+  // channel-wide mention (placed last on bare @, and at the end of its match
+  // tier when typed matches "all"), and an unloaded swarm offers nothing.
   function matching(typed) {
     const view = window.ChorusUI?.state.view;
     if (!view) return [];
     const wanted = typed.toLowerCase();
     const me = activeHandle();
     const target = activeTarget();
-    const position = (handle) => handle.toLowerCase().indexOf(wanted);
-    const handles = (view.agents || [])
-      .filter((agent) => {
-        return agent.handle !== me && agent.handle.toLowerCase() !== "all" && position(agent.handle) >= 0;
-      })
-      .sort((a, b) => (position(a.handle) > 0) - (position(b.handle) > 0)
-        || (!reachesTarget(a, target) - !reachesTarget(b, target))
-        || a.handle.localeCompare(b.handle))
-      .map((agent) => agent.handle);
-    if (target.startsWith("#") && position("all") >= 0) {
-      if (wanted !== "" && position("all") === 0) {
-        const firstSubstring = handles.findIndex((handle) => position(handle) > 0);
-        if (firstSubstring >= 0) handles.splice(firstSubstring, 0, "all");
-        else handles.push("all");
-      } else {
+    const compareHandles = window.ChorusStream.compareHandles;
+    const entries = (view.agents || [])
+      .filter((agent) => agent.handle !== me && agent.handle.toLowerCase() !== "all")
+      .map((agent) => ({ agent, tier: matchTier(agent, wanted) }))
+      .filter((entry) => entry.tier >= 0)
+      .sort((a, b) => (a.tier - b.tier)
+        || (a.tier === 0 && wanted !== ""
+          ? Number(a.agent.handle !== typed) - Number(b.agent.handle !== typed)
+          : 0)
+        || (Number(!reachesTarget(a.agent, target)) - Number(!reachesTarget(b.agent, target)))
+        || compareHandles(a.agent.handle, b.agent.handle));
+    const handles = entries.map((entry) => entry.agent.handle);
+    if (target.startsWith("#") && "all".includes(wanted)) {
+      if (wanted === "") {
         handles.push("all");
+      } else {
+        const allTier = wanted === "all" ? 0 : "all".startsWith(wanted) ? 1 : 2;
+        const insertAt = entries.findIndex((entry) => entry.tier > allTier);
+        if (insertAt >= 0) handles.splice(insertAt, 0, "all");
+        else handles.push("all");
       }
     }
     return handles;
@@ -151,14 +172,19 @@
 
   // suggestionNote describes what choosing agent (or null for @all) means for
   // target: any wake/visibility warning ("not in #channel" or "only @recipient
-  // sees this") comes first so long model ARNs never clip it, followed by the
-  // declared model.
+  // sees this") comes first so long roles or model ARNs never clip it,
+  // followed by the declared role and model (without repeating identical text).
   function suggestionNote(agent, target) {
     if (!agent) return "everyone in the channel";
     const warning = reachesTarget(agent, target)
       ? ""
       : (target.startsWith("#") ? `not in ${target}` : `only ${target} sees this`);
-    return [warning, agent.model || ""].filter(Boolean).join(" · ");
+    const role = String(agent.role || "").trim();
+    const model = String(agent.model || "").trim();
+    const detail = role && model && role.toLowerCase() === model.toLowerCase()
+      ? [role]
+      : [role, model];
+    return [warning, ...detail].filter(Boolean).join(" · ");
   }
 
   // draw updates the listbox rows when they changed, highlights the active
