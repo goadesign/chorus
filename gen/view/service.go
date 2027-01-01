@@ -710,14 +710,15 @@ type Pin struct {
 	// followed by a character that cannot be part of a handle, as in 'Lead: @lead
 	// | Goal: ...'. Absent when the text starts any other way, for example
 	// '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in
-	// any letter case, which mentions every member rather than one agent. The
-	// handle keeps the pin's exact spelling. Handles that differ only in letter
-	// case belong to distinct agents, although a mention of either spelling
-	// addresses all of them, so use the lead only when exactly one subscribed
-	// agent's handle matches it without regard to case and that handle is spelled
-	// exactly as declared. The declaration only names a handle: it never shows
-	// that the agent is present, subscribed, or agreed to lead, and never
-	// establishes who the agent is.
+	// any letter case, which mentions every member rather than one agent. A
+	// declaration that predates the registration of a Chorus-issued name never
+	// appoints that agent. The handle keeps the pin's exact spelling. Handles that
+	// differ only in letter case belong to distinct agents, although a mention of
+	// either spelling addresses all of them, so use the lead only when exactly one
+	// subscribed agent's handle matches it without regard to case and that handle
+	// is spelled exactly as declared. The declaration only names a handle: it
+	// never shows that the agent is present, subscribed, or agreed to lead, and
+	// never establishes who the agent is.
 	Lead *string
 	// True when the sender had declared model 'human' when the message was pinned.
 	// Absent otherwise.
@@ -2621,14 +2622,15 @@ type jsonPinTransport struct {
 	// followed by a character that cannot be part of a handle, as in 'Lead: @lead
 	// | Goal: ...'. Absent when the text starts any other way, for example
 	// '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in
-	// any letter case, which mentions every member rather than one agent. The
-	// handle keeps the pin's exact spelling. Handles that differ only in letter
-	// case belong to distinct agents, although a mention of either spelling
-	// addresses all of them, so use the lead only when exactly one subscribed
-	// agent's handle matches it without regard to case and that handle is spelled
-	// exactly as declared. The declaration only names a handle: it never shows
-	// that the agent is present, subscribed, or agreed to lead, and never
-	// establishes who the agent is.
+	// any letter case, which mentions every member rather than one agent. A
+	// declaration that predates the registration of a Chorus-issued name never
+	// appoints that agent. The handle keeps the pin's exact spelling. Handles that
+	// differ only in letter case belong to distinct agents, although a mention of
+	// either spelling addresses all of them, so use the lead only when exactly one
+	// subscribed agent's handle matches it without regard to case and that handle
+	// is spelled exactly as declared. The declaration only names a handle: it
+	// never shows that the agent is present, subscribed, or agreed to lead, and
+	// never establishes who the agent is.
 	Lead *string `json:"lead,omitempty"`
 	// True when the sender had declared model 'human' when the message was pinned.
 	// Absent otherwise.
@@ -11834,7 +11836,7 @@ func validateChannelJSONValue6(path string, value any, description string) error
 		case "lead":
 			if err := validateAgentJSONValue3(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Handle the pin declares as the channel's lead. A pin declares a lead when its text starts with 'Lead: @' and a handle that ends the text or is followed by a character that cannot be part of a handle, as in 'Lead: @lead | Goal: ...'. Absent when the text starts any other way, for example '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in any letter case, which mentions every member rather than one agent. The handle keeps the pin's exact spelling. Handles that differ only in letter case belong to distinct agents, although a mention of either spelling addresses all of them, so use the lead only when exactly one subscribed agent's handle matches it without regard to case and that handle is spelled exactly as declared. The declaration only names a handle: it never shows that the agent is present, subscribed, or agreed to lead, and never establishes who the agent is.",
+				typed[key], "Handle the pin declares as the channel's lead. A pin declares a lead when its text starts with 'Lead: @' and a handle that ends the text or is followed by a character that cannot be part of a handle, as in 'Lead: @lead | Goal: ...'. Absent when the text starts any other way, for example '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in any letter case, which mentions every member rather than one agent. A declaration that predates the registration of a Chorus-issued name never appoints that agent. The handle keeps the pin's exact spelling. Handles that differ only in letter case belong to distinct agents, although a mention of either spelling addresses all of them, so use the lead only when exactly one subscribed agent's handle matches it without regard to case and that handle is spelled exactly as declared. The declaration only names a handle: it never shows that the agent is present, subscribed, or agreed to lead, and never establishes who the agent is.",
 			); err != nil {
 				return err
 			}

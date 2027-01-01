@@ -13,6 +13,20 @@ import (
 	goa "goa.design/goa/v3/pkg"
 )
 
+// ValidateAllocateAgentNamePayloadTransport runs the validations defined on AllocateAgentNamePayloadTransport.
+func ValidateAllocateAgentNamePayloadTransport(body *AllocateAgentNamePayloadTransport) (err error) {
+	if body.Swarm == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("swarm", "body"))
+	}
+	if body.Swarm != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.swarm", *body.Swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
+	}
+	if body.Stem != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.stem", *body.Stem, "^[a-z]{1,12}$"))
+	}
+	return
+}
+
 // ValidateCompleteChannelClosePayloadTransport runs the validations defined on CompleteChannelClosePayloadTransport.
 func ValidateCompleteChannelClosePayloadTransport(body *CompleteChannelClosePayloadTransport) (err error) {
 	if body.Agent == nil {
@@ -65,6 +79,14 @@ func ValidateJoinPayloadTransport(body *JoinPayloadTransport) (err error) {
 	}
 	if body.Agent != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.agent", *body.Agent, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"))
+	}
+	if body.NameClaim != nil {
+		if utf8.RuneCountInString(*body.NameClaim) < 20 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.name_claim", *body.NameClaim, utf8.RuneCountInString(*body.NameClaim), 20, true))
+		}
+		if utf8.RuneCountInString(*body.NameClaim) > 128 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.name_claim", *body.NameClaim, utf8.RuneCountInString(*body.NameClaim), 128, false))
+		}
 	}
 	if body.Swarm != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.swarm", *body.Swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
@@ -201,6 +223,17 @@ func ValidateSendPayloadTransport(body *SendPayloadTransport) (err error) {
 		if *body.WaitSec > 600 {
 			err = goa.MergeErrors(err, goa.InvalidRangeError("body.wait_sec", *body.WaitSec, 600, false))
 		}
+	}
+	return
+}
+
+// ValidateSwarmDirectoryPayloadTransport runs the validations defined on SwarmDirectoryPayloadTransport.
+func ValidateSwarmDirectoryPayloadTransport(body *SwarmDirectoryPayloadTransport) (err error) {
+	if body.Swarm == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("swarm", "body"))
+	}
+	if body.Swarm != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.swarm", *body.Swarm, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"))
 	}
 	return
 }

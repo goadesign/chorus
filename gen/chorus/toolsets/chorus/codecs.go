@@ -22,6 +22,14 @@ import (
 	goa "goa.design/goa/v3/pkg"
 )
 
+// AllocateAgentNamePayloadCodec returns a fresh codec for *AllocateAgentNamePayload.
+func AllocateAgentNamePayloadCodec() tools.JSONCodec[*AllocateAgentNamePayload] {
+	return tools.JSONCodec[*AllocateAgentNamePayload]{
+		ToJSON:   MarshalAllocateAgentNamePayload,
+		FromJSON: UnmarshalAllocateAgentNamePayload,
+	}
+}
+
 // CompleteChannelClosePayloadCodec returns a fresh codec for *CompleteChannelClosePayload.
 func CompleteChannelClosePayloadCodec() tools.JSONCodec[*CompleteChannelClosePayload] {
 	return tools.JSONCodec[*CompleteChannelClosePayload]{
@@ -62,6 +70,14 @@ func SendPayloadCodec() tools.JSONCodec[*SendPayload] {
 	}
 }
 
+// SwarmDirectoryPayloadCodec returns a fresh codec for *SwarmDirectoryPayload.
+func SwarmDirectoryPayloadCodec() tools.JSONCodec[*SwarmDirectoryPayload] {
+	return tools.JSONCodec[*SwarmDirectoryPayload]{
+		ToJSON:   MarshalSwarmDirectoryPayload,
+		FromJSON: UnmarshalSwarmDirectoryPayload,
+	}
+}
+
 // WhoPayloadCodec returns a fresh codec for *WhoPayload.
 func WhoPayloadCodec() tools.JSONCodec[*WhoPayload] {
 	return tools.JSONCodec[*WhoPayload]{
@@ -71,6 +87,19 @@ func WhoPayloadCodec() tools.JSONCodec[*WhoPayload] {
 }
 
 var (
+	// allocateAgentNamePayloadCodec provides an untyped codec for *AllocateAgentNamePayload.
+	allocateAgentNamePayloadCodec = tools.JSONCodec[any]{
+		ToJSON: func(v any) ([]byte, error) {
+			// Prefer typed marshal when the value matches the expected type.
+			if typed, ok := v.(*AllocateAgentNamePayload); ok {
+				return MarshalAllocateAgentNamePayload(typed)
+			}
+			return nil, fmt.Errorf("invalid value type for *AllocateAgentNamePayload: %T", v)
+		},
+		FromJSON: func(data []byte) (any, error) {
+			return UnmarshalAllocateAgentNamePayload(data)
+		},
+	}
 	// completeChannelClosePayloadCodec provides an untyped codec for *CompleteChannelClosePayload.
 	completeChannelClosePayloadCodec = tools.JSONCodec[any]{
 		ToJSON: func(v any) ([]byte, error) {
@@ -136,6 +165,19 @@ var (
 			return UnmarshalSendPayload(data)
 		},
 	}
+	// swarmDirectoryPayloadCodec provides an untyped codec for *SwarmDirectoryPayload.
+	swarmDirectoryPayloadCodec = tools.JSONCodec[any]{
+		ToJSON: func(v any) ([]byte, error) {
+			// Prefer typed marshal when the value matches the expected type.
+			if typed, ok := v.(*SwarmDirectoryPayload); ok {
+				return MarshalSwarmDirectoryPayload(typed)
+			}
+			return nil, fmt.Errorf("invalid value type for *SwarmDirectoryPayload: %T", v)
+		},
+		FromJSON: func(data []byte) (any, error) {
+			return UnmarshalSwarmDirectoryPayload(data)
+		},
+	}
 	// whoPayloadCodec provides an untyped codec for *WhoPayload.
 	whoPayloadCodec = tools.JSONCodec[any]{
 		ToJSON: func(v any) ([]byte, error) {
@@ -150,6 +192,21 @@ var (
 		},
 	}
 )
+var allocateAgentNamePayloadFields = []tools.FieldMetadata{
+	{
+		JSONType: "object",
+	},
+	{
+		Path:        []tools.FieldPathSegment{tools.FixedField("swarm")},
+		JSONType:    "string",
+		Description: "The swarm the new agent intends to join.",
+	},
+	{
+		Path:        []tools.FieldPathSegment{tools.FixedField("stem")},
+		JSONType:    "string",
+		Description: "A short role in lowercase ASCII letters, such as reviewer. Use peer when there is no role yet.",
+	},
+}
 var completeChannelClosePayloadFields = []tools.FieldMetadata{
 	{
 		JSONType: "object",
@@ -183,6 +240,11 @@ var joinPayloadFields = []tools.FieldMetadata{
 		Path:        []tools.FieldPathSegment{tools.FixedField("agent")},
 		JSONType:    "string",
 		Description: "Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.",
+	},
+	{
+		Path:        []tools.FieldPathSegment{tools.FixedField("name_claim")},
+		JSONType:    "string",
+		Description: "Private claim returned by allocate_agent_name. Required to join for the first time with a name reserved by that tool. Omit for an explicitly assigned name or an ordinary rejoin.",
 	},
 	{
 		Path:        []tools.FieldPathSegment{tools.FixedField("swarm")},
@@ -310,6 +372,16 @@ var sendPayloadFields = []tools.FieldMetadata{
 		Description: "Seconds to wait for a reply, @mention, @all, or direct message after sending. Use 0 while a watch is running.",
 	},
 }
+var swarmDirectoryPayloadFields = []tools.FieldMetadata{
+	{
+		JSONType: "object",
+	},
+	{
+		Path:        []tools.FieldPathSegment{tools.FixedField("swarm")},
+		JSONType:    "string",
+		Description: "The swarm to inspect.",
+	},
+}
 var whoPayloadFields = []tools.FieldMetadata{
 	{
 		JSONType: "object",
@@ -366,6 +438,23 @@ func newValidationError(err error) error {
 		return err
 	}
 	return tools.NewValidationError(err.Error(), issues, nil)
+}
+func enrichAllocateAgentNamePayloadValidationError(err error) error {
+	var ve *tools.ValidationError
+	if !errors.As(err, &ve) {
+		return err
+	}
+	issues := ve.Issues()
+	if len(issues) == 0 {
+		return err
+	}
+	m := make(map[string]string)
+	for _, is := range issues {
+		if field, ok := tools.LookupFieldMetadata(allocateAgentNamePayloadFields, is.Field); ok && field.Description != "" {
+			m[is.Field] = field.Description
+		}
+	}
+	return tools.NewValidationError(ve.Error(), issues, m)
 }
 func enrichCompleteChannelClosePayloadValidationError(err error) error {
 	var ve *tools.ValidationError
@@ -452,6 +541,23 @@ func enrichSendPayloadValidationError(err error) error {
 	}
 	return tools.NewValidationError(ve.Error(), issues, m)
 }
+func enrichSwarmDirectoryPayloadValidationError(err error) error {
+	var ve *tools.ValidationError
+	if !errors.As(err, &ve) {
+		return err
+	}
+	issues := ve.Issues()
+	if len(issues) == 0 {
+		return err
+	}
+	m := make(map[string]string)
+	for _, is := range issues {
+		if field, ok := tools.LookupFieldMetadata(swarmDirectoryPayloadFields, is.Field); ok && field.Description != "" {
+			m[is.Field] = field.Description
+		}
+	}
+	return tools.NewValidationError(ve.Error(), issues, m)
+}
 func enrichWhoPayloadValidationError(err error) error {
 	var ve *tools.ValidationError
 	if !errors.As(err, &ve) {
@@ -468,6 +574,37 @@ func enrichWhoPayloadValidationError(err error) error {
 		}
 	}
 	return tools.NewValidationError(ve.Error(), issues, m)
+}
+func invalidAllocateAgentNamePayloadFieldTypeError(err error) error {
+	var typeErr *json.UnmarshalTypeError
+	if !errors.As(err, &typeErr) {
+		return err
+	}
+	field := typeErr.Field
+	field = strings.TrimPrefix(field, "AllocateAgentNamePayloadTransport.")
+	if field == "" {
+		field = "$payload"
+	}
+	metadata, ok := tools.LookupFieldMetadata(allocateAgentNamePayloadFields, field)
+	if !ok || metadata.JSONType == "" {
+		return err
+	}
+	actual := generatedUnmarshalJSONType(typeErr.Value)
+	if actual == "" {
+		return err
+	}
+	return tools.NewValidationError(
+		err.Error(),
+		[]*tools.FieldIssue{
+			{
+				Field:            field,
+				Constraint:       "invalid_field_type",
+				ExpectedJSONType: metadata.JSONType,
+				ActualJSONType:   actual,
+			},
+		},
+		nil,
+	)
 }
 func invalidCompleteChannelClosePayloadFieldTypeError(err error) error {
 	var typeErr *json.UnmarshalTypeError
@@ -624,6 +761,37 @@ func invalidSendPayloadFieldTypeError(err error) error {
 		nil,
 	)
 }
+func invalidSwarmDirectoryPayloadFieldTypeError(err error) error {
+	var typeErr *json.UnmarshalTypeError
+	if !errors.As(err, &typeErr) {
+		return err
+	}
+	field := typeErr.Field
+	field = strings.TrimPrefix(field, "SwarmDirectoryPayloadTransport.")
+	if field == "" {
+		field = "$payload"
+	}
+	metadata, ok := tools.LookupFieldMetadata(swarmDirectoryPayloadFields, field)
+	if !ok || metadata.JSONType == "" {
+		return err
+	}
+	actual := generatedUnmarshalJSONType(typeErr.Value)
+	if actual == "" {
+		return err
+	}
+	return tools.NewValidationError(
+		err.Error(),
+		[]*tools.FieldIssue{
+			{
+				Field:            field,
+				Constraint:       "invalid_field_type",
+				ExpectedJSONType: metadata.JSONType,
+				ActualJSONType:   actual,
+			},
+		},
+		nil,
+	)
+}
 func invalidWhoPayloadFieldTypeError(err error) error {
 	var typeErr *json.UnmarshalTypeError
 	if !errors.As(err, &typeErr) {
@@ -654,6 +822,53 @@ func invalidWhoPayloadFieldTypeError(err error) error {
 		},
 		nil,
 	)
+}
+
+// MarshalAllocateAgentNamePayload serializes *AllocateAgentNamePayload into JSON.
+func MarshalAllocateAgentNamePayload(v *AllocateAgentNamePayload) ([]byte, error) {
+	if v == nil {
+		return nil, fmt.Errorf("allocateAgentNamePayload is nil")
+	}
+	in := v
+	_ = in
+	var out *toolhttp.AllocateAgentNamePayloadTransport
+	out = &toolhttp.AllocateAgentNamePayloadTransport{
+		Swarm: &in.Swarm,
+		Stem:  &in.Stem,
+	}
+	return json.Marshal(out)
+}
+
+// UnmarshalAllocateAgentNamePayload deserializes JSON into *AllocateAgentNamePayload.
+func UnmarshalAllocateAgentNamePayload(data []byte) (*AllocateAgentNamePayload, error) {
+	if len(data) == 0 {
+		return nil, fmt.Errorf("allocateAgentNamePayload JSON is empty")
+	}
+	var tv toolhttp.AllocateAgentNamePayloadTransport
+	if err := validateAllocateAgentNamePayloadJSON(data); err != nil {
+		return nil, invalidAllocateAgentNamePayloadFieldTypeError(err)
+	}
+	if err := json.Unmarshal(data, &tv); err != nil {
+		return nil, invalidAllocateAgentNamePayloadFieldTypeError(err)
+	}
+	if err := toolhttp.ValidateAllocateAgentNamePayloadTransport(&tv); err != nil {
+		err = newValidationError(err)
+		err = enrichAllocateAgentNamePayloadValidationError(err)
+		return nil, err
+	}
+	in := &tv
+	_ = in
+	var out *AllocateAgentNamePayload
+	out = &AllocateAgentNamePayload{
+		Swarm: *in.Swarm,
+	}
+	if in.Stem != nil {
+		out.Stem = *in.Stem
+	}
+	if in.Stem == nil {
+		out.Stem = "peer"
+	}
+	return out, nil
 }
 
 // MarshalCompleteChannelClosePayload serializes *CompleteChannelClosePayload into JSON.
@@ -711,12 +926,13 @@ func MarshalJoinPayload(v *JoinPayload) ([]byte, error) {
 	_ = in
 	var out *toolhttp.JoinPayloadTransport
 	out = &toolhttp.JoinPayloadTransport{
-		Agent: &in.Agent,
-		Swarm: &in.Swarm,
-		Topic: in.Topic,
-		Role:  in.Role,
-		Model: &in.Model,
-		Tail:  &in.Tail,
+		Agent:     &in.Agent,
+		NameClaim: in.NameClaim,
+		Swarm:     &in.Swarm,
+		Topic:     in.Topic,
+		Role:      in.Role,
+		Model:     &in.Model,
+		Tail:      &in.Tail,
 	}
 	out.Channels = make([]string, len(in.Channels))
 	for i, val := range in.Channels {
@@ -746,11 +962,12 @@ func UnmarshalJoinPayload(data []byte) (*JoinPayload, error) {
 	_ = in
 	var out *JoinPayload
 	out = &JoinPayload{
-		Agent: *in.Agent,
-		Swarm: *in.Swarm,
-		Topic: in.Topic,
-		Role:  in.Role,
-		Model: *in.Model,
+		Agent:     *in.Agent,
+		NameClaim: in.NameClaim,
+		Swarm:     *in.Swarm,
+		Topic:     in.Topic,
+		Role:      in.Role,
+		Model:     *in.Model,
 	}
 	if in.Tail != nil {
 		out.Tail = *in.Tail
@@ -938,6 +1155,46 @@ func UnmarshalSendPayload(data []byte) (*SendPayload, error) {
 	return out, nil
 }
 
+// MarshalSwarmDirectoryPayload serializes *SwarmDirectoryPayload into JSON.
+func MarshalSwarmDirectoryPayload(v *SwarmDirectoryPayload) ([]byte, error) {
+	if v == nil {
+		return nil, fmt.Errorf("swarmDirectoryPayload is nil")
+	}
+	in := v
+	_ = in
+	var out *toolhttp.SwarmDirectoryPayloadTransport
+	out = &toolhttp.SwarmDirectoryPayloadTransport{
+		Swarm: &in.Swarm,
+	}
+	return json.Marshal(out)
+}
+
+// UnmarshalSwarmDirectoryPayload deserializes JSON into *SwarmDirectoryPayload.
+func UnmarshalSwarmDirectoryPayload(data []byte) (*SwarmDirectoryPayload, error) {
+	if len(data) == 0 {
+		return nil, fmt.Errorf("swarmDirectoryPayload JSON is empty")
+	}
+	var tv toolhttp.SwarmDirectoryPayloadTransport
+	if err := validateSwarmDirectoryPayloadJSON(data); err != nil {
+		return nil, invalidSwarmDirectoryPayloadFieldTypeError(err)
+	}
+	if err := json.Unmarshal(data, &tv); err != nil {
+		return nil, invalidSwarmDirectoryPayloadFieldTypeError(err)
+	}
+	if err := toolhttp.ValidateSwarmDirectoryPayloadTransport(&tv); err != nil {
+		err = newValidationError(err)
+		err = enrichSwarmDirectoryPayloadValidationError(err)
+		return nil, err
+	}
+	in := &tv
+	_ = in
+	var out *SwarmDirectoryPayload
+	out = &SwarmDirectoryPayload{
+		Swarm: *in.Swarm,
+	}
+	return out, nil
+}
+
 // MarshalWhoPayload serializes *WhoPayload into JSON.
 func MarshalWhoPayload(v *WhoPayload) ([]byte, error) {
 	if v == nil {
@@ -992,6 +1249,26 @@ func validateCompleteChannelClosePayloadJSON(data []byte) error {
 		return err
 	}
 	return validateCompleteChannelClosePayloadJSONValue("", root, "")
+}
+
+// validateAllocateAgentNamePayloadJSON parses one JSON document and checks the exact value
+// shapes known from this generated Goa type.
+func validateAllocateAgentNamePayloadJSON(data []byte) error {
+	root, err := readStrictToolJSON(data)
+	if err != nil {
+		return err
+	}
+	return validateAllocateAgentNamePayloadJSONValue("", root, "")
+}
+
+// validateSwarmDirectoryPayloadJSON parses one JSON document and checks the exact value
+// shapes known from this generated Goa type.
+func validateSwarmDirectoryPayloadJSON(data []byte) error {
+	root, err := readStrictToolJSON(data)
+	if err != nil {
+		return err
+	}
+	return validateSwarmDirectoryPayloadJSONValue("", root, "")
 }
 
 // validateWhoPayloadJSON parses one JSON document and checks the exact value
@@ -1242,6 +1519,86 @@ func validateStringJSONValue(path string, value any, description string) error {
 	return nil
 }
 
+// validateAllocateAgentNamePayloadJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
+func validateAllocateAgentNamePayloadJSONValue(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "stem":
+			if err := validateStringJSONValue(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "A short role in lowercase ASCII letters, such as reviewer. Use peer when there is no role yet.",
+			); err != nil {
+				return err
+			}
+		case "swarm":
+			if err := validateStringJSONValue(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The swarm the new agent intends to join.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"stem",
+				"swarm",
+			})
+		}
+	}
+	return nil
+}
+
+// validateSwarmDirectoryPayloadJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
+func validateSwarmDirectoryPayloadJSONValue(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "swarm":
+			if err := validateStringJSONValue(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "The swarm to inspect.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"swarm",
+			})
+		}
+	}
+	return nil
+}
+
 // validateWhoPayloadJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
 func validateWhoPayloadJSONValue(path string, value any, description string) error {
 	field := path
@@ -1343,6 +1700,13 @@ func validateJoinPayloadJSONValue(path string, value any, description string) er
 			); err != nil {
 				return err
 			}
+		case "name_claim":
+			if err := validateStringJSONValue(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Private claim returned by allocate_agent_name. Required to join for the first time with a name reserved by that tool. Omit for an explicitly assigned name or an ordinary rejoin.",
+			); err != nil {
+				return err
+			}
 		case "role":
 			if err := validateStringJSONValue(
 				generatedJSONChildPath(path, key, false),
@@ -1376,6 +1740,7 @@ func validateJoinPayloadJSONValue(path string, value any, description string) er
 				"agent",
 				"channels",
 				"model",
+				"name_claim",
 				"role",
 				"swarm",
 				"tail",

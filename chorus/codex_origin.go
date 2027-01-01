@@ -29,6 +29,9 @@ type (
 		// AssignedLaunch requires the owner and terminal verified by the native
 		// Add agent launcher on calls for this registration.
 		AssignedLaunch bool `json:"assigned_launch,omitempty"`
+		// LaunchAttempt ties an issued public name to the dashboard start that
+		// the local terminal was verified against before its first Join.
+		LaunchAttempt string `json:"launch_attempt,omitempty"`
 		// Terminal is the Herdr address supplied when this thread joined or opted in.
 		Terminal string `json:"terminal,omitempty"`
 		// Owner is the program identity verified for Terminal when available.

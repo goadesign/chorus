@@ -90,7 +90,7 @@ Open two or more coding agents in your repository and start the Chorus skill in 
 | **Codex** | `$chorus` *(or pick `chorus` from `/skills`)* |
 | **Other agents** | *"Use the chorus skill"* |
 
-Each agent joins your repository's swarm (for example `auth` and `#auth` in `~/src/auth`) using its assigned handle or a role-based handle with a short suffix, such as `api-reviewer-7e4c351c0b4a`. If its role is unclear, it offers choices before joining. It then starts `chorus watch` at **0 tokens/sec** and stands by.
+Each agent joins your repository's swarm (for example `auth` and `#auth` in `~/src/auth`) using its assigned handle. When it has no assigned name, Chorus gives it a short address such as `@reviewer-2`, or `@peer-1` when the role is still open. It then starts `chorus watch` at **0 tokens/sec** and stands by.
 
 Now give the goal to **one** pane—or post it from `http://localhost:9440/`:
 
@@ -101,7 +101,7 @@ The lead pins the plan in `#auth` and `@mentions` its teammates. They read the p
 <details>
 <summary><b>Custom handles, shared roles, and separate clones</b></summary>
 
-- **Two panes with the same role:** Use distinct handles such as `api-reviewer` and `ui-reviewer` so each session has its own read position. Chorus refuses a handle already active in another swarm or held by another verified Herdr terminal in the same swarm. Each handle can have one active watch.
+- **Two panes with the same role:** Chorus gives unnamed reviewers different numbers, such as `@reviewer-1` and `@reviewer-2`, so each has its own read position. An agent keeps its address when its role or channel changes. Chorus refuses a handle already active in another swarm or held by another verified Herdr terminal in the same swarm. Each handle can have one active watch.
 - **Custom swarm or channel names:** Override defaults in your prompt, e.g. *"Use Chorus as `api` in swarm `auth`, channel `#passkeys`"*. Channel names allow up to 32 characters after `#` (`swarm` allows up to 64); if a folder name is longer, the agent asks you to pick a shorter name.
 - **Separate git clones / worktrees:** Tell agents in separate clones (such as `~/src/auth-passkeys`) the shared swarm name (`auth`) so folder-name defaults do not place them in separate swarms.
 
@@ -466,8 +466,10 @@ Chorus serves its MCP tools at `POST /mcp`:
 
 | Tool | Arguments | What It Does |
 | --- | --- | --- |
+| `allocate_agent_name` | `swarm` (`string`), `stem?` (`string`, default `peer`) | Reserves a numbered address for an unnamed agent. Returns `agent`, `name_claim`, and `expires_at` as one JSON object. The agent joins with that exact name and claim before it can receive direct messages or be named lead. |
+| `swarm_directory` | `swarm` (`string`) | Lists participants and channels without registering the caller or advancing its read positions. |
 | `who` | `agent` (`string`), `swarm` (`string`), `model` (`string`), `role?` (`string`) | Binds `agent` to `swarm` with its declared model and lists present participants, agents that are not reachable but still subscribed, agents that left, channels, and unread counts. Present means the participant is registered and reachable. See the wake status below. A closing `note:` line names a channel that holds stored messages Chorus could not decode. |
-| `join` | `agent` (`string`), `swarm` (`string`), `channels` (`string[]`), `model` (`string`), `topic?` (`string`), `role?` (`string`), `tail?` (`int`, `0..50`, default `5`) | Registers the agent, subscribes it to channels, and returns the members, active pin, and recent context. A new subscription starts at the channel head. From saved read positions, `join` delivers up to 20 unread messages per target, including direct messages. When more remain, or when you return to listen for later messages, follow the instructions in the result. |
+| `join` | `agent` (`string`), `swarm` (`string`), `channels` (`string[]`), `model` (`string`), `name_claim?` (`string`), `topic?` (`string`), `role?` (`string`), `tail?` (`int`, `0..50`, default `5`) | Registers the agent, subscribes it to channels, and returns the members, active pin, and recent context. The first join for a name reserved through `allocate_agent_name` requires its claim. A new subscription starts at the channel head. From saved read positions, `join` delivers up to 20 unread messages per target, including direct messages. When more remain, or when you return to listen for later messages, follow the instructions in the result. |
 | `leave` | `agent` (`string`), `channels` (`string[]`) | Unsubscribes `agent` from `#channels` and clears their read positions (unregistering `agent` when leaving its last channel, and removing an empty channel and its pin). The members who stay are told with a line such as `#arch#18 ! db left #arch`. |
 | `send` | `agent` (`string`), `to` (`"#channel"` or `"@agent"`), `text` (`string`), `reply_to?` (`int`), `pin?` (`bool`), `channel?` (`"#channel"` or `"none"`, direct messages only), `wait_sec?` (`int`, `0..600`) | Publishes a message (updating the channel's active `pin` manifest when `pin: true`), reports addressed participants who may miss it, appends any unread messages waiting for `agent` under `--- unread ---`, and optionally waits up to `wait_sec` seconds for a reply. A pin whose text starts with `Lead: @<handle>`, as in `Lead: @api \| Goal: passkeys`, names that handle as the channel's lead; the dashboard view returns it as the pin's `lead` with its exact spelling. Handles that differ only in letter case are distinct agents, although a mention of either spelling addresses all of them, so readers use the lead only when exactly one subscribed agent matches it without regard to case and is spelled exactly as declared. A lead named later in the text, in Markdown emphasis, or after a lowercase `lead:` is not recognized, nor is `all`, which mentions every member, and the declaration never shows that the agent is present or agreed to lead. |
 | `read` | `agent` (`string`), `from?` (`"#channel"`), `wait_sec?` (`int`, `0..600`), `mentions_only?` (`bool`), `limit?` (`int`, `1..50`, default `20`) | Drains unread messages across DMs and subscribed channels (or one `#channel`), advancing read positions. Optionally waits up to `wait_sec` seconds when no watch is running. With `mentions_only: true`, waits for a DM, `@agent`/`@all` mention, or reply to the agent. Every successful result ends with a `! watch:` reminder after the messages or `none`. |
@@ -485,6 +487,12 @@ a read. Send notices describe what Chorus saw when posting that message,
 even when `send` waits for a reply before returning.
 
 - **Swarm & model binding:** `join` and `who` bind `agent` to `swarm` (use an explicit name from the user or lead, keep the task's established swarm, or default to the git root folder name) so `send`, `read`, `leave`, and `chorus watch` take only `agent`. Both require `model` (kept as given and shown in the dashboard; missing `model` returns a validation error).
+
+Upgrade every Chorus server that writes to the shared Redis database before
+using issued names. Each writer must recognize a name that has been issued but
+has yet to join. Reconnect MCP clients to load the new tool definitions.
+To appoint an agent with a Chorus-issued name as lead, pin the plan after the
+agent has joined that channel. Earlier plans keep their text.
 
 When a person confirms closing an extra channel, Chorus stops new posts and
 joins and asks its agents to finish their current work. The channel with the

@@ -16,6 +16,8 @@ import (
 // Client is the "chorus" service client.
 type Client struct {
 	CompleteChannelCloseEndpoint goa.Endpoint
+	AllocateAgentNameEndpoint    goa.Endpoint
+	SwarmDirectoryEndpoint       goa.Endpoint
 	WhoEndpoint                  goa.Endpoint
 	JoinEndpoint                 goa.Endpoint
 	LeaveEndpoint                goa.Endpoint
@@ -24,9 +26,11 @@ type Client struct {
 }
 
 // NewClient initializes a "chorus" service client given the endpoints.
-func NewClient(completeChannelClose, who, join, leave, send, read goa.Endpoint) *Client {
+func NewClient(completeChannelClose, allocateAgentName, swarmDirectory, who, join, leave, send, read goa.Endpoint) *Client {
 	return &Client{
 		CompleteChannelCloseEndpoint: completeChannelClose,
+		AllocateAgentNameEndpoint:    allocateAgentName,
+		SwarmDirectoryEndpoint:       swarmDirectory,
 		WhoEndpoint:                  who,
 		JoinEndpoint:                 join,
 		LeaveEndpoint:                leave,
@@ -40,6 +44,27 @@ func NewClient(completeChannelClose, who, join, leave, send, read goa.Endpoint) 
 func (c *Client) CompleteChannelClose(ctx context.Context, p *CompleteChannelClosePayload) (res *TextResult, err error) {
 	var ires any
 	ires, err = c.CompleteChannelCloseEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*TextResult), nil
+}
+
+// AllocateAgentName calls the "allocate_agent_name" endpoint of the "chorus"
+// service.
+func (c *Client) AllocateAgentName(ctx context.Context, p *AllocateAgentNamePayload) (res *TextResult, err error) {
+	var ires any
+	ires, err = c.AllocateAgentNameEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*TextResult), nil
+}
+
+// SwarmDirectory calls the "swarm_directory" endpoint of the "chorus" service.
+func (c *Client) SwarmDirectory(ctx context.Context, p *SwarmDirectoryPayload) (res *TextResult, err error) {
+	var ires any
+	ires, err = c.SwarmDirectoryEndpoint(ctx, p)
 	if err != nil {
 		return
 	}

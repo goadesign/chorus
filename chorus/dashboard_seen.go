@@ -292,7 +292,7 @@ func (sw *swarmHandle) saveDashboardReceipts(
 	position := &genview.SeenPosition{Source: group.Source, Peer: group.Peer, Generation: group.Generation}
 	head := parseSeq(snap[headMapKey(group.Source)])
 	pinSeq := 0
-	if pin := channelPin(snap[pinMapKey(group.Source)]); pin != nil {
+	if pin, ok := readChannelPin(snap[pinMapKey(group.Source)]); ok {
 		pinSeq = pin.Seq
 	}
 	through := retainedSeenThrough(ctx, snap, viewer, position, messages)

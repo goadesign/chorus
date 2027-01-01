@@ -1373,14 +1373,15 @@ type PinResponseBody struct {
 	// followed by a character that cannot be part of a handle, as in 'Lead: @lead
 	// | Goal: ...'. Absent when the text starts any other way, for example
 	// '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in
-	// any letter case, which mentions every member rather than one agent. The
-	// handle keeps the pin's exact spelling. Handles that differ only in letter
-	// case belong to distinct agents, although a mention of either spelling
-	// addresses all of them, so use the lead only when exactly one subscribed
-	// agent's handle matches it without regard to case and that handle is spelled
-	// exactly as declared. The declaration only names a handle: it never shows
-	// that the agent is present, subscribed, or agreed to lead, and never
-	// establishes who the agent is.
+	// any letter case, which mentions every member rather than one agent. A
+	// declaration that predates the registration of a Chorus-issued name never
+	// appoints that agent. The handle keeps the pin's exact spelling. Handles that
+	// differ only in letter case belong to distinct agents, although a mention of
+	// either spelling addresses all of them, so use the lead only when exactly one
+	// subscribed agent's handle matches it without regard to case and that handle
+	// is spelled exactly as declared. The declaration only names a handle: it
+	// never shows that the agent is present, subscribed, or agreed to lead, and
+	// never establishes who the agent is.
 	Lead *string `form:"lead,omitempty" json:"lead,omitempty" xml:"lead,omitempty"`
 	// True when the sender had declared model 'human' when the message was pinned.
 	// Absent otherwise.

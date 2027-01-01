@@ -23,6 +23,8 @@ import (
 func NewMCPExecutor(caller mcpruntime.Caller) runtime.ToolCallExecutor {
 	return runtime.ToolCallExecutorFunc(func(ctx context.Context, _ *runtime.ToolCallMeta, call *runtime.ToolCall) (*runtime.ToolExecutionResult, error) {
 		switch call.Name {
+		case genchorus.AllocateAgentName:
+			return runtime.ExecuteMCPTool(ctx, caller, call, "allocate_agent_name", genchorus.SpecAllocateAgentName())
 		case genchorus.CompleteChannelClose:
 			return runtime.ExecuteMCPTool(ctx, caller, call, "complete_channel_close", genchorus.SpecCompleteChannelClose())
 		case genchorus.Join:
@@ -33,6 +35,8 @@ func NewMCPExecutor(caller mcpruntime.Caller) runtime.ToolCallExecutor {
 			return runtime.ExecuteMCPTool(ctx, caller, call, "read", genchorus.SpecRead())
 		case genchorus.Send:
 			return runtime.ExecuteMCPTool(ctx, caller, call, "send", genchorus.SpecSend())
+		case genchorus.SwarmDirectory:
+			return runtime.ExecuteMCPTool(ctx, caller, call, "swarm_directory", genchorus.SpecSwarmDirectory())
 		case genchorus.Who:
 			return runtime.ExecuteMCPTool(ctx, caller, call, "who", genchorus.SpecWho())
 		default:

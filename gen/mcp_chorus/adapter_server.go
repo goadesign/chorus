@@ -148,9 +148,45 @@ func (a *MCPAdapter) invokeMCPMethod0(ctx context.Context, payload *chorus.Compl
 	return result, nil
 }
 
-// invokeMCPMethod1 sends validated input to the configured Who endpoint
+// invokeMCPMethod1 sends validated input to the configured AllocateAgentName endpoint
 // and returns its declared result. An unexpected Go type is an internal error.
-func (a *MCPAdapter) invokeMCPMethod1(ctx context.Context, payload *chorus.WhoPayload) (*chorus.TextResult, error) {
+func (a *MCPAdapter) invokeMCPMethod1(ctx context.Context, payload *chorus.AllocateAgentNamePayload) (*chorus.TextResult, error) {
+	// The original endpoint middleware observes its authored service and method.
+	ctx = context.WithValue(ctx, goa.ServiceKey, "chorus")
+	ctx = context.WithValue(ctx, goa.MethodKey, "allocate_agent_name")
+	raw, err := a.endpoints.AllocateAgentName(ctx, payload)
+	var zero *chorus.TextResult
+	if err != nil {
+		return zero, err
+	}
+	result, ok := raw.(*chorus.TextResult)
+	if !ok {
+		return zero, &endpointResultError{method: "AllocateAgentName"}
+	}
+	return result, nil
+}
+
+// invokeMCPMethod2 sends validated input to the configured SwarmDirectory endpoint
+// and returns its declared result. An unexpected Go type is an internal error.
+func (a *MCPAdapter) invokeMCPMethod2(ctx context.Context, payload *chorus.SwarmDirectoryPayload) (*chorus.TextResult, error) {
+	// The original endpoint middleware observes its authored service and method.
+	ctx = context.WithValue(ctx, goa.ServiceKey, "chorus")
+	ctx = context.WithValue(ctx, goa.MethodKey, "swarm_directory")
+	raw, err := a.endpoints.SwarmDirectory(ctx, payload)
+	var zero *chorus.TextResult
+	if err != nil {
+		return zero, err
+	}
+	result, ok := raw.(*chorus.TextResult)
+	if !ok {
+		return zero, &endpointResultError{method: "SwarmDirectory"}
+	}
+	return result, nil
+}
+
+// invokeMCPMethod3 sends validated input to the configured Who endpoint
+// and returns its declared result. An unexpected Go type is an internal error.
+func (a *MCPAdapter) invokeMCPMethod3(ctx context.Context, payload *chorus.WhoPayload) (*chorus.TextResult, error) {
 	// The original endpoint middleware observes its authored service and method.
 	ctx = context.WithValue(ctx, goa.ServiceKey, "chorus")
 	ctx = context.WithValue(ctx, goa.MethodKey, "who")
@@ -166,9 +202,9 @@ func (a *MCPAdapter) invokeMCPMethod1(ctx context.Context, payload *chorus.WhoPa
 	return result, nil
 }
 
-// invokeMCPMethod2 sends validated input to the configured Join endpoint
+// invokeMCPMethod4 sends validated input to the configured Join endpoint
 // and returns its declared result. An unexpected Go type is an internal error.
-func (a *MCPAdapter) invokeMCPMethod2(ctx context.Context, payload *chorus.JoinPayload) (*chorus.TextResult, error) {
+func (a *MCPAdapter) invokeMCPMethod4(ctx context.Context, payload *chorus.JoinPayload) (*chorus.TextResult, error) {
 	// The original endpoint middleware observes its authored service and method.
 	ctx = context.WithValue(ctx, goa.ServiceKey, "chorus")
 	ctx = context.WithValue(ctx, goa.MethodKey, "join")
@@ -184,9 +220,9 @@ func (a *MCPAdapter) invokeMCPMethod2(ctx context.Context, payload *chorus.JoinP
 	return result, nil
 }
 
-// invokeMCPMethod3 sends validated input to the configured Leave endpoint
+// invokeMCPMethod5 sends validated input to the configured Leave endpoint
 // and returns its declared result. An unexpected Go type is an internal error.
-func (a *MCPAdapter) invokeMCPMethod3(ctx context.Context, payload *chorus.LeavePayload) (*chorus.TextResult, error) {
+func (a *MCPAdapter) invokeMCPMethod5(ctx context.Context, payload *chorus.LeavePayload) (*chorus.TextResult, error) {
 	// The original endpoint middleware observes its authored service and method.
 	ctx = context.WithValue(ctx, goa.ServiceKey, "chorus")
 	ctx = context.WithValue(ctx, goa.MethodKey, "leave")
@@ -202,9 +238,9 @@ func (a *MCPAdapter) invokeMCPMethod3(ctx context.Context, payload *chorus.Leave
 	return result, nil
 }
 
-// invokeMCPMethod4 sends validated input to the configured Send endpoint
+// invokeMCPMethod6 sends validated input to the configured Send endpoint
 // and returns its declared result. An unexpected Go type is an internal error.
-func (a *MCPAdapter) invokeMCPMethod4(ctx context.Context, payload *chorus.SendPayload) (*chorus.TextResult, error) {
+func (a *MCPAdapter) invokeMCPMethod6(ctx context.Context, payload *chorus.SendPayload) (*chorus.TextResult, error) {
 	// The original endpoint middleware observes its authored service and method.
 	ctx = context.WithValue(ctx, goa.ServiceKey, "chorus")
 	ctx = context.WithValue(ctx, goa.MethodKey, "send")
@@ -220,9 +256,9 @@ func (a *MCPAdapter) invokeMCPMethod4(ctx context.Context, payload *chorus.SendP
 	return result, nil
 }
 
-// invokeMCPMethod5 sends validated input to the configured Read endpoint
+// invokeMCPMethod7 sends validated input to the configured Read endpoint
 // and returns its declared result. An unexpected Go type is an internal error.
-func (a *MCPAdapter) invokeMCPMethod5(ctx context.Context, payload *chorus.ReadPayload) (*chorus.TextResult, error) {
+func (a *MCPAdapter) invokeMCPMethod7(ctx context.Context, payload *chorus.ReadPayload) (*chorus.TextResult, error) {
 	// The original endpoint middleware observes its authored service and method.
 	ctx = context.WithValue(ctx, goa.ServiceKey, "chorus")
 	ctx = context.WithValue(ctx, goa.MethodKey, "read")
@@ -262,15 +298,21 @@ func (a *MCPAdapter) ToolsList(ctx context.Context, p *ToolsListPayload) (*Tools
 	}
 	tools := []*ToolInfo{
 		{
+			Name:        "allocate_agent_name",
+			Description: stringPtr("Reserve a name before your first join when no name was assigned. Returns one JSON object with agent, name_claim, and expires_at. The reservation creates no participant or messages."),
+			Annotations: &ToolAnnotations{DestructiveHint: boolPtr(false)},
+			InputSchema: json.RawMessage("{\"$defs\":{\"AllocateAgentNamePayload\":{\"properties\":{\"stem\":{\"default\":\"peer\",\"description\":\"A short role in lowercase ASCII letters, such as reviewer. Use peer when there is no role yet.\",\"pattern\":\"^[a-z]{1,12}$\",\"type\":\"string\"},\"swarm\":{\"description\":\"The swarm the new agent intends to join.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"title\":\"AllocateAgentNamePayload\",\"type\":\"object\"}},\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"stem\":{\"default\":\"peer\",\"description\":\"A short role in lowercase ASCII letters, such as reviewer. Use peer when there is no role yet.\",\"pattern\":\"^[a-z]{1,12}$\",\"type\":\"string\"},\"swarm\":{\"description\":\"The swarm the new agent intends to join.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"title\":\"AllocateAgentNamePayload\",\"type\":\"object\"}"),
+		},
+		{
 			Name:        "complete_channel_close",
 			Description: stringPtr("Leave a closing channel when your active work is done. Use the close reference supplied in your read result and include a final update if needed. Chorus refuses a request that was cancelled or replaced."),
 			InputSchema: json.RawMessage("{\"$defs\":{\"CompleteChannelClosePayload\":{\"properties\":{\"agent\":{\"description\":\"Your registered agent handle without its leading @.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"The closing channel including its leading #.\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"note\":{\"description\":\"Optional final update to leave in the channel for the person before leaving.\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"request\":{\"description\":\"The exact close reference in the read result for your current subscription.\",\"maxLength\":100,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"agent\",\"channel\",\"request\"],\"title\":\"CompleteChannelClosePayload\",\"type\":\"object\"}},\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your registered agent handle without its leading @.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"The closing channel including its leading #.\",\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"note\":{\"description\":\"Optional final update to leave in the channel for the person before leaving.\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"request\":{\"description\":\"The exact close reference in the read result for your current subscription.\",\"maxLength\":100,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"agent\",\"channel\",\"request\"],\"title\":\"CompleteChannelClosePayload\",\"type\":\"object\"}"),
 		},
 		{
 			Name:        "join",
-			Description: stringPtr("Join #channels in a swarm and advertise your role. Read any messages under '--- unread ---'. If reading is unavailable, follow the instruction in the result. Call read when more messages are waiting. The last line tells you how to listen while idle. Call join first when starting a session."),
+			Description: stringPtr("Join #channels in a swarm and advertise your role. Read any messages under '--- unread ---'. If reading is unavailable, follow the instruction in the result. Call read when more messages are waiting. The last line tells you how to listen while idle."),
 			Annotations: &ToolAnnotations{DestructiveHint: boolPtr(false)},
-			InputSchema: json.RawMessage("{\"$defs\":{\"JoinPayload\":{\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to create or subscribe to (each prefixed with '#').\",\"items\":{\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"channels\",\"model\"],\"title\":\"JoinPayload\",\"type\":\"object\"}},\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to create or subscribe to (each prefixed with '#').\",\"items\":{\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"channels\",\"model\"],\"title\":\"JoinPayload\",\"type\":\"object\"}"),
+			InputSchema: json.RawMessage("{\"$defs\":{\"JoinPayload\":{\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to create or subscribe to (each prefixed with '#').\",\"items\":{\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"name_claim\":{\"description\":\"Private claim returned by allocate_agent_name. Required to join for the first time with a name reserved by that tool. Omit for an explicitly assigned name or an ordinary rejoin.\",\"maxLength\":128,\"minLength\":20,\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"channels\",\"model\"],\"title\":\"JoinPayload\",\"type\":\"object\"}},\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channels\":{\"description\":\"Channels to create or subscribe to (each prefixed with '#').\",\"items\":{\"pattern\":\"^#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"maxItems\":20,\"minItems\":1,\"type\":\"array\"},\"model\":{\"description\":\"The exact model you are running (for example 'Claude Opus 5.5', 'gpt-6.1-sol', or 'Gemini 4 Argon (High)'). The model names 'human' and 'service' are reserved for HTTP message senders. Report your exact model from your launch prompt, system prompt, or client configuration per the chorus skill—never report a bare base family like 'GPT-6', copy an example, or guess a version.\",\"maxLength\":2048,\"minLength\":1,\"pattern\":\"\\\\S\",\"type\":\"string\"},\"name_claim\":{\"description\":\"Private claim returned by allocate_agent_name. Required to join for the first time with a name reserved by that tool. Omit for an explicitly assigned name or an ordinary rejoin.\",\"maxLength\":128,\"minLength\":20,\"type\":\"string\"},\"role\":{\"description\":\"Optional role description to advertise for the calling agent.\",\"maxLength\":120,\"type\":\"string\"},\"swarm\":{\"description\":\"Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"},\"tail\":{\"default\":5,\"description\":\"Maximum recent messages to return per joined channel.\",\"format\":\"int64\",\"maximum\":50,\"minimum\":0,\"type\":\"integer\"},\"topic\":{\"description\":\"Optional channel topic to set on the joined channel(s).\",\"maxLength\":160,\"type\":\"string\"}},\"required\":[\"agent\",\"swarm\",\"channels\",\"model\"],\"title\":\"JoinPayload\",\"type\":\"object\"}"),
 		},
 		{
 			Name:        "leave",
@@ -289,6 +331,12 @@ func (a *MCPAdapter) ToolsList(ctx context.Context, p *ToolsListPayload) (*Tools
 			Description: stringPtr("Send a message to @agent or #channel and return unread messages under '--- unread ---'. A sent line confirms the message was stored. If reading is unavailable, follow the instruction in the result. Notices describe addressed recipients just before the message was posted. '! no chorus watch running at send' means there was no active watch during that check. '! notified, messages unread' reports an earlier signal the recipient still needs to read. '! not reachable' means the agent stopped calling and remains registered in the swarm. The 'saved for its next read' suffix means the agent can read this message on its next call. '! not present' means it left. '! not in #channel' means it is present but not subscribed. '! unknown handle' means the swarm has no record of it. Omit wait_sec when continuing work or using an existing watch. Set a positive wait_sec to wait for a reply only when no watch is running. Set pin=true on a #channel message to pin or update the channel's collaboration manifest. A reply to a person's request that you leave a #channel is your handoff report, and a line after 'sent' says whether it was recorded. A direct message to another agent appears in the view of the one channel you both are subscribed to; when you share several, pass channel with the one it belongs to, or 'none'."),
 			Annotations: &ToolAnnotations{DestructiveHint: boolPtr(false)},
 			InputSchema: json.RawMessage("{\"$defs\":{\"SendPayload\":{\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"Only on a direct message: the '#channel' whose view also shows the message, which must be one you are subscribed to, or 'none'. When omitted, Chorus shows a direct message between two agents in the one channel they share, and in no channel view when they share none or several.\",\"pattern\":\"^(none|#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31})$\",\"type\":\"string\"},\"pin\":{\"default\":false,\"description\":\"When true on a #channel message, pins this message as the channel's active collaboration manifest (replacing any previous pin) so joining agents always see it. Pinning adds no wake of its own: the message wakes the same members as any channel message.\",\"type\":\"boolean\"},\"reply_to\":{\"description\":\"Optional sequence number in the target conversation being replied to.\",\"format\":\"int64\",\"minimum\":1,\"type\":\"integer\"},\"text\":{\"description\":\"Message text to send.\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"to\":{\"description\":\"Target '@agent' for direct messages or '#channel' for channel messages.\",\"pattern\":\"^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for a reply, @mention, @all, or direct message after sending. Use 0 while a watch is running.\",\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\",\"to\",\"text\"],\"title\":\"SendPayload\",\"type\":\"object\"}},\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"agent\":{\"description\":\"Your agent handle (without leading '@'), e.g. 'lead', 'api', or 'db'.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"channel\":{\"description\":\"Only on a direct message: the '#channel' whose view also shows the message, which must be one you are subscribed to, or 'none'. When omitted, Chorus shows a direct message between two agents in the one channel they share, and in no channel view when they share none or several.\",\"pattern\":\"^(none|#[a-zA-Z0-9][a-zA-Z0-9_-]{0,31})$\",\"type\":\"string\"},\"pin\":{\"default\":false,\"description\":\"When true on a #channel message, pins this message as the channel's active collaboration manifest (replacing any previous pin) so joining agents always see it. Pinning adds no wake of its own: the message wakes the same members as any channel message.\",\"type\":\"boolean\"},\"reply_to\":{\"description\":\"Optional sequence number in the target conversation being replied to.\",\"format\":\"int64\",\"minimum\":1,\"type\":\"integer\"},\"text\":{\"description\":\"Message text to send.\",\"maxLength\":16000,\"minLength\":1,\"type\":\"string\"},\"to\":{\"description\":\"Target '@agent' for direct messages or '#channel' for channel messages.\",\"pattern\":\"^(@|#)[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$\",\"type\":\"string\"},\"wait_sec\":{\"default\":0,\"description\":\"Seconds to wait for a reply, @mention, @all, or direct message after sending. Use 0 while a watch is running.\",\"format\":\"int64\",\"maximum\":600,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"agent\",\"to\",\"text\"],\"title\":\"SendPayload\",\"type\":\"object\"}"),
+		},
+		{
+			Name:        "swarm_directory",
+			Description: stringPtr("List a swarm’s channels and participants without joining or changing a profile. Use who for your own subscriptions and inbox count."),
+			Annotations: &ToolAnnotations{ReadOnlyHint: boolPtr(true), IdempotentHint: boolPtr(true)},
+			InputSchema: json.RawMessage("{\"$defs\":{\"SwarmDirectoryPayload\":{\"properties\":{\"swarm\":{\"description\":\"The swarm to inspect.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"title\":\"SwarmDirectoryPayload\",\"type\":\"object\"}},\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"properties\":{\"swarm\":{\"description\":\"The swarm to inspect.\",\"pattern\":\"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$\",\"type\":\"string\"}},\"required\":[\"swarm\"],\"title\":\"SwarmDirectoryPayload\",\"type\":\"object\"}"),
 		},
 		{
 			Name:        "who",
@@ -320,16 +368,16 @@ func (a *MCPAdapter) ToolsCall(ctx context.Context, p *ToolsCallPayload) (*Tools
 	ctx, span := otel.Tracer("goa-ai/mcp").Start(ctx, "mcp.tools/call")
 	defer span.End()
 	switch p.Name {
-	case "complete_channel_close":
+	case "allocate_agent_name":
 		arguments := p.Arguments
 		if len(arguments) == 0 {
 			arguments = json.RawMessage("{}")
 		}
-		payload, err := mcpcodec.DecodeCompleteChannelClosePayload(arguments)
+		payload, err := mcpcodec.DecodeAllocateAgentNamePayload(arguments)
 		if err != nil {
 			return toolCallError("invalid arguments: " + err.Error()), nil
 		}
-		result, err := a.invokeMCPMethod0(ctx, payload)
+		result, err := a.invokeMCPMethod1(ctx, payload)
 		if err != nil {
 			failure := a.mapError(err, isEndpointFault(err))
 			span.RecordError(failure.err)
@@ -350,16 +398,16 @@ func (a *MCPAdapter) ToolsCall(ctx context.Context, p *ToolsCallPayload) (*Tools
 			Content:           content,
 			StructuredContent: json.RawMessage(encoded),
 		})}, nil
-	case "join":
+	case "complete_channel_close":
 		arguments := p.Arguments
 		if len(arguments) == 0 {
 			arguments = json.RawMessage("{}")
 		}
-		payload, err := mcpcodec.DecodeJoinPayload(arguments)
+		payload, err := mcpcodec.DecodeCompleteChannelClosePayload(arguments)
 		if err != nil {
 			return toolCallError("invalid arguments: " + err.Error()), nil
 		}
-		result, err := a.invokeMCPMethod2(ctx, payload)
+		result, err := a.invokeMCPMethod0(ctx, payload)
 		if err != nil {
 			failure := a.mapError(err, isEndpointFault(err))
 			span.RecordError(failure.err)
@@ -380,16 +428,16 @@ func (a *MCPAdapter) ToolsCall(ctx context.Context, p *ToolsCallPayload) (*Tools
 			Content:           content,
 			StructuredContent: json.RawMessage(encoded),
 		})}, nil
-	case "leave":
+	case "join":
 		arguments := p.Arguments
 		if len(arguments) == 0 {
 			arguments = json.RawMessage("{}")
 		}
-		payload, err := mcpcodec.DecodeLeavePayload(arguments)
+		payload, err := mcpcodec.DecodeJoinPayload(arguments)
 		if err != nil {
 			return toolCallError("invalid arguments: " + err.Error()), nil
 		}
-		result, err := a.invokeMCPMethod3(ctx, payload)
+		result, err := a.invokeMCPMethod4(ctx, payload)
 		if err != nil {
 			failure := a.mapError(err, isEndpointFault(err))
 			span.RecordError(failure.err)
@@ -410,12 +458,12 @@ func (a *MCPAdapter) ToolsCall(ctx context.Context, p *ToolsCallPayload) (*Tools
 			Content:           content,
 			StructuredContent: json.RawMessage(encoded),
 		})}, nil
-	case "read":
+	case "leave":
 		arguments := p.Arguments
 		if len(arguments) == 0 {
 			arguments = json.RawMessage("{}")
 		}
-		payload, err := mcpcodec.DecodeReadPayload(arguments)
+		payload, err := mcpcodec.DecodeLeavePayload(arguments)
 		if err != nil {
 			return toolCallError("invalid arguments: " + err.Error()), nil
 		}
@@ -440,16 +488,16 @@ func (a *MCPAdapter) ToolsCall(ctx context.Context, p *ToolsCallPayload) (*Tools
 			Content:           content,
 			StructuredContent: json.RawMessage(encoded),
 		})}, nil
-	case "send":
+	case "read":
 		arguments := p.Arguments
 		if len(arguments) == 0 {
 			arguments = json.RawMessage("{}")
 		}
-		payload, err := mcpcodec.DecodeSendPayload(arguments)
+		payload, err := mcpcodec.DecodeReadPayload(arguments)
 		if err != nil {
 			return toolCallError("invalid arguments: " + err.Error()), nil
 		}
-		result, err := a.invokeMCPMethod4(ctx, payload)
+		result, err := a.invokeMCPMethod7(ctx, payload)
 		if err != nil {
 			failure := a.mapError(err, isEndpointFault(err))
 			span.RecordError(failure.err)
@@ -470,16 +518,16 @@ func (a *MCPAdapter) ToolsCall(ctx context.Context, p *ToolsCallPayload) (*Tools
 			Content:           content,
 			StructuredContent: json.RawMessage(encoded),
 		})}, nil
-	case "who":
+	case "send":
 		arguments := p.Arguments
 		if len(arguments) == 0 {
 			arguments = json.RawMessage("{}")
 		}
-		payload, err := mcpcodec.DecodeWhoPayload(arguments)
+		payload, err := mcpcodec.DecodeSendPayload(arguments)
 		if err != nil {
 			return toolCallError("invalid arguments: " + err.Error()), nil
 		}
-		result, err := a.invokeMCPMethod1(ctx, payload)
+		result, err := a.invokeMCPMethod6(ctx, payload)
 		if err != nil {
 			failure := a.mapError(err, isEndpointFault(err))
 			span.RecordError(failure.err)
@@ -500,6 +548,66 @@ func (a *MCPAdapter) ToolsCall(ctx context.Context, p *ToolsCallPayload) (*Tools
 			Content:           content,
 			StructuredContent: json.RawMessage(encoded),
 		})}, nil
+	case "swarm_directory":
+		arguments := p.Arguments
+		if len(arguments) == 0 {
+			arguments = json.RawMessage("{}")
+		}
+		payload, err := mcpcodec.DecodeSwarmDirectoryPayload(arguments)
+		if err != nil {
+			return toolCallError("invalid arguments: " + err.Error()), nil
+		}
+		result, err := a.invokeMCPMethod2(ctx, payload)
+		if err != nil {
+			failure := a.mapError(err, isEndpointFault(err))
+			span.RecordError(failure.err)
+			span.SetStatus(codes.Error, failure.err.Error())
+			if failure.internal {
+				return nil, failure.err
+			}
+			return toolCallError(failure.err.Error()), nil
+		}
+		content, encoded, metadata, err := convertTool6Result(result)
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+			return nil, goa.PermanentError("internal_error", "%s", err.Error())
+		}
+		return &ToolsCallResult{Outcome: NewToolsCallOutcomeComplete(&ToolsCallCompleteResult{
+			Meta:              metadata,
+			Content:           content,
+			StructuredContent: json.RawMessage(encoded),
+		})}, nil
+	case "who":
+		arguments := p.Arguments
+		if len(arguments) == 0 {
+			arguments = json.RawMessage("{}")
+		}
+		payload, err := mcpcodec.DecodeWhoPayload(arguments)
+		if err != nil {
+			return toolCallError("invalid arguments: " + err.Error()), nil
+		}
+		result, err := a.invokeMCPMethod3(ctx, payload)
+		if err != nil {
+			failure := a.mapError(err, isEndpointFault(err))
+			span.RecordError(failure.err)
+			span.SetStatus(codes.Error, failure.err.Error())
+			if failure.internal {
+				return nil, failure.err
+			}
+			return toolCallError(failure.err.Error()), nil
+		}
+		content, encoded, metadata, err := convertTool7Result(result)
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+			return nil, goa.PermanentError("internal_error", "%s", err.Error())
+		}
+		return &ToolsCallResult{Outcome: NewToolsCallOutcomeComplete(&ToolsCallCompleteResult{
+			Meta:              metadata,
+			Content:           content,
+			StructuredContent: json.RawMessage(encoded),
+		})}, nil
 	default:
 		return nil, goa.PermanentError("invalid_params", "unknown tool: %s", p.Name)
 	}
@@ -509,7 +617,7 @@ func (a *MCPAdapter) ToolsCall(ctx context.Context, p *ToolsCallPayload) (*Tools
 // structured JSON and host metadata. A service-selected view keeps each output
 // within that view, and host metadata never enters structured model output.
 func convertTool0Result(result *chorus.TextResult) ([]*ContentItem, json.RawMessage, json.RawMessage, error) {
-	if err := mcpcodec.ValidateCompleteChannelCloseResultValue(result); err != nil {
+	if err := mcpcodec.ValidateAllocateAgentNameResultValue(result); err != nil {
 		return nil, nil, nil, err
 	}
 	content := []*ContentItem{}
@@ -528,7 +636,7 @@ func convertTool0Result(result *chorus.TextResult) ([]*ContentItem, json.RawMess
 // structured JSON and host metadata. A service-selected view keeps each output
 // within that view, and host metadata never enters structured model output.
 func convertTool1Result(result *chorus.TextResult) ([]*ContentItem, json.RawMessage, json.RawMessage, error) {
-	if err := mcpcodec.ValidateJoinResultValue(result); err != nil {
+	if err := mcpcodec.ValidateCompleteChannelCloseResultValue(result); err != nil {
 		return nil, nil, nil, err
 	}
 	content := []*ContentItem{}
@@ -547,7 +655,7 @@ func convertTool1Result(result *chorus.TextResult) ([]*ContentItem, json.RawMess
 // structured JSON and host metadata. A service-selected view keeps each output
 // within that view, and host metadata never enters structured model output.
 func convertTool2Result(result *chorus.TextResult) ([]*ContentItem, json.RawMessage, json.RawMessage, error) {
-	if err := mcpcodec.ValidateLeaveResultValue(result); err != nil {
+	if err := mcpcodec.ValidateJoinResultValue(result); err != nil {
 		return nil, nil, nil, err
 	}
 	content := []*ContentItem{}
@@ -566,7 +674,7 @@ func convertTool2Result(result *chorus.TextResult) ([]*ContentItem, json.RawMess
 // structured JSON and host metadata. A service-selected view keeps each output
 // within that view, and host metadata never enters structured model output.
 func convertTool3Result(result *chorus.TextResult) ([]*ContentItem, json.RawMessage, json.RawMessage, error) {
-	if err := mcpcodec.ValidateReadResultValue(result); err != nil {
+	if err := mcpcodec.ValidateLeaveResultValue(result); err != nil {
 		return nil, nil, nil, err
 	}
 	content := []*ContentItem{}
@@ -585,7 +693,7 @@ func convertTool3Result(result *chorus.TextResult) ([]*ContentItem, json.RawMess
 // structured JSON and host metadata. A service-selected view keeps each output
 // within that view, and host metadata never enters structured model output.
 func convertTool4Result(result *chorus.TextResult) ([]*ContentItem, json.RawMessage, json.RawMessage, error) {
-	if err := mcpcodec.ValidateSendResultValue(result); err != nil {
+	if err := mcpcodec.ValidateReadResultValue(result); err != nil {
 		return nil, nil, nil, err
 	}
 	content := []*ContentItem{}
@@ -604,13 +712,51 @@ func convertTool4Result(result *chorus.TextResult) ([]*ContentItem, json.RawMess
 // structured JSON and host metadata. A service-selected view keeps each output
 // within that view, and host metadata never enters structured model output.
 func convertTool5Result(result *chorus.TextResult) ([]*ContentItem, json.RawMessage, json.RawMessage, error) {
-	if err := mcpcodec.ValidateWhoResultValue(result); err != nil {
+	if err := mcpcodec.ValidateSendResultValue(result); err != nil {
 		return nil, nil, nil, err
 	}
 	content := []*ContentItem{}
 	metadata := resultMeta()
 	for _, value := range result.Content {
 		item, err := convertTool5View0Content(value.Content)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		content = append(content, item)
+	}
+	return content, nil, metadata, nil
+}
+
+// convertTool6Result validates the returned service value and separates content from
+// structured JSON and host metadata. A service-selected view keeps each output
+// within that view, and host metadata never enters structured model output.
+func convertTool6Result(result *chorus.TextResult) ([]*ContentItem, json.RawMessage, json.RawMessage, error) {
+	if err := mcpcodec.ValidateSwarmDirectoryResultValue(result); err != nil {
+		return nil, nil, nil, err
+	}
+	content := []*ContentItem{}
+	metadata := resultMeta()
+	for _, value := range result.Content {
+		item, err := convertTool6View0Content(value.Content)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		content = append(content, item)
+	}
+	return content, nil, metadata, nil
+}
+
+// convertTool7Result validates the returned service value and separates content from
+// structured JSON and host metadata. A service-selected view keeps each output
+// within that view, and host metadata never enters structured model output.
+func convertTool7Result(result *chorus.TextResult) ([]*ContentItem, json.RawMessage, json.RawMessage, error) {
+	if err := mcpcodec.ValidateWhoResultValue(result); err != nil {
+		return nil, nil, nil, err
+	}
+	content := []*ContentItem{}
+	metadata := resultMeta()
+	for _, value := range result.Content {
+		item, err := convertTool7View0Content(value.Content)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -747,6 +893,56 @@ func convertTool4View0Content(value chorus.Content) (*ContentItem, error) {
 // convertTool5View0Content checks the selected service content branch and converts its fields
 // to MCP. An unset branch or missing selected value returns a validation error.
 func convertTool5View0Content(value chorus.Content) (*ContentItem, error) {
+
+	if err := value.Validate(); err != nil {
+		return nil, err
+	}
+	switch value.Kind() {
+
+	case chorus.ContentKindText:
+		selected, _ := value.AsText()
+
+		out := &ContentItem{
+			Text: &selected.Text,
+		}
+
+		out.Type = "text"
+
+		return out, nil
+
+	default:
+		panic("content reached conversion without validation")
+	}
+}
+
+// convertTool6View0Content checks the selected service content branch and converts its fields
+// to MCP. An unset branch or missing selected value returns a validation error.
+func convertTool6View0Content(value chorus.Content) (*ContentItem, error) {
+
+	if err := value.Validate(); err != nil {
+		return nil, err
+	}
+	switch value.Kind() {
+
+	case chorus.ContentKindText:
+		selected, _ := value.AsText()
+
+		out := &ContentItem{
+			Text: &selected.Text,
+		}
+
+		out.Type = "text"
+
+		return out, nil
+
+	default:
+		panic("content reached conversion without validation")
+	}
+}
+
+// convertTool7View0Content checks the selected service content branch and converts its fields
+// to MCP. An unset branch or missing selected value returns a validation error.
+func convertTool7View0Content(value chorus.Content) (*ContentItem, error) {
 
 	if err := value.Validate(); err != nil {
 		return nil, err

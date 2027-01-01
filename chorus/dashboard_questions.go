@@ -113,7 +113,7 @@ func (sw *swarmHandle) saveQuestionDismissals(
 	pinSeq := 0
 	if channel {
 		pin, _ := sw.state.Get(pinMapKey(source))
-		if current := channelPin(pin); current != nil {
+		if current, ok := readChannelPin(pin); ok {
 			pinSeq = current.Seq
 		}
 	}

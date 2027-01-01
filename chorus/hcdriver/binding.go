@@ -33,6 +33,8 @@ type (
 		Labeled bool
 		// Owner is the verified bound PID and process start, if available.
 		Owner string
+		// LaunchRow is the launcher row label read from that assigned terminal.
+		LaunchRow string
 	}
 
 	// claimDecision is what a claim found for the calling terminal before it
@@ -45,6 +47,8 @@ type (
 		labeled bool
 		// owner is the verified process lifetime once the labels are in effect.
 		owner string
+		// launchRow is the row label read from the verified assigned terminal.
+		launchRow string
 		// labels are written to the terminal before the claim holds. Empty when
 		// the terminal already holds every label the claim needs.
 		labels map[string]string
@@ -157,7 +161,7 @@ func (b *Bindings) Claim(ctx context.Context, address, swarm, handle string) (*A
 // claimant has labels but Herdr cannot establish a process lifetime yet.
 func (b *Bindings) ClaimRegistration(ctx context.Context, address, swarm, handle string) (RegistrationClaim, error) {
 	claim, err := b.claim(ctx, address, swarm, handle, true, nil)
-	return RegistrationClaim{Assigned: claim.assigned, Labeled: claim.labeled, Owner: claim.owner}, err
+	return RegistrationClaim{Assigned: claim.assigned, Labeled: claim.labeled, Owner: claim.owner, LaunchRow: claim.launchRow}, err
 }
 
 // ClaimCall is Claim for any other call, which never moves a terminal to
@@ -438,9 +442,10 @@ func (b *Bindings) decideAssigned(
 		assigned: &AssignedTerminal{
 			bindings: b, address: term.Address, swarm: swarm, handle: handle, pid: pid, start: start,
 		},
-		labeled: true,
-		owner:   owner,
-		labels:  labels,
+		labeled:   true,
+		owner:     owner,
+		launchRow: term.Labels["chorus.row"],
+		labels:    labels,
 	}, nil
 }
 

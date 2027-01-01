@@ -70,6 +70,7 @@ var _ = Service("chorus", func() {
 	})
 
 	channelCloseTool()
+	agentNameTools()
 
 	Method("who", func() {
 		Description("List present participants, dormant agents (still subscribed, not reachable), agents that left, channels, subscriptions, and unread counts in the swarm. Present means the participant is registered and reachable.")
@@ -116,6 +117,10 @@ var _ = Service("chorus", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
 				Example("api")
 			})
+			Attribute("name_claim", String, "Private claim returned by allocate_agent_name. Required to join for the first time with a name reserved by that tool. Omit for an explicitly assigned name or an ordinary rejoin.", func() {
+				MinLength(20)
+				MaxLength(128)
+			})
 			Attribute("swarm", String, "Swarm name: use the user's or lead's explicit name; otherwise keep the established swarm. Only if neither is known, use the git repository root's basename (e.g. 'chorus') or ask the user when outside Git.", func() {
 				Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 				Example("chorus")
@@ -158,7 +163,7 @@ var _ = Service("chorus", func() {
 			Required("agent", "swarm", "channels", "model")
 		})
 		Result(TextResult)
-		Tool("join", "Join #channels in a swarm and advertise your role. Read any messages under '--- unread ---'. If reading is unavailable, follow the instruction in the result. Call read when more messages are waiting. The last line tells you how to listen while idle. Call join first when starting a session.", func() {
+		Tool("join", "Join #channels in a swarm and advertise your role. Read any messages under '--- unread ---'. If reading is unavailable, follow the instruction in the result. Call read when more messages are waiting. The last line tells you how to listen while idle.", func() {
 			ToolContent("content")
 			DestructiveHint(false)
 		})
@@ -403,7 +408,7 @@ var Pin = Type("Pin", func() {
 	Attribute("text", String, "Pinned message body exactly as sent.", func() {
 		Example("Lead: @lead | Goal: single-use passkey challenges | Verify: go test -race ./...")
 	})
-	Attribute("lead", String, "Handle the pin declares as the channel's lead. A pin declares a lead when its text starts with 'Lead: @' and a handle that ends the text or is followed by a character that cannot be part of a handle, as in 'Lead: @lead | Goal: ...'. Absent when the text starts any other way, for example '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in any letter case, which mentions every member rather than one agent. The handle keeps the pin's exact spelling. Handles that differ only in letter case belong to distinct agents, although a mention of either spelling addresses all of them, so use the lead only when exactly one subscribed agent's handle matches it without regard to case and that handle is spelled exactly as declared. The declaration only names a handle: it never shows that the agent is present, subscribed, or agreed to lead, and never establishes who the agent is.", func() {
+	Attribute("lead", String, "Handle the pin declares as the channel's lead. A pin declares a lead when its text starts with 'Lead: @' and a handle that ends the text or is followed by a character that cannot be part of a handle, as in 'Lead: @lead | Goal: ...'. Absent when the text starts any other way, for example '**Lead: @lead**' or 'Goal: ... | Lead: @lead', and when it names 'all' in any letter case, which mentions every member rather than one agent. A declaration that predates the registration of a Chorus-issued name never appoints that agent. The handle keeps the pin's exact spelling. Handles that differ only in letter case belong to distinct agents, although a mention of either spelling addresses all of them, so use the lead only when exactly one subscribed agent's handle matches it without regard to case and that handle is spelled exactly as declared. The declaration only names a handle: it never shows that the agent is present, subscribed, or agreed to lead, and never establishes who the agent is.", func() {
 		Pattern(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
 		Example("lead")
 	})

@@ -618,12 +618,14 @@ func (s *swarmHandle) registerPresence(ctx context.Context, agent string, record
 		record.RegistrationID = uuid.NewString()
 	}
 	next := agentRecord{
-		LastSeenUnix:   now.Unix(),
-		RegistrationID: record.RegistrationID,
-		Origin:         record.Origin,
-		InitialChannel: record.InitialChannel,
+		LastSeenUnix:    now.Unix(),
+		RegistrationID:  record.RegistrationID,
+		Origin:          record.Origin,
+		InitialChannel:  record.InitialChannel,
+		IssuedName:      record.IssuedName,
+		NameJoinPending: record.NameJoinPending,
 	}
-	if next.InitialChannel != nil {
+	if next.InitialChannel != nil || next.NameJoinPending {
 		next.Gone = goneLeft
 	}
 	encoded, err := encodeAgentRecord(next)
@@ -689,9 +691,9 @@ func (s *swarmHandle) declareProfile(ctx context.Context, agent, role, model str
 	return nil
 }
 
-// directory returns the who answer for a registered caller; formatDirectory
-// documents its layout. It reads the retained messages of a channel only when
-// a listed agent has been addressed there after its read position, to count
+// directory lists a swarm's channels and participants. A registered caller
+// also sees its own subscription and inbox counts. It reads channel messages
+// when a listed agent has been addressed there after its read position, to count
 // those messages and date the oldest. A stored entry that cannot be decoded
 // is passed over and the answer says so for its channel.
 func (s *swarmHandle) directory(ctx context.Context, caller string) (string, error) {
@@ -722,7 +724,10 @@ func (s *swarmHandle) directory(ctx context.Context, caller string) (string, err
 		}
 		addUnreadMentions(backlogs, msgs, parseSeq(snap[headMapKey(channel)]), readers[channel])
 	}
-	subs, _ := s.state.GetValues(subMapKey(caller))
+	var subs []string
+	if caller != "" {
+		subs, _ = s.state.GetValues(subMapKey(caller))
+	}
 	return formatDirectory(now, caller, present, departed, backlogs, undecoded, snap, subs), nil
 }
 
@@ -881,8 +886,9 @@ func (s *swarmHandle) joinChannels(
 	channels []string,
 	topic string,
 	tail int,
-	initialChannel *ChannelLifetime,
+	claim terminalClaim,
 ) (string, error) {
+	initialChannel := claim.initialChannel
 	if initialChannel != nil {
 		channels = []string{initialChannel.Name}
 		topic = ""
@@ -897,8 +903,8 @@ func (s *swarmHandle) joinChannels(
 		}
 		joined = append(joined, jc)
 	}
-	if initialChannel != nil {
-		if err := s.completeInitialJoin(ctx, agent); err != nil {
+	if initialChannel != nil || claim.name.firstJoin {
+		if err := s.completeInitialJoin(ctx, agent, claim.name); err != nil {
 			return "", err
 		}
 	}
@@ -1200,7 +1206,7 @@ func (s *swarmHandle) departuresDue(
 			continue
 		}
 		switch {
-		case rec.InitialChannel != nil && !rec.Forgetting:
+		case (rec.InitialChannel != nil || rec.NameJoinPending) && !rec.Forgetting:
 			if now.Sub(time.Unix(rec.LastSeenUnix, 0)) > s.onlineWindow {
 				forgotten = append(forgotten, handle)
 			}
@@ -1480,6 +1486,9 @@ func (s *swarmHandle) forget(ctx context.Context, handle string, now time.Time) 
 		if err != nil || matched && owner == rec.Origin.Owner {
 			return nil
 		}
+		return s.dropRegistration(ctx, handle, raw)
+	}
+	if valid && rec.NameJoinPending && !rec.Forgetting && now.Sub(time.Unix(rec.LastSeenUnix, 0)) > s.onlineWindow {
 		return s.dropRegistration(ctx, handle, raw)
 	}
 	due := rec.Gone != "" && now.Sub(time.Unix(rec.LastSeenUnix, 0)) > s.swarmTTL
@@ -1895,7 +1904,9 @@ func (s *swarmHandle) recordLeft(ctx context.Context, agent string, left int64) 
 	if _, err := s.state.Delete(ctx, modelMapKey(agent)); err != nil {
 		return fmt.Errorf("delete model of departed agent %q: %w", agent, err)
 	}
-	encoded, err := encodeAgentRecord(agentRecord{LastSeenUnix: left, Gone: goneLeft})
+	raw, _ := s.state.Get(agentMapKey(agent))
+	previous, _ := parseAgentRecord(raw)
+	encoded, err := encodeAgentRecord(agentRecord{LastSeenUnix: left, Gone: goneLeft, IssuedName: previous.IssuedName})
 	if err != nil {
 		return err
 	}
@@ -2198,6 +2209,17 @@ func (s *swarmHandle) appendUnderSemaphore(
 		if err := s.requireOpenChannel(ctx, target); err != nil {
 			return nil, err
 		}
+		if lead, ok := declaredLead(event.Text); pin && ok {
+			issued, err := s.acceptIssuedRecipient(ctx, lead, target)
+			if err != nil {
+				return nil, err
+			}
+			if issued {
+				event.IssuedLead = lead
+			}
+		}
+	} else if _, err := s.acceptIssuedRecipient(ctx, strings.TrimPrefix(target, "@"), ""); err != nil {
+		return nil, err
 	}
 	if parent != nil {
 		event.Reply, _, err = s.resolveDashboardReply(ctx, event.Sender, target, *parent)
@@ -2466,7 +2488,8 @@ func (s *swarmHandle) handleState(
 		agent:    !isHTTPParticipant(model),
 		lastSeen: time.Unix(rec.LastSeenUnix, 0),
 	}
-	if rec.Forgetting || rec.Gone != goneLeft && s.boundElsewhere(bindings, handle) {
+	if rec.Forgetting || rec.InitialChannel != nil || rec.NameJoinPending ||
+		rec.Gone != goneLeft && s.boundElsewhere(bindings, handle) {
 		return handleState{}, false
 	}
 	_, st.present = parseLiveAgentRecord(now, s.onlineWindow, raw, s.hasActiveWatch(handle))

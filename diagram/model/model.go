@@ -13,7 +13,7 @@ var _ = Design("Chorus Architecture", "Token-minimal multi-agent coordination MC
 	SoftwareSystem("LLM Coding Agents", "Claude, ChatGPT, and Gemini agents (arch, api, db, qa) coordinating via MCP 2026-07-28 at POST /mcp.", func() {
 		External()
 		Tag("Software System", "Agent")
-		Uses("Chorus/Chorus MCP Server", "Calls who, join, leave, send, and read; receives unread messages from join, send, and read", "MCP 2026-07-28 JSON-RPC / HTTP (:9440)", Synchronous)
+		Uses("Chorus/Chorus MCP Server", "Reserves agent names, finds teammates, joins channels, and exchanges messages", "MCP 2026-07-28 JSON-RPC / HTTP (:9440)", Synchronous)
 		Uses("Chorus/Chorus CLI", "Waits for a signal to read messages", "Command line", Asynchronous)
 	})
 
