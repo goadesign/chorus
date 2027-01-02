@@ -159,11 +159,14 @@ func (s *swarmHandle) appendDeparture(
 	event := messageEvent{
 		Sender:       handle,
 		Model:        model,
-		Text:         formatDepartureText(handle, gone, channel),
 		Gone:         gone,
 		LastSeenUnix: lastSeen,
 		Woke:         wake,
 	}
+	if err := s.nameSender(ctx, &event); err != nil {
+		return err
+	}
+	event.Text = formatDepartureText(event.displaySender(), gone, channel)
 	if requestID != "" {
 		event.Departure = &departureLine{RequestID: requestID, Handle: handle, State: departureCompleted}
 	}

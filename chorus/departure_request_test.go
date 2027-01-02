@@ -41,6 +41,8 @@ func TestDepartureRequestCompletesAfterHandoffReport(t *testing.T) {
 	}
 	registration := agentRegistration(t, base, swarm, "api")
 	generation := departureChannelGeneration(t, base, swarm, "#arch")
+	renameAgentAt(t, base, "api", "builder", http.StatusOK)
+	renameAgentAt(t, base, "lead", "coordinator", http.StatusOK)
 
 	req, _ := requestDeparture(t, base, swarm, "sam", "#arch", "api", registration, generation, http.StatusCreated)
 	assert.Equal(t, "#arch", req.Channel)
@@ -63,19 +65,22 @@ func TestDepartureRequestCompletesAfterHandoffReport(t *testing.T) {
 	assert.Equal(t, "requested", asked.Departure.State)
 
 	assert.Equal(t, "none", qa.call("read", map[string]any{"mentions_only": true}), "the request wakes only its agent")
-	assert.Equal(t, "#arch#2 @sam (human): asked @api to hand off its work and leave #arch\n"+
+	// The request keeps the name shown when posted, and still reaches the
+	// same inbox if the agent changes names again before reading it.
+	renameAgentAt(t, base, "builder", "engineer", http.StatusOK)
+	assert.Equal(t, "#arch#2 @sam (human): asked @builder to hand off its work and leave #arch\n"+
 		"! #arch#2 asks you to hand off your work and leave #arch. Finish or hand off your work, "+
-		"reply to #arch#2 with your handoff report, mentioning @lead, the lead, then leave #arch.",
+		"reply to #arch#2 with your handoff report, mentioning @coordinator, the lead, then leave #arch.",
 		api.call("read", map[string]any{"mentions_only": true}))
 
 	refusal := toolRefusal(t, api, "", "leave", arch)
 	assert.Contains(t, refusal, "a person asked you to leave this channel after handing off: "+
-		"first reply to #arch#2 with your handoff report, mentioning @lead, the lead")
+		"first reply to #arch#2 with your handoff report, mentioning @coordinator, the lead")
 	unmentioned := api.call("send", map[string]any{
 		"to": "#arch", "text": "Migration 004 is applied. qa owns the rollback test.", "reply_to": 2,
 	})
 	assert.Contains(t, unmentioned, "! #arch#2: not recorded as your handoff report. "+
-		"Reply to #arch#2 again, mentioning @lead, the lead of #arch.")
+		"Reply to #arch#2 again, mentioning @coordinator, the lead of #arch.")
 	recorded := api.call("send", map[string]any{
 		"to": "#arch", "text": "@lead Migration 004 is applied. qa owns the rollback test.", "reply_to": 2,
 	})
@@ -93,7 +98,7 @@ func TestDepartureRequestCompletesAfterHandoffReport(t *testing.T) {
 	assert.Equal(t, "api", left.Sender)
 	require.NotNil(t, left.Departure)
 	assert.Equal(t, viewDepartureMark{req.ID, "api", "completed"}, *left.Departure)
-	assert.Contains(t, lead.call("read", map[string]any{"mentions_only": true}), "#arch#5 ! api left #arch")
+	assert.Contains(t, lead.call("read", map[string]any{"mentions_only": true}), "#arch#5 ! engineer left #arch")
 	_, code := requestDeparture(t, base, swarm, "sam", "#arch", "api", registration, generation, http.StatusConflict)
 	assert.Equal(t, "agent_unavailable", code, "an agent that left is not asked again")
 }
@@ -327,9 +332,10 @@ func TestWithdrawnDepartureRequestStopsAsking(t *testing.T) {
 	req, _ := requestDeparture(t, base, swarm, "sam", "#arch", "api", agentRegistration(t, base, swarm, "api"),
 		departureChannelGeneration(t, base, swarm, "#arch"), http.StatusCreated)
 
+	renameAgentAt(t, base, "api", "builder", http.StatusOK)
 	assert.Empty(t, withdrawDeparture(t, base, swarm, "sam", req.ID, http.StatusNoContent))
 	assert.Equal(t, "#arch#1 @sam (human): asked @api to hand off its work and leave #arch\n"+
-		"#arch#2 @sam (human): withdrew the request for @api to leave #arch",
+		"#arch#2 @sam (human): withdrew the request for @builder to leave #arch",
 		api.call("read", map[string]any{"mentions_only": true}))
 	assert.Equal(t, "request_ended", withdrawDeparture(t, base, swarm, "sam", req.ID, http.StatusConflict))
 	assert.Equal(t, "request_ended", withdrawDeparture(t, base, swarm, "sam", "no-such-request", http.StatusConflict))

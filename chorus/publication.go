@@ -12,7 +12,7 @@ import (
 )
 
 type (
-	// messageTarget keeps the written address separate from its stream key.
+	// messageTarget keeps the public address separate from its stream key.
 	messageTarget struct {
 		Key  string
 		Text string
@@ -81,12 +81,14 @@ func (s *swarmHandle) publish(
 	var sent *publishedMessage
 	var reportNote string
 	var placement directPlacement
+	var receiptTarget string
 	if err := guard(ctx, nil, func(ctx context.Context) error {
 		ctx, destination, releaseSpelling, err := s.claimMessageTarget(ctx, target)
 		if err != nil {
 			return err
 		}
 		defer releaseSpelling()
+		receiptTarget = destination.Text
 		if strings.HasPrefix(destination.Key, "#") {
 			if err := s.requireChannelMember(ctx, sender, destination.Key); err != nil {
 				return err
@@ -95,7 +97,7 @@ func (s *swarmHandle) publish(
 			// The guard holds sender's registration lease, so a channel
 			// sender is subscribed to now cannot be removed before the
 			// message is stored.
-			placement, err = s.placeDirectMessage(ctx, sender, strings.TrimPrefix(destination.Key, "@"), channel)
+			placement, err = s.placeDirectMessage(ctx, sender, destination, channel)
 			if err != nil {
 				return err
 			}
@@ -178,7 +180,7 @@ func (s *swarmHandle) publish(
 	if placement.notice != "" {
 		absent = append(absent, placement.notice)
 	}
-	return formatSendOutput(target, sent.event.Seq, sent.event.Channel, absent, unread), nil
+	return formatSendOutput(receiptTarget, sent.event.Seq, sent.event.Channel, absent, unread), nil
 }
 
 // claimMessageTarget holds the addressed spelling while the caller stores a
@@ -201,6 +203,9 @@ func (s *swarmHandle) claimMessageTarget(ctx context.Context, target string) (co
 		return nil, messageTarget{}, nil, err
 	}
 	destination.Key, destination.Name = "@"+address.Key, address.Names
+	if address.Names.Swarm == s.name {
+		destination.Text = "@" + address.Names.Current
+	}
 	return ctx, destination, release, nil
 }
 
@@ -245,12 +250,8 @@ func (s *swarmHandle) appendUnderSemaphore(
 	}
 	event.Model = senderModel
 	event.Human = senderModel == humanModel
-	senderNames, err := namesOf(ctx, s.rdb, event.Sender)
-	if err != nil {
+	if err := s.nameSender(ctx, &event); err != nil {
 		return nil, err
-	}
-	if senderNames.Current != event.Sender {
-		event.SenderName = senderNames.Current
 	}
 
 	channel := strings.HasPrefix(target, "#")
@@ -294,7 +295,7 @@ func (s *swarmHandle) appendUnderSemaphore(
 		event.ReplyToSender = event.Reply.Sender
 	}
 
-	var named map[string][]string
+	var named sendMentions
 	if channel {
 		if kind != "agent" {
 			if err := s.subscribePoster(ctx, event.Sender, target); err != nil {
@@ -320,7 +321,7 @@ func (s *swarmHandle) appendUnderSemaphore(
 	// can finish a waiting watch, even before the sender starts its reply wait.
 	var notices []string
 	if kind == "agent" {
-		notices, err = s.absentLines(ctx, s.clock(), target, event.Sender, named)
+		notices, err = s.absentLines(ctx, s.clock(), destination, &event, named)
 		if err != nil {
 			notices = append(notices, watchStatusUnavailable(ctx, err))
 		}
@@ -381,6 +382,19 @@ func (s *swarmHandle) appendUnderSemaphore(
 		}
 	}
 	return published, nil
+}
+
+// nameSender saves the name shown at publication on both posts and notices.
+// Sender remains the registration key for replies, delivery and retention.
+func (s *swarmHandle) nameSender(ctx context.Context, event *messageEvent) error {
+	name, err := s.publicName(ctx, event.Sender)
+	if err != nil {
+		return err
+	}
+	if name != event.Sender {
+		event.SenderName = name
+	}
+	return nil
 }
 
 // acceptDirectRecipient checks a renamed destination under its inbox lease.

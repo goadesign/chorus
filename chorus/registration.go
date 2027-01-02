@@ -186,24 +186,33 @@ func (s *Service) resolveAgentSwarm(ctx context.Context, agent string) (*swarmHa
 		if current == bound && sw.isRegistered(agent) {
 			return sw, nil
 		}
-		if registered := sw.registeredHandles(); len(registered) > 0 {
+		name, registered, err := sw.membershipNames(ctx, agent, sw.registeredHandles())
+		if err != nil {
+			return nil, err
+		}
+		if registered != "" {
 			return nil, fmt.Errorf(
 				"%w: unknown or departed agent %q in swarm %q (registered: %s); call join to register",
-				errInvalidCallerState, agent, sw.name, formatHandleList(registered),
+				errInvalidCallerState, name, sw.name, registered,
 			)
 		}
 		return nil, fmt.Errorf(
 			"%w: unknown or departed agent %q in swarm %q; call join to register",
-			errInvalidCallerState, agent, sw.name,
+			errInvalidCallerState, name, sw.name,
 		)
 	}
 
 	open := s.openSwarms()
 	if len(open) == 1 {
-		if registered := open[0].registeredHandles(); len(registered) > 0 {
+		sw := open[0]
+		name, registered, err := sw.membershipNames(ctx, agent, sw.registeredHandles())
+		if err != nil {
+			return nil, err
+		}
+		if registered != "" {
 			return nil, fmt.Errorf(
 				"%w: unknown agent %q in swarm %q (registered: %s); call join to register or use your joined handle",
-				errInvalidCallerState, agent, open[0].name, formatHandleList(registered),
+				errInvalidCallerState, name, sw.name, registered,
 			)
 		}
 	}

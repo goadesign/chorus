@@ -74,6 +74,12 @@ func TestDirectMessageBelongsToAChannel(t *testing.T) {
 		})
 	}
 
+	t.Run("shared channels after a rename", func(t *testing.T) {
+		renameAgentAt(t, base, "mira", "reviewer", http.StatusOK)
+		receipt := eli.call("send", map[string]any{"to": "@mira", "text": "Check the change"})
+		assert.Contains(t, receipt, "you and @reviewer share #shipping, #support")
+	})
+
 	t.Run("refusals", func(t *testing.T) {
 		// eli is not subscribed to #ops, and a channel post already has its channel.
 		eli.callExpectingError("send", map[string]any{"to": "@mira", "text": "x", "channel": "#ops"})

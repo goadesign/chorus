@@ -124,6 +124,7 @@ func TestCloseChannelFollowsTheCurrentRequest(t *testing.T) {
 	require.Equal(t, "closing", again.Kind)
 	require.Len(t, again.Value.Remaining, 1, "cancellation did not restore the editor's subscription")
 	assert.Equal(t, "writer", again.Value.Remaining[0].Handle)
+	renameAgentAt(t, base, "writer", "author", http.StatusOK)
 	closeChannelAction(t, base, path+"/"+closed.Value.RequestID+"/cancel", "sara", nil, http.StatusConflict)
 	// The answer must not depend on how soon this server hears about its own
 	// last write, the one that records the removal as finished.
@@ -159,7 +160,7 @@ func TestCloseChannelFollowsTheCurrentRequest(t *testing.T) {
 		switch msg.Text {
 		case "Report draft is ready for review.":
 			notes++
-		case "@sara removed @writer from #daily.":
+		case "@sara removed @author from #daily.":
 			removals++
 		}
 	}

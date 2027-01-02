@@ -101,6 +101,18 @@ func TestRenameKeepsEveryAddress(t *testing.T) {
 	}
 	assert.Equal(t, "none", agent.call("read", nil))
 
+	// The old watch has ended. Both a direct address and a channel
+	// mention name the same agent, even when sent to an earlier spelling.
+	direct := guide.call("send", map[string]any{"to": "@" + middle, "text": "Check the receipt"})
+	assert.Contains(t, direct, "sent @"+current+"#")
+	assert.Contains(t, direct, "no chorus watch running at send: @"+current)
+	notice := guide.call("send", map[string]any{"to": "#orders", "text": "@release-reviewer Check the total"})
+	assert.Contains(t, notice, "no chorus watch running at send: @"+current)
+	reply := guide.call("send", map[string]any{"to": "#orders", "text": "Checked", "reply_to": 1})
+	assert.Contains(t, reply, "no chorus watch running at send: @"+current)
+	missing := c.newAgent(1, swarm, "missing")
+	assert.Contains(t, missing.callExpectingError("read", nil), "@"+current)
+
 	alias.call("send", map[string]any{"to": "#orders", "text": "Lead: @release-reviewer | Goal: continue the plan", "pin": true})
 	doc, _ = getView(t, second, swarm, "", 0, http.StatusOK)
 	pin = viewChannelNamed(t, doc, "#orders").Pin
